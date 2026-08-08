@@ -4,7 +4,11 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 os.environ["SECRET_PROVIDER"] = "keyring"
-os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
+# Use test database for integration tests
+os.environ["DATABASE_TEST_URL"] = os.getenv(
+    "DATABASE_TEST_URL",
+    "postgresql+asyncpg://youtube:youtube@localhost:5432/youtube_automation_test"
+)
 
 
 @pytest.fixture
@@ -31,3 +35,52 @@ def mock_youtube_client():
     client.list_videos = AsyncMock(return_value=[])
     client.get_video_duration = AsyncMock(return_value=3600.0)
     return client
+
+
+def pytest_configure(config):
+    """Configure pytest markers."""
+    config.addinivalue_line("markers", "unit: unit test")
+    config.addinivalue_line("markers", "integration: integration test")
+    config.addinivalue_line("markers", "api: API test")
+    config.addinivalue_line("markers", "e2e: end-to-end test")
+
+
+@pytest.fixture
+async def db_engine():
+    """Create test database engine with real PostgreSQL."""
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from src.infrastructure.persistence.models import Base
+
+    db_url = os.getenv(
+        "DATABASE_TEST_URL",
+        "postgresql+asyncpg://youtube:youtube@localhost:5432/youtube_automation_test"
+    )
+    engine = create_async_engine(db_url, echo=False)
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.run_sync(Base.metadata.create_all)
+
+    yield engine
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+
+    await engine.dispose()
+
+
+@pytest.fixture
+async def db_session(db_engine):
+    """Create test database session."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.orm import sessionmaker
+
+    async_session = sessionmaker(
+        db_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+        autoflush=False,
+    )
+
+    async with async_session() as session:
+        yield session

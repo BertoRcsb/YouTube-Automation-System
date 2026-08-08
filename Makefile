@@ -1,4 +1,4 @@
-.PHONY: setup dev down test lint format typecheck migrate migration oauth health sync analyze seo approve publish security quality architecture
+.PHONY: setup dev down test test-unit test-integration test-api lint format typecheck migrate migration oauth health sync analyze seo approve publish security quality architecture
 
 setup:
 	pip install -e ".[dev]"
@@ -20,13 +20,16 @@ logs-worker:
 	docker compose logs -f worker
 
 test:
-	. venv/bin/activate && pytest tests/ -v --cov=src
+	. venv/bin/activate && pytest tests/ -v --cov=src --cov-report=term-missing
 
 test-unit:
-	. venv/bin/activate && pytest tests/unit -v --cov=src
+	. venv/bin/activate && pytest tests/unit -v -m unit --cov=src --cov-report=term-missing
 
 test-integration:
-	. venv/bin/activate && pytest tests/integration -v --cov=src
+	. venv/bin/activate && pytest tests/integration -v -m integration --cov=src --cov-report=term-missing
+
+test-api:
+	. venv/bin/activate && pytest tests/api -v -m api --cov=src --cov-report=term-missing
 
 lint:
 	. venv/bin/activate && ruff check .

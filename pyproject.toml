@@ -43,6 +43,7 @@ dev = [
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.1.0",
     "pytest-mock>=3.12.0",
+    "httpx>=0.25.0",
     "ruff>=0.1.8",
     "mypy>=1.7.0",
     "types-redis>=4.6.0",
@@ -60,6 +61,12 @@ python_classes = ["Test*"]
 python_functions = ["test_*"]
 addopts = "-v --cov=src --cov-report=term-missing"
 asyncio_mode = "auto"
+markers = [
+    "unit: unit tests (fast, isolated, no external deps)",
+    "integration: integration tests (PostgreSQL, Redis, etc)",
+    "api: API endpoint tests",
+    "e2e: end-to-end tests",
+]
 
 [tool.coverage.run]
 source = ["src"]

@@ -28,6 +28,7 @@ class PublishVideoUseCase:
         """Publish video to YouTube."""
         logger.info("publication_start", video_id=str(video_id))
 
+        publication = None
         try:
             # Get video
             video = await self.video_repo.find_by_id(video_id)
@@ -39,7 +40,7 @@ class PublishVideoUseCase:
             if not publication:
                 raise ValueError(f"Publication for {video_id} not found")
 
-            # Check if approved
+            # Check if approved — BLOCKING GATE
             if publication.status != PublicationStatus.APPROVED:
                 raise ValueError(
                     f"Video not approved. Status: {publication.status.value}"
