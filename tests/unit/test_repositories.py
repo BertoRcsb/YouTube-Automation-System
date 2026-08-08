@@ -12,17 +12,17 @@ from src.domain.enums.publication_status import PublicationStatus
 from src.domain.value_objects.seo_score import SeoScore
 from src.domain.value_objects.tags import Tags
 from src.domain.value_objects.title import Title
+from src.infrastructure.persistence.repositories.analysis_repository_impl import (
+    AnalysisRepositoryImpl,
+)
 from src.infrastructure.persistence.repositories.channel_repository_impl import (
     ChannelRepositoryImpl,
-)
-from src.infrastructure.persistence.repositories.video_repository_impl import (
-    VideoRepositoryImpl,
 )
 from src.infrastructure.persistence.repositories.publication_repository_impl import (
     PublicationRepositoryImpl,
 )
-from src.infrastructure.persistence.repositories.analysis_repository_impl import (
-    AnalysisRepositoryImpl,
+from src.infrastructure.persistence.repositories.video_repository_impl import (
+    VideoRepositoryImpl,
 )
 
 
