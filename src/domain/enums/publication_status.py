@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class PublicationStatus(str, Enum):
+class PublicationStatus(StrEnum):
     DRAFT = "draft"
     ANALYZED = "analyzed"
     READY_FOR_REVIEW = "ready_for_review"

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 
@@ -15,11 +15,11 @@ class Analytics:
         watch_time_hours: float = 0.0,
         avg_view_duration_seconds: float = 0.0,
         ctr: float = 0.0,
-        id: UUID | None = None,
+        entity_id: UUID | None = None,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
     ):
-        self.id = id or uuid4()
+        self.id = entity_id or uuid4()
         self.video_id = video_id
         self.views = views
         self.likes = likes
@@ -28,8 +28,8 @@ class Analytics:
         self.watch_time_hours = watch_time_hours
         self.avg_view_duration_seconds = avg_view_duration_seconds
         self.ctr = ctr
-        self.created_at = created_at or datetime.utcnow()
-        self.updated_at = updated_at or datetime.utcnow()
+        self.created_at = created_at or datetime.now(UTC)
+        self.updated_at = updated_at or datetime.now(UTC)
 
     def engagement_rate(self) -> float:
         """Calculate engagement rate (likes + comments) / views."""
@@ -55,7 +55,7 @@ class Analytics:
         self.watch_time_hours = watch_time_hours
         self.avg_view_duration_seconds = avg_view_duration_seconds
         self.ctr = ctr
-        self.updated_at = datetime.utcnow()
+        self.updated_at = datetime.now(UTC)
 
     def __eq__(self, other) -> bool:
         if isinstance(other, Analytics):

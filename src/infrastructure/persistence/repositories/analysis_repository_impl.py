@@ -1,3 +1,5 @@
+from datetime import datetime
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import select
@@ -5,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.domain.entities.edit_plan import EditPlan, EditSegment, SegmentType
 from src.domain.entities.seo_analysis import SeoAnalysis
-from src.domain.repositories.analysis_repository import AnalysisRepository
 from src.domain.value_objects.seo_score import SeoScore
 from src.domain.value_objects.tags import Tags
 from src.domain.value_objects.timestamp import Timestamp
@@ -72,7 +73,7 @@ class AnalysisRepositoryImpl:
     @staticmethod
     def _seo_model_to_entity(model: SeoAnalysisModel) -> SeoAnalysis:
         return SeoAnalysis(
-            id=model.id,
+            entity_id=model.id,
             video_id=model.video_id,
             title=Title(model.title),
             description=model.description,
@@ -88,7 +89,8 @@ class AnalysisRepositoryImpl:
     @staticmethod
     def _edit_plan_model_to_entity(model: EditPlanModel) -> EditPlan:
         segments = []
-        for seg_data in model.segments_data:
+        segments_data = model.segments_data
+        for seg_data in segments_data:
             segment = EditSegment(
                 start=Timestamp(seg_data["start_ms"]),
                 end=Timestamp(seg_data["end_ms"]),
@@ -98,7 +100,7 @@ class AnalysisRepositoryImpl:
             segments.append(segment)
 
         return EditPlan(
-            id=model.id,
+            entity_id=model.id,
             video_id=model.video_id,
             segments=segments,
             created_at=model.created_at,

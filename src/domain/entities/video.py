@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from src.domain.enums.video_status import VideoStatus
@@ -14,14 +14,14 @@ class Video:
         title: Title,
         source: str = "youtube",
         game: str | None = None,
-        id: UUID | None = None,
+        entity_id: UUID | None = None,
         description: str | None = None,
         duration_seconds: float | None = None,
         status: VideoStatus = VideoStatus.IMPORTED,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
     ):
-        self.id = VideoId(id or uuid4())
+        self.id = VideoId(entity_id or uuid4())
         self.channel_id = channel_id
         self.youtube_video_id = youtube_video_id
         self.title = title
@@ -30,23 +30,23 @@ class Video:
         self.description = description
         self.duration_seconds = duration_seconds
         self.status = status
-        self.created_at = created_at or datetime.utcnow()
-        self.updated_at = updated_at or datetime.utcnow()
+        self.created_at = created_at or datetime.now(UTC)
+        self.updated_at = updated_at or datetime.now(UTC)
 
     def mark_as_analyzing(self) -> None:
         if self.status == VideoStatus.IMPORTED:
             self.status = VideoStatus.ANALYZING
-            self.updated_at = datetime.utcnow()
+            self.updated_at = datetime.now(UTC)
 
     def mark_as_analyzed(self) -> None:
         if self.status == VideoStatus.ANALYZING:
             self.status = VideoStatus.ANALYZED
-            self.updated_at = datetime.utcnow()
+            self.updated_at = datetime.now(UTC)
 
     def mark_as_ready(self) -> None:
         if self.status == VideoStatus.ANALYZED:
             self.status = VideoStatus.READY
-            self.updated_at = datetime.utcnow()
+            self.updated_at = datetime.now(UTC)
 
     def __eq__(self, other) -> bool:
         if isinstance(other, Video):

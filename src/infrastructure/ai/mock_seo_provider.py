@@ -1,7 +1,8 @@
 import re
+
 import structlog
 
-from src.application.ports.seo_provider import SeoGenerationResult, SeoProvider
+from src.application.ports.seo_provider import SeoGenerationResult
 
 logger = structlog.get_logger(__name__)
 
@@ -20,7 +21,6 @@ class MockSeoProvider:
         logger.info("seo_generation_start", title=title)
 
         game = metadata.get("game", "").lower()
-        description = metadata.get("description", "")
 
         # Extract keywords from title and transcript
         keywords = self._extract_keywords(title, transcript, game)
@@ -125,7 +125,7 @@ class MockSeoProvider:
         ]
         keywords.update(gaming_keywords)
 
-        return sorted(list(keywords))[:15]
+        return sorted(keywords)[:15]
 
     @staticmethod
     def _generate_titles(title: str, keywords: list[str], game: str) -> list[str]:
@@ -158,7 +158,7 @@ class MockSeoProvider:
     ) -> str:
         """Generate optimized description."""
         game = metadata.get("game", "")
-        duration = metadata.get("duration_seconds", 0)
+        duration = metadata.get("video_duration_seconds", 0)
 
         parts = []
 
@@ -231,7 +231,7 @@ class MockSeoProvider:
             ]
         )
 
-        return sorted(list(tags))[:30]
+        return sorted(tags)[:30]
 
     @staticmethod
     def _generate_hashtags(keywords: list[str], game: str) -> list[str]:
@@ -259,7 +259,7 @@ class MockSeoProvider:
             ]
         )
 
-        return sorted(list(hashtags))[:10]
+        return sorted(hashtags)[:10]
 
     @staticmethod
     def _determine_intent(title: str, transcript: str) -> str:
@@ -268,12 +268,11 @@ class MockSeoProvider:
 
         if any(w in content for w in ["how to", "tutorial", "guide", "tips"]):
             return "informational"
-        elif any(w in content for w in ["best", "top", "epic", "amazing"]):
+        if any(w in content for w in ["best", "top", "epic", "amazing"]):
             return "entertainment"
-        elif any(w in content for w in ["vs", "versus", "comparison"]):
+        if any(w in content for w in ["vs", "versus", "comparison"]):
             return "comparison"
-        else:
-            return "entertainment"
+        return "entertainment"
 
     @staticmethod
     def _calculate_seo_score(

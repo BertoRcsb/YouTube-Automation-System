@@ -1,3 +1,5 @@
+from datetime import datetime
+from typing import cast
 from uuid import UUID
 
 from sqlalchemy import select
@@ -5,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.domain.entities.video_asset import VideoAsset
 from src.domain.enums.video_asset_type import VideoAssetType
-from src.domain.repositories.video_asset_repository import VideoAssetRepository
 from src.infrastructure.persistence.models.video_asset_model import VideoAssetModel
 
 
@@ -60,7 +61,7 @@ class VideoAssetRepositoryImpl:
     @staticmethod
     def _model_to_entity(model: VideoAssetModel) -> VideoAsset:
         return VideoAsset(
-            id=model.id,
+            entity_id=model.id,
             video_id=model.video_id,
             asset_type=VideoAssetType(model.asset_type),
             file_path=model.file_path,

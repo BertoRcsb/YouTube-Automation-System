@@ -1,7 +1,8 @@
 from datetime import datetime
+from uuid import UUID, uuid4
 
-from sqlalchemy import Column, DateTime, Float, ForeignKey, String, Text
-from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy import DateTime, Float, ForeignKey, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
 
 from src.infrastructure.persistence.models import Base
 
@@ -9,17 +10,17 @@ from src.infrastructure.persistence.models import Base
 class VideoModel(Base):
     __tablename__ = "videos"
 
-    id = Column(PGUUID(as_uuid=True), primary_key=True, nullable=False)
-    channel_id = Column(PGUUID(as_uuid=True), ForeignKey("channels.id"), nullable=False)
-    youtube_video_id = Column(String(255), unique=True, nullable=False, index=True)
-    title = Column(String(255), nullable=False)
-    description = Column(Text, nullable=True)
-    source = Column(String(50), nullable=False, default="youtube")
-    game = Column(String(100), nullable=True)
-    duration_seconds = Column(Float, nullable=True)
-    status = Column(String(50), nullable=False, default="imported")
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    channel_id: Mapped[UUID] = mapped_column(ForeignKey("channels.id"))
+    youtube_video_id: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(String(50), default="youtube")
+    game: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    status: Mapped[str] = mapped_column(String(50), default="imported")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     def to_dict(self):
         return {

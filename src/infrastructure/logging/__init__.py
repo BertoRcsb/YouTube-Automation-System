@@ -1,10 +1,10 @@
 import os
+
 import structlog
+
 
 def configure_logging():
     """Configure structured logging."""
-    log_level = os.getenv("LOG_LEVEL", "INFO")
-
     structlog.configure(
         processors=[
             structlog.stdlib.filter_by_level,

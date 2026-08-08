@@ -86,9 +86,9 @@ class FFProbeWrapper:
                 has_audio=audio_stream is not None,
             )
 
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as e:
             logger.error("ffprobe_timeout", file=file_path)
-            raise FFProbeError(f"FFprobe timeout for {file_path}")
+            raise FFProbeError(f"FFprobe timeout for {file_path}") from e
         except (json.JSONDecodeError, KeyError, ValueError) as e:
             logger.error("ffprobe_parse_error", error=str(e), file=file_path)
-            raise FFProbeError(f"Failed to parse FFprobe output: {e}")
+            raise FFProbeError(f"Failed to parse FFprobe output: {e}") from e

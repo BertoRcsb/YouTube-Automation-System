@@ -1,12 +1,12 @@
+from datetime import datetime
+from typing import cast
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.domain.entities.video import Video
-from src.domain.repositories.video_repository import VideoRepository
 from src.domain.value_objects.title import Title
-from src.domain.value_objects.video_id import VideoId
 from src.infrastructure.persistence.models.video_model import VideoModel
 
 
@@ -61,7 +61,7 @@ class VideoRepositoryImpl:
     @staticmethod
     def _model_to_entity(model: VideoModel) -> Video:
         return Video(
-            id=model.id,
+            entity_id=model.id,
             channel_id=model.channel_id,
             youtube_video_id=model.youtube_video_id,
             title=Title(model.title),

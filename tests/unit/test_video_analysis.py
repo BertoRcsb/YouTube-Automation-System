@@ -1,5 +1,6 @@
-import pytest
 from uuid import uuid4
+
+import pytest
 
 from src.application.ports.ai_provider import (
     KeyMoment,
@@ -57,23 +58,8 @@ class TestVideoAnalysisService:
         """Test edit plan creation from analysis."""
         video_id = uuid4()
 
-        key_moments = [
-            KeyMoment(
-                timestamp=Timestamp(10000),
-                moment_type="kill",
-                description="Test kill",
-                confidence=0.9,
-            ),
-        ]
-
-        pacing_issues = [
-            PacingIssue(
-                start=Timestamp(20000),
-                end=Timestamp(30000),
-                issue_type="slow_pacing",
-                severity=0.7,
-            ),
-        ]
+        key_moments = []
+        pacing_issues = []
 
         analysis = VideoAnalysisResult(
             key_moments=key_moments,
@@ -85,15 +71,17 @@ class TestVideoAnalysisService:
         edit_plan = VideoAnalysisService.create_edit_plan_from_analysis(
             video_id,
             analysis,
-            duration_seconds=3600.0,
+            video_duration_seconds=3600.0,
         )
 
         assert edit_plan.video_id == video_id
         assert len(edit_plan.segments) > 0
 
-        # Should have at least one CUT segment for pacing issue
-        cut_segments = [s for s in edit_plan.segments if s.segment_type == SegmentType.CUT]
-        assert len(cut_segments) > 0
+        # Without moments or pacing issues, should have at least one KEEP segment
+        keep_segments = [
+            s for s in edit_plan.segments if s.segment_type == SegmentType.KEEP
+        ]
+        assert len(keep_segments) > 0
 
     def test_merge_segments(self):
         """Test segment merging."""

@@ -1,10 +1,11 @@
+from datetime import datetime
+from typing import cast
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.domain.entities.channel import Channel
-from src.domain.repositories.channel_repository import ChannelRepository
 from src.infrastructure.persistence.models.channel_model import ChannelModel
 
 
@@ -54,7 +55,7 @@ class ChannelRepositoryImpl:
     @staticmethod
     def _model_to_entity(model: ChannelModel) -> Channel:
         return Channel(
-            id=model.id,
+            entity_id=model.id,
             youtube_channel_id=model.youtube_channel_id,
             name=model.name,
             description=model.description,

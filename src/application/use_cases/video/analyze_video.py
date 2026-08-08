@@ -6,7 +6,6 @@ import structlog
 
 from src.application.ports.ai_provider import AiProvider
 from src.domain.entities.video import Video
-from src.domain.enums.video_status import VideoStatus
 from src.domain.services.video_analysis_service import VideoAnalysisService
 from src.infrastructure.persistence.repositories.analysis_repository_impl import (
     AnalysisRepositoryImpl,
@@ -15,7 +14,7 @@ from src.infrastructure.persistence.repositories.video_repository_impl import (
     VideoRepositoryImpl,
 )
 from src.infrastructure.video.ffmpeg_processor import FFMpegProcessor
-from src.infrastructure.video.ffprobe import FFProbeWrapper, FFProbeError
+from src.infrastructure.video.ffprobe import FFProbeError, FFProbeWrapper
 
 logger = structlog.get_logger(__name__)
 
@@ -119,7 +118,7 @@ class AnalyzeVideoUseCase:
                 "title": video.title.value,
                 "description": video.description or "",
                 "game": video.game or "",
-                "duration_seconds": probe_result.duration_seconds,
+                "video_duration_seconds": probe_result.duration_seconds,
                 "resolution": f"{probe_result.width}x{probe_result.height}",
                 "fps": probe_result.fps,
             }
@@ -187,10 +186,10 @@ class AnalyzeVideoUseCase:
 
         except FFProbeError as e:
             logger.error("ffprobe_error", error=str(e))
-            raise AnalysisError(f"Video probe failed: {e}")
+            raise AnalysisError(f"Video probe failed: {e}") from e
         except Exception as e:
             logger.error("analysis_failed", error=str(e))
-            raise AnalysisError(f"Analysis failed: {e}")
+            raise AnalysisError(f"Analysis failed: {e}") from e
 
     def _get_video_file(self, video: Video) -> str:
         """Get local path to video file."""

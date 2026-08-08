@@ -1,7 +1,9 @@
 from datetime import datetime
+from typing import Any
+from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, Column, DateTime, ForeignKey, Integer
-from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy import DateTime, ForeignKey, JSON
+from sqlalchemy.orm import Mapped, mapped_column
 
 from src.infrastructure.persistence.models import Base
 
@@ -9,11 +11,11 @@ from src.infrastructure.persistence.models import Base
 class EditPlanModel(Base):
     __tablename__ = "edit_plans"
 
-    id = Column(PGUUID(as_uuid=True), primary_key=True, nullable=False)
-    video_id = Column(PGUUID(as_uuid=True), ForeignKey("videos.id"), nullable=False, unique=True)
-    segments_data = Column(JSON, nullable=False, default=list)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    video_id: Mapped[UUID] = mapped_column(ForeignKey("videos.id"), unique=True)
+    segments_data: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     def to_dict(self):
         return {

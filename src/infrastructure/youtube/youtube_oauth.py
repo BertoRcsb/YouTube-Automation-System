@@ -1,9 +1,9 @@
-import json
 import os
+
+import structlog
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
-import structlog
 
 logger = structlog.get_logger(__name__)
 
@@ -34,9 +34,8 @@ class YouTubeOAuthClient:
                 client_secret=client_secret,
             )
 
-            if not credentials.valid:
-                if credentials.expired and credentials.refresh_token:
-                    credentials.refresh(Request())
+            if not credentials.valid and credentials.expired and credentials.refresh_token:
+                credentials.refresh(Request())
 
             return credentials
         except Exception as e:

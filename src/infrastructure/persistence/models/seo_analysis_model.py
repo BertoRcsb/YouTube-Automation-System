@@ -1,7 +1,9 @@
 from datetime import datetime
+from typing import Any
+from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, Column, DateTime, Float, ForeignKey, String, Text
-from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy import DateTime, Float, ForeignKey, JSON, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
 
 from src.infrastructure.persistence.models import Base
 
@@ -9,17 +11,17 @@ from src.infrastructure.persistence.models import Base
 class SeoAnalysisModel(Base):
     __tablename__ = "seo_analyses"
 
-    id = Column(PGUUID(as_uuid=True), primary_key=True, nullable=False)
-    video_id = Column(PGUUID(as_uuid=True), ForeignKey("videos.id"), nullable=False, unique=True)
-    title = Column(String(255), nullable=False)
-    description = Column(Text, nullable=False)
-    tags = Column(JSON, nullable=False, default=list)
-    keywords = Column(JSON, nullable=False, default=list)
-    hashtags = Column(JSON, nullable=False, default=list)
-    seo_score = Column(Float, nullable=False)
-    recommendations = Column(JSON, nullable=False, default=list)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    video_id: Mapped[UUID] = mapped_column(ForeignKey("videos.id"), unique=True)
+    title: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str] = mapped_column(Text)
+    tags: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    keywords: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    hashtags: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    seo_score: Mapped[float] = mapped_column(Float)
+    recommendations: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     def to_dict(self):
         return {

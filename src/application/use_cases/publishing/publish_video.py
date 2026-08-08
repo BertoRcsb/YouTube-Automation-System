@@ -68,6 +68,7 @@ class PublishVideoUseCase:
 
         except Exception as e:
             logger.error("publication_failed", error=str(e))
-            publication.mark_failed()
-            await self.publication_repo.save(publication)
+            if publication is not None:
+                publication.mark_failed()
+                await self.publication_repo.save(publication)
             raise

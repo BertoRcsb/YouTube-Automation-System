@@ -1,11 +1,11 @@
-from datetime import datetime
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from uuid import UUID, uuid4
 
 from src.domain.value_objects.timestamp import Timestamp
 
 
-class SegmentType(str, Enum):
+class SegmentType(StrEnum):
     KEEP = "keep"
     CUT = "cut"
     HIGHLIGHT = "highlight"
@@ -51,7 +51,7 @@ class EditPlan:
         self,
         video_id: UUID,
         segments: list[EditSegment],
-        id: UUID | None = None,
+        entity_id: UUID | None = None,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
     ):
@@ -60,11 +60,11 @@ class EditPlan:
 
         self._validate_segments(segments)
 
-        self.id = id or uuid4()
+        self.id = entity_id or uuid4()
         self.video_id = video_id
         self.segments = segments
-        self.created_at = created_at or datetime.utcnow()
-        self.updated_at = updated_at or datetime.utcnow()
+        self.created_at = created_at or datetime.now(UTC)
+        self.updated_at = updated_at or datetime.now(UTC)
 
     def _validate_segments(self, segments: list[EditSegment]) -> None:
         for i in range(len(segments) - 1):
@@ -75,7 +75,7 @@ class EditPlan:
         self.segments.append(segment)
         self.segments.sort(key=lambda s: s.start.milliseconds)
         self._validate_segments(self.segments)
-        self.updated_at = datetime.utcnow()
+        self.updated_at = datetime.now(UTC)
 
     def total_keep_duration(self) -> Timestamp:
         total_ms = sum(

@@ -1,6 +1,9 @@
-from sqlalchemy.orm import declarative_base
+from sqlalchemy.orm import DeclarativeBase
 
-Base = declarative_base()
+
+class Base(DeclarativeBase):
+    pass
+
 
 from src.infrastructure.persistence.models.channel_model import ChannelModel
 from src.infrastructure.persistence.models.edit_plan_model import EditPlanModel

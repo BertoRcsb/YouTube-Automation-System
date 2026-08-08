@@ -1,6 +1,7 @@
-from fastapi import FastAPI
-from src.infrastructure.persistence import init_db
 import structlog
+from fastapi import FastAPI
+
+from src.infrastructure.persistence import init_db
 
 logger = structlog.get_logger(__name__)
 

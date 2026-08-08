@@ -1,7 +1,6 @@
 import structlog
 
 from src.application.ports.ai_provider import (
-    AiProvider,
     KeyMoment,
     PacingIssue,
     VideoAnalysisResult,
@@ -74,7 +73,6 @@ class MockAiProvider:
                 if keyword in word:
                     # Estimate timestamp: rough position in transcript
                     position_ratio = i / max(len(words), 1)
-                    game_title = metadata.get("title", "")
 
                     # Estimate video duration
                     duration = metadata.get("duration_seconds", 3600)

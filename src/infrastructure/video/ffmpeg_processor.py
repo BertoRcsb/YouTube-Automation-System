@@ -68,18 +68,18 @@ class FFMpegProcessor:
             logger.info("frames_extracted", count=len(frames), output_dir=output_dir)
             return [str(f) for f in frames]
 
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as e:
             logger.error("ffmpeg_timeout", input_file=input_file)
-            raise FFMpegError(f"FFmpeg timeout for {input_file}")
+            raise FFMpegError(f"FFmpeg timeout for {input_file}") from e
         except Exception as e:
             logger.error("ffmpeg_error", error=str(e))
-            raise FFMpegError(f"FFmpeg error: {e}")
+            raise FFMpegError(f"FFmpeg error: {e}") from e
 
     @staticmethod
     def extract_audio(
         input_file: str,
         output_file: str,
-        format: str = "wav",
+        output_format: str = "wav",
     ) -> str:
         """
         Extract audio track from video.
@@ -99,7 +99,7 @@ class FFMpegProcessor:
                 "ffmpeg",
                 "-i", input_file,
                 "-vn",
-                "-acodec", "pcm_s16le" if format == "wav" else "libmp3lame",
+                "-acodec", "pcm_s16le" if output_format == "wav" else "libmp3lame",
                 "-ar", "16000",
                 output_file,
             ]
@@ -118,12 +118,12 @@ class FFMpegProcessor:
             logger.info("audio_extracted", output_file=output_file)
             return output_file
 
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as e:
             logger.error("ffmpeg_timeout", input_file=input_file)
-            raise FFMpegError(f"FFmpeg timeout for {input_file}")
+            raise FFMpegError(f"FFmpeg timeout for {input_file}") from e
         except Exception as e:
             logger.error("ffmpeg_error", error=str(e))
-            raise FFMpegError(f"FFmpeg error: {e}")
+            raise FFMpegError(f"FFmpeg error: {e}") from e
 
     @staticmethod
     def get_duration(input_file: str) -> float:

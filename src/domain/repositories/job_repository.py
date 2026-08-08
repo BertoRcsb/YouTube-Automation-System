@@ -7,13 +7,13 @@ from src.domain.enums.job_status import JobStatus
 class Job:
     def __init__(
         self,
-        id: UUID,
+        entity_id: UUID,
         video_id: UUID,
         job_type: str,
         status: JobStatus,
         progress: str | None = None,
     ):
-        self.id = id
+        self.id = entity_id
         self.video_id = video_id
         self.job_type = job_type
         self.status = status

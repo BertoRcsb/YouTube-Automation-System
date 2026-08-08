@@ -46,7 +46,7 @@ class SeoScoringService:
         score = 0.0
         length = len(description)
 
-        if SeoScoringService.MIN_DESCRIPTION_LENGTH <= length:
+        if length >= SeoScoringService.MIN_DESCRIPTION_LENGTH:
             score += 15.0
 
         if length > SeoScoringService.MAX_DESCRIPTION_LENGTH:

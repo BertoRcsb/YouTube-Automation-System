@@ -1,5 +1,6 @@
-import pytest
 from uuid import uuid4
+
+import pytest
 
 from src.domain.entities.channel import Channel
 from src.domain.entities.edit_plan import EditPlan, EditSegment, SegmentType

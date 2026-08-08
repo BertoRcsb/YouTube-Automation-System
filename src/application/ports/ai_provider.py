@@ -12,7 +12,7 @@ class KeyMoment:
         confidence: float = 0.0,
     ):
         self.timestamp = timestamp
-        moment_type = moment_type
+        self.moment_type = moment_type
         self.description = description
         self.confidence = confidence
 

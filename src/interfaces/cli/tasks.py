@@ -4,8 +4,8 @@ from uuid import UUID
 import dramatiq
 import structlog
 
-from src.application.use_cases.video.analyze_video import AnalyzeVideoUseCase
 from src.application.use_cases.seo.generate_seo import GenerateSeoUseCase
+from src.application.use_cases.video.analyze_video import AnalyzeVideoUseCase
 from src.infrastructure.ai.mock_ai_provider import MockAiProvider
 from src.infrastructure.ai.mock_seo_provider import MockSeoProvider
 from src.infrastructure.persistence.database import get_db_context

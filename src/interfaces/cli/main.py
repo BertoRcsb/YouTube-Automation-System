@@ -1,7 +1,6 @@
 import asyncio
 import os
 import sys
-from pathlib import Path
 
 import click
 import structlog
@@ -17,8 +16,7 @@ def get_secret_provider():
     provider_type = os.getenv("SECRET_PROVIDER", "keyring")
     if provider_type == "keyring":
         return KeyringSecretProvider()
-    else:
-        raise ValueError(f"Unknown secret provider: {provider_type}")
+    raise ValueError(f"Unknown secret provider: {provider_type}")
 
 
 @click.group()
@@ -108,9 +106,9 @@ def analyze(video_id):
         # Send task to Dramatiq worker
         message = analyze_video_task.send(video_id)
 
-        click.echo(f"✓ Analysis queued!")
+        click.echo("✓ Analysis queued!")
         click.echo(f"  Task ID: {message.message_id}")
-        click.echo(f"  Check status: dramatiq logs or make logs-worker")
+        click.echo("  Check status: dramatiq logs or make logs-worker")
 
     except Exception as e:
         click.echo(f"✗ Failed to queue analysis: {e}", err=True)
@@ -132,9 +130,9 @@ def seo(video_id):
         # Send task to Dramatiq worker
         message = generate_seo_task.send(video_id)
 
-        click.echo(f"✓ SEO generation queued!")
+        click.echo("✓ SEO generation queued!")
         click.echo(f"  Task ID: {message.message_id}")
-        click.echo(f"  Check logs: make logs-worker")
+        click.echo("  Check logs: make logs-worker")
 
     except Exception as e:
         click.echo(f"✗ Failed to queue SEO generation: {e}", err=True)
@@ -180,7 +178,7 @@ def check_postgres() -> bool:
     try:
         import psycopg2
         conn = psycopg2.connect(
-            host=os.getenv("DB_HOST", "localhost"),
+            host=os.getenv("DB_HOST", "postgres"),
             user=os.getenv("POSTGRES_USER", "youtube"),
             password=os.getenv("POSTGRES_PASSWORD", "youtube"),
             database=os.getenv("POSTGRES_DB", "youtube_automation"),
@@ -205,7 +203,7 @@ def check_redis() -> bool:
 def check_secret_provider() -> bool:
     """Check secret provider."""
     try:
-        provider = get_secret_provider()
+        get_secret_provider()
         return True
     except Exception:
         return False
@@ -215,8 +213,8 @@ def check_youtube_oauth() -> bool:
     """Check YouTube OAuth setup."""
     try:
         secret_provider = get_secret_provider()
-        token = asyncio.run(secret_provider.exists("YT_REFRESH_TOKEN"))
-        return token
+        result = asyncio.run(secret_provider.exists("YT_REFRESH_TOKEN"))
+        return bool(result)
     except Exception:
         return False
 

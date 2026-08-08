@@ -1,5 +1,6 @@
-import pytest
 from uuid import UUID
+
+import pytest
 
 from src.domain.value_objects.seo_score import SeoScore
 from src.domain.value_objects.tags import Tags

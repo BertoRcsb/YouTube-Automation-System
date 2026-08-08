@@ -1,4 +1,3 @@
-import pytest
 from uuid import uuid4
 
 from src.domain.entities.analytics import Analytics

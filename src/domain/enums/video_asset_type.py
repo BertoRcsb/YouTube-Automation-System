@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class VideoAssetType(str, Enum):
+class VideoAssetType(StrEnum):
     ORIGINAL = "original"
     EDITED = "edited"
     THUMBNAIL = "thumbnail"

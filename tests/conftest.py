@@ -1,6 +1,7 @@
 import os
-import pytest
 from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 os.environ["SECRET_PROVIDER"] = "keyring"
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"

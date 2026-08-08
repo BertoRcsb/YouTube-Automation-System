@@ -4,15 +4,12 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y \
     ffmpeg \
-    ffprobe \
     postgresql-client \
     && rm -rf /var/lib/apt/lists/*
 
-COPY pyproject.toml .
+COPY . .
 
 RUN pip install --no-cache-dir -e .
-
-COPY . .
 
 ENV PYTHONUNBUFFERED=1
 

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from src.domain.enums.video_asset_type import VideoAssetType
@@ -11,15 +11,15 @@ class VideoAsset:
         asset_type: VideoAssetType,
         file_path: str,
         size_bytes: int | None = None,
-        id: UUID | None = None,
+        entity_id: UUID | None = None,
         created_at: datetime | None = None,
     ):
-        self.id = id or uuid4()
+        self.id = entity_id or uuid4()
         self.video_id = video_id
         self.asset_type = asset_type
         self.file_path = file_path
         self.size_bytes = size_bytes
-        self.created_at = created_at or datetime.utcnow()
+        self.created_at = created_at or datetime.now(UTC)
 
     def __eq__(self, other) -> bool:
         if isinstance(other, VideoAsset):

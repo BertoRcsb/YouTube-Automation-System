@@ -76,7 +76,7 @@ class GenerateSeoUseCase:
                 "title": video.title.value,
                 "description": video.description or "",
                 "game": video.game or "",
-                "duration_seconds": video.duration_seconds or 0,
+                "video_duration_seconds": video.duration_seconds or 0,
                 "source": video.source,
                 "youtube_video_id": video.youtube_video_id,
             }
@@ -144,4 +144,4 @@ class GenerateSeoUseCase:
 
         except Exception as e:
             logger.error("seo_generation_failed", error=str(e))
-            raise SeoGenerationError(f"SEO generation failed: {e}")
+            raise SeoGenerationError(f"SEO generation failed: {e}") from e

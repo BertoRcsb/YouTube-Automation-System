@@ -2,7 +2,6 @@ from uuid import UUID
 
 import structlog
 
-from src.domain.entities.edit_plan import SegmentType
 from src.infrastructure.persistence.repositories.analysis_repository_impl import (
     AnalysisRepositoryImpl,
 )

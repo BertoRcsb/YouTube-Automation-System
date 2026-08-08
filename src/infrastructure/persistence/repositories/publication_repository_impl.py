@@ -1,3 +1,5 @@
+from datetime import datetime
+from typing import cast
 from uuid import UUID
 
 from sqlalchemy import select
@@ -5,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.domain.entities.publication import Publication
 from src.domain.enums.publication_status import PublicationStatus
-from src.domain.repositories.publication_repository import PublicationRepository
 from src.infrastructure.persistence.models.publication_model import PublicationModel
 
 
@@ -41,7 +42,7 @@ class PublicationRepositoryImpl:
     @staticmethod
     def _model_to_entity(model: PublicationModel) -> Publication:
         return Publication(
-            id=model.id,
+            entity_id=model.id,
             video_id=model.video_id,
             status=PublicationStatus(model.status),
             created_at=model.created_at,

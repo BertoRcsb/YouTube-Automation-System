@@ -1,5 +1,7 @@
-from googleapiclient.discovery import build
+from typing import Any
+
 import structlog
+from googleapiclient.discovery import build
 
 logger = structlog.get_logger(__name__)
 
@@ -37,12 +39,12 @@ class YouTubeClient:
             }
         except Exception as e:
             logger.error("youtube_api_error", error=str(e))
-            raise YouTubeApiError(f"Failed to get channel: {e}")
+            raise YouTubeApiError(f"Failed to get channel: {e}") from e
 
     async def list_videos(self, channel_id: str, max_results: int = 50) -> list[dict]:
         """List videos for a channel."""
         try:
-            videos = []
+            videos: list[dict[str, Any]] = []
             next_page_token = None
 
             while len(videos) < max_results:
@@ -74,7 +76,7 @@ class YouTubeClient:
             return videos
         except Exception as e:
             logger.error("youtube_api_error", error=str(e))
-            raise YouTubeApiError(f"Failed to list videos: {e}")
+            raise YouTubeApiError(f"Failed to list videos: {e}") from e
 
     async def get_video_duration(self, video_id: str) -> float:
         """Get video duration in seconds."""
@@ -92,7 +94,7 @@ class YouTubeClient:
             return self._parse_duration(duration_str)
         except Exception as e:
             logger.error("youtube_api_error", error=str(e))
-            raise YouTubeApiError(f"Failed to get video duration: {e}")
+            raise YouTubeApiError(f"Failed to get video duration: {e}") from e
 
     @staticmethod
     def _parse_duration(duration_str: str) -> float:
