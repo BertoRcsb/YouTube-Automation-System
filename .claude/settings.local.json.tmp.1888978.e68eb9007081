@@ -10,7 +10,8 @@
       "Bash(python -m ruff check src/ --select E,F,W)",
       "Bash(cat)",
       "Read(//tmp/**)",
-      "Bash(git commit -m 'feat\\(phase-8\\): implement video analysis pipeline *)"
+      "Bash(git commit -m 'feat\\(phase-8\\): implement video analysis pipeline *)",
+      "Bash(git commit -m 'feat\\(phases-9-15\\): complete seo, thumbnails, shorts, approval, publishing, analytics pipeline *)"
     ]
   }
 }

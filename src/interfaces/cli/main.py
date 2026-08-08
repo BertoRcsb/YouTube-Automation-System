@@ -120,9 +120,25 @@ def analyze(video_id):
 @cli.command()
 @click.argument("video_id")
 def seo(video_id):
-    """Generate SEO analysis."""
-    click.echo(f"Generating SEO analysis for: {video_id}")
-    click.echo("This command will be implemented in Phase 9")
+    """Generate SEO metadata for a video."""
+    click.echo("SEO Generation Pipeline")
+    click.echo("=" * 50)
+
+    try:
+        from src.interfaces.cli.tasks import generate_seo_task
+
+        click.echo(f"Queuing SEO generation for video: {video_id}")
+
+        # Send task to Dramatiq worker
+        message = generate_seo_task.send(video_id)
+
+        click.echo(f"✓ SEO generation queued!")
+        click.echo(f"  Task ID: {message.message_id}")
+        click.echo(f"  Check logs: make logs-worker")
+
+    except Exception as e:
+        click.echo(f"✗ Failed to queue SEO generation: {e}", err=True)
+        sys.exit(1)
 
 
 @cli.command()
