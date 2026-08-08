@@ -20,23 +20,23 @@ logs-worker:
 	docker compose logs -f worker
 
 test:
-	pytest tests/ -v --cov=src
+	. venv/bin/activate && pytest tests/ -v --cov=src
 
 test-unit:
-	pytest tests/unit -v --cov=src
+	. venv/bin/activate && pytest tests/unit -v --cov=src
 
 test-integration:
-	pytest tests/integration -v --cov=src
+	. venv/bin/activate && pytest tests/integration -v --cov=src
 
 lint:
-	ruff check .
+	. venv/bin/activate && ruff check .
 
 format:
-	ruff format .
-	ruff check . --fix
+	. venv/bin/activate && ruff format .
+	. venv/bin/activate && ruff check . --fix
 
 typecheck:
-	mypy src/
+	. venv/bin/activate && mypy src/
 
 migrate:
 	docker compose exec api alembic upgrade head
