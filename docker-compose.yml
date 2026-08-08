@@ -38,6 +38,10 @@ services:
       APP_ENV: development
       DATABASE_URL: postgresql://youtube:youtube@postgres:5432/youtube_automation
       REDIS_URL: redis://redis:6379/0
+      DB_HOST: postgres
+      POSTGRES_USER: youtube
+      POSTGRES_PASSWORD: youtube
+      POSTGRES_DB: youtube_automation
       SECRET_PROVIDER: keyring
       LOG_LEVEL: INFO
       API_HOST: 0.0.0.0
@@ -53,6 +57,11 @@ services:
       - .:/app
       - /app/__pycache__
     command: python -m uvicorn src.interfaces.api.main:app --host 0.0.0.0 --port 8000 --reload
+    healthcheck:
+      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/docs', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   worker:
     build:
@@ -63,6 +72,10 @@ services:
       APP_ENV: development
       DATABASE_URL: postgresql://youtube:youtube@postgres:5432/youtube_automation
       REDIS_URL: redis://redis:6379/0
+      DB_HOST: postgres
+      POSTGRES_USER: youtube
+      POSTGRES_PASSWORD: youtube
+      POSTGRES_DB: youtube_automation
       SECRET_PROVIDER: keyring
       LOG_LEVEL: INFO
       WORKER_CONCURRENCY: 4
@@ -76,6 +89,11 @@ services:
       - /app/__pycache__
       - ./storage:/app/storage
     command: python -m dramatiq src.interfaces.cli.workers --queues default --processes 1 --threads 4
+    healthcheck:
+      test: ["CMD", "pgrep", "-f", "dramatiq"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
 volumes:
   postgres_data:

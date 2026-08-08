@@ -3,8 +3,6 @@ from uuid import uuid4
 import pytest
 
 from src.application.ports.ai_provider import (
-    KeyMoment,
-    PacingIssue,
     VideoAnalysisResult,
 )
 from src.domain.entities.edit_plan import SegmentType

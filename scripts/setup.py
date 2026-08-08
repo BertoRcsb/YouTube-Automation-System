@@ -2,7 +2,6 @@
 
 import subprocess
 import sys
-from pathlib import Path
 
 
 def run_command(cmd, description):
@@ -17,8 +16,6 @@ def run_command(cmd, description):
 
 
 def main():
-    project_root = Path(__file__).parent.parent
-
     print("\n" + "="*60)
     print("YouTube Automation System - Setup")
     print("="*60)

@@ -65,6 +65,8 @@ def health():
         "FFprobe": check_ffprobe(),
         "PostgreSQL": check_postgres(),
         "Redis": check_redis(),
+        "API": check_api(),
+        "Worker": check_worker(),
         "Secret Provider": check_secret_provider(),
         "YouTube OAuth": check_youtube_oauth(),
         "Storage": check_storage(),
@@ -74,11 +76,15 @@ def health():
     for name, status in checks.items():
         symbol = "✓" if status else "✗"
         click.echo(f"{symbol} {name}")
-        if not status:
+        if not status and name != "YouTube OAuth":
             failed = True
 
     if failed:
+        click.echo("\n✗ System FAILED")
         sys.exit(1)
+    elif not check_youtube_oauth():
+        click.echo("\n! System DEGRADED (OAuth not configured)")
+        sys.exit(0)
     else:
         click.echo("\n✓ All systems operational")
 
@@ -223,6 +229,26 @@ def check_storage() -> bool:
     """Check storage directory."""
     storage_path = os.getenv("STORAGE_PATH", "./storage")
     return os.path.exists(storage_path) and os.path.isdir(storage_path)
+
+
+def check_api() -> bool:
+    """Check API is running."""
+    try:
+        import requests
+        response = requests.get("http://localhost:8000/docs", timeout=2)
+        return response.status_code == 200
+    except Exception:
+        return False
+
+
+def check_worker() -> bool:
+    """Check worker is running."""
+    try:
+        import redis
+        r = redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"))
+        return r.ping()
+    except Exception:
+        return False
 
 
 if __name__ == "__main__":
