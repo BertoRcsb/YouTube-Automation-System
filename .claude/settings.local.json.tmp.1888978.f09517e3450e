@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(chmod +x *)",
+      "Bash(git init *)",
+      "Bash(git add *)",
+      "Bash(git commit -m 'bootstrap: initial project structure with Clean Architecture *)",
+      "Bash(git commit -m 'docs: add phases completed summary *)",
+      "Bash(python -m pytest tests/unit/test_value_objects.py -v --tb=short)",
+      "Bash(python -m ruff check src/ --select E,F,W)",
+      "Bash(cat)",
+      "Read(//tmp/**)",
+      "Bash(git commit -m 'feat\\(phase-8\\): implement video analysis pipeline *)"
+    ]
+  }
+}

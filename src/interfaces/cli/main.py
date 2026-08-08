@@ -96,9 +96,25 @@ def sync():
 @cli.command()
 @click.argument("video_id")
 def analyze(video_id):
-    """Analyze a video."""
-    click.echo(f"Analyzing video: {video_id}")
-    click.echo("This command will be implemented in Phase 8")
+    """Analyze a video and generate edit plan."""
+    click.echo("Video Analysis Pipeline")
+    click.echo("=" * 50)
+
+    try:
+        from src.interfaces.cli.tasks import analyze_video_task
+
+        click.echo(f"Queuing analysis for video: {video_id}")
+
+        # Send task to Dramatiq worker
+        message = analyze_video_task.send(video_id)
+
+        click.echo(f"✓ Analysis queued!")
+        click.echo(f"  Task ID: {message.message_id}")
+        click.echo(f"  Check status: dramatiq logs or make logs-worker")
+
+    except Exception as e:
+        click.echo(f"✗ Failed to queue analysis: {e}", err=True)
+        sys.exit(1)
 
 
 @cli.command()
