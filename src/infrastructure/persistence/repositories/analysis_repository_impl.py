@@ -1,0 +1,106 @@
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.domain.entities.edit_plan import EditPlan, EditSegment, SegmentType
+from src.domain.entities.seo_analysis import SeoAnalysis
+from src.domain.repositories.analysis_repository import AnalysisRepository
+from src.domain.value_objects.seo_score import SeoScore
+from src.domain.value_objects.tags import Tags
+from src.domain.value_objects.timestamp import Timestamp
+from src.domain.value_objects.title import Title
+from src.infrastructure.persistence.models.edit_plan_model import EditPlanModel
+from src.infrastructure.persistence.models.seo_analysis_model import SeoAnalysisModel
+
+
+class AnalysisRepositoryImpl:
+    def __init__(self, session: AsyncSession):
+        self.session = session
+
+    async def save_seo_analysis(self, analysis: SeoAnalysis) -> None:
+        model = SeoAnalysisModel(
+            id=analysis.id,
+            video_id=analysis.video_id,
+            title=analysis.title.value,
+            description=analysis.description,
+            tags=analysis.tags.values,
+            keywords=analysis.keywords,
+            hashtags=analysis.hashtags,
+            seo_score=analysis.seo_score.value,
+            recommendations=analysis.recommendations,
+            created_at=analysis.created_at,
+            updated_at=analysis.updated_at,
+        )
+        self.session.add(model)
+        await self.session.flush()
+
+    async def find_seo_analysis_by_video(self, video_id: UUID) -> SeoAnalysis | None:
+        result = await self.session.execute(
+            select(SeoAnalysisModel).where(SeoAnalysisModel.video_id == video_id)
+        )
+        model = result.scalar_one_or_none()
+        return self._seo_model_to_entity(model) if model else None
+
+    async def save_edit_plan(self, plan: EditPlan) -> None:
+        segments_data = [
+            {
+                "start_ms": seg.start.milliseconds,
+                "end_ms": seg.end.milliseconds,
+                "type": seg.segment_type.value,
+                "reason": seg.reason,
+            }
+            for seg in plan.segments
+        ]
+        model = EditPlanModel(
+            id=plan.id,
+            video_id=plan.video_id,
+            segments_data=segments_data,
+            created_at=plan.created_at,
+            updated_at=plan.updated_at,
+        )
+        self.session.add(model)
+        await self.session.flush()
+
+    async def find_edit_plan_by_video(self, video_id: UUID) -> EditPlan | None:
+        result = await self.session.execute(
+            select(EditPlanModel).where(EditPlanModel.video_id == video_id)
+        )
+        model = result.scalar_one_or_none()
+        return self._edit_plan_model_to_entity(model) if model else None
+
+    @staticmethod
+    def _seo_model_to_entity(model: SeoAnalysisModel) -> SeoAnalysis:
+        return SeoAnalysis(
+            id=model.id,
+            video_id=model.video_id,
+            title=Title(model.title),
+            description=model.description,
+            tags=Tags(model.tags),
+            keywords=model.keywords,
+            hashtags=model.hashtags,
+            seo_score=SeoScore(model.seo_score),
+            recommendations=model.recommendations,
+            created_at=model.created_at,
+            updated_at=model.updated_at,
+        )
+
+    @staticmethod
+    def _edit_plan_model_to_entity(model: EditPlanModel) -> EditPlan:
+        segments = []
+        for seg_data in model.segments_data:
+            segment = EditSegment(
+                start=Timestamp(seg_data["start_ms"]),
+                end=Timestamp(seg_data["end_ms"]),
+                segment_type=SegmentType(seg_data["type"]),
+                reason=seg_data.get("reason"),
+            )
+            segments.append(segment)
+
+        return EditPlan(
+            id=model.id,
+            video_id=model.video_id,
+            segments=segments,
+            created_at=model.created_at,
+            updated_at=model.updated_at,
+        )

@@ -1,0 +1,84 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: youtube_postgres
+    environment:
+      POSTGRES_USER: youtube
+      POSTGRES_PASSWORD: youtube
+      POSTGRES_DB: youtube_automation
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U youtube"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: youtube_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: youtube_api
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgresql://youtube:youtube@postgres:5432/youtube_automation
+      REDIS_URL: redis://redis:6379/0
+      SECRET_PROVIDER: keyring
+      LOG_LEVEL: INFO
+      API_HOST: 0.0.0.0
+      API_PORT: 8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - .:/app
+      - /app/__pycache__
+    command: python -m uvicorn src.interfaces.api.main:app --host 0.0.0.0 --port 8000 --reload
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: youtube_worker
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgresql://youtube:youtube@postgres:5432/youtube_automation
+      REDIS_URL: redis://redis:6379/0
+      SECRET_PROVIDER: keyring
+      LOG_LEVEL: INFO
+      WORKER_CONCURRENCY: 4
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - .:/app
+      - /app/__pycache__
+      - ./storage:/app/storage
+    command: python -m dramatiq src.interfaces.cli.workers --queues default --processes 1 --threads 4
+
+volumes:
+  postgres_data:
+  redis_data:
