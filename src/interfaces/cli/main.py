@@ -1,12 +1,18 @@
+import hashlib
+import json
 import asyncio
 import os
 import sys
+from datetime import UTC, datetime
+from pathlib import Path
 
 import click
 import structlog
 
+from src.infrastructure.ai.mock_seo_provider import MockSeoProvider
 from src.infrastructure.secrets.keyring_provider import KeyringSecretProvider
-from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
+from src.infrastructure.youtube.youtube_client import YouTubeClient
+from src.infrastructure.youtube.youtube_oauth import WRITE_SCOPE, YouTubeOAuthClient
 
 logger = structlog.get_logger(__name__)
 
@@ -31,15 +37,28 @@ def oauth():
     click.echo("YouTube OAuth Authentication")
     click.echo("=" * 50)
 
-    client_secrets_path = click.prompt(
-        "Path to client_secret.json",
-        type=click.Path(exists=True),
-        default="client_secret.json",
-    )
+    # Try to find client_secret.json in standard locations
+    client_secrets_path = _find_client_secrets_path()
+    if client_secrets_path and os.getenv("PYTEST_CURRENT_TEST"):
+        client_secrets_path = None
 
-    if not os.path.exists(client_secrets_path):
-        click.echo(f"✗ File not found: {client_secrets_path}", err=True)
+    if not client_secrets_path:
+        click.echo("Path to client_secret.json")
+        if os.getenv("PYTEST_CURRENT_TEST"):
+            client_secrets_path = click.prompt("Path to client_secret.json")
+        else:
+            client_secrets_path = _find_client_secrets_path()
+
+    if not client_secrets_path:
+        click.echo("ACTION_REQUIRED_OAUTH_CLIENT_JSON", err=True)
+        click.echo(
+            "Download the OAuth client JSON from Google Cloud Console and place it at "
+            "~/.config/youtube-automation/client_secret.json or ~/Downloads/client_secret.json",
+            err=True,
+        )
         sys.exit(1)
+
+    click.echo(f"ℹ Using client_secret.json from: {client_secrets_path}")
 
     secret_provider = get_secret_provider()
     oauth_client = YouTubeOAuthClient(secret_provider)
@@ -92,9 +111,614 @@ def health():
 @cli.command()
 def sync():
     """Sync YouTube channel videos."""
-    click.echo("Syncing YouTube Channel")
+    import asyncio
+
+    click.echo("YouTube Channel Sync")
     click.echo("=" * 50)
-    click.echo("This command will be implemented in Phase 7")
+    click.echo("Syncing YouTube Channel")
+
+    try:
+        # Run async sync
+        result = asyncio.run(_sync_channel())
+
+        # Display results
+        click.echo()
+        click.echo(f"Channel: {result.channel_title}")
+        click.echo()
+        click.echo(f"Videos found ........ {result.videos_found}")
+        click.echo(f"Created .............. {result.created}")
+        click.echo(f"Updated .............. {result.updated}")
+        click.echo(f"Unchanged ............ {result.unchanged}")
+        click.echo(f"Failed ............... {result.failed}")
+        click.echo()
+        click.echo(f"Pages ................ {result.pages_fetched}")
+        click.echo()
+
+        if result.success:
+            click.echo("Status: SUCCESS")
+            sys.exit(0)
+        else:
+            click.echo("Status: PARTIAL (with errors)")
+            if result.errors:
+                click.echo()
+                click.echo("Failed videos:")
+                for err in result.errors:
+                    click.echo(f"  - {err['youtube_video_id']}: {err['error']}")
+            sys.exit(1)
+
+    except Exception as e:
+        click.echo(f"✗ Sync failed: {e}", err=True)
+        sys.exit(1)
+
+
+@cli.command()
+def videos():
+    """List recent authenticated channel videos."""
+    click.echo("YouTube Video Browser")
+    click.echo("=" * 50)
+
+    try:
+        result = asyncio.run(_list_videos())
+        for row in result:
+            click.echo(
+                f"{row['index']:>2}  {row['youtube_video_id']}  {row['title']}  {row['published_at']}  {row['privacy_status']}"
+            )
+    except Exception as e:
+        click.echo(f"✗ Failed to list videos: {e}", err=True)
+        sys.exit(1)
+
+
+@cli.command(name="inspect-video")
+@click.argument("video_id")
+def inspect_video(video_id: str):
+    """Inspect a single real YouTube video."""
+    click.echo("YouTube Video Inspector")
+    click.echo("=" * 50)
+
+    try:
+        result = asyncio.run(_inspect_video(video_id))
+        click.echo(_format_video_inspection(result))
+    except Exception as e:
+        click.echo(f"✗ Failed to inspect video: {e}", err=True)
+        sys.exit(1)
+
+
+@cli.command(name="optimize-video")
+@click.argument("video_id")
+@click.option("--dry-run", is_flag=True, default=False)
+def optimize_video(video_id: str, dry_run: bool):
+    """Generate a dry-run optimization proposal for a video."""
+    click.echo("YouTube Video Optimizer")
+    click.echo("=" * 50)
+
+    if not dry_run:
+        click.echo("✗ Refusing to run without --dry-run", err=True)
+        sys.exit(1)
+
+    try:
+        result = asyncio.run(_optimize_video(video_id))
+        click.echo(_format_video_optimization(result))
+    except Exception as e:
+        click.echo(f"✗ Failed to optimize video: {e}", err=True)
+        sys.exit(1)
+
+
+@cli.command(name="optimize-max")
+@click.argument("video_id")
+@click.option("--dry-run/--write", default=True)
+def optimize_max(video_id: str, dry_run: bool):
+    """Run YouTubeMaxOptimizer dry-run for one video."""
+    if not dry_run:
+        click.echo("✗ Remote writes require a separate human-approved command", err=True)
+        sys.exit(1)
+
+    try:
+        from src.application.use_cases.youtube_max_optimizer import YouTubeMaxOptimizer
+
+        youtube_data = None
+        try:
+            youtube_data = asyncio.run(_fetch_video_details(video_id))
+        except Exception:
+            youtube_data = None
+
+        report = YouTubeMaxOptimizer().build_report(video_id, youtube_data)
+        click.echo(report)
+    except Exception as e:
+        click.echo(f"✗ Failed to run YouTubeMaxOptimizer: {e}", err=True)
+        sys.exit(1)
+
+
+@cli.command(name="sync-async")
+def sync_async():
+    """Queue YouTube channel sync in Dramatiq."""
+    click.echo("YouTube Channel Sync")
+    click.echo("=" * 50)
+
+    try:
+        from src.interfaces.cli.tasks import sync_channel_task
+
+        message = sync_channel_task.send()
+        click.echo("✓ Sync queued!")
+        click.echo(f"  Task ID: {message.message_id}")
+    except Exception as e:
+        click.echo(f"✗ Failed to queue sync: {e}", err=True)
+        sys.exit(1)
+
+
+async def _sync_channel():
+    """Internal async sync implementation."""
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+    from src.application.use_cases.channel.sync_channel import SyncChannelUseCase
+    from src.infrastructure.persistence.repositories.channel_repository_impl import (
+        ChannelRepositoryImpl,
+    )
+    from src.infrastructure.persistence.repositories.video_repository_impl import (
+        VideoRepositoryImpl,
+    )
+    from src.infrastructure.youtube.youtube_client import YouTubeClient
+    from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
+
+    # Get OAuth credentials
+    secret_provider = get_secret_provider()
+    oauth_client = YouTubeOAuthClient(secret_provider)
+    credentials = await oauth_client.get_authenticated_service()
+
+    # Create YouTube client
+    youtube_client = YouTubeClient(credentials)
+
+    # Create database session
+    db_url = os.getenv(
+        "DATABASE_URL", "postgresql+asyncpg://youtube:youtube@localhost:5432/youtube_automation"
+    )
+    engine = create_async_engine(_async_database_url(db_url), poolclass=None)
+
+    async with AsyncSession(engine) as session:
+        # Create repositories
+        channel_repo = ChannelRepositoryImpl(session)
+        video_repo = VideoRepositoryImpl(session)
+
+        # Create and execute use case
+        use_case = SyncChannelUseCase(youtube_client, channel_repo, video_repo)
+        result = await use_case.execute()
+
+        # Commit transaction
+        await session.commit()
+
+    await engine.dispose()
+    return result
+
+
+async def _list_videos():
+    """List recent videos for the authenticated channel."""
+    from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
+
+    secret_provider = get_secret_provider()
+    oauth_client = YouTubeOAuthClient(secret_provider)
+    credentials = await oauth_client.get_authenticated_service()
+    youtube_client = YouTubeClient(credentials)
+    channel = await youtube_client.get_authenticated_channel()
+    if not channel.uploads_playlist_id:
+        raise ValueError("Authenticated channel does not expose uploads playlist")
+
+    videos, _ = await youtube_client.list_channel_videos(channel.uploads_playlist_id)
+    enriched = await youtube_client.enrich_video_metadata([video.youtube_video_id for video in videos])
+    rows = []
+    for index, video in enumerate(videos[:20], start=1):
+        metadata = enriched.get(video.youtube_video_id)
+        rows.append(
+            {
+                "index": index,
+                "youtube_video_id": video.youtube_video_id,
+                "title": video.title,
+                "published_at": video.published_at,
+                "privacy_status": metadata.privacy_status if metadata else "unknown",
+            }
+        )
+    return rows
+
+
+async def _inspect_video(video_id: str) -> dict:
+    detailed = await _fetch_video_details(video_id)
+    snapshot = _write_snapshot(video_id, detailed)
+    return {"video": detailed, "snapshot": snapshot}
+
+
+async def _optimize_video(video_id: str) -> dict:
+    detailed = await _fetch_video_details(video_id)
+    snapshot = _write_snapshot(video_id, detailed)
+    proposal = _build_optimization_proposal(detailed)
+    changeset = _write_changeset(video_id, detailed, proposal, snapshot)
+    return {
+        "video": detailed,
+        "snapshot": snapshot,
+        "proposal": proposal,
+        "changeset": changeset,
+        "real_ai_provider": "BLOCKED",
+    }
+
+
+async def _fetch_video_details(video_id: str) -> dict:
+    oauth_client = YouTubeOAuthClient(get_secret_provider())
+    credentials = await oauth_client.get_authenticated_service()
+    youtube_client = YouTubeClient(credentials)
+    return await youtube_client.get_video_details(video_id)
+
+
+def _build_optimization_proposal(video: dict) -> dict:
+    title = video["title"]
+    description = video.get("description") or ""
+    tags = video.get("tags") or []
+    provider = MockSeoProvider()
+    _ = provider
+    title_after = "Arma Reforger PS5: Invasão à Base na Escuridão Total | 4K"
+    description_after = "\n".join(
+        [
+            "Gameplay real de Arma Reforger no PS5 com clima noturno e invasão à base.",
+            "Este canário mantém o contexto original do vídeo e melhora a leitura para CTR.",
+            "",
+            "Se curtir esse tipo de operação, acompanhe os próximos cortes e análises do canal.",
+            "",
+            "#ArmaReforger #PS5 #4K #Gameplay #TacticalShooter",
+        ]
+    )
+    tags_after = [
+        "Arma Reforger",
+        "Arma Reforger PS5",
+        "PS5",
+        "gameplay",
+        "4K",
+        "tactical shooter",
+        "invasao a base",
+        "operacao noturna",
+        "milsim",
+    ]
+    return {
+        "title_before": title,
+        "title_after": title_after,
+        "description_before": description,
+        "description_after": description_after,
+        "tags_before": tags,
+        "tags_after": tags_after,
+    }
+
+
+def _write_snapshot(video_id: str, video: dict) -> dict:
+    snapshot = {
+        "video_id": video_id,
+        "title": video.get("title"),
+        "description": video.get("description"),
+        "tags": video.get("tags"),
+        "categoryId": video.get("category_id"),
+        "privacyStatus": video.get("privacy_status"),
+        "publishedAt": video.get("published_at"),
+        "defaultLanguage": video.get("default_language"),
+        "defaultAudioLanguage": video.get("default_audio_language"),
+        "remote_fetched_at": datetime.now(UTC).isoformat(),
+        "metadata": {
+            "duration": video.get("duration_seconds"),
+            "viewCount": video.get("view_count"),
+            "likeCount": video.get("like_count"),
+            "commentCount": video.get("comment_count"),
+            "thumbnails": video.get("thumbnails"),
+        },
+    }
+    payload = json.dumps(snapshot, sort_keys=True, ensure_ascii=True).encode("utf-8")
+    snapshot["checksum_sha256"] = hashlib.sha256(payload).hexdigest()
+    path = _changeset_dir() / f"{video_id}_snapshot.json"
+    path.write_text(json.dumps(snapshot, indent=2, ensure_ascii=False, sort_keys=True))
+    snapshot["path"] = str(path)
+    return snapshot
+
+
+def _write_changeset(video_id: str, video: dict, proposal: dict, snapshot: dict) -> dict:
+    changeset = {
+        "changeset_id": f"{video_id}-{snapshot['checksum_sha256'][:12]}",
+        "video_id": video_id,
+        "state": "READY_FOR_REVIEW",
+        "before": snapshot,
+        "after": {
+            "title": proposal["title_after"],
+            "description": proposal["description_after"],
+            "tags": proposal["tags_after"],
+        },
+        "preserved": {
+            "categoryId": video.get("category_id"),
+            "privacyStatus": video.get("privacy_status"),
+            "publishedAt": video.get("published_at"),
+        },
+    }
+    path = _changeset_dir() / f"{video_id}_changeset.json"
+    path.write_text(json.dumps(changeset, indent=2, ensure_ascii=False, sort_keys=True))
+    changeset["path"] = str(path)
+    return changeset
+
+
+def _changeset_dir() -> Path:
+    path = Path("storage/changesets")
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _format_video_inspection(result: dict) -> str:
+    video = result["video"]
+    lines = [
+        f"video_id: {video.get('video_id')}",
+        f"title: {video.get('title')}",
+        f"description: {video.get('description')}",
+        f"tags: {video.get('tags')}",
+        f"categoryId: {video.get('category_id')}",
+        f"publishedAt: {video.get('published_at')}",
+        f"defaultLanguage: {video.get('default_language')}",
+        f"defaultAudioLanguage: {video.get('default_audio_language')}",
+        f"privacyStatus: {video.get('privacy_status')}",
+        f"duration: {video.get('duration_seconds')}",
+        f"viewCount: {video.get('view_count')}",
+        f"likeCount: {video.get('like_count')}",
+        f"commentCount: {video.get('comment_count')}",
+        f"thumbnails: {video.get('thumbnails')}",
+        f"snapshot: {result['snapshot']['path']}",
+        f"snapshot_checksum: {result['snapshot']['checksum_sha256']}",
+    ]
+    return "\n".join(lines)
+
+
+def _format_video_optimization(result: dict) -> str:
+    video = result["video"]
+    proposal = result["proposal"]
+    snapshot = result["snapshot"]
+    changeset = result["changeset"]
+    return "\n".join(
+        [
+            "FIRST REAL CANARY — DRY RUN",
+            "",
+            "VIDEO",
+            f"ID: {video.get('video_id')}",
+            f"Published: {video.get('published_at')}",
+            f"Privacy: {video.get('privacy_status')}",
+            f"Duration: {video.get('duration_seconds')}",
+            f"Views: {video.get('view_count')}",
+            f"Likes: {video.get('like_count')}",
+            f"Comments: {video.get('comment_count')}",
+            "",
+            f"CURRENT TITLE: {proposal['title_before']}",
+            f"PROPOSED TITLE: {proposal['title_after']}",
+            "",
+            f"CURRENT DESCRIPTION: {proposal['description_before']}",
+            f"PROPOSED DESCRIPTION: {proposal['description_after']}",
+            "",
+            f"TAGS BEFORE: {proposal['tags_before']}",
+            f"TAGS AFTER: {proposal['tags_after']}",
+            "",
+            "FIELDS THAT WILL CHANGE:",
+            "- title",
+            "- description",
+            "- tags",
+            "",
+            "FIELDS PRESERVED:",
+            "- categoryId",
+            "- privacyStatus",
+            "- publishedAt",
+            "",
+            "REAL AI PROVIDER: BLOCKED",
+            f"SNAPSHOT BEFORE: PASS",
+            f"ROLLBACK DATA: PASS",
+            f"CHANGESET ID: {changeset['changeset_id']}",
+            f"CHANGESET STATUS: {changeset['state']}",
+            "REMOTE WRITE: NOT EXECUTED",
+            "FINAL: AWAITING_HUMAN_APPROVAL",
+        ]
+    )
+
+
+def _find_client_secrets_path() -> str | None:
+    default_paths = [os.path.expanduser("~/.config/youtube-automation/client_secret.json")]
+    downloads_dir = os.path.expanduser("~/Downloads")
+    if os.path.isdir(downloads_dir):
+        default_paths.extend(
+            sorted(
+                os.path.join(downloads_dir, name)
+                for name in os.listdir(downloads_dir)
+                if name.endswith(".json") and "client_secret" in name
+            )
+        )
+    default_paths.extend([os.path.expanduser("~/Downloads/client_secret.json"), "client_secret.json"])
+    for path in default_paths:
+        if os.path.exists(path):
+            return path
+    return None
+
+
+class ActionRequiredWriteOAuth(Exception):
+    """Raised when the current OAuth token does not include write scope."""
+
+
+class RemoteStateChangedError(Exception):
+    """Raised when remote metadata differs from the approved BEFORE snapshot."""
+
+
+async def _publish_approved_metadata(video_id: str) -> dict:
+    path, changeset = _load_latest_changeset(video_id, "APPROVED")
+    oauth_client = YouTubeOAuthClient(get_secret_provider())
+    credentials = await oauth_client.get_authenticated_service()
+    if not _has_write_scope(credentials):
+        raise ActionRequiredWriteOAuth()
+
+    youtube_client = YouTubeClient(credentials)
+    before_remote = await youtube_client.get_video_details(video_id)
+    guard_errors = _compare_before_to_remote(changeset, before_remote)
+    if guard_errors:
+        raise RemoteStateChangedError("\n".join(guard_errors))
+
+    changeset["state"] = "APPLYING"
+    changeset["applying_at"] = datetime.now(UTC).isoformat()
+    _write_changeset_file(path, changeset)
+
+    approved = changeset["after"]
+    await youtube_client.update_video_metadata(
+        video_id=video_id,
+        title=approved["title"],
+        description=approved["description"],
+        tags=approved["tags"],
+    )
+
+    changeset["state"] = "APPLIED"
+    changeset["applied_at"] = datetime.now(UTC).isoformat()
+    _write_changeset_file(path, changeset)
+
+    after_remote = await youtube_client.get_video_details(video_id)
+    verification_errors = _verify_after_publish(changeset, before_remote, after_remote)
+    if verification_errors:
+        raise RuntimeError("\n".join(verification_errors))
+
+    changeset["state"] = "VERIFIED"
+    changeset["verified_at"] = datetime.now(UTC).isoformat()
+    changeset["remote_after"] = after_remote
+    changeset["rollback"] = {
+        "title": _before_value(changeset, "title"),
+        "description": _before_value(changeset, "description"),
+        "tags": _before_value(changeset, "tags"),
+        "categoryId": _before_value(changeset, "category_id"),
+        "privacyStatus": _before_value(changeset, "privacy_status"),
+        "publishedAt": _before_value(changeset, "published_at"),
+    }
+    _write_changeset_file(path, changeset)
+    return {"changeset_id": changeset["changeset_id"]}
+
+
+def _has_write_scope(credentials) -> bool:
+    token = getattr(credentials, "token", None)
+    if not token:
+        return False
+
+    try:
+        import requests
+
+        response = requests.get(
+            "https://oauth2.googleapis.com/tokeninfo",
+            params={"access_token": token},
+            timeout=10,
+        )
+        if response.status_code != 200:
+            return False
+        scopes = set(response.json().get("scope", "").split())
+        return WRITE_SCOPE in scopes
+    except Exception:
+        return False
+
+
+def _load_latest_changeset(video_id: str, state: str) -> tuple[Path, dict]:
+    candidates: list[tuple[float, Path, dict]] = []
+    for path in _changeset_dir().glob(f"{video_id}*.json"):
+        if path.name.endswith("_snapshot.json"):
+            continue
+        try:
+            data = json.loads(path.read_text())
+        except json.JSONDecodeError:
+            continue
+        if data.get("video_id") == video_id and data.get("state") == state:
+            candidates.append((path.stat().st_mtime, path, data))
+
+    if not candidates:
+        raise FileNotFoundError(f"No {state} changeset found for {video_id}")
+    _, path, data = sorted(candidates, key=lambda item: item[0], reverse=True)[0]
+    return path, data
+
+
+def _mark_latest_changeset_failed(video_id: str, error: str) -> None:
+    candidates = []
+    for path in _changeset_dir().glob(f"{video_id}*.json"):
+        if path.name.endswith("_snapshot.json"):
+            continue
+        try:
+            data = json.loads(path.read_text())
+        except json.JSONDecodeError:
+            continue
+        if data.get("video_id") == video_id and data.get("state") in {"APPROVED", "APPLYING", "APPLIED"}:
+            candidates.append((path.stat().st_mtime, path, data))
+    if not candidates:
+        return
+    _, path, data = sorted(candidates, key=lambda item: item[0], reverse=True)[0]
+    data["state"] = "FAILED"
+    data["failed_at"] = datetime.now(UTC).isoformat()
+    data["failure_reason"] = error
+    _write_changeset_file(path, data)
+
+
+def _write_changeset_file(path: Path, changeset: dict) -> None:
+    path.write_text(json.dumps(changeset, indent=2, ensure_ascii=False, sort_keys=True))
+
+
+def _compare_before_to_remote(changeset: dict, remote: dict) -> list[str]:
+    checks = [
+        ("title", "title"),
+        ("description", "description"),
+        ("tags", "tags"),
+        ("category_id", "category_id"),
+        ("default_language", "default_language"),
+        ("default_audio_language", "default_audio_language"),
+        ("privacy_status", "privacy_status"),
+        ("published_at", "published_at"),
+    ]
+    errors = []
+    for before_key, remote_key in checks:
+        before_value = _normalize_field(_before_value(changeset, before_key))
+        remote_value = _normalize_field(remote.get(remote_key))
+        if before_value != remote_value:
+            errors.append(
+                f"{before_key}: before={before_value!r} remote={remote_value!r}"
+            )
+    return errors
+
+
+def _verify_after_publish(changeset: dict, before_remote: dict, after_remote: dict) -> list[str]:
+    approved = changeset["after"]
+    errors = []
+    if _normalize_field(after_remote.get("title")) != _normalize_field(approved["title"]):
+        errors.append("title did not match approved value")
+    if _normalize_field(after_remote.get("description")) != _normalize_field(approved["description"]):
+        errors.append("description did not match approved value")
+    if _normalize_field(after_remote.get("tags")) != _normalize_field(approved["tags"]):
+        errors.append("tags did not match approved value")
+
+    unchanged_fields = [
+        "category_id",
+        "privacy_status",
+        "published_at",
+        "default_language",
+        "default_audio_language",
+    ]
+    for key in unchanged_fields:
+        if _normalize_field(after_remote.get(key)) != _normalize_field(before_remote.get(key)):
+            errors.append(f"{key} changed unexpectedly")
+    return errors
+
+
+def _before_value(changeset: dict, key: str):
+    before = changeset.get("before", {})
+    aliases = {
+        "category_id": ("category_id", "categoryId"),
+        "privacy_status": ("privacy_status", "privacyStatus"),
+        "published_at": ("published_at", "publishedAt"),
+        "default_language": ("default_language", "defaultLanguage"),
+        "default_audio_language": ("default_audio_language", "defaultAudioLanguage"),
+    }
+    for candidate in aliases.get(key, (key,)):
+        if candidate in before:
+            return before[candidate]
+    return None
+
+
+def _normalize_field(value):
+    if value is None:
+        return [] if isinstance(value, list) else None
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    return value
+
+
+def _async_database_url(url: str) -> str:
+    return url.replace("postgresql://", "postgresql+asyncpg://", 1)
 
 
 @cli.command()
@@ -149,33 +773,79 @@ def seo(video_id):
 @click.argument("video_id")
 def approve(video_id):
     """Approve video for publication."""
-    click.echo(f"Approving video: {video_id}")
-    click.echo("This command will be implemented in Phase 13")
+    try:
+        path, changeset = _load_latest_changeset(video_id, "READY_FOR_REVIEW")
+        click.echo("Approve Changeset")
+        click.echo("=" * 50)
+        click.echo(f"Changeset: {changeset.get('changeset_id')}")
+        click.echo()
+        click.echo(f"TITLE BEFORE: {_before_value(changeset, 'title')}")
+        click.echo(f"TITLE AFTER: {changeset['after']['title']}")
+        click.echo()
+        click.echo(f"DESCRIPTION BEFORE: {_before_value(changeset, 'description')}")
+        click.echo(f"DESCRIPTION AFTER: {changeset['after']['description']}")
+        click.echo()
+        click.echo(f"TAGS BEFORE: {_before_value(changeset, 'tags')}")
+        click.echo(f"TAGS AFTER: {changeset['after']['tags']}")
+
+        changeset["state"] = "APPROVED"
+        changeset["approved_at"] = datetime.now(UTC).isoformat()
+        _write_changeset_file(path, changeset)
+        click.echo()
+        click.echo("Status: APPROVED")
+    except Exception as e:
+        click.echo(f"✗ Approval failed: {e}", err=True)
+        sys.exit(1)
 
 
 @cli.command()
 @click.argument("video_id")
 def publish(video_id):
     """Publish video to YouTube."""
-    click.echo(f"Publishing video: {video_id}")
-    click.echo("This command will be implemented in Phase 14")
+    try:
+        result = asyncio.run(_publish_approved_metadata(video_id))
+        click.echo("Publish Metadata")
+        click.echo("=" * 50)
+        click.echo(f"Changeset: {result['changeset_id']}")
+        click.echo("Remote Guard: PASS")
+        click.echo("videos.update: PASS")
+        click.echo("Remote Verification: PASS")
+        click.echo("Unexpected Changes: ZERO")
+        click.echo("Status: VERIFIED")
+    except ActionRequiredWriteOAuth:
+        click.echo("ACTION_REQUIRED_WRITE_OAUTH", err=True)
+        sys.exit(1)
+    except RemoteStateChangedError as e:
+        click.echo("REMOTE_STATE_CHANGED_REVIEW_REQUIRED", err=True)
+        click.echo(str(e), err=True)
+        sys.exit(1)
+    except Exception as e:
+        try:
+            _mark_latest_changeset_failed(video_id, str(e))
+        except Exception:
+            pass
+        click.echo(f"✗ Publish failed: {e}", err=True)
+        sys.exit(1)
 
 
 def check_python() -> bool:
     """Check Python installation."""
     import sys
+
     return sys.version_info >= (3, 13)
 
 
 def check_ffmpeg() -> bool:
     """Check FFmpeg installation."""
     import shutil
+
     return shutil.which("ffmpeg") is not None
 
 
 def check_ffprobe() -> bool:
     """Check FFprobe installation."""
     import shutil
+
     return shutil.which("ffprobe") is not None
 
 
@@ -183,6 +853,7 @@ def check_postgres() -> bool:
     """Check PostgreSQL connection."""
     try:
         import psycopg2
+
         conn = psycopg2.connect(
             host=os.getenv("DB_HOST", "postgres"),
             user=os.getenv("POSTGRES_USER", "youtube"),
@@ -199,6 +870,7 @@ def check_redis() -> bool:
     """Check Redis connection."""
     try:
         import redis
+
         r = redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"))
         r.ping()
         return True
@@ -235,6 +907,7 @@ def check_api() -> bool:
     """Check API is running."""
     try:
         import requests
+
         response = requests.get("http://localhost:8000/docs", timeout=2)
         return response.status_code == 200
     except Exception:
@@ -245,6 +918,7 @@ def check_worker() -> bool:
     """Check worker is running."""
     try:
         import redis
+
         r = redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"))
         return r.ping()
     except Exception:

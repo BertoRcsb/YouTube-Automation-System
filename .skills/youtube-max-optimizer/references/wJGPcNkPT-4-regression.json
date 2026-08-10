@@ -1,0 +1,69 @@
+{
+  "video_id": "wJGPcNkPT-4",
+  "channel_id": "UC6nfEaEIdeBvJzt_jTfE0Dw",
+  "channel_title": "BertoRCSBPlays",
+  "title": "GAMEPLAY ARMA REFORGER PS5: INVASÃO À BASE NA ESCURIDÃO TOTAL - OPERAÇÃO BREU DO KARALH* - (EM 4K)",
+  "original_duration_seconds": 531,
+  "frame_precision": "FRAME_PRECISION_UNAVAILABLE",
+  "narrative": [
+    "infiltração tática",
+    "combate de infantaria",
+    "ambiente montanhoso/florestal com neblina",
+    "deslocamento inicial de veículo",
+    "infiltração no complexo",
+    "combate em instalações",
+    "combate na encosta",
+    "fogo cruzado",
+    "mortes",
+    "respawn",
+    "reorganização por rádio"
+  ],
+  "timeline": [
+    {"start": 0, "end": 41, "event": "Tela escura/spawn, neblina, veículo e setup de rádio.", "action": 10, "tension": 10, "information": 45, "visual": 20, "retention_risk": "HIGH", "decision": "CUT", "source": "VIDEO_WATCH"},
+    {"start": 41, "end": 102, "event": "Infiltração lenta pela grama/perímetro com tiros distantes.", "action": 20, "tension": 45, "information": 25, "visual": 45, "retention_risk": "HIGH", "decision": "TRIM", "source": "VIDEO_WATCH"},
+    {"start": 102, "end": 165, "event": "Entrada no complexo, varredura de janelas e terreno aberto.", "action": 60, "tension": 80, "information": 35, "visual": 80, "retention_risk": "LOW", "decision": "KEEP", "source": "VIDEO_WATCH"},
+    {"start": 165, "end": 219, "event": "Combate contra infantaria perto das construções, fogo pesado e queda.", "action": 90, "tension": 95, "information": 35, "visual": 85, "retention_risk": "LOW", "decision": "HOOK_CANDIDATE", "source": "VIDEO_WATCH"},
+    {"start": 219, "end": 252, "event": "Respawn/recuperação, ajuste de arma e observação distante.", "action": 20, "tension": 20, "information": 25, "visual": 45, "retention_risk": "HIGH", "decision": "CUT", "source": "VIDEO_WATCH"},
+    {"start": 252, "end": 301, "event": "Combate na encosta, mira óptica e eliminação em curta distância.", "action": 90, "tension": 90, "information": 30, "visual": 85, "retention_risk": "LOW", "decision": "SHORT_CANDIDATE", "source": "VIDEO_WATCH"},
+    {"start": 301, "end": 346, "event": "Movimento pela crista, granadas, status do time e reposicionamento sob fogo.", "action": 65, "tension": 80, "information": 35, "visual": 60, "retention_risk": "MEDIUM", "decision": "KEEP", "source": "VIDEO_WATCH"},
+    {"start": 346, "end": 385, "event": "Defesa em terreno alto contra inimigos surgindo da neblina.", "action": 85, "tension": 85, "information": 30, "visual": 80, "retention_risk": "LOW", "decision": "SHORT_CANDIDATE", "source": "VIDEO_WATCH"},
+    {"start": 385, "end": 425, "event": "Confronto final atrás de árvore, troca direta e morte.", "action": 95, "tension": 95, "information": 30, "visual": 85, "retention_risk": "LOW", "decision": "HOOK_CANDIDATE", "source": "VIDEO_WATCH"},
+    {"start": 425, "end": 510, "event": "Tela de morte, mapa tático e seleção de respawn.", "action": 0, "tension": 0, "information": 35, "visual": 10, "retention_risk": "HIGH", "decision": "CUT", "source": "VIDEO_WATCH"},
+    {"start": 510, "end": 531, "event": "Vista da encosta e fechamento por rádio.", "action": 20, "tension": 20, "information": 60, "visual": 45, "retention_risk": "HIGH", "decision": "TRIM", "source": "VIDEO_WATCH"}
+  ],
+  "hook_candidates": [
+    {"start": 202, "end": 218, "label": "combate em base e queda sob fogo cruzado", "source": "VIDEO_WATCH_PRIOR"},
+    {"start": 405, "end": 424, "label": "confronto final em curta distância na encosta", "source": "VIDEO_WATCH"}
+  ],
+  "keywords": [
+    {"keyword": "arma reforger", "volume": 88.00, "competition": 60.8, "overall": 68.48, "estimated_monthly_search": 785744, "country_volume": 131689, "source": "VIDIQ_KEYWORD"},
+    {"keyword": "arma reforger gameplay", "volume": 73.79, "competition": 35.9, "overall": 69.92, "estimated_monthly_search": 87786, "country_volume": 8779, "source": "VIDIQ_KEYWORD"},
+    {"keyword": "arma reforger ps5", "volume": 64.79, "competition": 28.5, "overall": 67.47, "estimated_monthly_search": 21896, "country_volume": null, "source": "VIDIQ_KEYWORD"},
+    {"keyword": "arma reforger ps5 gameplay", "volume": 54.44, "competition": 11.8, "overall": 67.95, "estimated_monthly_search": 4437, "country_volume": null, "source": "VIDIQ_KEYWORD"},
+    {"keyword": "arma reforger milsim", "volume": 53.09, "competition": 29.0, "overall": 60.25, "estimated_monthly_search": 3600, "country_volume": null, "source": "VIDIQ_KEYWORD"}
+  ],
+  "trending": [
+    {"video_id": "8ffBz7rsXLw", "title": "Arma Reforger Has A BATTLE ROYALE Now And It's AMAZING!", "channel": "Fresh Spawns", "views": 32253, "vph": 1646.96, "published_at": "2026-08-09T15:00:20Z", "source": "VIDIQ_TREND"},
+    {"video_id": "YOi6_OxTBLk", "title": "Bigfoot Vs. serious MilSim players 2! 😂 Arma Reforger funny moments", "channel": "ASAPgaming", "views": 164594, "vph": 1549.12, "published_at": "2026-08-05T21:00:26Z", "source": "VIDIQ_TREND"},
+    {"video_id": "AdYlBjrHVUk", "title": "Descobri um servidor que pode alavancar a 2ª GM em arma reforger", "channel": "O Gustav Existencial", "views": 20167, "vph": 1140.45, "published_at": "2026-08-09T20:58:13Z", "source": "VIDIQ_TREND"}
+  ],
+  "outliers": [
+    {"video_id": "o-EqYbNjbnA", "title": "Arma Reforger: Update 1.7 - Xbox Series S Gameplay + FPS Test", "vph": 3.49, "breakout_score": 5.09, "source": "VIDIQ_OUTLIER"},
+    {"video_id": "-nEe3AJu6Y4", "title": "This Arma Reforger Gameplay Feels TOO Real…", "vph": 3.29, "breakout_score": 30.96, "source": "VIDIQ_OUTLIER"},
+    {"video_id": "ktneAfqD6AQ", "title": "ARMA REFORGER PS5?! FROM FARMER to ARMA? FARM SIM GAMER’S FIRST GAMEPLAY!!", "vph": 3.18, "breakout_score": 1.69, "source": "VIDIQ_OUTLIER"}
+  ],
+  "similar_patterns": [
+    "Use plataforma/qualidade quando verdadeira: PS5, 4K.",
+    "Prometa uma ação real específica em vez de live genérica.",
+    "Títulos com conflito claro e especificidade performam melhor no conjunto analisado.",
+    "Thumbnail precisa mostrar ameaça, mira, combate ou base/objetivo com leitura clara."
+  ],
+  "analytics": {
+    "retention": "RETENTION_DATA_INSUFFICIENT",
+    "traffic_sources": [
+      {"source": "SUBSCRIBER", "views": 3, "estimated_minutes_watched": 1, "average_view_duration_seconds": 21, "average_view_percentage": 3.99},
+      {"source": "RELATED_VIDEO", "views": 1, "estimated_minutes_watched": 0, "average_view_duration_seconds": 10, "average_view_percentage": 1.9},
+      {"source": "NO_LINK_OTHER", "views": 1, "estimated_minutes_watched": 0, "average_view_duration_seconds": 12, "average_view_percentage": 2.37}
+    ]
+  }
+}

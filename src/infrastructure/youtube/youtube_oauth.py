@@ -7,10 +7,23 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 
 logger = structlog.get_logger(__name__)
 
-SCOPES = [
-    "https://www.googleapis.com/auth/youtube.readonly",
-    "https://www.googleapis.com/auth/youtube",
-]
+READONLY_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
+LEGACY_WRITE_SCOPE = "https://www.googleapis.com/auth/youtube"
+WRITE_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
+ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
+
+
+def get_scopes() -> list[str]:
+    """Build OAuth scopes from environment flags."""
+    scopes = [READONLY_SCOPE, LEGACY_WRITE_SCOPE]
+    if os.getenv("YOUTUBE_OAUTH_INCLUDE_ANALYTICS") == "1":
+        scopes.append(ANALYTICS_SCOPE)
+    if os.getenv("YOUTUBE_OAUTH_MODE") == "write":
+        scopes.append(WRITE_SCOPE)
+    return scopes
+
+
+SCOPES = get_scopes()
 
 
 class YouTubeOAuthClient:
@@ -34,7 +47,7 @@ class YouTubeOAuthClient:
                 client_secret=client_secret,
             )
 
-            if not credentials.valid and credentials.expired and credentials.refresh_token:
+            if not credentials.valid and credentials.refresh_token:
                 credentials.refresh(Request())
 
             return credentials
@@ -54,10 +67,21 @@ class YouTubeOAuthClient:
 
         flow = InstalledAppFlow.from_client_secrets_file(
             client_secrets_json,
-            scopes=SCOPES,
+            scopes=get_scopes(),
         )
 
-        credentials = flow.run_local_server(port=0)
+        # In containers, disable browser opening; in host, use default behavior
+        in_container = os.path.exists("/.dockerenv")
+
+        # Listen on 0.0.0.0 but use localhost for redirect_uri
+        credentials = flow.run_local_server(
+            host="localhost",
+            bind_addr="0.0.0.0",
+            port=8889,
+            access_type="offline",
+            prompt="consent",
+            open_browser=not in_container,
+        )
 
         await self.secret_provider.set("YT_REFRESH_TOKEN", credentials.refresh_token)
         await self.secret_provider.set("YT_CLIENT_ID", credentials.client_id)

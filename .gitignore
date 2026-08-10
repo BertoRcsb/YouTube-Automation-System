@@ -25,6 +25,7 @@ storage/shorts/*
 storage/thumbnails/*
 storage/transcripts/*
 storage/exports/*
+storage/changesets/*
 
 !storage/**/.gitkeep
 
@@ -64,3 +65,4 @@ htmlcov/
 dist/
 build/
 *.egg-info/
+.config/youtube-automation/

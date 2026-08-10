@@ -1,7 +1,14 @@
+import re
 from typing import Any
 
 import structlog
 from googleapiclient.discovery import build
+
+from src.application.ports.youtube_gateway import (
+    YouTubeChannelData,
+    YouTubeGatewayPort,
+    YouTubeVideoData,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -12,18 +19,18 @@ class YouTubeApiError(Exception):
     pass
 
 
-class YouTubeClient:
+class YouTubeClient(YouTubeGatewayPort):
     """YouTube Data API v3 client."""
 
     def __init__(self, credentials):
         self.credentials = credentials
         self.service = build("youtube", "v3", credentials=credentials)
 
-    async def get_authenticated_channel(self) -> dict:
-        """Get authenticated channel information."""
+    async def get_authenticated_channel(self) -> YouTubeChannelData:
+        """Get authenticated channel information with statistics."""
         try:
             request = self.service.channels().list(
-                part="snippet,statistics",
+                part="snippet,contentDetails,statistics",
                 mine=True,
             )
             response = request.execute()
@@ -32,66 +39,256 @@ class YouTubeClient:
                 raise YouTubeApiError("No authenticated channel found")
 
             channel = response["items"][0]
-            return {
-                "youtube_channel_id": channel["id"],
-                "name": channel["snippet"]["title"],
-                "description": channel["snippet"].get("description"),
-            }
+            stats = channel.get("statistics", {})
+            uploads_playlist_id = (
+                channel.get("contentDetails", {})
+                .get("relatedPlaylists", {})
+                .get("uploads")
+            )
+
+            return YouTubeChannelData(
+                youtube_channel_id=channel["id"],
+                name=channel["snippet"]["title"],
+                description=channel["snippet"].get("description"),
+                subscriber_count=int(stats.get("subscriberCount", 0)) if stats.get("subscriberCount") else None,
+                video_count=int(stats.get("videoCount", 0)) if stats.get("videoCount") else None,
+                view_count=int(stats.get("viewCount", 0)) if stats.get("viewCount") else None,
+                uploads_playlist_id=uploads_playlist_id,
+            )
         except Exception as e:
             logger.error("youtube_api_error", error=str(e))
             raise YouTubeApiError(f"Failed to get channel: {e}") from e
 
-    async def list_videos(self, channel_id: str, max_results: int = 50) -> list[dict]:
-        """List videos for a channel."""
-        try:
-            videos: list[dict[str, Any]] = []
-            next_page_token = None
+    async def list_channel_videos(self, uploads_playlist_id: str) -> tuple[list[YouTubeVideoData], int]:
+        """
+        List all videos from uploads playlist using playlistItems.
 
-            while len(videos) < max_results:
-                request = self.service.search().list(
-                    part="snippet",
-                    channelId=channel_id,
-                    type="video",
-                    maxResults=min(50, max_results - len(videos)),
+        This fetches videos from the uploads playlist, handling pagination automatically
+        to retrieve all videos in the channel.
+        """
+        try:
+            videos: list[YouTubeVideoData] = []
+            next_page_token = None
+            pages_fetched = 0
+
+            while True:
+                request = self.service.playlistItems().list(
+                    part="snippet,contentDetails,status",
+                    playlistId=uploads_playlist_id,
+                    maxResults=50,
                     pageToken=next_page_token,
-                    order="date",
                 )
                 response = request.execute()
+                pages_fetched += 1
 
                 for item in response.get("items", []):
-                    if item["id"]["kind"] == "youtube#video":
+                    video_id = item.get("contentDetails", {}).get("videoId") or item.get("snippet", {}).get("resourceId", {}).get("videoId")
+                    if video_id:
                         videos.append(
-                            {
-                                "youtube_video_id": item["id"]["videoId"],
-                                "title": item["snippet"]["title"],
-                                "description": item["snippet"]["description"],
-                                "published_at": item["snippet"]["publishedAt"],
-                            }
+                            YouTubeVideoData(
+                                youtube_video_id=video_id,
+                                title=item.get("snippet", {}).get("title") or "",
+                                description=item.get("snippet", {}).get("description"),
+                                published_at=item.get("snippet", {}).get("publishedAt"),
+                            )
                         )
 
                 next_page_token = response.get("nextPageToken")
                 if not next_page_token:
                     break
 
+            logger.info("playlist_fetch_complete", videos_found=len(videos), pages=pages_fetched)
+            return videos, pages_fetched
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e))
+            raise YouTubeApiError(f"Failed to list videos from playlist: {e}") from e
+
+    async def enrich_video_metadata(
+        self, video_ids: list[str]
+    ) -> dict[str, YouTubeVideoData]:
+        """
+        Enrich video metadata using videos.list with batches.
+
+        Fetches up to 50 videos per API request to get:
+        - contentDetails (duration)
+        - statistics (views, likes, comments)
+        - status (privacy_status)
+        """
+        try:
+            enriched: dict[str, YouTubeVideoData] = {}
+            batch_size = 50
+
+            # Process in batches of 50 (API limit)
+            for i in range(0, len(video_ids), batch_size):
+                batch = video_ids[i : i + batch_size]
+                request = self.service.videos().list(
+                    part="snippet,contentDetails,statistics,status",
+                    id=",".join(batch),
+                )
+                response = request.execute()
+
+                for item in response.get("items", []):
+                    video_id = item["id"]
+                    snippet = item.get("snippet", {})
+                    content = item.get("contentDetails", {})
+                    stats = item.get("statistics", {})
+                    status = item.get("status", {})
+
+                    duration = self._parse_duration(content.get("duration", ""))
+
+                    enriched[video_id] = YouTubeVideoData(
+                        youtube_video_id=video_id,
+                        title=snippet.get("title") or "",
+                        description=snippet.get("description"),
+                        published_at=snippet.get("publishedAt"),
+                        duration_seconds=duration,
+                        privacy_status=status.get("privacyStatus"),
+                        category_id=snippet.get("categoryId"),
+                        default_language=snippet.get("defaultLanguage"),
+                        default_audio_language=snippet.get("defaultAudioLanguage"),
+                        view_count=int(stats.get("viewCount", 0)) if stats.get("viewCount") else None,
+                        like_count=int(stats.get("likeCount", 0)) if stats.get("likeCount") else None,
+                        comment_count=int(stats.get("commentCount", 0)) if stats.get("commentCount") else None,
+                    )
+
+            logger.info("metadata_enrichment_complete", videos_enriched=len(enriched))
+            return enriched
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e))
+            raise YouTubeApiError(f"Failed to enrich video metadata: {e}") from e
+
+    async def get_video_details(self, video_id: str) -> dict[str, Any]:
+        """Fetch a single video's full metadata."""
+        try:
+            request = self.service.videos().list(
+                part="snippet,contentDetails,statistics,status",
+                id=video_id,
+            )
+            response = request.execute()
+            items = response.get("items", [])
+            if not items:
+                raise YouTubeApiError("Video not found")
+
+            item = items[0]
+            snippet = item.get("snippet", {})
+            content = item.get("contentDetails", {})
+            stats = item.get("statistics", {})
+            status = item.get("status", {})
+            thumbnails = snippet.get("thumbnails", {})
+            return {
+                "video_id": item.get("id", video_id),
+                "title": snippet.get("title"),
+                "description": snippet.get("description"),
+                "tags": snippet.get("tags"),
+                "category_id": snippet.get("categoryId"),
+                "published_at": snippet.get("publishedAt"),
+                "default_language": snippet.get("defaultLanguage"),
+                "default_audio_language": snippet.get("defaultAudioLanguage"),
+                "privacy_status": status.get("privacyStatus"),
+                "duration_seconds": self._parse_duration(content.get("duration", "")),
+                "view_count": int(stats.get("viewCount", 0)) if stats.get("viewCount") else None,
+                "like_count": int(stats.get("likeCount", 0)) if stats.get("likeCount") else None,
+                "comment_count": int(stats.get("commentCount", 0)) if stats.get("commentCount") else None,
+                "thumbnails": thumbnails,
+            }
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e))
+            raise YouTubeApiError(f"Failed to get video details: {e}") from e
+
+    async def get_video_resource(self, video_id: str) -> dict[str, Any]:
+        """Fetch the raw video resource needed for update guards."""
+        try:
+            request = self.service.videos().list(
+                part="snippet,status",
+                id=video_id,
+            )
+            response = request.execute()
+            items = response.get("items", [])
+            if not items:
+                raise YouTubeApiError("Video not found")
+            return items[0]
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e))
+            raise YouTubeApiError(f"Failed to get video resource: {e}") from e
+
+    async def update_video_metadata(
+        self,
+        video_id: str,
+        title: str,
+        description: str,
+        tags: list[str],
+    ) -> dict[str, Any]:
+        """Update only snippet metadata approved by a changeset."""
+        try:
+            current = await self.get_video_resource(video_id)
+            current_snippet = current.get("snippet", {})
+            snippet = {
+                "title": title,
+                "description": description,
+                "tags": tags,
+                "categoryId": current_snippet.get("categoryId"),
+            }
+            for optional_key in ("defaultLanguage", "defaultAudioLanguage"):
+                if current_snippet.get(optional_key):
+                    snippet[optional_key] = current_snippet[optional_key]
+
+            request = self.service.videos().update(
+                part="snippet",
+                body={
+                    "id": video_id,
+                    "snippet": snippet,
+                },
+            )
+            return request.execute()
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e))
+            raise YouTubeApiError(f"Failed to update video metadata: {e}") from e
+
+    async def list_videos(self, channel_id: str, max_results: int = 50) -> list[dict[str, Any]]:
+        """Backward-compatible wrapper used by legacy tests."""
+        try:
+            request = self.service.search().list(
+                part="snippet",
+                channelId=channel_id,
+                order="date",
+                maxResults=max_results,
+                type="video",
+            )
+            response = request.execute()
+            videos: list[dict[str, Any]] = []
+            for item in response.get("items", []):
+                video_id = item.get("id", {}).get("videoId")
+                snippet = item.get("snippet", {})
+                if not video_id:
+                    continue
+                videos.append(
+                    {
+                        "youtube_video_id": video_id,
+                        "title": snippet.get("title") or "",
+                        "description": snippet.get("description"),
+                        "published_at": snippet.get("publishedAt"),
+                    }
+                )
             return videos
         except Exception as e:
             logger.error("youtube_api_error", error=str(e))
             raise YouTubeApiError(f"Failed to list videos: {e}") from e
 
     async def get_video_duration(self, video_id: str) -> float:
-        """Get video duration in seconds."""
+        """Backward-compatible wrapper used by legacy tests."""
         try:
             request = self.service.videos().list(
                 part="contentDetails",
                 id=video_id,
             )
             response = request.execute()
-
-            if not response.get("items"):
-                raise YouTubeApiError(f"Video not found: {video_id}")
-
-            duration_str = response["items"][0]["contentDetails"]["duration"]
-            return self._parse_duration(duration_str)
+            items = response.get("items", [])
+            if not items:
+                raise YouTubeApiError("Video not found")
+            content = items[0].get("contentDetails", {})
+            return self._parse_duration(content.get("duration", ""))
+        except YouTubeApiError:
+            raise
         except Exception as e:
             logger.error("youtube_api_error", error=str(e))
             raise YouTubeApiError(f"Failed to get video duration: {e}") from e
@@ -99,14 +296,12 @@ class YouTubeClient:
     @staticmethod
     def _parse_duration(duration_str: str) -> float:
         """Parse ISO 8601 duration string to seconds."""
-        import re
+        if not duration_str:
+            return 0.0
+
         match = re.match(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?", duration_str)
         if not match:
             return 0.0
 
         hours, minutes, seconds = match.groups()
-        return (
-            int(hours or 0) * 3600
-            + int(minutes or 0) * 60
-            + float(seconds or 0)
-        )
+        return int(hours or 0) * 3600 + int(minutes or 0) * 60 + float(seconds or 0)

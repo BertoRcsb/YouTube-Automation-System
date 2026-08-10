@@ -1,140 +1,207 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from uuid import UUID
 
 import structlog
 
+from src.application.ports.youtube_gateway import YouTubeGatewayPort
 from src.domain.entities.channel import Channel
 from src.domain.entities.video import Video
+from src.domain.repositories.channel_repository import ChannelRepository
+from src.domain.repositories.video_repository import VideoRepository
+from src.domain.value_objects.sync_result import SyncResult
 from src.domain.value_objects.title import Title
-from src.infrastructure.persistence.repositories.channel_repository_impl import (
-    ChannelRepositoryImpl,
-)
-from src.infrastructure.persistence.repositories.video_repository_impl import (
-    VideoRepositoryImpl,
-)
-from src.infrastructure.youtube.youtube_client import YouTubeClient
 
 logger = structlog.get_logger(__name__)
 
 
+class SyncYouTubeChannelError(Exception):
+    """Base error for channel sync."""
+
+
+class OAuthNotConfiguredError(SyncYouTubeChannelError):
+    """Raised when OAuth is not configured."""
+
+
+class OAuthExpiredError(SyncYouTubeChannelError):
+    """Raised when OAuth credentials are expired or invalid."""
+
+
+class YouTubeApiSyncError(SyncYouTubeChannelError):
+    """Raised when YouTube API fails during sync."""
+
+
+class QuotaExceededError(YouTubeApiSyncError):
+    """Raised when YouTube API quota is exceeded."""
+
+
+class ChannelNotFoundError(SyncYouTubeChannelError):
+    """Raised when the authenticated channel cannot be resolved."""
+
+
+class DatabaseSyncError(SyncYouTubeChannelError):
+    """Raised when persistence fails."""
+
+
+@dataclass
+class SyncStats:
+    videos_found: int = 0
+    created: int = 0
+    updated: int = 0
+    unchanged: int = 0
+    failed: int = 0
+    pages_fetched: int = 0
+
+
 class SyncChannelUseCase:
-    """Synchronize YouTube channel videos."""
+    """Synchronize the authenticated YouTube channel into PostgreSQL."""
 
     def __init__(
         self,
-        youtube_client: YouTubeClient,
-        channel_repo: ChannelRepositoryImpl,
-        video_repo: VideoRepositoryImpl,
+        youtube_gateway: YouTubeGatewayPort,
+        channel_repo: ChannelRepository,
+        video_repo: VideoRepository,
     ):
-        self.youtube_client = youtube_client
+        self.youtube_gateway = youtube_gateway
         self.channel_repo = channel_repo
         self.video_repo = video_repo
 
-    async def execute(self) -> dict:
-        """
-        Sync channel videos.
+    async def execute(self) -> SyncResult:
+        started_at = datetime.now(UTC).replace(tzinfo=None)
+        logger.info("youtube_sync_started")
 
-        Returns:
-            Sync result with counts
-        """
-        logger.info("sync_start", message="Starting channel sync")
+        try:
+            channel_data = await self.youtube_gateway.get_authenticated_channel()
+            if not channel_data.uploads_playlist_id:
+                raise ChannelNotFoundError("Authenticated channel does not expose uploads playlist")
 
-        # Get authenticated channel
-        channel_info = await self.youtube_client.get_authenticated_channel()
-        logger.info("channel_found", channel_id=channel_info["youtube_channel_id"])
-
-        # Check if channel already exists
-        existing_channel = await self.channel_repo.find_by_youtube_id(
-            channel_info["youtube_channel_id"]
-        )
-
-        if existing_channel:
-            channel = existing_channel
-            logger.info("channel_exists", channel_id=channel.id)
-        else:
-            channel = Channel(
-                youtube_channel_id=channel_info["youtube_channel_id"],
-                name=channel_info["name"],
-                description=channel_info.get("description"),
+            logger.info(
+                "youtube_channel_resolved",
+                channel_id=channel_data.youtube_channel_id,
+                channel_title=channel_data.name,
             )
-            await self.channel_repo.save(channel)
-            logger.info("channel_created", channel_id=channel.id)
 
-        # Get videos
-        videos_data = await self.youtube_client.list_videos(
-            channel_info["youtube_channel_id"]
-        )
-        logger.info("videos_found", count=len(videos_data))
+            channel = await self._upsert_channel(channel_data)
+            playlist_videos, pages_fetched = await self.youtube_gateway.list_channel_videos(
+                channel_data.uploads_playlist_id
+            )
+            playlist_videos = self._deduplicate_videos(playlist_videos)
+            video_ids = [video.youtube_video_id for video in playlist_videos]
+            metadata = await self.youtube_gateway.enrich_video_metadata(video_ids)
+            existing = {video.youtube_video_id: video for video in await self.video_repo.find_by_channel(channel.id)}
 
-        synced = 0
-        skipped = 0
-        failed = 0
+            stats = SyncStats(videos_found=len(video_ids), pages_fetched=pages_fetched)
+            upsert_videos: list[Video] = []
 
-        for video_data in videos_data:
-            try:
-                # Check if video already exists
-                existing = await self.video_repo.find_by_youtube_id(
-                    video_data["youtube_video_id"]
-                )
-
-                if existing:
-                    skipped += 1
-                    logger.info(
-                        "video_skipped",
-                        youtube_id=video_data["youtube_video_id"],
-                        reason="already_synced",
-                    )
+            for basic_video in playlist_videos:
+                enriched = metadata.get(basic_video.youtube_video_id)
+                merged = self._merge_video_data(channel.id, basic_video, enriched)
+                current = existing.get(merged.youtube_video_id)
+                if current is None:
+                    stats.created += 1
+                    upsert_videos.append(merged)
                     continue
+                if self._video_changed(current, merged):
+                    stats.updated += 1
+                    upsert_videos.append(merged)
+                else:
+                    stats.unchanged += 1
 
-                # Get video duration
-                try:
-                    duration = await self.youtube_client.get_video_duration(
-                        video_data["youtube_video_id"]
-                    )
-                except Exception as e:
-                    logger.warning(
-                        "duration_fetch_failed",
-                        youtube_id=video_data["youtube_video_id"],
-                        error=str(e),
-                    )
-                    duration = None
+            try:
+                await self.video_repo.bulk_upsert(upsert_videos)
+            except AttributeError:
+                for video in upsert_videos:
+                    await self.video_repo.save(video)
+            except Exception as exc:
+                raise DatabaseSyncError(str(exc)) from exc
 
-                # Create video
-                video = Video(
-                    channel_id=channel.id,
-                    youtube_video_id=video_data["youtube_video_id"],
-                    title=Title(video_data["title"]),
-                    description=video_data.get("description"),
-                    duration_seconds=duration,
-                    source="youtube",
-                )
+            finished_at = datetime.now(UTC).replace(tzinfo=None)
+            result = SyncResult(
+                channel_id=channel.id,
+                channel_title=channel.name,
+                videos_found=stats.videos_found,
+                created=stats.created,
+                updated=stats.updated,
+                unchanged=stats.unchanged,
+                failed=stats.failed,
+                pages_fetched=stats.pages_fetched,
+                started_at=started_at,
+                finished_at=finished_at,
+            )
+            logger.info("youtube_sync_completed", result=result.to_dict())
+            return result
+        except SyncYouTubeChannelError:
+            logger.exception("youtube_sync_failed")
+            raise
+        except Exception as exc:
+            logger.exception("youtube_sync_failed", error=str(exc))
+            raise YouTubeApiSyncError(str(exc)) from exc
 
-                await self.video_repo.save(video)
-                synced += 1
-                logger.info(
-                    "video_synced",
-                    youtube_id=video.youtube_video_id,
-                    video_id=str(video.id),
-                )
+    async def _upsert_channel(self, channel_data) -> Channel:
+        existing = await self.channel_repo.find_by_youtube_id(channel_data.youtube_channel_id)
+        if existing:
+            if (
+                existing.name != channel_data.name
+                or existing.description != channel_data.description
+            ):
+                existing.update_name(channel_data.name)
+                existing.update_description(channel_data.description)
+                await self.channel_repo.save(existing)
+            return existing
 
-            except Exception as e:
-                failed += 1
-                logger.error(
-                    "video_sync_failed",
-                    youtube_id=video_data["youtube_video_id"],
-                    error=str(e),
-                )
+        channel = Channel(
+            youtube_channel_id=channel_data.youtube_channel_id,
+            name=channel_data.name,
+            description=channel_data.description,
+        )
+        try:
+            await self.channel_repo.save(channel)
+        except Exception as exc:
+            raise DatabaseSyncError(str(exc)) from exc
+        return channel
 
-        logger.info(
-            "sync_complete",
-            synced=synced,
-            skipped=skipped,
-            failed=failed,
-            channel_id=str(channel.id),
+    @staticmethod
+    def _deduplicate_videos(videos):
+        seen = set()
+        unique = []
+        duplicates = 0
+        for video in videos:
+            if video.youtube_video_id in seen:
+                duplicates += 1
+                continue
+            seen.add(video.youtube_video_id)
+            unique.append(video)
+        if duplicates:
+            logger.info("youtube_playlist_duplicates_skipped", duplicates=duplicates)
+        return unique
+
+    def _merge_video_data(self, channel_id: UUID, basic_video, enriched_video) -> Video:
+        title = enriched_video.title if enriched_video and enriched_video.title else basic_video.title
+        if not title:
+            title = f"Video {basic_video.youtube_video_id}"
+        description = enriched_video.description if enriched_video and enriched_video.description is not None else basic_video.description
+        duration_seconds = enriched_video.duration_seconds if enriched_video else None
+        privacy_status = getattr(enriched_video, "privacy_status", None) if enriched_video else None
+        _ = privacy_status  # reserved for future persistence without schema churn
+
+        return Video(
+            channel_id=channel_id,
+            youtube_video_id=basic_video.youtube_video_id,
+            title=Title(title),
+            description=description,
+            duration_seconds=duration_seconds,
+            source="youtube",
         )
 
-        return {
-            "channel_id": str(channel.id),
-            "synced": synced,
-            "skipped": skipped,
-            "failed": failed,
-            "total": len(videos_data),
-        }
+    @staticmethod
+    def _video_changed(existing: Video, candidate: Video) -> bool:
+        return (
+            existing.channel_id != candidate.channel_id
+            or existing.title.value != candidate.title.value
+            or existing.description != candidate.description
+            or existing.duration_seconds != candidate.duration_seconds
+            or existing.source != candidate.source
+            or existing.game != candidate.game
+        )

@@ -1,4 +1,4 @@
-.PHONY: setup dev down test test-unit test-integration test-api lint format typecheck migrate migration oauth health sync analyze seo approve publish security quality architecture
+.PHONY: setup dev down test test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze seo approve publish security quality architecture
 
 setup:
 	pip install -e ".[dev]"
@@ -49,16 +49,54 @@ migration:
 	docker compose exec api alembic revision --autogenerate -m "$$name"
 
 oauth:
-	. venv/bin/activate && python3 -m src.interfaces.cli.main oauth
+	docker compose exec -T api python3 -m src.interfaces.cli.main oauth
 
 health:
-	docker compose exec api python3 -m src.interfaces.cli.main health
+	docker compose exec -T api python3 -m src.interfaces.cli.main health
 
 health-local:
 	. venv/bin/activate && python3 -m src.interfaces.cli.main health
 
 sync:
-	python3 -m src.interfaces.cli.main sync
+	docker compose exec -T api python3 -m src.interfaces.cli.main sync
+
+videos:
+	docker compose exec -T api python3 -m src.interfaces.cli.main videos
+
+inspect-video:
+	@set -e; \
+	if [ -z "$$VIDEO_ID" ]; then \
+		echo "VIDEO_ID is required"; \
+		exit 1; \
+	fi; \
+	docker compose exec -T api python3 -m src.interfaces.cli.main inspect-video "$$VIDEO_ID"
+
+optimize-video:
+	@set -e; \
+	if [ -z "$$VIDEO_ID" ]; then \
+		echo "VIDEO_ID is required"; \
+		exit 1; \
+	fi; \
+	if [ "$$DRY_RUN" != "true" ]; then \
+		echo "DRY_RUN=true is required"; \
+		exit 1; \
+	fi; \
+	docker compose exec -T api python3 -m src.interfaces.cli.main optimize-video "$$VIDEO_ID" --dry-run
+
+optimize-max:
+	@set -e; \
+	if [ -z "$$VIDEO_ID" ]; then \
+		echo "VIDEO_ID is required"; \
+		exit 1; \
+	fi; \
+	if [ "$${DRY_RUN:-true}" != "true" ]; then \
+		echo "DRY_RUN=true is required"; \
+		exit 1; \
+	fi; \
+	docker compose exec -T api python3 -m src.interfaces.cli.main optimize-max "$$VIDEO_ID" --dry-run
+
+sync-async:
+	python3 -m src.interfaces.cli.main sync-async
 
 analyze:
 	@read -p "Video ID: " video_id; \
@@ -69,12 +107,20 @@ seo:
 	python3 -m src.interfaces.cli.main seo $$video_id
 
 approve:
-	@read -p "Video ID: " video_id; \
-	python3 -m src.interfaces.cli.main approve $$video_id
+	@set -e; \
+	if [ -z "$$VIDEO_ID" ]; then \
+		echo "VIDEO_ID is required"; \
+		exit 1; \
+	fi; \
+	docker compose exec -T api python3 -m src.interfaces.cli.main approve "$$VIDEO_ID"
 
 publish:
-	@read -p "Video ID: " video_id; \
-	python3 -m src.interfaces.cli.main publish $$video_id
+	@set -e; \
+	if [ -z "$$VIDEO_ID" ]; then \
+		echo "VIDEO_ID is required"; \
+		exit 1; \
+	fi; \
+	docker compose exec -T api python3 -m src.interfaces.cli.main publish "$$VIDEO_ID"
 
 shell:
 	docker compose exec api python3

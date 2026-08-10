@@ -43,11 +43,14 @@ services:
       POSTGRES_PASSWORD: youtube
       POSTGRES_DB: youtube_automation
       SECRET_PROVIDER: keyring
+      YOUTUBE_OAUTH_MODE: write
       LOG_LEVEL: INFO
       API_HOST: 0.0.0.0
       API_PORT: 8000
     ports:
       - "8000:8000"
+      - "8888:8888"
+      - "8889:8889"
     depends_on:
       postgres:
         condition: service_healthy
@@ -56,6 +59,8 @@ services:
     volumes:
       - .:/app
       - /app/__pycache__
+      - /home/ronan/.config/youtube-automation:/root/.config/youtube-automation
+      - youtube_keyring_data:/root/.local/share/python_keyring
     command: python -m uvicorn src.interfaces.api.main:app --host 0.0.0.0 --port 8000 --reload
     healthcheck:
       test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/docs', timeout=2)"]
@@ -77,6 +82,7 @@ services:
       POSTGRES_PASSWORD: youtube
       POSTGRES_DB: youtube_automation
       SECRET_PROVIDER: keyring
+      YOUTUBE_OAUTH_MODE: write
       LOG_LEVEL: INFO
       WORKER_CONCURRENCY: 4
     depends_on:
@@ -88,6 +94,8 @@ services:
       - .:/app
       - /app/__pycache__
       - ./storage:/app/storage
+      - /home/ronan/.config/youtube-automation:/root/.config/youtube-automation
+      - youtube_keyring_data:/root/.local/share/python_keyring
     command: python -m dramatiq src.interfaces.cli.workers --queues default --processes 1 --threads 4
     healthcheck:
       test: ["CMD", "pgrep", "-f", "dramatiq"]
@@ -98,3 +106,4 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  youtube_keyring_data:
