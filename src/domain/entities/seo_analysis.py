@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from src.domain.value_objects.seo_score import SeoScore
@@ -30,17 +30,17 @@ class SeoAnalysis:
         self.hashtags = hashtags or []
         self.seo_score = seo_score
         self.recommendations = recommendations or []
-        self.created_at = created_at or datetime.now(UTC)
-        self.updated_at = updated_at or datetime.now(UTC)
+        self.created_at = created_at or datetime.utcnow()
+        self.updated_at = updated_at or datetime.utcnow()
 
     def update_score(self, new_score: SeoScore) -> None:
         self.seo_score = new_score
-        self.updated_at = datetime.now(UTC)
+        self.updated_at = datetime.utcnow()
 
     def add_recommendation(self, recommendation: str) -> None:
         if recommendation not in self.recommendations:
             self.recommendations.append(recommendation)
-            self.updated_at = datetime.now(UTC)
+            self.updated_at = datetime.utcnow()
 
     def __eq__(self, other) -> bool:
         if isinstance(other, SeoAnalysis):

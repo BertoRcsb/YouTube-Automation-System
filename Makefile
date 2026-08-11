@@ -141,8 +141,13 @@ doctor:
 	docker compose exec -T api python3 -m src.interfaces.cli.main doctor
 
 seo:
-	@read -p "Video ID: " video_id; \
-	python3 -m src.interfaces.cli.main seo $$video_id
+	@set -e; \
+	if [ -z "$$VIDEO_ID" ]; then \
+		read -p "Video ID: " video_id; \
+	else \
+		video_id="$$VIDEO_ID"; \
+	fi; \
+	docker compose exec -T api python3 -m src.interfaces.cli.main seo "$$video_id"
 
 approve:
 	@set -e; \

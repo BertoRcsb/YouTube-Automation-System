@@ -1,0 +1,15 @@
+{
+  "youtube_video_id": "YyjPoVyb46E",
+  "internal_video_id": "065258ad-627f-4c97-99b7-db6d98443f4d",
+  "source": "youtube",
+  "run_id": "79e239b1-3ae3-45f9-bbfe-d5d9379720d2",
+  "status": "RUNNING",
+  "blocker": null,
+  "error": null,
+  "sections": {},
+  "evidence_path": null,
+  "artifacts": {},
+  "credits_used": 0.0,
+  "created_at": "2026-08-11T12:39:04.911936+00:00",
+  "updated_at": "2026-08-11T12:39:06.220833+00:00"
+}
