@@ -6,13 +6,10 @@ Tests that:
 3. alembic_version matches head revision
 """
 
-import asyncio
 import pytest
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
-from sqlalchemy.orm import sessionmaker
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from alembic import command
+from sqlalchemy.ext.asyncio import create_async_engine
 
 
 @pytest.mark.integration
@@ -22,14 +19,12 @@ class TestAlembicMigrations:
     @pytest.fixture
     def alembic_config(self):
         """Create Alembic config for testing."""
-        config = Config("alembic.ini")
-        return config
+        return Config("alembic.ini")
 
     @pytest.fixture
     def migration_context(self, alembic_config):
         """Create migration context."""
-        script = ScriptDirectory.from_config(alembic_config)
-        return script
+        return ScriptDirectory.from_config(alembic_config)
 
     # ========================================================================
     # TEST: MIGRATION HEAD EXISTS
@@ -57,13 +52,16 @@ class TestAlembicMigrations:
         """Test that migration has upgrade and downgrade functions."""
         # Import the migration module
         import importlib.util
-        spec = importlib.util.spec_from_file_location("migration_001", "alembic/versions/001_initial_schema.py")
+
+        spec = importlib.util.spec_from_file_location(
+            "migration_001", "alembic/versions/001_initial_schema.py"
+        )
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
 
-        assert hasattr(module, 'upgrade'), "Migration missing 'upgrade' function"
-        assert hasattr(module, 'downgrade'), "Migration missing 'downgrade' function"
-        assert hasattr(module, 'revision'), "Migration missing 'revision' variable"
+        assert hasattr(module, "upgrade"), "Migration missing 'upgrade' function"
+        assert hasattr(module, "downgrade"), "Migration missing 'downgrade' function"
+        assert hasattr(module, "revision"), "Migration missing 'revision' variable"
 
     # ========================================================================
     # TEST: SCHEMA VALIDATION
@@ -84,16 +82,16 @@ class TestAlembicMigrations:
                 result = await conn.execute(
                     "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
                 )
-                tables = set(row[0] for row in result)
+                tables = {row[0] for row in result}
 
                 required_tables = {
-                    'alembic_version',
-                    'channels',
-                    'videos',
-                    'publications',
-                    'edit_plans',
-                    'seo_analyses',
-                    'video_assets',
+                    "alembic_version",
+                    "channels",
+                    "videos",
+                    "publications",
+                    "edit_plans",
+                    "seo_analyses",
+                    "video_assets",
                 }
 
                 missing = required_tables - tables
@@ -117,8 +115,9 @@ class TestAlembicMigrations:
                 heads = migration_context.get_heads()
                 head_revision = heads[0] if heads else None
 
-                assert db_version == head_revision, \
+                assert db_version == head_revision, (
                     f"DB version {db_version} doesn't match head {head_revision}"
+                )
         finally:
             await engine.dispose()
 
@@ -131,11 +130,13 @@ class TestAlembicMigrations:
         import importlib.util
         import inspect
 
-        spec = importlib.util.spec_from_file_location("migration_001", "alembic/versions/001_initial_schema.py")
+        spec = importlib.util.spec_from_file_location(
+            "migration_001", "alembic/versions/001_initial_schema.py"
+        )
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
 
         downgrade_source = inspect.getsource(module.downgrade)
 
         # Downgrade should only drop tables (no data loss beyond schema)
-        assert 'op.drop_table' in downgrade_source, "Downgrade should drop tables"
+        assert "op.drop_table" in downgrade_source, "Downgrade should drop tables"

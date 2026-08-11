@@ -69,7 +69,4 @@ class Publication:
         return hash(self.id)
 
     def __repr__(self) -> str:
-        return (
-            f"Publication(id={self.id}, video_id={self.video_id}, "
-            f"status={self.status})"
-        )
+        return f"Publication(id={self.id}, video_id={self.video_id}, status={self.status})"

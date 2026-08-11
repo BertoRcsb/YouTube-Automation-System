@@ -9,6 +9,10 @@ class VideoRepository(Protocol):
         """Persist a video to storage."""
         ...
 
+    async def bulk_upsert(self, videos: list[Video]) -> None:
+        """Persist multiple videos with upsert semantics."""
+        ...
+
     async def find_by_id(self, video_id: UUID) -> Video | None:
         """Retrieve a video by its internal ID."""
         ...

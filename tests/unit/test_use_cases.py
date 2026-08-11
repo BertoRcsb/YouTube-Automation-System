@@ -1,25 +1,20 @@
 """Comprehensive tests for application use cases."""
 
-import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
-from src.application.use_cases.seo.generate_seo import GenerateSeoUseCase, VideoNotFoundError
-from src.application.use_cases.publishing.approve_video import ApproveVideoUseCase
-from src.application.use_cases.analytics.collect_analytics import CollectAnalyticsUseCase
-from src.application.use_cases.shorts.identify_shorts import IdentifyShortsUseCase
-from src.domain.entities.video import Video
-from src.domain.entities.seo_analysis import SeoAnalysis
-from src.domain.entities.publication import Publication
-from src.domain.entities.analytics import Analytics
-from src.domain.entities.edit_plan import EditPlan, EditSegment, SegmentType
-from src.domain.enums.video_status import VideoStatus
-from src.domain.enums.publication_status import PublicationStatus
-from src.domain.value_objects.title import Title
-from src.domain.value_objects.seo_score import SeoScore
-from src.domain.value_objects.tags import Tags
-from src.domain.value_objects.timestamp import Timestamp
+import pytest
 
+from src.application.use_cases.analytics.collect_analytics import CollectAnalyticsUseCase
+from src.application.use_cases.publishing.approve_video import ApproveVideoUseCase
+from src.application.use_cases.seo.generate_seo import GenerateSeoUseCase, VideoNotFoundError
+from src.application.use_cases.shorts.identify_shorts import IdentifyShortsUseCase
+from src.domain.entities.edit_plan import EditPlan, EditSegment, SegmentType
+from src.domain.entities.publication import Publication
+from src.domain.entities.video import Video
+from src.domain.enums.publication_status import PublicationStatus
+from src.domain.value_objects.timestamp import Timestamp
+from src.domain.value_objects.title import Title
 
 # ============================================================================
 # FIXTURES
@@ -102,7 +97,9 @@ class TestGenerateSeoUseCase:
     """Tests for GenerateSeoUseCase."""
 
     @pytest.mark.asyncio
-    async def test_generate_seo_success(self, sample_video, mock_video_repo, mock_analysis_repo, mock_seo_provider):
+    async def test_generate_seo_success(
+        self, sample_video, mock_video_repo, mock_analysis_repo, mock_seo_provider
+    ):
         """Test successful SEO generation."""
         mock_video_repo.find_by_id.return_value = sample_video
         use_case = GenerateSeoUseCase(mock_video_repo, mock_analysis_repo, mock_seo_provider)
@@ -115,7 +112,9 @@ class TestGenerateSeoUseCase:
         assert mock_seo_provider.generate_seo.called
 
     @pytest.mark.asyncio
-    async def test_generate_seo_video_not_found(self, mock_video_repo, mock_analysis_repo, mock_seo_provider):
+    async def test_generate_seo_video_not_found(
+        self, mock_video_repo, mock_analysis_repo, mock_seo_provider
+    ):
         """Test SEO generation fails when video not found."""
         video_id = uuid4()
         mock_video_repo.find_by_id.return_value = None
@@ -125,7 +124,9 @@ class TestGenerateSeoUseCase:
             await use_case.execute(video_id)
 
     @pytest.mark.asyncio
-    async def test_generate_seo_provider_error(self, sample_video, mock_video_repo, mock_analysis_repo, mock_seo_provider):
+    async def test_generate_seo_provider_error(
+        self, sample_video, mock_video_repo, mock_analysis_repo, mock_seo_provider
+    ):
         """Test SEO generation fails when provider errors."""
         mock_video_repo.find_by_id.return_value = sample_video
         mock_seo_provider.generate_seo.side_effect = Exception("Provider error")
@@ -135,7 +136,9 @@ class TestGenerateSeoUseCase:
             await use_case.execute(sample_video.id.value)
 
     @pytest.mark.asyncio
-    async def test_generate_seo_persists_analysis(self, sample_video, mock_video_repo, mock_analysis_repo, mock_seo_provider):
+    async def test_generate_seo_persists_analysis(
+        self, sample_video, mock_video_repo, mock_analysis_repo, mock_seo_provider
+    ):
         """Test that SEO analysis is persisted."""
         mock_video_repo.find_by_id.return_value = sample_video
         use_case = GenerateSeoUseCase(mock_video_repo, mock_analysis_repo, mock_seo_provider)
@@ -155,7 +158,9 @@ class TestApproveVideoUseCase:
     """Tests for ApproveVideoUseCase."""
 
     @pytest.mark.asyncio
-    async def test_approve_video_success(self, sample_video, sample_publication, mock_video_repo, mock_publication_repo):
+    async def test_approve_video_success(
+        self, sample_video, sample_publication, mock_video_repo, mock_publication_repo
+    ):
         """Test successful video approval."""
         mock_video_repo.find_by_id.return_value = sample_video
         mock_publication_repo.find_by_video.return_value = sample_publication
@@ -178,7 +183,9 @@ class TestApproveVideoUseCase:
             await use_case.execute(video_id)
 
     @pytest.mark.asyncio
-    async def test_approve_video_publication_not_found(self, sample_video, mock_video_repo, mock_publication_repo):
+    async def test_approve_video_publication_not_found(
+        self, sample_video, mock_video_repo, mock_publication_repo
+    ):
         """Test approval fails when publication not found."""
         mock_video_repo.find_by_id.return_value = sample_video
         mock_publication_repo.find_by_video.return_value = None
@@ -188,7 +195,9 @@ class TestApproveVideoUseCase:
             await use_case.execute(sample_video.id.value)
 
     @pytest.mark.asyncio
-    async def test_approve_video_changes_status(self, sample_video, mock_video_repo, mock_publication_repo):
+    async def test_approve_video_changes_status(
+        self, sample_video, mock_video_repo, mock_publication_repo
+    ):
         """Test that approval changes publication status."""
         mock_video_repo.find_by_id.return_value = sample_video
         pub = Publication(video_id=sample_video.id.value, status=PublicationStatus.READY_FOR_REVIEW)
@@ -254,7 +263,9 @@ class TestCollectAnalyticsUseCase:
             )
 
     @pytest.mark.asyncio
-    async def test_collect_analytics_calculates_engagement_rate(self, sample_video, mock_video_repo):
+    async def test_collect_analytics_calculates_engagement_rate(
+        self, sample_video, mock_video_repo
+    ):
         """Test that engagement rate is calculated."""
         mock_video_repo.find_by_id.return_value = sample_video
         use_case = CollectAnalyticsUseCase(mock_video_repo)

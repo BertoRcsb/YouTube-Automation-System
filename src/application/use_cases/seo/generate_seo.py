@@ -82,7 +82,9 @@ class GenerateSeoUseCase:
             }
 
             # Create transcript placeholder (future: speech-to-text)
-            transcript = f"[{video.title.value}] This is a gaming video about {video.game or 'gameplay'}"
+            transcript = (
+                f"[{video.title.value}] This is a gaming video about {video.game or 'gameplay'}"
+            )
 
             # Prepare analysis data
             analysis_data = None
@@ -110,7 +112,9 @@ class GenerateSeoUseCase:
             )
 
             # Create SeoAnalysis entity
-            best_title = seo_result.title_candidates[0] if seo_result.title_candidates else video.title.value
+            best_title = (
+                seo_result.title_candidates[0] if seo_result.title_candidates else video.title.value
+            )
 
             seo_analysis = SeoAnalysis(
                 video_id=video_id,

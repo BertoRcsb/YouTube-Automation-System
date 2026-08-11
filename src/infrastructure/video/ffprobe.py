@@ -34,10 +34,14 @@ class FFProbeWrapper:
         try:
             cmd = [
                 "ffprobe",
-                "-v", "error",
-                "-select_streams", "v:0,a:0",
-                "-show_entries", "format=duration,bit_rate:stream=codec_type,codec_name,width,height,r_frame_rate",
-                "-of", "json",
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0,a:0",
+                "-show_entries",
+                "format=duration,bit_rate:stream=codec_type,codec_name,width,height,r_frame_rate",
+                "-of",
+                "json",
                 file_path,
             ]
 

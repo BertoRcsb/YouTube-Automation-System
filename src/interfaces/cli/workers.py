@@ -1,7 +1,7 @@
 import dramatiq
 
-# Import tasks here when they're created
-# from src.interfaces.cli.tasks import ...
+# Ensure task actors are registered when the worker starts.
+from src.interfaces.cli import tasks  # noqa: F401
 
 
 @dramatiq.actor

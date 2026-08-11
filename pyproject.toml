@@ -31,10 +31,12 @@ dependencies = [
     "google-cloud-secret-manager>=2.16.0",
     "google-cloud-storage>=2.14.0",
     "keyring>=24.3.0",
+    "keyrings.alt>=5.0.0",
     "python-dotenv>=1.0.0",
     "pydantic-extra-types>=2.4.0",
     "structlog>=23.3.0",
     "click>=8.1.0",
+    "mcp==1.29.0",
 ]
 
 [project.optional-dependencies]

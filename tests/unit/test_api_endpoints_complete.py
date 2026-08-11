@@ -2,7 +2,6 @@
 
 import pytest
 from fastapi.testclient import TestClient
-from unittest.mock import patch, AsyncMock
 
 from src.interfaces.api.main import app
 
@@ -195,6 +194,7 @@ class TestAPIEndpoints:
     def test_app_is_fastapi(self):
         """Test that app is a FastAPI instance."""
         from fastapi import FastAPI
+
         assert isinstance(app, FastAPI)
 
     def test_app_routes_registered(self):

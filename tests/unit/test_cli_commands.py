@@ -1,4 +1,5 @@
 """Unit tests for CLI commands."""
+
 from unittest.mock import patch
 
 import pytest
@@ -112,13 +113,15 @@ class TestOAuthCommand:
     def test_oauth_command_handles_missing_file(self, runner):
         """Test that oauth command handles missing credentials file."""
         # Act
-        result = runner.invoke(
-            cli, ["oauth"], input="nonexistent_file.json\n"
-        )
+        result = runner.invoke(cli, ["oauth"], input="nonexistent_file.json\n")
 
         # Assert
         assert result.exit_code != 0
-        assert "does not exist" in result.output or "not found" in result.output or "File not found" in result.output
+        assert (
+            "does not exist" in result.output
+            or "not found" in result.output
+            or "File not found" in result.output
+        )
 
     def test_oauth_command_help_available(self, runner):
         """Test that oauth command help is available."""
@@ -260,7 +263,10 @@ class TestCliErrorHandling:
         result = runner.invoke(cli, ["health"])
 
         # Assert
-        assert result.exit_code in [0, 1]  # health has no required params but may fail due to system state
+        assert result.exit_code in [
+            0,
+            1,
+        ]  # health has no required params but may fail due to system state
 
 
 class TestCliIntegration:

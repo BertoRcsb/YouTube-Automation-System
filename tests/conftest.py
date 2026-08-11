@@ -7,7 +7,7 @@ os.environ["SECRET_PROVIDER"] = "keyring"
 # Use test database for integration tests
 os.environ["DATABASE_TEST_URL"] = os.getenv(
     "DATABASE_TEST_URL",
-    "postgresql+asyncpg://youtube:youtube@localhost:5432/youtube_automation_test"
+    "postgresql+asyncpg://youtube:youtube@127.0.0.1:5432/youtube_automation_test",
 )
 
 
@@ -30,10 +30,11 @@ def mock_youtube_client():
             "youtube_channel_id": "UC_test",
             "name": "Test Channel",
             "description": "Test Description",
+            "uploads_playlist_id": "UU_test",
         }
     )
-    client.list_videos = AsyncMock(return_value=[])
-    client.get_video_duration = AsyncMock(return_value=3600.0)
+    client.list_channel_videos = AsyncMock(return_value=([], 1))
+    client.enrich_video_metadata = AsyncMock(return_value={})
     return client
 
 
@@ -49,11 +50,12 @@ def pytest_configure(config):
 async def db_engine():
     """Create test database engine with real PostgreSQL."""
     from sqlalchemy.ext.asyncio import create_async_engine
+
     from src.infrastructure.persistence.models import Base
 
     db_url = os.getenv(
         "DATABASE_TEST_URL",
-        "postgresql+asyncpg://youtube:youtube@localhost:5432/youtube_automation_test"
+        "postgresql+asyncpg://youtube:youtube@127.0.0.1:5432/youtube_automation_test",
     )
     engine = create_async_engine(db_url, echo=False)
 

@@ -17,7 +17,9 @@ class TestMockAiProvider:
         """Test mock AI provider."""
         provider = MockAiProvider()
 
-        transcript = "The player makes an amazing kill. Long period of waiting. Another kill happens."
+        transcript = (
+            "The player makes an amazing kill. Long period of waiting. Another kill happens."
+        )
         metadata = {
             "title": "Epic Gaming Moments",
             "description": "Best plays",
@@ -76,9 +78,7 @@ class TestVideoAnalysisService:
         assert len(edit_plan.segments) > 0
 
         # Without moments or pacing issues, should have at least one KEEP segment
-        keep_segments = [
-            s for s in edit_plan.segments if s.segment_type == SegmentType.KEEP
-        ]
+        keep_segments = [s for s in edit_plan.segments if s.segment_type == SegmentType.KEEP]
         assert len(keep_segments) > 0
 
     def test_merge_segments(self):

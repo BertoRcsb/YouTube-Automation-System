@@ -1,20 +1,21 @@
 """Complete domain services tests — ETAPA 12: DOMAIN SERVICES >= 90%."""
 
-import pytest
 from unittest.mock import MagicMock
 from uuid import uuid4
 
-from src.domain.services.video_analysis_service import VideoAnalysisService
-from src.domain.services.seo_scoring_service import SeoScoringService
-from src.domain.services.video_selection_service import VideoSelectionService
-from src.domain.entities.video import Video
-from src.domain.entities.seo_analysis import SeoAnalysis
+import pytest
+
 from src.domain.entities.edit_plan import SegmentType
+from src.domain.entities.seo_analysis import SeoAnalysis
+from src.domain.entities.video import Video
 from src.domain.enums.video_status import VideoStatus
-from src.domain.value_objects.title import Title
-from src.domain.value_objects.tags import Tags
+from src.domain.services.seo_scoring_service import SeoScoringService
+from src.domain.services.video_analysis_service import VideoAnalysisService
+from src.domain.services.video_selection_service import VideoSelectionService
 from src.domain.value_objects.seo_score import SeoScore
+from src.domain.value_objects.tags import Tags
 from src.domain.value_objects.timestamp import Timestamp
+from src.domain.value_objects.title import Title
 
 
 @pytest.mark.unit
@@ -283,11 +284,14 @@ class TestVideoSelectionService:
 
         assert VideoSelectionService.can_be_analyzed(video) is False
 
-    @pytest.mark.parametrize("status", [
-        VideoStatus.ANALYZING,
-        VideoStatus.ANALYZED,
-        VideoStatus.READY,
-    ])
+    @pytest.mark.parametrize(
+        "status",
+        [
+            VideoStatus.ANALYZING,
+            VideoStatus.ANALYZED,
+            VideoStatus.READY,
+        ],
+    )
     def test_only_imported_can_be_analyzed(self, sample_videos, status):
         """Test that only IMPORTED status allows analysis."""
         video = sample_videos[0]

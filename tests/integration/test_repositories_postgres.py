@@ -1,17 +1,18 @@
 """Integration tests for repositories against real PostgreSQL."""
 
-import pytest
 from uuid import uuid4
 
-from src.domain.entities.video import Video
+import pytest
+
 from src.domain.entities.channel import Channel
+from src.domain.entities.edit_plan import EditPlan
 from src.domain.entities.publication import Publication
 from src.domain.entities.seo_analysis import SeoAnalysis
-from src.domain.entities.edit_plan import EditPlan
+from src.domain.entities.video import Video
 from src.domain.enums.publication_status import PublicationStatus
 from src.domain.value_objects.title import Title
-from src.infrastructure.persistence.repositories.video_repository_impl import (
-    VideoRepositoryImpl,
+from src.infrastructure.persistence.repositories.analysis_repository_impl import (
+    AnalysisRepositoryImpl,
 )
 from src.infrastructure.persistence.repositories.channel_repository_impl import (
     ChannelRepositoryImpl,
@@ -19,8 +20,8 @@ from src.infrastructure.persistence.repositories.channel_repository_impl import 
 from src.infrastructure.persistence.repositories.publication_repository_impl import (
     PublicationRepositoryImpl,
 )
-from src.infrastructure.persistence.repositories.analysis_repository_impl import (
-    AnalysisRepositoryImpl,
+from src.infrastructure.persistence.repositories.video_repository_impl import (
+    VideoRepositoryImpl,
 )
 
 

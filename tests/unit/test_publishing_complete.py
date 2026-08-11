@@ -1,12 +1,13 @@
 """Complete publishing tests — ETAPA 1: PUBLISHING >= 95%."""
 
-import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import pytest
+
 from src.application.use_cases.publishing.publish_video import PublishVideoUseCase
-from src.domain.entities.video import Video
 from src.domain.entities.publication import Publication
+from src.domain.entities.video import Video
 from src.domain.enums.publication_status import PublicationStatus
 from src.domain.value_objects.title import Title
 
@@ -19,8 +20,8 @@ class TestPublishVideoUseCaseComplete:
     def mocks(self):
         """Setup mocks."""
         return {
-            'video_repo': AsyncMock(),
-            'pub_repo': AsyncMock(),
+            "video_repo": AsyncMock(),
+            "pub_repo": AsyncMock(),
         }
 
     @pytest.fixture
@@ -50,25 +51,25 @@ class TestPublishVideoUseCaseComplete:
     @pytest.mark.asyncio
     async def test_publish_success_approved_status(self, mocks, sample_video, approved_publication):
         """Test successful publishing with APPROVED status."""
-        mocks['video_repo'].find_by_id.return_value = sample_video
-        mocks['pub_repo'].find_by_video.return_value = approved_publication
+        mocks["video_repo"].find_by_id.return_value = sample_video
+        mocks["pub_repo"].find_by_video.return_value = approved_publication
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
         result = await use_case.execute(sample_video.id)
 
-        assert result['status'] == 'published'
-        assert result['video_id'] == str(sample_video.id)
-        assert result['youtube_video_id'] == sample_video.youtube_video_id
-        assert mocks['pub_repo'].save.called
+        assert result["status"] == "published"
+        assert result["video_id"] == str(sample_video.id)
+        assert result["youtube_video_id"] == sample_video.youtube_video_id
+        assert mocks["pub_repo"].save.called
 
     @pytest.mark.asyncio
     async def test_publish_transitions_states(self, mocks, sample_video, approved_publication):
         """Test publication transitions from APPROVED -> PUBLISHING -> PUBLISHED."""
         original_status = approved_publication.status
-        mocks['video_repo'].find_by_id.return_value = sample_video
-        mocks['pub_repo'].find_by_video.return_value = approved_publication
+        mocks["video_repo"].find_by_id.return_value = sample_video
+        mocks["pub_repo"].find_by_video.return_value = approved_publication
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
         await use_case.execute(sample_video.id)
 
         # Publication should be PUBLISHED at the end
@@ -86,10 +87,10 @@ class TestPublishVideoUseCaseComplete:
             video_id=sample_video.id,
             status=PublicationStatus.DRAFT,
         )
-        mocks['video_repo'].find_by_id.return_value = sample_video
-        mocks['pub_repo'].find_by_video.return_value = draft_pub
+        mocks["video_repo"].find_by_id.return_value = sample_video
+        mocks["pub_repo"].find_by_video.return_value = draft_pub
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
 
         with pytest.raises(ValueError, match="not approved"):
             await use_case.execute(sample_video.id)
@@ -97,7 +98,7 @@ class TestPublishVideoUseCaseComplete:
         # mark_failed() only works from PUBLISHING/APPROVED, so DRAFT stays DRAFT
         assert draft_pub.status == PublicationStatus.DRAFT
         # Save should still be called to log the error
-        assert mocks['pub_repo'].save.called
+        assert mocks["pub_repo"].save.called
 
     # ========================================================================
     # TEST: BLOCKING - ANALYZED STATUS
@@ -110,10 +111,10 @@ class TestPublishVideoUseCaseComplete:
             video_id=sample_video.id,
             status=PublicationStatus.ANALYZED,
         )
-        mocks['video_repo'].find_by_id.return_value = sample_video
-        mocks['pub_repo'].find_by_video.return_value = analyzed_pub
+        mocks["video_repo"].find_by_id.return_value = sample_video
+        mocks["pub_repo"].find_by_video.return_value = analyzed_pub
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
 
         with pytest.raises(ValueError, match="not approved"):
             await use_case.execute(sample_video.id)
@@ -131,10 +132,10 @@ class TestPublishVideoUseCaseComplete:
             video_id=sample_video.id,
             status=PublicationStatus.READY_FOR_REVIEW,
         )
-        mocks['video_repo'].find_by_id.return_value = sample_video
-        mocks['pub_repo'].find_by_video.return_value = ready_pub
+        mocks["video_repo"].find_by_id.return_value = sample_video
+        mocks["pub_repo"].find_by_video.return_value = ready_pub
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
 
         with pytest.raises(ValueError, match="not approved"):
             await use_case.execute(sample_video.id)
@@ -152,10 +153,10 @@ class TestPublishVideoUseCaseComplete:
             video_id=sample_video.id,
             status=PublicationStatus.REJECTED,
         )
-        mocks['video_repo'].find_by_id.return_value = sample_video
-        mocks['pub_repo'].find_by_video.return_value = rejected_pub
+        mocks["video_repo"].find_by_id.return_value = sample_video
+        mocks["pub_repo"].find_by_video.return_value = rejected_pub
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
 
         with pytest.raises(ValueError, match="not approved"):
             await use_case.execute(sample_video.id)
@@ -173,10 +174,10 @@ class TestPublishVideoUseCaseComplete:
             video_id=sample_video.id,
             status=PublicationStatus.FAILED,
         )
-        mocks['video_repo'].find_by_id.return_value = sample_video
-        mocks['pub_repo'].find_by_video.return_value = failed_pub
+        mocks["video_repo"].find_by_id.return_value = sample_video
+        mocks["pub_repo"].find_by_video.return_value = failed_pub
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
 
         with pytest.raises(ValueError, match="not approved"):
             await use_case.execute(sample_video.id)
@@ -192,15 +193,15 @@ class TestPublishVideoUseCaseComplete:
     async def test_publish_video_not_found(self, mocks):
         """Test publishing fails when video not found."""
         video_id = uuid4()
-        mocks['video_repo'].find_by_id.return_value = None
+        mocks["video_repo"].find_by_id.return_value = None
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
 
         with pytest.raises(ValueError, match="not found"):
             await use_case.execute(video_id)
 
         # Repository should not be called for publication
-        assert not mocks['pub_repo'].find_by_video.called
+        assert not mocks["pub_repo"].find_by_video.called
 
     # ========================================================================
     # TEST: PUBLICATION NOT FOUND
@@ -209,10 +210,10 @@ class TestPublishVideoUseCaseComplete:
     @pytest.mark.asyncio
     async def test_publish_publication_not_found(self, mocks, sample_video):
         """Test publishing fails when publication not found."""
-        mocks['video_repo'].find_by_id.return_value = sample_video
-        mocks['pub_repo'].find_by_video.return_value = None
+        mocks["video_repo"].find_by_id.return_value = sample_video
+        mocks["pub_repo"].find_by_video.return_value = None
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
 
         with pytest.raises(ValueError, match="not found"):
             await use_case.execute(sample_video.id)
@@ -225,9 +226,9 @@ class TestPublishVideoUseCaseComplete:
     async def test_publish_video_repo_error(self, mocks):
         """Test publishing fails on video repo error."""
         video_id = uuid4()
-        mocks['video_repo'].find_by_id.side_effect = Exception("DB error")
+        mocks["video_repo"].find_by_id.side_effect = Exception("DB error")
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
 
         with pytest.raises(Exception, match="DB error"):
             await use_case.execute(video_id)
@@ -235,22 +236,24 @@ class TestPublishVideoUseCaseComplete:
     @pytest.mark.asyncio
     async def test_publish_pub_repo_error(self, mocks, sample_video, approved_publication):
         """Test publishing fails on publication repo error."""
-        mocks['video_repo'].find_by_id.return_value = sample_video
-        mocks['pub_repo'].find_by_video.side_effect = Exception("DB error")
+        mocks["video_repo"].find_by_id.return_value = sample_video
+        mocks["pub_repo"].find_by_video.side_effect = Exception("DB error")
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
 
         with pytest.raises(Exception, match="DB error"):
             await use_case.execute(sample_video.id)
 
     @pytest.mark.asyncio
-    async def test_publish_save_failure_marks_failed(self, mocks, sample_video, approved_publication):
+    async def test_publish_save_failure_marks_failed(
+        self, mocks, sample_video, approved_publication
+    ):
         """Test that save failure marks publication as FAILED."""
-        mocks['video_repo'].find_by_id.return_value = sample_video
-        mocks['pub_repo'].find_by_video.return_value = approved_publication
-        mocks['pub_repo'].save.side_effect = Exception("Save error")
+        mocks["video_repo"].find_by_id.return_value = sample_video
+        mocks["pub_repo"].find_by_video.return_value = approved_publication
+        mocks["pub_repo"].save.side_effect = Exception("Save error")
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
 
         with pytest.raises(Exception):
             await use_case.execute(sample_video.id)
@@ -263,20 +266,22 @@ class TestPublishVideoUseCaseComplete:
     # ========================================================================
 
     @pytest.mark.asyncio
-    async def test_publish_returns_correct_metadata(self, mocks, sample_video, approved_publication):
+    async def test_publish_returns_correct_metadata(
+        self, mocks, sample_video, approved_publication
+    ):
         """Test publish returns all required metadata."""
-        mocks['video_repo'].find_by_id.return_value = sample_video
-        mocks['pub_repo'].find_by_video.return_value = approved_publication
+        mocks["video_repo"].find_by_id.return_value = sample_video
+        mocks["pub_repo"].find_by_video.return_value = approved_publication
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
         result = await use_case.execute(sample_video.id)
 
-        assert 'video_id' in result
-        assert 'status' in result
-        assert 'youtube_video_id' in result
-        assert result['video_id'] == str(sample_video.id)
-        assert result['status'] == 'published'
-        assert result['youtube_video_id'] == sample_video.youtube_video_id
+        assert "video_id" in result
+        assert "status" in result
+        assert "youtube_video_id" in result
+        assert result["video_id"] == str(sample_video.id)
+        assert result["status"] == "published"
+        assert result["youtube_video_id"] == sample_video.youtube_video_id
 
     # ========================================================================
     # TEST: IDEMPOTENCY
@@ -289,10 +294,10 @@ class TestPublishVideoUseCaseComplete:
             video_id=sample_video.id,
             status=PublicationStatus.PUBLISHED,
         )
-        mocks['video_repo'].find_by_id.return_value = sample_video
-        mocks['pub_repo'].find_by_video.return_value = published_pub
+        mocks["video_repo"].find_by_id.return_value = sample_video
+        mocks["pub_repo"].find_by_video.return_value = published_pub
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
 
         # Should fail because status != APPROVED
         with pytest.raises(ValueError, match="not approved"):
@@ -305,14 +310,13 @@ class TestPublishVideoUseCaseComplete:
     @pytest.mark.asyncio
     async def test_publish_updates_timestamps(self, mocks, sample_video, approved_publication):
         """Test that publishing updates timestamps."""
-        import time
-        from datetime import datetime, UTC
+        from datetime import UTC, datetime
 
         before_publish = datetime.now(UTC)
-        mocks['video_repo'].find_by_id.return_value = sample_video
-        mocks['pub_repo'].find_by_video.return_value = approved_publication
+        mocks["video_repo"].find_by_id.return_value = sample_video
+        mocks["pub_repo"].find_by_video.return_value = approved_publication
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
         await use_case.execute(sample_video.id)
 
         after_publish = datetime.now(UTC)
@@ -332,14 +336,14 @@ class TestPublishVideoUseCaseComplete:
             status=PublicationStatus.APPROVED,
         )
 
-        mocks['video_repo'].find_by_id.return_value = sample_video
-        mocks['pub_repo'].find_by_video.return_value = approved_pub1
+        mocks["video_repo"].find_by_id.return_value = sample_video
+        mocks["pub_repo"].find_by_video.return_value = approved_pub1
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
 
         # First publish should succeed
         result1 = await use_case.execute(sample_video.id)
-        assert result1['status'] == 'published'
+        assert result1["status"] == "published"
 
         # Second publish with same instance would fail (already published)
         with pytest.raises(ValueError, match="not approved"):
@@ -349,15 +353,18 @@ class TestPublishVideoUseCaseComplete:
     # TEST: BLOCKING - ALL NON-APPROVED STATES
     # ========================================================================
 
-    @pytest.mark.parametrize("blocked_status", [
-        PublicationStatus.DRAFT,
-        PublicationStatus.ANALYZED,
-        PublicationStatus.READY_FOR_REVIEW,
-        PublicationStatus.REJECTED,
-        PublicationStatus.FAILED,
-        PublicationStatus.PUBLISHING,
-        PublicationStatus.PUBLISHED,
-    ])
+    @pytest.mark.parametrize(
+        "blocked_status",
+        [
+            PublicationStatus.DRAFT,
+            PublicationStatus.ANALYZED,
+            PublicationStatus.READY_FOR_REVIEW,
+            PublicationStatus.REJECTED,
+            PublicationStatus.FAILED,
+            PublicationStatus.PUBLISHING,
+            PublicationStatus.PUBLISHED,
+        ],
+    )
     @pytest.mark.asyncio
     async def test_publish_blocked_all_non_approved(self, mocks, sample_video, blocked_status):
         """Test that ONLY APPROVED status allows publishing."""
@@ -365,10 +372,10 @@ class TestPublishVideoUseCaseComplete:
             video_id=sample_video.id,
             status=blocked_status,
         )
-        mocks['video_repo'].find_by_id.return_value = sample_video
-        mocks['pub_repo'].find_by_video.return_value = pub
+        mocks["video_repo"].find_by_id.return_value = sample_video
+        mocks["pub_repo"].find_by_video.return_value = pub
 
-        use_case = PublishVideoUseCase(mocks['video_repo'], mocks['pub_repo'])
+        use_case = PublishVideoUseCase(mocks["video_repo"], mocks["pub_repo"])
 
         with pytest.raises(ValueError, match="not approved"):
             await use_case.execute(sample_video.id)

@@ -1,11 +1,12 @@
 """Complete job repository tests — ETAPA 9: REDIS/JOBS >= 90%."""
 
-import pytest
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-from src.domain.repositories.job_repository import Job, JobRepository
+import pytest
+
 from src.domain.enums.job_status import JobStatus
+from src.domain.repositories.job_repository import Job, JobRepository
 
 
 @pytest.mark.unit
@@ -57,14 +58,17 @@ class TestJobEntity:
     # TEST: JOB STATUS
     # ========================================================================
 
-    @pytest.mark.parametrize("status", [
-        JobStatus.PENDING,
-        JobStatus.QUEUED,
-        JobStatus.RUNNING,
-        JobStatus.COMPLETED,
-        JobStatus.FAILED,
-        JobStatus.CANCELLED,
-    ])
+    @pytest.mark.parametrize(
+        "status",
+        [
+            JobStatus.PENDING,
+            JobStatus.QUEUED,
+            JobStatus.RUNNING,
+            JobStatus.COMPLETED,
+            JobStatus.FAILED,
+            JobStatus.CANCELLED,
+        ],
+    )
     def test_job_accepts_all_statuses(self, sample_job_id, sample_video_id, status):
         """Test job accepts all valid statuses."""
         job = Job(
@@ -80,14 +84,17 @@ class TestJobEntity:
     # TEST: JOB TYPES
     # ========================================================================
 
-    @pytest.mark.parametrize("job_type", [
-        "analyze",
-        "sync",
-        "publish",
-        "seo",
-        "transcode",
-        "thumbnail",
-    ])
+    @pytest.mark.parametrize(
+        "job_type",
+        [
+            "analyze",
+            "sync",
+            "publish",
+            "seo",
+            "transcode",
+            "thumbnail",
+        ],
+    )
     def test_job_accepts_different_types(self, sample_job_id, sample_video_id, job_type):
         """Test job accepts different job types."""
         job = Job(
@@ -459,10 +466,8 @@ class TestJobRepositoryProtocol:
 
         # Simulate concurrent status updates
         import asyncio
-        tasks = [
-            mock_job_repo.update_status(job_id, JobStatus.RUNNING)
-            for job_id in job_ids
-        ]
+
+        tasks = [mock_job_repo.update_status(job_id, JobStatus.RUNNING) for job_id in job_ids]
         await asyncio.gather(*tasks)
 
         assert mock_job_repo.update_status.call_count == 5

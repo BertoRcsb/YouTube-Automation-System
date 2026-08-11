@@ -241,8 +241,8 @@ from src.domain.entities.edit_plan import EditPlan, EditSegment, SegmentType
 
 # Each segment represents a continuous video section
 segment = EditSegment(
-    start=Timestamp(0),           # Start time in milliseconds
-    end=Timestamp(5000),          # End time in milliseconds
+    start=Timestamp(0),  # Start time in milliseconds
+    end=Timestamp(5000),  # End time in milliseconds
     segment_type=SegmentType.KEEP,  # KEEP, CUT, HIGHLIGHT, SHORT_CANDIDATE
     reason="automatic analysis",  # Why this classification
 )
@@ -255,7 +255,7 @@ plan = EditPlan(
 
 # Calculate impact
 keep_duration = plan.total_keep_duration()  # Time to preserve
-cut_duration = plan.total_cut_duration()    # Time to remove
+cut_duration = plan.total_cut_duration()  # Time to remove
 compression_ratio = 1 - (cut_duration / total_duration)
 ```
 

@@ -1,0 +1,560 @@
+"""vidIQ MCP CLI commands: auth, doctor, analysis status and processing.
+
+These commands run inside the `api` container (docker compose exec).
+No command here ever performs a remote YouTube write.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+import time
+
+import click
+import structlog
+
+from src.infrastructure.analysis.run_store import AnalysisRunStore
+from src.infrastructure.vidiq.credit_guard import CreditBudgetGuard, CreditPolicy
+from src.infrastructure.vidiq.mcp_client import (
+    VidIQMcpAuthError,
+    VidIQMcpClient,
+    VidIQMcpDependencyError,
+)
+from src.infrastructure.vidiq.oauth import OAuthCallbackServer, VidIQAuthRequiredError
+from src.infrastructure.vidiq.settings import VidIQSettings
+from src.infrastructure.vidiq.token_storage import SecretProviderMcpTokenStorage
+from src.infrastructure.vidiq.vidiq_video_understanding_provider import (
+    VidIQVideoUnderstandingProvider,
+    extract_balance,
+)
+
+logger = structlog.get_logger(__name__)
+
+
+def _secret_provider():
+    from src.interfaces.cli.main import get_secret_provider
+
+    return get_secret_provider()
+
+
+def build_vidiq_client(
+    *,
+    interactive: bool = False,
+    callback_server: OAuthCallbackServer | None = None,
+    on_authorization_url=None,
+    settings: VidIQSettings | None = None,
+) -> VidIQMcpClient:
+    """Composition root for the vidIQ MCP client (always the real client)."""
+    return VidIQMcpClient(
+        settings or VidIQSettings(),
+        _secret_provider(),
+        interactive=interactive,
+        callback_server=callback_server,
+        on_authorization_url=on_authorization_url,
+    )
+
+
+def build_vidiq_provider(client: VidIQMcpClient, *, allow_credits: bool) -> VidIQVideoUnderstandingProvider:
+    """Composition root for the real video understanding provider.
+
+    Mock providers must never be constructed here.
+    """
+    settings = client.settings
+    policy = CreditPolicy(
+        allow_credit_usage=allow_credits or settings.allow_credit_usage,
+        max_credits_per_video=settings.max_credits_per_video,
+        min_credit_reserve=settings.min_credit_reserve,
+    )
+    return VidIQVideoUnderstandingProvider(client, CreditBudgetGuard(policy))
+
+
+def _line(label: str, value: str, width: int = 26) -> str:
+    return f"{label} ".ljust(width, ".") + f" {value}"
+
+
+@click.command(name="vidiq-auth")
+def vidiq_auth():
+    """Authenticate with the vidIQ MCP server via OAuth."""
+    click.echo("vidIQ MCP OAuth")
+    click.echo("=" * 50)
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        ok = loop.run_until_complete(_vidiq_auth())
+    except Exception as exc:
+        click.echo(_line("VIDIQ AUTH", f"FAIL ({exc})"))
+        sys.exit(1)
+    finally:
+        loop.close()
+    click.echo(_line("VIDIQ AUTH", "PASS" if ok else "FAIL"))
+    sys.exit(0 if ok else 1)
+
+
+async def _vidiq_auth() -> bool:
+    settings = VidIQSettings()
+
+    # 1. If stored tokens already work (or refresh), just validate.
+    client = build_vidiq_client(settings=settings)
+    storage = SecretProviderMcpTokenStorage(_secret_provider())
+    if await storage.has_tokens():
+        try:
+            await client.connect()
+            tools = await client.list_tools()
+            await client.close()
+            click.echo(f"Existing session valid ({len(tools)} tools).")
+            return True
+        except (VidIQAuthRequiredError, VidIQMcpAuthError):
+            click.echo("Stored tokens invalid/expired; starting interactive authorization.")
+        finally:
+            await client.close()
+
+    # 2. Interactive flow with a one-shot callback listener.
+    server = OAuthCallbackServer(
+        settings.oauth_callback_host, settings.oauth_callback_port, settings.oauth_callback_path
+    )
+    await server.start()
+
+    def show_url(url: str) -> None:
+        click.echo()
+        click.echo("Open this URL in your browser to authorize vidIQ:")
+        click.echo(f"  {url}")
+        click.echo()
+        click.echo(f"Waiting for callback on {settings.oauth_redirect_uri} ...")
+
+    client = build_vidiq_client(
+        settings=settings,
+        interactive=True,
+        callback_server=server,
+        on_authorization_url=show_url,
+    )
+    try:
+        await client.connect()
+        tools = await client.list_tools()
+        click.echo(f"Connected. {len(tools)} tools discovered.")
+        return True
+    finally:
+        await client.close()
+        await server.stop()
+
+
+@click.command(name="vidiq-doctor")
+def vidiq_doctor():
+    """Diagnose the vidIQ MCP integration without spending credits."""
+    click.echo("vidIQ MCP Doctor")
+    click.echo("=" * 50)
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        ok = loop.run_until_complete(_vidiq_doctor())
+    except Exception as exc:
+        click.echo(_line("VIDIQ MCP", f"FAIL ({exc})"))
+        sys.exit(1)
+    finally:
+        loop.close()
+    sys.exit(0 if ok else 1)
+
+
+async def _vidiq_doctor(echo=click.echo) -> bool:
+    settings = VidIQSettings()
+    echo(_line("ENDPOINT", settings.mcp_url))
+
+    client = build_vidiq_client(settings=settings)
+    try:
+        await client.connect()
+    except (VidIQAuthRequiredError, VidIQMcpAuthError):
+        echo(_line("AUTH", "AUTH_REQUIRED"))
+        echo("")
+        echo("Run: make vidiq-auth")
+        return False
+    except VidIQMcpDependencyError as exc:
+        echo(_line("VIDIQ MCP", f"FAIL ({exc})"))
+        return False
+
+    ok = True
+    try:
+        echo(_line("AUTH", "PASS"))
+        tools = await client.list_tools()
+        caps = client.capabilities()
+        echo(_line("TOOL DISCOVERY", "PASS" if tools else "FAIL"))
+        ok = ok and bool(tools)
+
+        balance_value = "UNKNOWN"
+        if caps.is_available("balance"):
+            try:
+                parsed = await client.call_capability("balance")
+                value = extract_balance(parsed)
+                balance_value = str(value) if value is not None else "UNKNOWN"
+            except Exception as exc:
+                balance_value = f"UNKNOWN ({exc})"
+        echo(_line("BALANCE", balance_value))
+
+        channel_match = "UNKNOWN"
+        channels_status = "UNAVAILABLE"
+        if caps.is_available("user_channels"):
+            try:
+                parsed = await client.call_capability("user_channels")
+                channels_status = "PASS" if not parsed.is_error else "FAIL"
+                blob = (parsed.text or "") + str(parsed.data or "")
+                channel_match = "PASS" if settings.expected_channel_id in blob else "FAIL"
+            except Exception:
+                channels_status = "FAIL"
+                ok = False
+        echo(_line("USER CHANNELS", channels_status))
+        echo(_line("EXPECTED CHANNEL", settings.expected_channel_id))
+        echo(_line("CHANNEL MATCH", channel_match))
+        echo("")
+
+        matrix = caps.matrix()
+        labels = {
+            "video_watch": "VIDEO WATCH",
+            "transcript": "TRANSCRIPT",
+            "keyword_research": "KEYWORD RESEARCH",
+            "trending_videos": "TRENDING",
+            "outliers": "OUTLIERS",
+            "similar_videos": "SIMILAR VIDEOS",
+            "similar_thumbnails": "SIMILAR THUMBNAILS",
+            "analytics": "ANALYTICS",
+            "job_poll": "JOB POLL",
+        }
+        for capability, label in labels.items():
+            echo(_line(label, matrix.get(capability, "UNAVAILABLE")))
+
+        echo("")
+        echo(_line("TOOLS FOUND", ", ".join(t.name for t in tools) or "NONE"))
+        echo(_line("VIDIQ MCP", "PASS" if ok else "FAIL"))
+        return ok
+    finally:
+        await client.close()
+
+
+@click.command(name="doctor")
+def doctor():
+    """Consolidated system doctor (no paid calls)."""
+    from src.interfaces.cli import main as cli_main
+
+    click.echo("System Doctor")
+    click.echo("=" * 50)
+
+    checks = {
+        "PYTHON": cli_main.check_python(),
+        "FFMPEG": cli_main.check_ffmpeg(),
+        "FFPROBE": cli_main.check_ffprobe(),
+        "POSTGRES": cli_main.check_postgres(),
+        "REDIS": cli_main.check_redis(),
+        "WORKER": cli_main.check_worker(),
+        "SECRET PROVIDER": cli_main.check_secret_provider(),
+        "STORAGE": cli_main.check_storage(),
+    }
+    failed = False
+    for name, status in checks.items():
+        click.echo(_line(name, "PASS" if status else "FAIL"))
+        failed = failed or not status
+
+    oauth_ok = cli_main.check_youtube_oauth()
+    click.echo(_line("YOUTUBE OAUTH", "PASS" if oauth_ok else "WARN"))
+
+    click.echo("")
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        vidiq_ok = loop.run_until_complete(_vidiq_doctor())
+    except Exception as exc:
+        click.echo(_line("VIDIQ MCP", f"FAIL ({exc})"))
+        vidiq_ok = False
+    finally:
+        loop.close()
+
+    click.echo("")
+    if failed:
+        click.echo(_line("DOCTOR", "FAIL"))
+        sys.exit(1)
+    if not vidiq_ok or not oauth_ok:
+        click.echo(_line("DOCTOR", "WARN"))
+        sys.exit(0)
+    click.echo(_line("DOCTOR", "PASS"))
+
+
+@click.command(name="analysis-status")
+@click.argument("video_id")
+def analysis_status(video_id: str):
+    """Show the latest AnalysisRun for a video."""
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        info = loop.run_until_complete(_resolve_video(video_id))
+    except Exception as exc:
+        click.echo(f"✗ {exc}", err=True)
+        sys.exit(1)
+    finally:
+        loop.close()
+    _print_analysis_status(info)
+
+
+def _print_analysis_status(info: dict) -> None:
+    store = AnalysisRunStore()
+    run = store.latest(info["youtube_video_id"])
+    click.echo(_line("VIDEO_ID", info["youtube_video_id"]))
+    click.echo(_line("INTERNAL_ID", info["internal_video_id"]))
+    if run is None:
+        click.echo(_line("RUN_ID", "NONE"))
+        click.echo(_line("STATUS", "NO_ANALYSIS"))
+        return
+    click.echo(_line("RUN_ID", run.run_id))
+    click.echo(_line("SOURCE", run.source))
+    click.echo(_line("STATUS", run.status))
+    for section in (
+        "VIDEO_WATCH",
+        "TRANSCRIPT",
+        "ANALYTICS",
+        "KEYWORD_RESEARCH",
+        "TRENDING_VIDEOS",
+        "OUTLIERS",
+        "SIMILAR_VIDEOS",
+        "SIMILAR_THUMBNAILS",
+    ):
+        value = run.sections.get(section, "UNKNOWN")
+        click.echo(_line(section, str(value)))
+    click.echo(_line("EVIDENCE", run.evidence_path or "NONE"))
+    click.echo(_line("CREDITS_USED", str(run.credits_used)))
+    click.echo(_line("BLOCKER", run.blocker or "NONE"))
+    if run.error:
+        click.echo(_line("ERROR", run.error))
+
+
+async def _resolve_video(video_id: str) -> dict:
+    """Resolve a YouTube ID or internal UUID to both identifiers + source."""
+    from uuid import UUID
+
+    from src.infrastructure.persistence.database import get_db_context
+    from src.infrastructure.persistence.repositories.video_repository_impl import (
+        VideoRepositoryImpl,
+    )
+
+    async with get_db_context() as session:
+        repo = VideoRepositoryImpl(session)
+        video = None
+        try:
+            video = await repo.find_by_id(UUID(video_id))
+        except ValueError:
+            video = await repo.find_by_youtube_id(video_id)
+        if video is None:
+            raise click.ClickException(f"Video not found: {video_id}")
+        source = (video.source or "").lower()
+        privacy = getattr(video, "privacy_status", None) or (
+            "private" if source == "youtube_private" else None
+        )
+        return {
+            "youtube_video_id": video.youtube_video_id,
+            "internal_video_id": str(video.id.value),
+            "source": source,
+            "private": (privacy or "").lower() == "private" or source == "youtube_private",
+            "title": video.title.value if video.title else "",
+        }
+
+
+def _credits_authorized() -> bool:
+    return os.getenv("VIDIQ_CREDITS", "").strip() in {"1", "true", "yes"}
+
+
+@click.command(name="analyze-wait")
+@click.argument("video_id")
+@click.option("--timeout", default=lambda: float(os.getenv("ANALYZE_TIMEOUT", "1800")), type=float)
+def analyze_wait(video_id: str, timeout: float):
+    """Analyze a video and wait for a terminal state."""
+    click.echo("Video Analysis Pipeline")
+    click.echo("=" * 50)
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        run_info = loop.run_until_complete(_queue_analysis_async(video_id))
+    finally:
+        loop.close()
+    if run_info is None:
+        sys.exit(1)
+    status = _wait_for_run(run_info["youtube_video_id"], run_info["run_id"], timeout)
+    _print_analysis_status(run_info["video"])
+    if status == "FAILED":
+        sys.exit(1)
+    if status is None:
+        click.echo(_line("STATUS", f"TIMEOUT after {timeout}s (still running)"))
+        sys.exit(1)
+
+
+@click.command(name="analyze-async")
+@click.argument("video_id")
+def analyze_async(video_id: str):
+    """Queue analysis without waiting (legacy behavior)."""
+    click.echo("Video Analysis Pipeline (async)")
+    click.echo("=" * 50)
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        run_info = loop.run_until_complete(_queue_analysis_async(video_id))
+    finally:
+        loop.close()
+    if run_info is None:
+        sys.exit(1)
+    click.echo(_line("RUN_ID", run_info["run_id"]))
+    click.echo(_line("STATUS", "QUEUED"))
+
+
+async def _queue_analysis_async(video_id: str) -> dict | None:
+    try:
+        info = await _resolve_video(video_id)
+    except Exception as exc:
+        click.echo(f"✗ {exc}", err=True)
+        return None
+
+    if info["source"] in {"local_file", "ps5_master", "local", "file"}:
+        from src.interfaces.cli.tasks import analyze_video_task
+
+        message = analyze_video_task.send(info["internal_video_id"])
+        click.echo(f"✓ Local analysis queued (task {message.message_id})")
+        return None
+
+    from src.interfaces.cli.tasks import vidiq_analysis_task
+
+    store = AnalysisRunStore()
+    run = store.create(info["youtube_video_id"], info["internal_video_id"], info["source"])
+    vidiq_analysis_task.send(
+        info["youtube_video_id"],
+        info["internal_video_id"],
+        info["source"],
+        run.run_id,
+        _credits_authorized(),
+        info["private"],
+    )
+    click.echo(f"✓ vidIQ analysis queued (run {run.run_id})")
+    return {"run_id": run.run_id, "youtube_video_id": info["youtube_video_id"], "video": info}
+
+
+def _wait_for_run(youtube_video_id: str, run_id: str, timeout: float) -> str | None:
+    store = AnalysisRunStore()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        run = store.get(youtube_video_id, run_id)
+        if run is not None and run.is_terminal:
+            return run.status
+        time.sleep(3)
+    return None
+
+
+@click.command(name="process")
+@click.argument("video_id")
+@click.option("--timeout", default=lambda: float(os.getenv("ANALYZE_TIMEOUT", "1800")), type=float)
+def process(video_id: str, timeout: float):
+    """Full read-only processing pipeline; stops at READY_FOR_REVIEW.
+
+    Never executes approve/publish/apply-metadata/apply-thumbnail or any
+    other remote write.
+    """
+    click.echo("Video Processing Pipeline")
+    click.echo("=" * 50)
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        try:
+            info = loop.run_until_complete(_resolve_video(video_id))
+        except Exception as exc:
+            click.echo(f"✗ {exc}", err=True)
+            sys.exit(1)
+
+        click.echo(_line("VIDEO_ID", info["youtube_video_id"]))
+        click.echo(_line("INTERNAL_ID", info["internal_video_id"]))
+        click.echo(_line("SOURCE", info["source"]))
+        click.echo(_line("CREDITS AUTHORIZED", "YES" if _credits_authorized() else "NO"))
+        click.echo("")
+
+        store = AnalysisRunStore()
+        max_age_hours = float(os.getenv("VIDIQ_ANALYSIS_MAX_AGE_HOURS", "72"))
+        run = store.latest(info["youtube_video_id"])
+        fresh = run is not None and run.status == "COMPLETED" and _is_fresh(run.updated_at, max_age_hours)
+
+        if not fresh:
+            queued = loop.run_until_complete(_queue_analysis_async(video_id))
+            if queued is None:
+                click.echo(_line("STATUS", "FAILED"))
+                sys.exit(1)
+            status = _wait_for_run(info["youtube_video_id"], queued["run_id"], timeout)
+            if status is None:
+                click.echo(_line("STATUS", f"TIMEOUT after {timeout}s"))
+                sys.exit(1)
+            run = store.get(info["youtube_video_id"], queued["run_id"])
+
+        assert run is not None
+        click.echo(_line("RUN_ID", run.run_id))
+        click.echo(_line("ANALYSIS STATUS", run.status))
+
+        if run.status == "BLOCKED":
+            click.echo(_line("STATUS", "BLOCKED"))
+            click.echo(_line("BLOCKER", run.blocker or "UNKNOWN"))
+            click.echo(_line("REMOTE_WRITE", "NOT_EXECUTED"))
+            if run.blocker == "VIDIQ_CREDIT_APPROVAL_REQUIRED":
+                click.echo("")
+                click.echo("To authorize credits for one execution:")
+                click.echo(f"  make process VIDEO_ID={info['youtube_video_id']} VIDIQ_CREDITS=1")
+            sys.exit(0)
+        if run.status != "COMPLETED":
+            click.echo(_line("STATUS", run.status))
+            click.echo(_line("BLOCKER", run.blocker or "NONE"))
+            click.echo(_line("REMOTE_WRITE", "NOT_EXECUTED"))
+            sys.exit(1)
+
+        # Evidence must belong to this exact video before optimize-max runs.
+        if run.youtube_video_id != info["youtube_video_id"] or not run.evidence_path:
+            click.echo(_line("EVIDENCE", "MISMATCH"))
+            click.echo(_line("REMOTE_WRITE", "NOT_EXECUTED"))
+            sys.exit(1)
+        if run.sections.get("VIDEO_WATCH") != "AVAILABLE":
+            click.echo(_line("VIDEO_WATCH", str(run.sections.get("VIDEO_WATCH"))))
+            click.echo(_line("STATUS", "BLOCKED"))
+            click.echo(_line("REMOTE_WRITE", "NOT_EXECUTED"))
+            sys.exit(0)
+
+        click.echo(_line("EVIDENCE", run.evidence_path))
+        try:
+            from src.application.use_cases.youtube_max_optimizer import YouTubeMaxOptimizer
+            from src.interfaces.cli.main import _fetch_video_details
+
+            youtube_data = None
+            try:
+                youtube_data = loop.run_until_complete(_fetch_video_details(info["youtube_video_id"]))
+            except Exception:
+                youtube_data = None
+            report = YouTubeMaxOptimizer().build_report(info["youtube_video_id"], youtube_data)
+            click.echo(report)
+            click.echo(_line("OPTIMIZE-MAX", "PASS"))
+        except Exception as exc:
+            click.echo(_line("OPTIMIZE-MAX", f"FAIL ({exc})"))
+            click.echo(_line("REMOTE_WRITE", "NOT_EXECUTED"))
+            sys.exit(1)
+
+        click.echo(_line("CREDITS_USED", str(run.credits_used)))
+        click.echo(_line("STATUS", "READY_FOR_REVIEW"))
+        click.echo(_line("REMOTE_WRITE", "NOT_EXECUTED"))
+    finally:
+        loop.close()
+
+
+def _is_fresh(updated_at: str, max_age_hours: float) -> bool:
+    from datetime import UTC, datetime
+
+    try:
+        stamp = datetime.fromisoformat(updated_at)
+    except ValueError:
+        return False
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - stamp).total_seconds() <= max_age_hours * 3600
+
+
+def register(cli_group: click.Group) -> None:
+    cli_group.add_command(vidiq_auth)
+    cli_group.add_command(vidiq_doctor)
+    cli_group.add_command(doctor)
+    cli_group.add_command(analysis_status)
+    cli_group.add_command(analyze_wait)
+    cli_group.add_command(analyze_async)
+    cli_group.add_command(process)

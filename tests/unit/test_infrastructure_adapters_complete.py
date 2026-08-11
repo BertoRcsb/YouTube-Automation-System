@@ -1,13 +1,13 @@
 """Complete infrastructure adapters tests — ETAPA 11: INFRASTRUCTURE >= 90%."""
 
 import json
-import pytest
-from unittest.mock import AsyncMock, MagicMock, patch, Mock
-from uuid import uuid4
+from unittest.mock import AsyncMock, MagicMock, patch
 
-from src.infrastructure.youtube.youtube_client import YouTubeClient, YouTubeApiError
-from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient, SCOPES
-from src.infrastructure.video.ffprobe import FFProbeWrapper, FFProbeError, VideoProbeResult
+import pytest
+
+from src.infrastructure.video.ffprobe import FFProbeError, FFProbeWrapper, VideoProbeResult
+from src.infrastructure.youtube.youtube_client import YouTubeApiError, YouTubeClient
+from src.infrastructure.youtube.youtube_oauth import SCOPES, YouTubeOAuthClient
 
 
 @pytest.mark.unit
@@ -27,7 +27,7 @@ class TestYouTubeClient:
     @pytest.fixture
     def youtube_client(self, mock_credentials, mock_service):
         """Create YouTube client with mocked service."""
-        with patch('src.infrastructure.youtube.youtube_client.build') as mock_build:
+        with patch("src.infrastructure.youtube.youtube_client.build") as mock_build:
             mock_build.return_value = mock_service
             return YouTubeClient(mock_credentials)
 
@@ -41,13 +41,15 @@ class TestYouTubeClient:
         mock_list = MagicMock()
         mock_service.channels.return_value.list.return_value = mock_list
         mock_list.execute.return_value = {
-            "items": [{
-                "id": "UCtest123",
-                "snippet": {
-                    "title": "Test Channel",
-                    "description": "A test channel",
+            "items": [
+                {
+                    "id": "UCtest123",
+                    "snippet": {
+                        "title": "Test Channel",
+                        "description": "A test channel",
+                    },
                 }
-            }]
+            ]
         }
 
         result = await youtube_client.get_authenticated_channel()
@@ -93,7 +95,7 @@ class TestYouTubeClient:
                         "title": "Video 1",
                         "description": "First video",
                         "publishedAt": "2024-01-01T00:00:00Z",
-                    }
+                    },
                 },
                 {
                     "id": {"kind": "youtube#video", "videoId": "vid2"},
@@ -101,8 +103,8 @@ class TestYouTubeClient:
                         "title": "Video 2",
                         "description": "Second video",
                         "publishedAt": "2024-01-02T00:00:00Z",
-                    }
-                }
+                    },
+                },
             ],
             "nextPageToken": None,
         }
@@ -143,7 +145,7 @@ class TestYouTubeClient:
                             "title": f"Video {i}",
                             "description": f"Video {i}",
                             "publishedAt": "2024-01-01T00:00:00Z",
-                        }
+                        },
                     }
                     for i in range(1, 6)
                 ],
@@ -158,12 +160,12 @@ class TestYouTubeClient:
                             "title": f"Video {i}",
                             "description": f"Video {i}",
                             "publishedAt": "2024-01-01T00:00:00Z",
-                        }
+                        },
                     }
                     for i in range(6, 11)
                 ],
                 "nextPageToken": None,
-            }
+            },
         ]
 
         result = await youtube_client.list_videos("channel123", max_results=10)
@@ -190,11 +192,13 @@ class TestYouTubeClient:
         mock_videos = MagicMock()
         mock_service.videos.return_value.list.return_value = mock_videos
         mock_videos.execute.return_value = {
-            "items": [{
-                "contentDetails": {
-                    "duration": "PT1H30M45S"  # 1 hour 30 min 45 sec
+            "items": [
+                {
+                    "contentDetails": {
+                        "duration": "PT1H30M45S"  # 1 hour 30 min 45 sec
+                    }
                 }
-            }]
+            ]
         }
 
         result = await youtube_client.get_video_duration("vid123")
@@ -225,16 +229,19 @@ class TestYouTubeClient:
     # TEST: PARSE DURATION
     # ========================================================================
 
-    @pytest.mark.parametrize("duration_str,expected", [
-        ("PT0S", 0.0),
-        ("PT30S", 30.0),
-        ("PT1M", 60.0),
-        ("PT1M30S", 90.0),
-        ("PT1H", 3600.0),
-        ("PT1H30M", 5400.0),
-        ("PT1H30M45S", 5445.0),
-        ("PT2H15M30S", 8130.0),
-    ])
+    @pytest.mark.parametrize(
+        "duration_str,expected",
+        [
+            ("PT0S", 0.0),
+            ("PT30S", 30.0),
+            ("PT1M", 60.0),
+            ("PT1M30S", 90.0),
+            ("PT1H", 3600.0),
+            ("PT1H30M", 5400.0),
+            ("PT1H30M45S", 5445.0),
+            ("PT2H15M30S", 8130.0),
+        ],
+    )
     def test_parse_duration_various_formats(self, duration_str, expected):
         """Test parsing various ISO 8601 duration formats."""
         result = YouTubeClient._parse_duration(duration_str)
@@ -273,7 +280,7 @@ class TestYouTubeOAuthClient:
             "YT_CLIENT_SECRET": "secret123",
         }.get(key)
 
-        with patch('src.infrastructure.youtube.youtube_oauth.Credentials') as MockCreds:
+        with patch("src.infrastructure.youtube.youtube_oauth.Credentials") as MockCreds:
             mock_creds = MagicMock()
             mock_creds.valid = True
             MockCreds.return_value = mock_creds
@@ -283,7 +290,9 @@ class TestYouTubeOAuthClient:
             assert result == mock_creds
 
     @pytest.mark.asyncio
-    async def test_get_authenticated_service_missing_token(self, oauth_client, mock_secret_provider):
+    async def test_get_authenticated_service_missing_token(
+        self, oauth_client, mock_secret_provider
+    ):
         """Test error when refresh token missing."""
         mock_secret_provider.get.side_effect = Exception("Token not found")
 
@@ -299,8 +308,8 @@ class TestYouTubeOAuthClient:
             "YT_CLIENT_SECRET": "secret123",
         }.get(key)
 
-        with patch('src.infrastructure.youtube.youtube_oauth.Credentials') as MockCreds:
-            with patch('src.infrastructure.youtube.youtube_oauth.Request') as MockRequest:
+        with patch("src.infrastructure.youtube.youtube_oauth.Credentials") as MockCreds:
+            with patch("src.infrastructure.youtube.youtube_oauth.Request") as MockRequest:
                 mock_creds = MagicMock()
                 mock_creds.valid = False
                 mock_creds.expired = True
@@ -327,14 +336,18 @@ class TestYouTubeOAuthClient:
         """Test successful user authentication."""
         # Create a temporary client secrets file
         secrets_file = tmp_path / "client_secret.json"
-        secrets_file.write_text(json.dumps({
-            "installed": {
-                "client_id": "test_client_id",
-                "client_secret": "test_secret",
-            }
-        }))
+        secrets_file.write_text(
+            json.dumps(
+                {
+                    "installed": {
+                        "client_id": "test_client_id",
+                        "client_secret": "test_secret",
+                    }
+                }
+            )
+        )
 
-        with patch('src.infrastructure.youtube.youtube_oauth.InstalledAppFlow') as MockFlow:
+        with patch("src.infrastructure.youtube.youtube_oauth.InstalledAppFlow") as MockFlow:
             mock_flow = MagicMock()
             mock_creds = MagicMock()
             mock_creds.refresh_token = "refresh123"
@@ -369,28 +382,30 @@ class TestFFProbeWrapper:
 
     def test_probe_video_success(self):
         """Test successfully probing a video file."""
-        with patch('subprocess.run') as mock_run:
+        with patch("subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(
                 returncode=0,
-                stdout=json.dumps({
-                    "format": {
-                        "duration": "1800.5",
-                        "bit_rate": "5000000",
-                    },
-                    "streams": [
-                        {
-                            "codec_type": "video",
-                            "codec_name": "h264",
-                            "width": 1920,
-                            "height": 1080,
-                            "r_frame_rate": "60/1",
+                stdout=json.dumps(
+                    {
+                        "format": {
+                            "duration": "1800.5",
+                            "bit_rate": "5000000",
                         },
-                        {
-                            "codec_type": "audio",
-                            "codec_name": "aac",
-                        }
-                    ]
-                }),
+                        "streams": [
+                            {
+                                "codec_type": "video",
+                                "codec_name": "h264",
+                                "width": 1920,
+                                "height": 1080,
+                                "r_frame_rate": "60/1",
+                            },
+                            {
+                                "codec_type": "audio",
+                                "codec_name": "aac",
+                            },
+                        ],
+                    }
+                ),
                 stderr="",
             )
 
@@ -407,24 +422,26 @@ class TestFFProbeWrapper:
 
     def test_probe_video_no_audio(self):
         """Test probing video without audio track."""
-        with patch('subprocess.run') as mock_run:
+        with patch("subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(
                 returncode=0,
-                stdout=json.dumps({
-                    "format": {
-                        "duration": "1800.0",
-                        "bit_rate": "4000000",
-                    },
-                    "streams": [
-                        {
-                            "codec_type": "video",
-                            "codec_name": "h264",
-                            "width": 1280,
-                            "height": 720,
-                            "r_frame_rate": "30/1",
-                        }
-                    ]
-                }),
+                stdout=json.dumps(
+                    {
+                        "format": {
+                            "duration": "1800.0",
+                            "bit_rate": "4000000",
+                        },
+                        "streams": [
+                            {
+                                "codec_type": "video",
+                                "codec_name": "h264",
+                                "width": 1280,
+                                "height": 720,
+                                "r_frame_rate": "30/1",
+                            }
+                        ],
+                    }
+                ),
                 stderr="",
             )
 
@@ -435,24 +452,26 @@ class TestFFProbeWrapper:
 
     def test_probe_video_fractional_fps(self):
         """Test probing video with fractional FPS (e.g., 23.976)."""
-        with patch('subprocess.run') as mock_run:
+        with patch("subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(
                 returncode=0,
-                stdout=json.dumps({
-                    "format": {
-                        "duration": "1800.0",
-                        "bit_rate": "4000000",
-                    },
-                    "streams": [
-                        {
-                            "codec_type": "video",
-                            "codec_name": "h264",
-                            "width": 1920,
-                            "height": 1080,
-                            "r_frame_rate": "24000/1001",  # 23.976 fps
-                        }
-                    ]
-                }),
+                stdout=json.dumps(
+                    {
+                        "format": {
+                            "duration": "1800.0",
+                            "bit_rate": "4000000",
+                        },
+                        "streams": [
+                            {
+                                "codec_type": "video",
+                                "codec_name": "h264",
+                                "width": 1920,
+                                "height": 1080,
+                                "r_frame_rate": "24000/1001",  # 23.976 fps
+                            }
+                        ],
+                    }
+                ),
                 stderr="",
             )
 
@@ -466,7 +485,7 @@ class TestFFProbeWrapper:
 
     def test_probe_video_file_not_found(self):
         """Test error when video file doesn't exist."""
-        with patch('subprocess.run') as mock_run:
+        with patch("subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(
                 returncode=1,
                 stdout="",
@@ -478,18 +497,20 @@ class TestFFProbeWrapper:
 
     def test_probe_video_no_video_stream(self):
         """Test error when no video stream found."""
-        with patch('subprocess.run') as mock_run:
+        with patch("subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(
                 returncode=0,
-                stdout=json.dumps({
-                    "format": {"duration": "1800.0"},
-                    "streams": [
-                        {
-                            "codec_type": "audio",
-                            "codec_name": "aac",
-                        }
-                    ]
-                }),
+                stdout=json.dumps(
+                    {
+                        "format": {"duration": "1800.0"},
+                        "streams": [
+                            {
+                                "codec_type": "audio",
+                                "codec_name": "aac",
+                            }
+                        ],
+                    }
+                ),
                 stderr="",
             )
 
@@ -498,15 +519,15 @@ class TestFFProbeWrapper:
 
     def test_probe_video_timeout(self):
         """Test timeout error."""
-        with patch('subprocess.run') as mock_run:
-            mock_run.side_effect = __import__('subprocess').TimeoutExpired("ffprobe", 30)
+        with patch("subprocess.run") as mock_run:
+            mock_run.side_effect = __import__("subprocess").TimeoutExpired("ffprobe", 30)
 
             with pytest.raises(FFProbeError, match="FFprobe timeout"):
                 FFProbeWrapper.probe_video("/tmp/video.mp4")
 
     def test_probe_video_invalid_json(self):
         """Test error with invalid JSON output."""
-        with patch('subprocess.run') as mock_run:
+        with patch("subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(
                 returncode=0,
                 stdout="INVALID JSON",
@@ -518,20 +539,22 @@ class TestFFProbeWrapper:
 
     def test_probe_video_missing_format(self):
         """Test error when format section missing."""
-        with patch('subprocess.run') as mock_run:
+        with patch("subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(
                 returncode=0,
-                stdout=json.dumps({
-                    "streams": [
-                        {
-                            "codec_type": "video",
-                            "codec_name": "h264",
-                            "width": 1920,
-                            "height": 1080,
-                            "r_frame_rate": "30/1",
-                        }
-                    ]
-                }),
+                stdout=json.dumps(
+                    {
+                        "streams": [
+                            {
+                                "codec_type": "video",
+                                "codec_name": "h264",
+                                "width": 1920,
+                                "height": 1080,
+                                "r_frame_rate": "30/1",
+                            }
+                        ]
+                    }
+                ),
                 stderr="",
             )
 
@@ -544,19 +567,23 @@ class TestFFProbeWrapper:
 
     def test_probe_video_calls_ffprobe(self):
         """Test that probe_video calls ffprobe with correct command."""
-        with patch('subprocess.run') as mock_run:
+        with patch("subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(
                 returncode=0,
-                stdout=json.dumps({
-                    "format": {"duration": "1800.0", "bit_rate": "4000000"},
-                    "streams": [{
-                        "codec_type": "video",
-                        "codec_name": "h264",
-                        "width": 1920,
-                        "height": 1080,
-                        "r_frame_rate": "30/1",
-                    }]
-                }),
+                stdout=json.dumps(
+                    {
+                        "format": {"duration": "1800.0", "bit_rate": "4000000"},
+                        "streams": [
+                            {
+                                "codec_type": "video",
+                                "codec_name": "h264",
+                                "width": 1920,
+                                "height": 1080,
+                                "r_frame_rate": "30/1",
+                            }
+                        ],
+                    }
+                ),
                 stderr="",
             )
 

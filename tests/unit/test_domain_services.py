@@ -1,8 +1,13 @@
 """Comprehensive tests for domain services."""
 
-import pytest
 from uuid import uuid4
 
+import pytest
+
+from src.application.ports.ai_provider import (
+    PacingIssue,
+    VideoAnalysisResult,
+)
 from src.domain.entities.edit_plan import EditPlan, EditSegment, SegmentType
 from src.domain.entities.seo_analysis import SeoAnalysis
 from src.domain.entities.video import Video
@@ -14,12 +19,6 @@ from src.domain.value_objects.seo_score import SeoScore
 from src.domain.value_objects.tags import Tags
 from src.domain.value_objects.timestamp import Timestamp
 from src.domain.value_objects.title import Title
-from src.application.ports.ai_provider import (
-    VideoAnalysisResult,
-    KeyMoment,
-    PacingIssue,
-)
-
 
 # ============================================================================
 # FIXTURES
@@ -271,9 +270,7 @@ class TestVideoSelectionService:
             for i in range(3, 5)
         ]
 
-        imported = VideoSelectionService.filter_by_status(
-            videos, VideoStatus.IMPORTED
-        )
+        imported = VideoSelectionService.filter_by_status(videos, VideoStatus.IMPORTED)
         assert len(imported) == 3
         assert all(v.status == VideoStatus.IMPORTED for v in imported)
 
@@ -292,9 +289,7 @@ class TestVideoSelectionService:
                 status=VideoStatus.IMPORTED,
             )
         ]
-        result = VideoSelectionService.filter_by_status(
-            videos, VideoStatus.READY
-        )
+        result = VideoSelectionService.filter_by_status(videos, VideoStatus.READY)
         assert result == []
 
     def test_filter_by_game_returns_matching(self):
@@ -317,9 +312,7 @@ class TestVideoSelectionService:
             for i in range(3, 5)
         ]
 
-        arma_videos = VideoSelectionService.filter_by_game(
-            videos, "arma-reforger"
-        )
+        arma_videos = VideoSelectionService.filter_by_game(videos, "arma-reforger")
         assert len(arma_videos) == 3
         assert all(v.game == "arma-reforger" for v in arma_videos)
 
@@ -365,9 +358,7 @@ class TestVideoSelectionService:
 
         analyzable = VideoSelectionService.filter_analyzable(videos)
         assert len(analyzable) == 3
-        assert all(
-            VideoSelectionService.can_be_analyzed(v) for v in analyzable
-        )
+        assert all(VideoSelectionService.can_be_analyzed(v) for v in analyzable)
 
     def test_filter_analyzable_empty(self):
         """Test filter_analyzable with empty list."""
@@ -510,9 +501,7 @@ class TestVideoAnalysisService:
             engagement_score=75.0,
             recommendations=[],
         )
-        plan = VideoAnalysisService.create_edit_plan_from_analysis(
-            uuid4(), analysis, 3600.0
-        )
+        plan = VideoAnalysisService.create_edit_plan_from_analysis(uuid4(), analysis, 3600.0)
         assert len(plan.segments) == 1
         assert plan.segments[0].segment_type == SegmentType.KEEP
         assert plan.segments[0].start.milliseconds == 0
@@ -533,9 +522,7 @@ class TestVideoAnalysisService:
             engagement_score=75.0,
             recommendations=[],
         )
-        plan = VideoAnalysisService.create_edit_plan_from_analysis(
-            uuid4(), analysis, 3600.0
-        )
+        plan = VideoAnalysisService.create_edit_plan_from_analysis(uuid4(), analysis, 3600.0)
         cut_segments = [s for s in plan.segments if s.segment_type == SegmentType.CUT]
         assert len(cut_segments) > 0
 

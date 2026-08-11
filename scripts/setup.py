@@ -5,9 +5,9 @@ import sys
 
 
 def run_command(cmd, description):
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(f"▶ {description}")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
     result = subprocess.run(cmd, shell=True)
     if result.returncode != 0:
         print(f"✗ Failed: {description}")
@@ -16,9 +16,9 @@ def run_command(cmd, description):
 
 
 def main():
-    print("\n" + "="*60)
+    print("\n" + "=" * 60)
     print("YouTube Automation System - Setup")
-    print("="*60)
+    print("=" * 60)
 
     run_command("pip install --upgrade pip setuptools wheel", "Upgrading pip, setuptools, wheel")
 
@@ -28,9 +28,9 @@ def main():
 
     run_command("mypy src/ --ignore-missing-imports || true", "Running mypy type checking")
 
-    print("\n" + "="*60)
+    print("\n" + "=" * 60)
     print("✓ Setup complete!")
-    print("="*60)
+    print("=" * 60)
     print("\nNext steps:")
     print("  1. Create .env file: cp .env.example .env")
     print("  2. Start services: make dev")

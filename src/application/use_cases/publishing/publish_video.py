@@ -42,9 +42,7 @@ class PublishVideoUseCase:
 
             # Check if approved — BLOCKING GATE
             if publication.status != PublicationStatus.APPROVED:
-                raise ValueError(
-                    f"Video not approved. Status: {publication.status.value}"
-                )
+                raise ValueError(f"Video not approved. Status: {publication.status.value}")
 
             # Start publishing
             publication.start_publishing()

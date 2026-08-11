@@ -150,6 +150,7 @@ def test_video_status_transitions():
     video.mark_as_analyzing()
     assert video.status == VideoStatus.ANALYZING
 
+
 # Avoid: Vague, multiple assertions
 def test_video():
     v = Video(...)
@@ -171,13 +172,14 @@ This creates a file in `alembic/versions/`. Edit it to define the migration:
 ```python
 def upgrade() -> None:
     op.create_table(
-        'new_table',
-        sa.Column('id', sa.UUID, primary_key=True),
-        sa.Column('name', sa.String(255), nullable=False),
+        "new_table",
+        sa.Column("id", sa.UUID, primary_key=True),
+        sa.Column("name", sa.String(255), nullable=False),
     )
 
+
 def downgrade() -> None:
-    op.drop_table('new_table')
+    op.drop_table("new_table")
 ```
 
 ### Applying Migrations

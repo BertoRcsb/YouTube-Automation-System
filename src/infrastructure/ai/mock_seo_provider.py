@@ -29,9 +29,7 @@ class MockSeoProvider:
         title_candidates = self._generate_titles(title, keywords, game)
 
         # Generate description
-        generated_description = self._generate_description(
-            title, transcript, keywords, metadata
-        )
+        generated_description = self._generate_description(title, transcript, keywords, metadata)
 
         # Generate tags
         tags = self._generate_tags(keywords, game)
@@ -54,9 +52,7 @@ class MockSeoProvider:
         competition_info = await self.analyze_competition(keywords, game)
 
         # Generate recommendations
-        recommendations = self._generate_recommendations(
-            seo_score, game, keywords
-        )
+        recommendations = self._generate_recommendations(seo_score, game, keywords)
 
         logger.info(
             "seo_generation_complete",
@@ -163,9 +159,7 @@ class MockSeoProvider:
         parts = []
 
         # Hook
-        parts.append(
-            f"Watch {title}! In this video, we showcase incredible moments and gameplay."
-        )
+        parts.append(f"Watch {title}! In this video, we showcase incredible moments and gameplay.")
         parts.append("")
 
         # Content description
@@ -197,7 +191,7 @@ class MockSeoProvider:
         parts.append("0:00 - Intro")
         parts.append("0:30 - Main Content")
         if minutes > 5:
-            parts.append(f"{minutes//2}:00 - Peak Moments")
+            parts.append(f"{minutes // 2}:00 - Peak Moments")
         parts.append(f"{minutes}:00 - Outro")
 
         return "\n".join(parts)
@@ -306,9 +300,7 @@ class MockSeoProvider:
         return min(100.0, score)
 
     @staticmethod
-    def _generate_recommendations(
-        seo_score: float, game: str, keywords: list[str]
-    ) -> list[str]:
+    def _generate_recommendations(seo_score: float, game: str, keywords: list[str]) -> list[str]:
         """Generate SEO improvement recommendations."""
         recommendations = []
 

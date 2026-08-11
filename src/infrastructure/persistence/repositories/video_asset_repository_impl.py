@@ -51,9 +51,7 @@ class VideoAssetRepositoryImpl:
         return [self._model_to_entity(m) for m in models]
 
     async def delete(self, asset_id: UUID) -> None:
-        await self.session.execute(
-            select(VideoAssetModel).where(VideoAssetModel.id == asset_id)
-        )
+        await self.session.execute(select(VideoAssetModel).where(VideoAssetModel.id == asset_id))
         await self.session.flush()
 
     @staticmethod

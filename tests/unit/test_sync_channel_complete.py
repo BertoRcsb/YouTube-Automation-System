@@ -1,439 +1,240 @@
-"""Complete sync channel tests — ETAPA 3: SYNC >= 95%."""
+from dataclasses import dataclass
+from unittest.mock import AsyncMock
 
 import pytest
-from unittest.mock import AsyncMock
-from uuid import uuid4
 
 from src.application.use_cases.channel.sync_channel import SyncChannelUseCase
 from src.domain.entities.channel import Channel
+from src.domain.entities.video import Video
 from src.domain.value_objects.title import Title
+
+
+@dataclass
+class StubChannelData:
+    youtube_channel_id: str
+    name: str
+    description: str | None = None
+    uploads_playlist_id: str | None = None
+
+
+@dataclass
+class StubVideoData:
+    youtube_video_id: str
+    title: str
+    description: str | None = None
+    duration_seconds: float | None = None
+    privacy_status: str | None = None
 
 
 @pytest.mark.unit
 class TestSyncChannelUseCaseComplete:
-    """Complete test suite for SyncChannelUseCase."""
+    @pytest.fixture
+    def channel_repo(self):
+        return AsyncMock()
 
     @pytest.fixture
-    def mocks(self):
-        """Setup mocks."""
-        return {
-            'youtube_client': AsyncMock(),
-            'channel_repo': AsyncMock(),
-            'video_repo': AsyncMock(),
-        }
+    def video_repo(self):
+        return AsyncMock()
+
+    @pytest.fixture
+    def youtube(self):
+        return AsyncMock()
 
     @pytest.fixture
     def sample_channel(self):
-        """Create sample channel."""
-        return Channel(
+        return StubChannelData(
             youtube_channel_id="UCtest123",
             name="Test Gaming Channel",
-            description="Test channel for sync",
+            description="Test channel",
+            uploads_playlist_id="UUtest123",
         )
 
-    @pytest.fixture
-    def sample_video_data(self):
-        """Create sample video data from YouTube API."""
-        return [
-            {
-                "youtube_video_id": "yt_vid_001",
-                "title": "Gaming Session 1",
-                "description": "First gaming session",
-            },
-            {
-                "youtube_video_id": "yt_vid_002",
-                "title": "Gaming Session 2",
-                "description": "Second gaming session",
-            },
+    @pytest.mark.asyncio
+    async def test_sync_new_channel_new_videos(self, youtube, channel_repo, video_repo, sample_channel):
+        youtube.get_authenticated_channel.return_value = sample_channel
+        youtube.list_channel_videos.return_value = (
+            [
+                StubVideoData("vid_001", "Video 1", "Desc 1"),
+                StubVideoData("vid_002", "Video 2", "Desc 2"),
+            ],
+            2,
+        )
+        youtube.enrich_video_metadata.return_value = {
+            "vid_001": StubVideoData("vid_001", "Video 1", "Desc 1", 1800.0, "public"),
+            "vid_002": StubVideoData("vid_002", "Video 2", "Desc 2", 3600.0, "public"),
+        }
+        channel_repo.find_by_youtube_id.return_value = None
+        channel_repo.save = AsyncMock()
+        video_repo.find_by_channel.return_value = []
+        video_repo.bulk_upsert = AsyncMock()
+
+        use_case = SyncChannelUseCase(youtube, channel_repo, video_repo)
+        result = await use_case.execute()
+
+        assert result.videos_found == 2
+        assert result.created == 2
+        assert result.updated == 0
+        assert result.unchanged == 0
+        assert result.pages_fetched == 2
+        assert result.success is True
+        assert channel_repo.save.await_count == 1
+        assert video_repo.bulk_upsert.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_sync_idempotency_skips_existing(self, youtube, channel_repo, video_repo, sample_channel):
+        youtube.get_authenticated_channel.return_value = sample_channel
+        youtube.list_channel_videos.return_value = (
+            [StubVideoData("vid_001", "Video 1", "Desc 1")],
+            1,
+        )
+        youtube.enrich_video_metadata.return_value = {
+            "vid_001": StubVideoData("vid_001", "Video 1", "Desc 1", 1800.0, "public")
+        }
+        channel = Channel("UCtest123", "Test Gaming Channel", "Test channel", entity_id=None)
+        channel_repo.find_by_youtube_id.return_value = channel
+        channel_repo.save = AsyncMock()
+        video_repo.find_by_channel.return_value = [
+            Video(
+                channel_id=channel.id,
+                youtube_video_id="vid_001",
+                title=Title("Video 1"),
+                description="Desc 1",
+                duration_seconds=1800.0,
+            )
         ]
+        video_repo.bulk_upsert = AsyncMock()
 
-    # ========================================================================
-    # TEST: HAPPY PATH - NEW CHANNEL NEW VIDEOS
-    # ========================================================================
-
-    @pytest.mark.asyncio
-    async def test_sync_new_channel_new_videos(self, mocks, sample_channel, sample_video_data):
-        """Test syncing a new channel with new videos."""
-        mocks['youtube_client'].get_authenticated_channel.return_value = {
-            "youtube_channel_id": sample_channel.youtube_channel_id,
-            "name": sample_channel.name,
-            "description": sample_channel.description,
-        }
-        mocks['youtube_client'].list_videos.return_value = sample_video_data
-        mocks['youtube_client'].get_video_duration.return_value = 1800.0
-        mocks['channel_repo'].find_by_youtube_id.return_value = None
-        mocks['video_repo'].find_by_youtube_id.return_value = None
-
-        use_case = SyncChannelUseCase(
-            mocks['youtube_client'],
-            mocks['channel_repo'],
-            mocks['video_repo'],
-        )
-
+        use_case = SyncChannelUseCase(youtube, channel_repo, video_repo)
         result = await use_case.execute()
 
-        assert result['synced'] == 2
-        assert result['skipped'] == 0
-        assert result['failed'] == 0
-        assert result['total'] == 2
-        assert mocks['channel_repo'].save.called
-        assert mocks['video_repo'].save.call_count == 2
-
-    # ========================================================================
-    # TEST: IDEMPOTENCY - SAME VIDEOS TWICE
-    # ========================================================================
+        assert result.created == 0
+        assert result.unchanged == 1
+        video_repo.bulk_upsert.assert_awaited_once_with([])
 
     @pytest.mark.asyncio
-    async def test_sync_idempotency_skips_existing(self, mocks, sample_channel, sample_video_data):
-        """Test that syncing twice skips already-synced videos (idempotency)."""
-        mocks['youtube_client'].get_authenticated_channel.return_value = {
-            "youtube_channel_id": sample_channel.youtube_channel_id,
-            "name": sample_channel.name,
-            "description": sample_channel.description,
-        }
-        mocks['youtube_client'].list_videos.return_value = sample_video_data
-        mocks['channel_repo'].find_by_youtube_id.return_value = sample_channel
-        # All videos already exist
-        mocks['video_repo'].find_by_youtube_id.return_value = True
-
-        use_case = SyncChannelUseCase(
-            mocks['youtube_client'],
-            mocks['channel_repo'],
-            mocks['video_repo'],
+    async def test_sync_updates_changed_video(self, youtube, channel_repo, video_repo, sample_channel):
+        youtube.get_authenticated_channel.return_value = sample_channel
+        youtube.list_channel_videos.return_value = (
+            [StubVideoData("vid_001", "New Title", "New Desc")],
+            1,
         )
+        youtube.enrich_video_metadata.return_value = {
+            "vid_001": StubVideoData("vid_001", "New Title", "New Desc", 3600.0, "private")
+        }
+        channel = Channel("UCtest123", "Test Gaming Channel", "Test channel")
+        channel_repo.find_by_youtube_id.return_value = channel
+        channel_repo.save = AsyncMock()
+        video_repo.find_by_channel.return_value = [
+            Video(
+                channel_id=channel.id,
+                youtube_video_id="vid_001",
+                title=Title("Video 1 old"),
+                description="Old Desc",
+                duration_seconds=1800.0,
+            )
+        ]
+        video_repo.bulk_upsert = AsyncMock()
 
+        use_case = SyncChannelUseCase(youtube, channel_repo, video_repo)
         result = await use_case.execute()
 
-        # All videos should be skipped
-        assert result['synced'] == 0
-        assert result['skipped'] == 2
-        # Video repo save should not be called for skipped videos
-        assert not mocks['video_repo'].save.called
-
-    # ========================================================================
-    # TEST: EMPTY CHANNEL
-    # ========================================================================
+        assert result.updated == 1
+        assert result.created == 0
+        assert result.unchanged == 0
+        assert video_repo.bulk_upsert.await_count == 1
 
     @pytest.mark.asyncio
-    async def test_sync_empty_channel(self, mocks, sample_channel):
-        """Test syncing channel with no videos."""
-        mocks['youtube_client'].get_authenticated_channel.return_value = {
-            "youtube_channel_id": sample_channel.youtube_channel_id,
-            "name": sample_channel.name,
-            "description": sample_channel.description,
-        }
-        mocks['youtube_client'].list_videos.return_value = []
-        mocks['channel_repo'].find_by_youtube_id.return_value = None
+    async def test_sync_zero_videos(self, youtube, channel_repo, video_repo, sample_channel):
+        youtube.get_authenticated_channel.return_value = sample_channel
+        youtube.list_channel_videos.return_value = ([], 1)
+        youtube.enrich_video_metadata.return_value = {}
+        channel_repo.find_by_youtube_id.return_value = None
+        channel_repo.save = AsyncMock()
+        video_repo.find_by_channel.return_value = []
+        video_repo.bulk_upsert = AsyncMock()
 
-        use_case = SyncChannelUseCase(
-            mocks['youtube_client'],
-            mocks['channel_repo'],
-            mocks['video_repo'],
-        )
-
+        use_case = SyncChannelUseCase(youtube, channel_repo, video_repo)
         result = await use_case.execute()
 
-        assert result['synced'] == 0
-        assert result['total'] == 0
-        assert mocks['channel_repo'].save.called
-
-    # ========================================================================
-    # TEST: EXISTING CHANNEL UPDATE
-    # ========================================================================
+        assert result.videos_found == 0
+        assert result.created == 0
+        assert result.success is True
 
     @pytest.mark.asyncio
-    async def test_sync_update_existing_channel(self, mocks, sample_channel):
-        """Test updating existing channel (reuses channel, saves videos)."""
-        mocks['youtube_client'].get_authenticated_channel.return_value = {
-            "youtube_channel_id": sample_channel.youtube_channel_id,
-            "name": "Updated Name",
-            "description": "Updated description",
-        }
-        mocks['youtube_client'].list_videos.return_value = []
-        mocks['channel_repo'].find_by_youtube_id.return_value = sample_channel
-
-        use_case = SyncChannelUseCase(
-            mocks['youtube_client'],
-            mocks['channel_repo'],
-            mocks['video_repo'],
+    async def test_sync_missing_uploads_playlist_fails(self, youtube, channel_repo, video_repo):
+        youtube.get_authenticated_channel.return_value = StubChannelData(
+            youtube_channel_id="UCtest123",
+            name="Test Channel",
+            uploads_playlist_id=None,
         )
 
-        result = await use_case.execute()
+        use_case = SyncChannelUseCase(youtube, channel_repo, video_repo)
 
-        # Channel exists, so save might not be called (or might update in-memory)
-        # But the important part: no exception, and result is valid
-        assert 'channel_id' in result
-        assert result['total'] == 0
-
-    # ========================================================================
-    # TEST: PARTIAL FAILURE
-    # ========================================================================
-
-    @pytest.mark.asyncio
-    async def test_sync_partial_failure(self, mocks, sample_channel, sample_video_data):
-        """Test sync with one video succeeding and one failing."""
-        mocks['youtube_client'].get_authenticated_channel.return_value = {
-            "youtube_channel_id": sample_channel.youtube_channel_id,
-            "name": sample_channel.name,
-            "description": sample_channel.description,
-        }
-        mocks['youtube_client'].list_videos.return_value = sample_video_data
-        mocks['youtube_client'].get_video_duration.return_value = 1800.0
-        mocks['channel_repo'].find_by_youtube_id.return_value = None
-        mocks['video_repo'].find_by_youtube_id.return_value = None
-        # Second save fails
-        mocks['video_repo'].save.side_effect = [None, Exception("Save error")]
-
-        use_case = SyncChannelUseCase(
-            mocks['youtube_client'],
-            mocks['channel_repo'],
-            mocks['video_repo'],
-        )
-
-        result = await use_case.execute()
-
-        # One synced, one failed
-        assert result['synced'] == 1
-        assert result['failed'] == 1
-
-    # ========================================================================
-    # TEST: DURATION FETCH FAILURE (GRACEFUL)
-    # ========================================================================
-
-    @pytest.mark.asyncio
-    async def test_sync_duration_fetch_fails_gracefully(self, mocks, sample_channel, sample_video_data):
-        """Test that duration fetch failure doesn't block video sync."""
-        mocks['youtube_client'].get_authenticated_channel.return_value = {
-            "youtube_channel_id": sample_channel.youtube_channel_id,
-            "name": sample_channel.name,
-            "description": sample_channel.description,
-        }
-        mocks['youtube_client'].list_videos.return_value = sample_video_data
-        mocks['youtube_client'].get_video_duration.side_effect = Exception("Duration API error")
-        mocks['channel_repo'].find_by_youtube_id.return_value = None
-        mocks['video_repo'].find_by_youtube_id.return_value = None
-
-        use_case = SyncChannelUseCase(
-            mocks['youtube_client'],
-            mocks['channel_repo'],
-            mocks['video_repo'],
-        )
-
-        result = await use_case.execute()
-
-        # Videos still sync even if duration fails
-        assert result['synced'] == 2
-        assert result['failed'] == 0
-
-    # ========================================================================
-    # TEST: YOUTUBE AUTH ERROR
-    # ========================================================================
-
-    @pytest.mark.asyncio
-    async def test_sync_youtube_auth_error(self, mocks):
-        """Test sync fails gracefully on YouTube auth error."""
-        mocks['youtube_client'].get_authenticated_channel.side_effect = Exception(
-            "OAuth token invalid"
-        )
-
-        use_case = SyncChannelUseCase(
-            mocks['youtube_client'],
-            mocks['channel_repo'],
-            mocks['video_repo'],
-        )
-
-        with pytest.raises(Exception, match="OAuth token invalid"):
+        with pytest.raises(Exception, match="uploads playlist"):
             await use_case.execute()
 
-    # ========================================================================
-    # TEST: YOUTUBE API ERROR
-    # ========================================================================
+    @pytest.mark.asyncio
+    async def test_sync_updates_existing_channel(self, youtube, channel_repo, video_repo, sample_channel):
+        youtube.get_authenticated_channel.return_value = StubChannelData(
+            youtube_channel_id=sample_channel.youtube_channel_id,
+            name="Updated Name",
+            description="Updated description",
+            uploads_playlist_id="UUtest123",
+        )
+        youtube.list_channel_videos.return_value = ([], 1)
+        youtube.enrich_video_metadata.return_value = {}
+        existing_channel = Channel(
+            youtube_channel_id=sample_channel.youtube_channel_id,
+            name="Old Name",
+            description="Old description",
+        )
+        channel_repo.find_by_youtube_id.return_value = existing_channel
+        channel_repo.save = AsyncMock()
+        video_repo.find_by_channel.return_value = []
+        video_repo.bulk_upsert = AsyncMock()
+
+        result = await SyncChannelUseCase(youtube, channel_repo, video_repo).execute()
+
+        assert result.created == 0
+        channel_repo.save.assert_awaited_once()
+        assert existing_channel.name == "Updated Name"
+        assert existing_channel.description == "Updated description"
 
     @pytest.mark.asyncio
-    async def test_sync_youtube_list_videos_error(self, mocks, sample_channel):
-        """Test sync fails on list_videos error."""
-        mocks['youtube_client'].get_authenticated_channel.return_value = {
-            "youtube_channel_id": sample_channel.youtube_channel_id,
-            "name": sample_channel.name,
-            "description": sample_channel.description,
-        }
-        mocks['youtube_client'].list_videos.side_effect = Exception("YouTube API rate limited")
-
-        use_case = SyncChannelUseCase(
-            mocks['youtube_client'],
-            mocks['channel_repo'],
-            mocks['video_repo'],
+    async def test_sync_bulk_upsert_fallback_to_save(self, youtube, channel_repo, video_repo, sample_channel):
+        youtube.get_authenticated_channel.return_value = sample_channel
+        youtube.list_channel_videos.return_value = (
+            [StubVideoData("", "", "")],
+            1,
         )
+        youtube.enrich_video_metadata.return_value = {}
+        channel_repo.find_by_youtube_id.return_value = None
+        channel_repo.save = AsyncMock()
+        video_repo.find_by_channel.return_value = []
+        video_repo.bulk_upsert = AsyncMock(side_effect=AttributeError())
+        video_repo.save = AsyncMock()
 
-        with pytest.raises(Exception, match="YouTube API rate limited"):
-            await use_case.execute()
+        result = await SyncChannelUseCase(youtube, channel_repo, video_repo).execute()
 
-    # ========================================================================
-    # TEST: CHANNEL REPO ERROR
-    # ========================================================================
+        assert result.created == 1
+        video_repo.save.assert_awaited()
 
     @pytest.mark.asyncio
-    async def test_sync_channel_repo_save_error(self, mocks, sample_channel):
-        """Test sync handles channel repo save error."""
-        mocks['youtube_client'].get_authenticated_channel.return_value = {
-            "youtube_channel_id": sample_channel.youtube_channel_id,
-            "name": sample_channel.name,
-            "description": sample_channel.description,
-        }
-        mocks['youtube_client'].list_videos.return_value = []
-        mocks['channel_repo'].find_by_youtube_id.return_value = None
-        mocks['channel_repo'].save.side_effect = Exception("DB connection lost")
-
-        use_case = SyncChannelUseCase(
-            mocks['youtube_client'],
-            mocks['channel_repo'],
-            mocks['video_repo'],
+    async def test_sync_bulk_upsert_error_maps_to_database_error(
+        self, youtube, channel_repo, video_repo, sample_channel
+    ):
+        youtube.get_authenticated_channel.return_value = sample_channel
+        youtube.list_channel_videos.return_value = (
+            [StubVideoData("vid_fail", "Video fail", "Desc")],
+            1,
         )
-
-        with pytest.raises(Exception, match="DB connection lost"):
-            await use_case.execute()
-
-    # ========================================================================
-    # TEST: MULTIPLE PAGES (PAGINATION)
-    # ========================================================================
-
-    @pytest.mark.asyncio
-    async def test_sync_multiple_pages(self, mocks, sample_channel):
-        """Test syncing videos across multiple pages."""
-        # Simulate 3 pages of videos returned by list_videos
-        videos_all_pages = [
-            {"youtube_video_id": f"vid_{i}", "title": f"Video {i}", "description": f"Desc {i}"}
-            for i in range(50)
-        ]
-
-        mocks['youtube_client'].get_authenticated_channel.return_value = {
-            "youtube_channel_id": sample_channel.youtube_channel_id,
-            "name": sample_channel.name,
-            "description": sample_channel.description,
+        youtube.enrich_video_metadata.return_value = {
+            "vid_fail": StubVideoData("vid_fail", "Video fail", "Desc", 120.0)
         }
-        mocks['youtube_client'].list_videos.return_value = videos_all_pages
-        mocks['youtube_client'].get_video_duration.return_value = 1800.0
-        mocks['channel_repo'].find_by_youtube_id.return_value = None
-        mocks['video_repo'].find_by_youtube_id.return_value = None
+        channel_repo.find_by_youtube_id.return_value = None
+        channel_repo.save = AsyncMock()
+        video_repo.find_by_channel.return_value = []
+        video_repo.bulk_upsert = AsyncMock(side_effect=Exception("db down"))
 
-        use_case = SyncChannelUseCase(
-            mocks['youtube_client'],
-            mocks['channel_repo'],
-            mocks['video_repo'],
-        )
-
-        result = await use_case.execute()
-
-        assert result['synced'] == 50
-        assert result['total'] == 50
-
-    # ========================================================================
-    # TEST: RETURN STRUCTURE
-    # ========================================================================
-
-    @pytest.mark.asyncio
-    async def test_sync_return_structure(self, mocks, sample_channel, sample_video_data):
-        """Test sync returns proper structure."""
-        mocks['youtube_client'].get_authenticated_channel.return_value = {
-            "youtube_channel_id": sample_channel.youtube_channel_id,
-            "name": sample_channel.name,
-            "description": sample_channel.description,
-        }
-        mocks['youtube_client'].list_videos.return_value = sample_video_data
-        mocks['youtube_client'].get_video_duration.return_value = 1800.0
-        mocks['channel_repo'].find_by_youtube_id.return_value = None
-        mocks['video_repo'].find_by_youtube_id.return_value = None
-
-        use_case = SyncChannelUseCase(
-            mocks['youtube_client'],
-            mocks['channel_repo'],
-            mocks['video_repo'],
-        )
-
-        result = await use_case.execute()
-
-        # Check all required fields
-        assert 'channel_id' in result
-        assert 'synced' in result
-        assert 'skipped' in result
-        assert 'failed' in result
-        assert 'total' in result
-        assert isinstance(result['synced'], int)
-        assert isinstance(result['skipped'], int)
-        assert isinstance(result['failed'], int)
-        assert isinstance(result['total'], int)
-
-    # ========================================================================
-    # TEST: MIXED SCENARIO - NEW + SKIPPED + FAILED
-    # ========================================================================
-
-    @pytest.mark.asyncio
-    async def test_sync_mixed_new_skipped_failed(self, mocks, sample_channel):
-        """Test sync with mix of new, skipped, and failed videos."""
-        videos = [
-            {"youtube_video_id": "vid_new_1", "title": "New 1", "description": "New"},
-            {"youtube_video_id": "vid_existing_1", "title": "Existing", "description": "Skip"},
-            {"youtube_video_id": "vid_fail_1", "title": "Will Fail", "description": "Fail"},
-        ]
-
-        mocks['youtube_client'].get_authenticated_channel.return_value = {
-            "youtube_channel_id": sample_channel.youtube_channel_id,
-            "name": sample_channel.name,
-            "description": sample_channel.description,
-        }
-        mocks['youtube_client'].list_videos.return_value = videos
-        mocks['youtube_client'].get_video_duration.return_value = 1800.0
-        mocks['channel_repo'].find_by_youtube_id.return_value = None
-
-        # Simulate different outcomes for each video
-        def find_by_youtube_id_side_effect(vid):
-            if "existing" in vid:
-                return True  # Already exists
-            return None
-
-        def save_side_effect(video):
-            if "fail" in video.youtube_video_id:
-                raise Exception("Save error")
-
-        mocks['video_repo'].find_by_youtube_id.side_effect = find_by_youtube_id_side_effect
-        mocks['video_repo'].save.side_effect = save_side_effect
-
-        use_case = SyncChannelUseCase(
-            mocks['youtube_client'],
-            mocks['channel_repo'],
-            mocks['video_repo'],
-        )
-
-        result = await use_case.execute()
-
-        # One new, one skipped, one failed
-        assert result['synced'] == 1
-        assert result['skipped'] == 1
-        assert result['failed'] == 1
-        assert result['total'] == 3
-
-    # ========================================================================
-    # TEST: CHANNEL ID IN RESULT
-    # ========================================================================
-
-    @pytest.mark.asyncio
-    async def test_sync_includes_channel_id(self, mocks, sample_channel):
-        """Test that sync result includes channel ID."""
-        mocks['youtube_client'].get_authenticated_channel.return_value = {
-            "youtube_channel_id": sample_channel.youtube_channel_id,
-            "name": sample_channel.name,
-            "description": sample_channel.description,
-        }
-        mocks['youtube_client'].list_videos.return_value = []
-        mocks['channel_repo'].find_by_youtube_id.return_value = sample_channel
-
-        use_case = SyncChannelUseCase(
-            mocks['youtube_client'],
-            mocks['channel_repo'],
-            mocks['video_repo'],
-        )
-
-        result = await use_case.execute()
-
-        assert 'channel_id' in result
-        assert result['channel_id'] == str(sample_channel.id)
+        with pytest.raises(Exception, match="db down"):
+            await SyncChannelUseCase(youtube, channel_repo, video_repo).execute()

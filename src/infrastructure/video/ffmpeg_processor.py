@@ -44,9 +44,12 @@ class FFMpegProcessor:
 
             cmd = [
                 "ffmpeg",
-                "-i", input_file,
-                "-vf", f"fps={fps},scale=320:-1",
-                "-vframes", str(max_frames),
+                "-i",
+                input_file,
+                "-vf",
+                f"fps={fps},scale=320:-1",
+                "-vframes",
+                str(max_frames),
                 output_pattern,
             ]
 
@@ -97,10 +100,13 @@ class FFMpegProcessor:
 
             cmd = [
                 "ffmpeg",
-                "-i", input_file,
+                "-i",
+                input_file,
                 "-vn",
-                "-acodec", "pcm_s16le" if output_format == "wav" else "libmp3lame",
-                "-ar", "16000",
+                "-acodec",
+                "pcm_s16le" if output_format == "wav" else "libmp3lame",
+                "-ar",
+                "16000",
                 output_file,
             ]
 
@@ -129,5 +135,6 @@ class FFMpegProcessor:
     def get_duration(input_file: str) -> float:
         """Get video duration in seconds."""
         from src.infrastructure.video.ffprobe import FFProbeWrapper
+
         result = FFProbeWrapper.probe_video(input_file)
         return result.duration_seconds

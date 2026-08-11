@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+DEFAULT_VIDIQ_MCP_URL = "https://mcp.vidiq.com/mcp"
+
+OAUTH_TOKENS_SECRET_KEY = "vidiq_mcp_oauth_tokens"
+OAUTH_CLIENT_INFO_SECRET_KEY = "vidiq_mcp_client_info"
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
+@dataclass(slots=True)
+class VidIQSettings:
+    """Runtime configuration for the vidIQ MCP integration.
+
+    All values come from the environment with safe defaults: credit
+    usage is disabled unless explicitly authorized.
+    """
+
+    mcp_url: str = field(default_factory=lambda: os.getenv("VIDIQ_MCP_URL", DEFAULT_VIDIQ_MCP_URL))
+    allow_credit_usage: bool = field(default_factory=lambda: _env_bool("VIDIQ_ALLOW_CREDIT_USAGE", False))
+    max_credits_per_video: float = field(default_factory=lambda: _env_float("VIDIQ_MAX_CREDITS_PER_VIDEO", 50.0))
+    min_credit_reserve: float = field(default_factory=lambda: _env_float("VIDIQ_MIN_CREDIT_RESERVE", 0.0))
+    expected_channel_id: str = field(
+        default_factory=lambda: os.getenv("VIDIQ_EXPECTED_CHANNEL_ID", "UC6nfEaEIdeBvJzt_jTfE0Dw")
+    )
+    # The OAuth callback listens inside the `api` container; docker-compose
+    # publishes this port to the host so the operator's browser can reach it.
+    oauth_callback_host: str = field(default_factory=lambda: os.getenv("VIDIQ_OAUTH_CALLBACK_HOST", "0.0.0.0"))
+    oauth_callback_port: int = field(default_factory=lambda: int(os.getenv("VIDIQ_OAUTH_CALLBACK_PORT", "8889")))
+    oauth_callback_path: str = field(
+        default_factory=lambda: os.getenv("VIDIQ_OAUTH_CALLBACK_PATH", "/integrations/vidiq/oauth/callback")
+    )
+    # URL the operator's browser is redirected to; must resolve to the
+    # callback listener from the host machine.
+    oauth_redirect_base: str = field(
+        default_factory=lambda: os.getenv("VIDIQ_OAUTH_REDIRECT_BASE", "http://localhost:8889")
+    )
+    request_timeout_seconds: float = field(default_factory=lambda: _env_float("VIDIQ_REQUEST_TIMEOUT", 60.0))
+    job_poll_interval_seconds: float = field(default_factory=lambda: _env_float("VIDIQ_JOB_POLL_INTERVAL", 10.0))
+    job_poll_timeout_seconds: float = field(default_factory=lambda: _env_float("VIDIQ_JOB_POLL_TIMEOUT", 900.0))
+
+    @property
+    def oauth_redirect_uri(self) -> str:
+        return f"{self.oauth_redirect_base.rstrip('/')}{self.oauth_callback_path}"

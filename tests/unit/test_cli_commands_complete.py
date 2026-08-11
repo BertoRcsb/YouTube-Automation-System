@@ -1,23 +1,24 @@
 """Complete CLI command tests — ETAPA 13: CLI >= 90%."""
 
 import os
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
-from unittest.mock import patch, MagicMock, AsyncMock
 from click.testing import CliRunner
 
 from src.interfaces.cli.main import (
-    cli,
-    get_secret_provider,
-    check_python,
+    check_api,
     check_ffmpeg,
     check_ffprobe,
     check_postgres,
+    check_python,
     check_redis,
     check_secret_provider,
-    check_youtube_oauth,
     check_storage,
-    check_api,
     check_worker,
+    check_youtube_oauth,
+    cli,
+    get_secret_provider,
 )
 
 
@@ -33,6 +34,7 @@ class TestCliGetSecretProvider:
             assert provider is not None
             # Should be KeyringSecretProvider instance
             from src.infrastructure.secrets.keyring_provider import KeyringSecretProvider
+
             assert isinstance(provider, KeyringSecretProvider)
 
     def test_get_secret_provider_invalid(self):
@@ -69,7 +71,7 @@ class TestCliCommands:
             with open("client_secret.json", "w") as f:
                 f.write('{"installed": {"client_id": "test"}}')
 
-            with patch('src.interfaces.cli.main.YouTubeOAuthClient') as MockOAuth:
+            with patch("src.interfaces.cli.main.YouTubeOAuthClient") as MockOAuth:
                 mock_oauth = MagicMock()
                 MockOAuth.return_value = mock_oauth
                 mock_oauth.authenticate_user = AsyncMock()
@@ -84,32 +86,54 @@ class TestCliCommands:
 
     def test_health_command_exists(self, runner):
         """Test health command exists and runs."""
-        with patch('src.interfaces.cli.main.check_python', return_value=True):
-            with patch('src.interfaces.cli.main.check_ffmpeg', return_value=True):
-                with patch('src.interfaces.cli.main.check_ffprobe', return_value=True):
-                    with patch('src.interfaces.cli.main.check_postgres', return_value=True):
-                        with patch('src.interfaces.cli.main.check_redis', return_value=True):
-                            with patch('src.interfaces.cli.main.check_api', return_value=True):
-                                with patch('src.interfaces.cli.main.check_worker', return_value=True):
-                                    with patch('src.interfaces.cli.main.check_secret_provider', return_value=True):
-                                        with patch('src.interfaces.cli.main.check_youtube_oauth', return_value=True):
-                                            with patch('src.interfaces.cli.main.check_storage', return_value=True):
+        with patch("src.interfaces.cli.main.check_python", return_value=True):
+            with patch("src.interfaces.cli.main.check_ffmpeg", return_value=True):
+                with patch("src.interfaces.cli.main.check_ffprobe", return_value=True):
+                    with patch("src.interfaces.cli.main.check_postgres", return_value=True):
+                        with patch("src.interfaces.cli.main.check_redis", return_value=True):
+                            with patch("src.interfaces.cli.main.check_api", return_value=True):
+                                with patch(
+                                    "src.interfaces.cli.main.check_worker", return_value=True
+                                ):
+                                    with patch(
+                                        "src.interfaces.cli.main.check_secret_provider",
+                                        return_value=True,
+                                    ):
+                                        with patch(
+                                            "src.interfaces.cli.main.check_youtube_oauth",
+                                            return_value=True,
+                                        ):
+                                            with patch(
+                                                "src.interfaces.cli.main.check_storage",
+                                                return_value=True,
+                                            ):
                                                 result = runner.invoke(cli, ["health"])
 
                                                 assert "System Health Check" in result.output
 
     def test_health_command_shows_status(self, runner):
         """Test health command shows status symbols."""
-        with patch('src.interfaces.cli.main.check_python', return_value=True):
-            with patch('src.interfaces.cli.main.check_ffmpeg', return_value=False):
-                with patch('src.interfaces.cli.main.check_ffprobe', return_value=True):
-                    with patch('src.interfaces.cli.main.check_postgres', return_value=True):
-                        with patch('src.interfaces.cli.main.check_redis', return_value=True):
-                            with patch('src.interfaces.cli.main.check_api', return_value=True):
-                                with patch('src.interfaces.cli.main.check_worker', return_value=True):
-                                    with patch('src.interfaces.cli.main.check_secret_provider', return_value=True):
-                                        with patch('src.interfaces.cli.main.check_youtube_oauth', return_value=True):
-                                            with patch('src.interfaces.cli.main.check_storage', return_value=True):
+        with patch("src.interfaces.cli.main.check_python", return_value=True):
+            with patch("src.interfaces.cli.main.check_ffmpeg", return_value=False):
+                with patch("src.interfaces.cli.main.check_ffprobe", return_value=True):
+                    with patch("src.interfaces.cli.main.check_postgres", return_value=True):
+                        with patch("src.interfaces.cli.main.check_redis", return_value=True):
+                            with patch("src.interfaces.cli.main.check_api", return_value=True):
+                                with patch(
+                                    "src.interfaces.cli.main.check_worker", return_value=True
+                                ):
+                                    with patch(
+                                        "src.interfaces.cli.main.check_secret_provider",
+                                        return_value=True,
+                                    ):
+                                        with patch(
+                                            "src.interfaces.cli.main.check_youtube_oauth",
+                                            return_value=True,
+                                        ):
+                                            with patch(
+                                                "src.interfaces.cli.main.check_storage",
+                                                return_value=True,
+                                            ):
                                                 result = runner.invoke(cli, ["health"])
 
                                                 # Should show failure for FFmpeg
@@ -122,7 +146,7 @@ class TestCliCommands:
 
     def test_analyze_command_success(self, runner):
         """Test analyze command queues task successfully."""
-        with patch('src.interfaces.cli.tasks.analyze_video_task') as mock_task:
+        with patch("src.interfaces.cli.tasks.analyze_video_task") as mock_task:
             mock_message = MagicMock()
             mock_message.message_id = "task-123"
             mock_task.send.return_value = mock_message
@@ -135,7 +159,7 @@ class TestCliCommands:
 
     def test_analyze_command_error(self, runner):
         """Test analyze command error handling."""
-        with patch('src.interfaces.cli.tasks.analyze_video_task') as mock_task:
+        with patch("src.interfaces.cli.tasks.analyze_video_task") as mock_task:
             mock_task.send.side_effect = Exception("Task error")
 
             result = runner.invoke(cli, ["analyze", "video-uuid"])
@@ -149,7 +173,7 @@ class TestCliCommands:
 
     def test_seo_command_success(self, runner):
         """Test SEO command queues task successfully."""
-        with patch('src.interfaces.cli.tasks.generate_seo_task') as mock_task:
+        with patch("src.interfaces.cli.tasks.generate_seo_task") as mock_task:
             mock_message = MagicMock()
             mock_message.message_id = "seo-task-456"
             mock_task.send.return_value = mock_message
@@ -162,7 +186,7 @@ class TestCliCommands:
 
     def test_seo_command_error(self, runner):
         """Test SEO command error handling."""
-        with patch('src.interfaces.cli.tasks.generate_seo_task') as mock_task:
+        with patch("src.interfaces.cli.tasks.generate_seo_task") as mock_task:
             mock_task.send.side_effect = Exception("Task error")
 
             result = runner.invoke(cli, ["seo", "video-uuid"])
@@ -203,12 +227,12 @@ class TestCliHealthChecks:
 
     def test_check_python_valid(self):
         """Test Python version check passes for valid version."""
-        with patch('sys.version_info', (3, 13, 0)):
+        with patch("sys.version_info", (3, 13, 0)):
             assert check_python() is True
 
     def test_check_python_invalid(self):
         """Test Python version check fails for invalid version."""
-        with patch('sys.version_info', (3, 10, 0)):
+        with patch("sys.version_info", (3, 10, 0)):
             assert check_python() is False
 
     # ========================================================================
@@ -217,12 +241,12 @@ class TestCliHealthChecks:
 
     def test_check_ffmpeg_installed(self):
         """Test ffmpeg check when installed."""
-        with patch('shutil.which', return_value="/usr/bin/ffmpeg"):
+        with patch("shutil.which", return_value="/usr/bin/ffmpeg"):
             assert check_ffmpeg() is True
 
     def test_check_ffmpeg_not_installed(self):
         """Test ffmpeg check when not installed."""
-        with patch('shutil.which', return_value=None):
+        with patch("shutil.which", return_value=None):
             assert check_ffmpeg() is False
 
     # ========================================================================
@@ -231,12 +255,12 @@ class TestCliHealthChecks:
 
     def test_check_ffprobe_installed(self):
         """Test ffprobe check when installed."""
-        with patch('shutil.which', return_value="/usr/bin/ffprobe"):
+        with patch("shutil.which", return_value="/usr/bin/ffprobe"):
             assert check_ffprobe() is True
 
     def test_check_ffprobe_not_installed(self):
         """Test ffprobe check when not installed."""
-        with patch('shutil.which', return_value=None):
+        with patch("shutil.which", return_value=None):
             assert check_ffprobe() is False
 
     # ========================================================================
@@ -245,7 +269,7 @@ class TestCliHealthChecks:
 
     def test_check_postgres_connected(self):
         """Test PostgreSQL check when connected."""
-        with patch('psycopg2.connect') as mock_connect:
+        with patch("psycopg2.connect") as mock_connect:
             mock_conn = MagicMock()
             mock_connect.return_value = mock_conn
 
@@ -254,7 +278,7 @@ class TestCliHealthChecks:
 
     def test_check_postgres_not_connected(self):
         """Test PostgreSQL check when connection fails."""
-        with patch('psycopg2.connect', side_effect=Exception("Connection failed")):
+        with patch("psycopg2.connect", side_effect=Exception("Connection failed")):
             assert check_postgres() is False
 
     # ========================================================================
@@ -263,7 +287,7 @@ class TestCliHealthChecks:
 
     def test_check_redis_connected(self):
         """Test Redis check when connected."""
-        with patch('redis.from_url') as mock_redis:
+        with patch("redis.from_url") as mock_redis:
             mock_r = MagicMock()
             mock_redis.return_value = mock_r
 
@@ -272,7 +296,7 @@ class TestCliHealthChecks:
 
     def test_check_redis_not_connected(self):
         """Test Redis check when connection fails."""
-        with patch('redis.from_url', side_effect=Exception("Connection failed")):
+        with patch("redis.from_url", side_effect=Exception("Connection failed")):
             assert check_redis() is False
 
     # ========================================================================
@@ -281,14 +305,14 @@ class TestCliHealthChecks:
 
     def test_check_secret_provider_success(self):
         """Test secret provider check passes."""
-        with patch('src.interfaces.cli.main.get_secret_provider') as mock_get:
+        with patch("src.interfaces.cli.main.get_secret_provider") as mock_get:
             mock_get.return_value = MagicMock()
 
             assert check_secret_provider() is True
 
     def test_check_secret_provider_fail(self):
         """Test secret provider check fails."""
-        with patch('src.interfaces.cli.main.get_secret_provider', side_effect=Exception("Error")):
+        with patch("src.interfaces.cli.main.get_secret_provider", side_effect=Exception("Error")):
             assert check_secret_provider() is False
 
     # ========================================================================
@@ -297,7 +321,7 @@ class TestCliHealthChecks:
 
     def test_check_youtube_oauth_configured(self):
         """Test YouTube OAuth check when configured."""
-        with patch('src.interfaces.cli.main.get_secret_provider') as mock_get:
+        with patch("src.interfaces.cli.main.get_secret_provider") as mock_get:
             mock_provider = AsyncMock()
             mock_provider.exists.return_value = True
             mock_get.return_value = mock_provider
@@ -306,7 +330,7 @@ class TestCliHealthChecks:
 
     def test_check_youtube_oauth_not_configured(self):
         """Test YouTube OAuth check when not configured."""
-        with patch('src.interfaces.cli.main.get_secret_provider') as mock_get:
+        with patch("src.interfaces.cli.main.get_secret_provider") as mock_get:
             mock_provider = AsyncMock()
             mock_provider.exists.return_value = False
             mock_get.return_value = mock_provider
@@ -315,7 +339,7 @@ class TestCliHealthChecks:
 
     def test_check_youtube_oauth_error(self):
         """Test YouTube OAuth check on error."""
-        with patch('src.interfaces.cli.main.get_secret_provider', side_effect=Exception("Error")):
+        with patch("src.interfaces.cli.main.get_secret_provider", side_effect=Exception("Error")):
             assert check_youtube_oauth() is False
 
     # ========================================================================
@@ -324,19 +348,19 @@ class TestCliHealthChecks:
 
     def test_check_storage_exists(self):
         """Test storage check when directory exists."""
-        with patch('os.path.exists', return_value=True):
-            with patch('os.path.isdir', return_value=True):
+        with patch("os.path.exists", return_value=True):
+            with patch("os.path.isdir", return_value=True):
                 assert check_storage() is True
 
     def test_check_storage_not_found(self):
         """Test storage check when directory missing."""
-        with patch('os.path.exists', return_value=False):
+        with patch("os.path.exists", return_value=False):
             assert check_storage() is False
 
     def test_check_storage_not_directory(self):
         """Test storage check when path is not a directory."""
-        with patch('os.path.exists', return_value=True):
-            with patch('os.path.isdir', return_value=False):
+        with patch("os.path.exists", return_value=True):
+            with patch("os.path.isdir", return_value=False):
                 assert check_storage() is False
 
     # ========================================================================
@@ -345,7 +369,7 @@ class TestCliHealthChecks:
 
     def test_check_api_healthy(self):
         """Test API check when API is healthy."""
-        with patch('requests.get') as mock_get:
+        with patch("requests.get") as mock_get:
             mock_response = MagicMock()
             mock_response.status_code = 200
             mock_get.return_value = mock_response
@@ -354,12 +378,12 @@ class TestCliHealthChecks:
 
     def test_check_api_unhealthy(self):
         """Test API check when API is down."""
-        with patch('requests.get', side_effect=Exception("Connection refused")):
+        with patch("requests.get", side_effect=Exception("Connection refused")):
             assert check_api() is False
 
     def test_check_api_bad_status(self):
         """Test API check with bad status code."""
-        with patch('requests.get') as mock_get:
+        with patch("requests.get") as mock_get:
             mock_response = MagicMock()
             mock_response.status_code = 500
             mock_get.return_value = mock_response
@@ -372,7 +396,7 @@ class TestCliHealthChecks:
 
     def test_check_worker_running(self):
         """Test worker check when running."""
-        with patch('redis.from_url') as mock_redis:
+        with patch("redis.from_url") as mock_redis:
             mock_r = MagicMock()
             mock_redis.return_value = mock_r
             mock_r.ping.return_value = True
@@ -381,5 +405,5 @@ class TestCliHealthChecks:
 
     def test_check_worker_not_running(self):
         """Test worker check when not running."""
-        with patch('redis.from_url', side_effect=Exception("Connection refused")):
+        with patch("redis.from_url", side_effect=Exception("Connection refused")):
             assert check_worker() is False

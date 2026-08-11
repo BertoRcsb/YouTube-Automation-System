@@ -83,6 +83,7 @@ External services are accessed through Ports (interfaces).
 class SecretProvider(Protocol):
     async def get(self, key: str) -> str: ...
 
+
 # Adapter (in infrastructure)
 class KeyringSecretProvider:
     async def get(self, key: str) -> str:
@@ -97,6 +98,7 @@ Data access is abstracted through repositories.
 # Domain
 class VideoRepository(Protocol):
     async def save(self, video: Video) -> None: ...
+
 
 # Implementation
 class VideoRepositoryImpl:

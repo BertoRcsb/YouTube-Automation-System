@@ -662,8 +662,8 @@ def _compare_before_to_remote(changeset: dict, remote: dict) -> list[str]:
     ]
     errors = []
     for before_key, remote_key in checks:
-        before_value = _normalize_field(_before_value(changeset, before_key))
-        remote_value = _normalize_field(remote.get(remote_key))
+        before_value = _normalize_for_comparison(_before_value(changeset, before_key), before_key)
+        remote_value = _normalize_for_comparison(remote.get(remote_key), before_key)
         if before_value != remote_value:
             errors.append(
                 f"{before_key}: before={before_value!r} remote={remote_value!r}"
@@ -674,11 +674,11 @@ def _compare_before_to_remote(changeset: dict, remote: dict) -> list[str]:
 def _verify_after_publish(changeset: dict, before_remote: dict, after_remote: dict) -> list[str]:
     approved = changeset["after"]
     errors = []
-    if _normalize_field(after_remote.get("title")) != _normalize_field(approved["title"]):
+    if _normalize_text(after_remote.get("title")) != _normalize_text(approved["title"]):
         errors.append("title did not match approved value")
-    if _normalize_field(after_remote.get("description")) != _normalize_field(approved["description"]):
+    if _normalize_text(after_remote.get("description")) != _normalize_text(approved["description"]):
         errors.append("description did not match approved value")
-    if _normalize_field(after_remote.get("tags")) != _normalize_field(approved["tags"]):
+    if _normalize_tags(after_remote.get("tags")) != _normalize_tags(approved["tags"]):
         errors.append("tags did not match approved value")
 
     unchanged_fields = [
@@ -709,12 +709,36 @@ def _before_value(changeset: dict, key: str):
     return None
 
 
-def _normalize_field(value):
-    if value is None:
-        return [] if isinstance(value, list) else None
-    if isinstance(value, list):
-        return [str(item) for item in value]
+def _normalize_for_comparison(value, field_name: str):
+    if field_name == "tags":
+        return _normalize_tags(value)
+    if field_name in {"title", "description"}:
+        return _normalize_text(value)
+    if field_name in {"category_id", "privacy_status", "published_at", "default_language", "default_audio_language"}:
+        return None if value is None else str(value)
     return value
+
+
+def _normalize_text(value):
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        value = str(value)
+    # Keep semantic content, but ignore serialization noise.
+    normalized = value.replace("\r\n", "\n").replace("\r", "\n")
+    normalized = "\n".join(line.rstrip() for line in normalized.split("\n"))
+    return normalized.strip()
+
+
+def _normalize_tags(value):
+    if value is None:
+        return tuple()
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        value = list(value)
+    normalized = [str(item).strip() for item in value if str(item).strip()]
+    return tuple(sorted(normalized, key=str.casefold))
 
 
 def _async_database_url(url: str) -> str:
@@ -871,7 +895,7 @@ def check_redis() -> bool:
     try:
         import redis
 
-        r = redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"))
+        r = redis.from_url(os.getenv("REDIS_URL", "redis://redis:6379/0"))
         r.ping()
         return True
     except Exception:
@@ -919,10 +943,15 @@ def check_worker() -> bool:
     try:
         import redis
 
-        r = redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"))
+        r = redis.from_url(os.getenv("REDIS_URL", "redis://redis:6379/0"))
         return r.ping()
     except Exception:
         return False
+
+
+from src.interfaces.cli.vidiq_commands import register as _register_vidiq_commands  # noqa: E402
+
+_register_vidiq_commands(cli)
 
 
 if __name__ == "__main__":

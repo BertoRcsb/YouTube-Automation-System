@@ -8,6 +8,7 @@ logger = structlog.get_logger(__name__)
 @dataclass
 class ThumbnailCandidate:
     """Thumbnail candidate."""
+
     frame_path: str
     timestamp_seconds: float
     score: float
@@ -31,20 +32,24 @@ class ThumbnailProvider:
         if not frames or not key_moments:
             # Fallback: use first, middle, last frames
             if frames:
-                candidates.append(ThumbnailCandidate(
-                    frame_path=frames[0],
-                    timestamp_seconds=0.0,
-                    score=0.6,
-                    reason="Opening frame"
-                ))
+                candidates.append(
+                    ThumbnailCandidate(
+                        frame_path=frames[0],
+                        timestamp_seconds=0.0,
+                        score=0.6,
+                        reason="Opening frame",
+                    )
+                )
                 if len(frames) > 2:
                     mid_idx = len(frames) // 2
-                    candidates.append(ThumbnailCandidate(
-                        frame_path=frames[mid_idx],
-                        timestamp_seconds=float(mid_idx * 5),  # 5-second intervals
-                        score=0.7,
-                        reason="Climax moment"
-                    ))
+                    candidates.append(
+                        ThumbnailCandidate(
+                            frame_path=frames[mid_idx],
+                            timestamp_seconds=float(mid_idx * 5),  # 5-second intervals
+                            score=0.7,
+                            reason="Climax moment",
+                        )
+                    )
             return candidates
 
         # Score frames based on key moments
@@ -52,10 +57,11 @@ class ThumbnailProvider:
             timestamp = i * 5.0  # Assume 5-second intervals
 
             # Find nearest key moment
-            nearest_moment = min(
-                key_moments,
-                key=lambda m: abs(m.get("timestamp", 0) - timestamp)
-            ) if key_moments else None
+            nearest_moment = (
+                min(key_moments, key=lambda m: abs(m.get("timestamp", 0) - timestamp))
+                if key_moments
+                else None
+            )
 
             score = 0.5
             reason = "Generic frame"
@@ -74,12 +80,11 @@ class ThumbnailProvider:
                 else:
                     reason = f"{moment_type} moment"
 
-            candidates.append(ThumbnailCandidate(
-                frame_path=frame,
-                timestamp_seconds=timestamp,
-                score=score,
-                reason=reason
-            ))
+            candidates.append(
+                ThumbnailCandidate(
+                    frame_path=frame, timestamp_seconds=timestamp, score=score, reason=reason
+                )
+            )
 
         # Sort by score and return top 5
         candidates.sort(key=lambda x: x.score, reverse=True)

@@ -1,4 +1,4 @@
-.PHONY: setup dev down test test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze seo approve publish security quality architecture
+.PHONY: setup dev down test test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze analyze-async analysis-status process seo approve publish security quality architecture vidiq-auth vidiq-doctor doctor
 
 setup:
 	pip install -e ".[dev]"
@@ -99,8 +99,46 @@ sync-async:
 	python3 -m src.interfaces.cli.main sync-async
 
 analyze:
-	@read -p "Video ID: " video_id; \
-	python3 -m src.interfaces.cli.main analyze $$video_id
+	@set -e; \
+	if [ -z "$$VIDEO_ID" ]; then \
+		read -p "Video ID: " video_id; \
+	else \
+		video_id="$$VIDEO_ID"; \
+	fi; \
+	docker compose exec -T -e VIDIQ_CREDITS="$$VIDIQ_CREDITS" -e ANALYZE_TIMEOUT="$${ANALYZE_TIMEOUT:-1800}" api python3 -m src.interfaces.cli.main analyze-wait "$$video_id"
+
+analyze-async:
+	@set -e; \
+	if [ -z "$$VIDEO_ID" ]; then \
+		echo "VIDEO_ID is required"; \
+		exit 1; \
+	fi; \
+	docker compose exec -T -e VIDIQ_CREDITS="$$VIDIQ_CREDITS" api python3 -m src.interfaces.cli.main analyze-async "$$VIDEO_ID"
+
+analysis-status:
+	@set -e; \
+	if [ -z "$$VIDEO_ID" ]; then \
+		echo "VIDEO_ID is required"; \
+		exit 1; \
+	fi; \
+	docker compose exec -T api python3 -m src.interfaces.cli.main analysis-status "$$VIDEO_ID"
+
+process:
+	@set -e; \
+	if [ -z "$$VIDEO_ID" ]; then \
+		echo "VIDEO_ID is required"; \
+		exit 1; \
+	fi; \
+	docker compose exec -T -e VIDIQ_CREDITS="$$VIDIQ_CREDITS" -e ANALYZE_TIMEOUT="$${ANALYZE_TIMEOUT:-1800}" api python3 -m src.interfaces.cli.main process "$$VIDEO_ID"
+
+vidiq-auth:
+	docker compose exec -T api python3 -m src.interfaces.cli.main vidiq-auth
+
+vidiq-doctor:
+	docker compose exec -T api python3 -m src.interfaces.cli.main vidiq-doctor
+
+doctor:
+	docker compose exec -T api python3 -m src.interfaces.cli.main doctor
 
 seo:
 	@read -p "Video ID: " video_id; \

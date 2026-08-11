@@ -51,7 +51,4 @@ class SeoAnalysis:
         return hash(self.id)
 
     def __repr__(self) -> str:
-        return (
-            f"SeoAnalysis(id={self.id}, video_id={self.video_id}, "
-            f"score={self.seo_score})"
-        )
+        return f"SeoAnalysis(id={self.id}, video_id={self.video_id}, score={self.seo_score})"

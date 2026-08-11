@@ -106,6 +106,7 @@ SENSITIVE_FIELDS = {
     "private_key",
 }
 
+
 def sanitize_log_entry(entry: dict) -> dict:
     for key in SENSITIVE_FIELDS:
         if key in entry:

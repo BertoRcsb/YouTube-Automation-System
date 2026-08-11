@@ -1,13 +1,15 @@
 """Improved unit tests for use cases with proper mocking."""
 
-import pytest
-from unittest.mock import AsyncMock, MagicMock
+import contextlib
+from unittest.mock import AsyncMock
 from uuid import uuid4
+
+import pytest
 
 from src.application.use_cases.publishing.approve_video import ApproveVideoUseCase
 from src.application.use_cases.seo.generate_seo import GenerateSeoUseCase
-from src.domain.entities.video import Video
 from src.domain.entities.publication import Publication
+from src.domain.entities.video import Video
 from src.domain.enums.publication_status import PublicationStatus
 from src.domain.value_objects.title import Title
 
@@ -147,10 +149,8 @@ class TestGenerateSeoUseCaseImproved:
         )
 
         video_id = uuid4()
-        try:
+        with contextlib.suppress(Exception):
             await use_case.execute(video_id)
-        except Exception:
-            pass
 
         mock_video_repo.find_by_id.assert_called_once_with(video_id)
 
@@ -180,10 +180,8 @@ class TestGenerateSeoUseCaseImproved:
         )
 
         # Just test that repositories are called
-        try:
+        with contextlib.suppress(Exception):
             await use_case.execute(video.id)
-        except Exception:
-            pass
 
         assert mock_video_repo.find_by_id.called
         assert mock_analysis_repo.find_edit_plan_by_video.called
