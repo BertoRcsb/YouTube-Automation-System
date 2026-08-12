@@ -1,0 +1,18 @@
+{
+  "youtube_video_id": "YyjPoVyb46E",
+  "internal_video_id": "065258ad-627f-4c97-99b7-db6d98443f4d",
+  "source": "youtube",
+  "run_id": "4e21cd76-fa0e-4609-adab-4d5acdd29634",
+  "status": "BLOCKED",
+  "blocker": "VIDIQ_CREDITS_INSUFFICIENT",
+  "error": "Tool 'vidiq_video_watch' cost 25.0 would break VIDIQ_MIN_CREDIT_RESERVE=0.0 (balance 5.0, spent 0.0)",
+  "sections": {
+    "TOOL_DISCOVERY": "PASS",
+    "BALANCE": 5.0
+  },
+  "evidence_path": null,
+  "artifacts": {},
+  "credits_used": 0.0,
+  "created_at": "2026-08-12T05:26:02.706035+00:00",
+  "updated_at": "2026-08-12T05:26:06.455299+00:00"
+}

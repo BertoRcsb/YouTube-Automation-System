@@ -54,15 +54,27 @@ class VidIQAnalysisPipeline:
 
     async def execute(self, run: AnalysisRun, *, private: bool = False) -> AnalysisRun:
         self.run_store.mark_running(run)
+
+        # Handle deterministic blockers early (before client initialization)
         try:
             await self.client.connect()
-        except (VidIQAuthRequiredError, VidIQMcpAuthError) as exc:
+        except VidIQAuthRequiredError as exc:
+            logger.error("vidiq_auth_required", run_id=run.run_id, error=str(exc))
             self.run_store.mark_blocked(run, "VIDIQ_AUTH_REQUIRED", str(exc))
+            await self.client.close()
+            return run
+        except VidIQMcpAuthError as exc:
+            logger.error("vidiq_mcp_auth_error", run_id=run.run_id, error=str(exc))
+            self.run_store.mark_blocked(run, "VIDIQ_AUTH_REQUIRED", str(exc))
+            await self.client.close()
             return run
         except VidIQMcpDependencyError as exc:
+            logger.error("vidiq_runtime_integration_required", run_id=run.run_id, error=str(exc))
             self.run_store.mark_blocked(run, "VIDIQ_RUNTIME_INTEGRATION_REQUIRED", str(exc))
+            await self.client.close()
             return run
 
+        # Main analysis flow
         try:
             await self.client.list_tools()
             run.sections["TOOL_DISCOVERY"] = "PASS"
@@ -100,26 +112,43 @@ class VidIQAnalysisPipeline:
             run.credits_used = self.provider.guard.spent
             self._write_artifacts(run, evidence)
             self.run_store.mark_completed(run)
-        except (VidIQAuthRequiredError, VidIQMcpAuthError) as exc:
+
+        # Deterministic blockers (no retry)
+        except VidIQAuthRequiredError as exc:
+            logger.error("vidiq_auth_required_during_analysis", run_id=run.run_id, error=str(exc))
+            self.run_store.mark_blocked(run, "VIDIQ_AUTH_REQUIRED", str(exc))
+        except VidIQMcpAuthError as exc:
+            logger.error("vidiq_mcp_auth_error_during_analysis", run_id=run.run_id, error=str(exc))
             self.run_store.mark_blocked(run, "VIDIQ_AUTH_REQUIRED", str(exc))
         except CreditApprovalRequiredError as exc:
+            logger.error("vidiq_credit_approval_required", run_id=run.run_id, error=str(exc))
             run.sections["VIDEO_WATCH"] = "CREDIT_APPROVAL_REQUIRED"
             self.run_store.mark_blocked(run, "VIDIQ_CREDIT_APPROVAL_REQUIRED", str(exc))
         except InsufficientCreditsError as exc:
+            logger.error("vidiq_credits_insufficient", run_id=run.run_id, error=str(exc))
             self.run_store.mark_blocked(run, "VIDIQ_CREDITS_INSUFFICIENT", str(exc))
         except PrivateVideoUnavailableError as exc:
+            logger.error("private_video_unavailable", run_id=run.run_id, error=str(exc))
             run.sections["VIDEO_WATCH"] = "UNAVAILABLE"
             self.run_store.mark_blocked(run, "PRIVATE_VIDEO_UNDERSTANDING_UNAVAILABLE", str(exc))
         except ProviderCapabilityError as exc:
+            logger.error("provider_capability_error", run_id=run.run_id, error=str(exc))
             self.run_store.mark_blocked(run, "VIDIQ_RUNTIME_INTEGRATION_REQUIRED", str(exc))
+
+        # Transient errors (can retry, but marked as failed)
         except TransientProviderError as exc:
+            logger.error("transient_provider_error", run_id=run.run_id, error=str(exc))
             self.run_store.mark_failed(run, str(exc))
-        except Exception as exc:  # noqa: BLE001 - runs must always reach a terminal state
-            logger.error("vidiq_analysis_failed", run_id=run.run_id, error=str(exc))
+
+        # Catch-all for unexpected errors
+        except Exception as exc:  # noqa: BLE001 - runs must always reach terminal state
+            logger.error("vidiq_analysis_failed_unexpected", run_id=run.run_id, error=str(exc))
             self.run_store.mark_failed(run, str(exc))
+
         finally:
             run.credits_used = self.provider.guard.spent
             await self.client.close()
+
         return run
 
     def _write_artifacts(self, run: AnalysisRun, evidence: dict[str, Any]) -> None:

@@ -430,13 +430,24 @@ async def _queue_analysis_async(video_id: str) -> dict | None:
 
 
 def _wait_for_run(youtube_video_id: str, run_id: str, timeout: float) -> str | None:
+    """Poll for run completion or blocking.
+
+    Returns status if run reaches terminal state, None if timeout.
+    Terminal states are COMPLETED, FAILED, or BLOCKED.
+    """
     store = AnalysisRunStore()
     deadline = time.monotonic() + timeout
+    poll_interval = 2  # Check every 2 seconds for faster blocker detection
+
     while time.monotonic() < deadline:
         run = store.get(youtube_video_id, run_id)
-        if run is not None and run.is_terminal:
-            return run.status
-        time.sleep(3)
+        if run is not None:
+            if run.is_terminal:
+                return run.status
+            # Log progress
+            if run.status == "RUNNING":
+                click.echo(f"  … polling {run_id} ({int(deadline - time.monotonic())}s remaining)")
+        time.sleep(poll_interval)
     return None
 
 
