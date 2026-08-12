@@ -17,7 +17,7 @@ from src.application.use_cases.video.analyze_video import (
     VideoNotFoundError,
 )
 from src.infrastructure.ai.mock_ai_provider import MockAiProvider
-from src.infrastructure.ai.mock_seo_provider import MockSeoProvider
+from src.infrastructure.ai.real_seo_provider import MetadataRecoverySeoProvider
 from src.infrastructure.persistence.database import get_db_context
 from src.infrastructure.persistence.repositories.analysis_repository_impl import (
     AnalysisRepositoryImpl,
@@ -212,11 +212,18 @@ async def _async_generate_seo(video_id: str) -> dict[str, object]:
     """Async wrapper for SEO generation.
 
     Accepts an internal UUID string or a YouTube video ID.
+    Uses METADATA_RECOVERY provider for real SEO generation.
     """
     async with get_db_context() as session:
         video_repo = VideoRepositoryImpl(session)
         analysis_repo = AnalysisRepositoryImpl(session)
-        seo_provider = MockSeoProvider()
+
+        # Real SEO provider: metadata recovery from YouTube API + channel history
+        seo_provider = MetadataRecoverySeoProvider(
+            youtube_client=None,  # Not needed for metadata recovery mode
+            video_repo=video_repo,
+            channel_repo=None,  # Optional for future channel history analysis
+        )
 
         use_case = GenerateSeoUseCase(
             video_repo=video_repo,

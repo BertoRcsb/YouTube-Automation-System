@@ -12,7 +12,7 @@ class SeoGenerationResult:
     hashtags: list[str]
     keywords: list[str]
     search_intent: str
-    seo_score: float
+    seo_score: float | None  # None if VIDEO_WATCH data not available
     competition_info: dict
     recommendations: list[str]
 

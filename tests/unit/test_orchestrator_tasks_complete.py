@@ -326,7 +326,7 @@ class TestAsyncGenerateSeoWrapper:
 
             with patch("src.interfaces.cli.tasks.VideoRepositoryImpl") as MockVideoRepo:
                 with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl") as MockAnalysisRepo:
-                    with patch("src.interfaces.cli.tasks.MockSeoProvider") as MockSEO:
+                    with patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider") as MockSEO:
                         with patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as MockUseCase:
                             mock_use_case = AsyncMock()
                             mock_use_case.execute.return_value = {
@@ -352,7 +352,7 @@ class TestAsyncGenerateSeoWrapper:
 
             with patch("src.interfaces.cli.tasks.VideoRepositoryImpl"):
                 with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"):
-                    with patch("src.interfaces.cli.tasks.MockSeoProvider"):
+                    with patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider"):
                         with patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as MockUseCase:
                             mock_use_case = AsyncMock()
                             mock_use_case.execute.return_value = {"video_id": video_id}
@@ -374,7 +374,7 @@ class TestAsyncGenerateSeoWrapper:
 
             with patch("src.interfaces.cli.tasks.VideoRepositoryImpl") as MockVideoRepo:
                 with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl") as MockAnalysisRepo:
-                    with patch("src.interfaces.cli.tasks.MockSeoProvider"):
+                    with patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider"):
                         with patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as MockUseCase:
                             mock_use_case = AsyncMock()
                             mock_use_case.execute.return_value = {"video_id": video_id}
@@ -397,7 +397,7 @@ class TestAsyncGenerateSeoWrapper:
 
             with patch("src.interfaces.cli.tasks.VideoRepositoryImpl"):
                 with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"):
-                    with patch("src.interfaces.cli.tasks.MockSeoProvider") as MockSEO:
+                    with patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider") as MockSEO:
                         with patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as MockUseCase:
                             mock_use_case = AsyncMock()
                             mock_use_case.execute.return_value = {"video_id": video_id}
@@ -430,7 +430,7 @@ class TestAsyncGenerateSeoWrapper:
 
             with patch("src.interfaces.cli.tasks.VideoRepositoryImpl"):
                 with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"):
-                    with patch("src.interfaces.cli.tasks.MockSeoProvider"):
+                    with patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider"):
                         with patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as MockUseCase:
                             expected = {
                                 "video_id": video_id,
@@ -569,7 +569,7 @@ class TestVideoIdentityResolution:
                 MockVideoRepo.return_value = mock_repo
 
                 with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"):
-                    with patch("src.interfaces.cli.tasks.MockSeoProvider"):
+                    with patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider"):
                         with patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as MockUseCase:
                             mock_use_case = AsyncMock()
                             mock_use_case.execute.return_value = {

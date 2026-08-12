@@ -14,7 +14,7 @@ class SeoAnalysis:
         description: str,
         tags: Tags,
         keywords: list[str],
-        seo_score: SeoScore,
+        seo_score: SeoScore | None,
         entity_id: UUID | None = None,
         recommendations: list[str] | None = None,
         hashtags: list[str] | None = None,

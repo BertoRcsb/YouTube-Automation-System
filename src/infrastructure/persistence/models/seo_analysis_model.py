@@ -18,7 +18,7 @@ class SeoAnalysisModel(Base):
     tags: Mapped[list[Any]] = mapped_column(JSON, default=list)
     keywords: Mapped[list[Any]] = mapped_column(JSON, default=list)
     hashtags: Mapped[list[Any]] = mapped_column(JSON, default=list)
-    seo_score: Mapped[float] = mapped_column(Float)
+    seo_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     recommendations: Mapped[list[Any]] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

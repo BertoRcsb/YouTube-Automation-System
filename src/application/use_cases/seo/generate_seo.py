@@ -123,7 +123,7 @@ class GenerateSeoUseCase:
                 tags=Tags(seo_result.tags),
                 keywords=seo_result.keywords,
                 hashtags=seo_result.hashtags,
-                seo_score=SeoScore(seo_result.seo_score),
+                seo_score=SeoScore(seo_result.seo_score) if seo_result.seo_score is not None else None,
                 recommendations=seo_result.recommendations,
             )
 
