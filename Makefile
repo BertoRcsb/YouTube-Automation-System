@@ -1,4 +1,4 @@
-.PHONY: setup dev down test test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze analyze-async analysis-status process seo approve publish security quality architecture vidiq-auth vidiq-doctor doctor
+.PHONY: setup dev down test test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze analyze-async analysis-status process seo approve publish autonomous-publish autonomous-publish-help security quality architecture vidiq-auth vidiq-doctor doctor
 
 setup:
 	pip install -e ".[dev]"
@@ -164,6 +164,22 @@ publish:
 		exit 1; \
 	fi; \
 	docker compose exec -T api python3 -m src.interfaces.cli.main publish "$$VIDEO_ID"
+
+autonomous-publish:
+	@set -e; \
+	if [ -z "$$VIDEO_ID" ]; then \
+		echo "VIDEO_ID is required"; \
+		exit 1; \
+	fi; \
+	if [ -z "$$FINAL_PRIVACY" ]; then \
+		echo "FINAL_PRIVACY is required"; \
+		exit 1; \
+	fi; \
+	docker compose exec -T api python3 -m src.interfaces.cli.main autonomous-publish "$$VIDEO_ID" --final-privacy "$$FINAL_PRIVACY"
+
+autonomous-publish-help:
+	@echo "Usage: make autonomous-publish VIDEO_ID=<id> FINAL_PRIVACY=public"
+	@echo "Runs the autonomous multi-source pipeline and performs safe publication when approved."
 
 shell:
 	docker compose exec api python3

@@ -37,6 +37,7 @@ class TestAnalyzeVideoUseCase:
             game="arma-reforger",
             description="Test video for analysis",
             duration_seconds=1800.0,
+            source="local_file",
         )
 
     @pytest.fixture

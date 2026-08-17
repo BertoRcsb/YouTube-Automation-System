@@ -1,6 +1,6 @@
+import asyncio
 import hashlib
 import json
-import asyncio
 import os
 import sys
 from datetime import UTC, datetime
@@ -9,6 +9,7 @@ from pathlib import Path
 import click
 import structlog
 
+from src.application.use_cases.autonomous_publish import AutonomousPublishUseCase
 from src.infrastructure.ai.mock_seo_provider import MockSeoProvider
 from src.infrastructure.secrets.keyring_provider import KeyringSecretProvider
 from src.infrastructure.youtube.youtube_client import YouTubeClient
@@ -82,7 +83,7 @@ def health():
         "Python": check_python(),
         "FFmpeg": check_ffmpeg(),
         "FFprobe": check_ffprobe(),
-        "PostgreSQL": check_postgres(),
+        "PostgreSQL": asyncio.run(_check_postgres_async()),
         "Redis": check_redis(),
         "API": check_api(),
         "Worker": check_worker(),
@@ -466,7 +467,7 @@ def _format_video_inspection(result: dict) -> str:
 def _format_video_optimization(result: dict) -> str:
     video = result["video"]
     proposal = result["proposal"]
-    snapshot = result["snapshot"]
+    _snapshot = result["snapshot"]
     changeset = result["changeset"]
     return "\n".join(
         [
@@ -501,8 +502,8 @@ def _format_video_optimization(result: dict) -> str:
             "- publishedAt",
             "",
             "REAL AI PROVIDER: BLOCKED",
-            f"SNAPSHOT BEFORE: PASS",
-            f"ROLLBACK DATA: PASS",
+            "SNAPSHOT BEFORE: PASS",
+            "ROLLBACK DATA: PASS",
             f"CHANGESET ID: {changeset['changeset_id']}",
             f"CHANGESET STATUS: {changeset['state']}",
             "REMOTE WRITE: NOT EXECUTED",
@@ -529,7 +530,7 @@ def _find_client_secrets_path() -> str | None:
     return None
 
 
-class ActionRequiredWriteOAuth(Exception):
+class ActionRequiredWriteOAuthError(Exception):
     """Raised when the current OAuth token does not include write scope."""
 
 
@@ -542,7 +543,7 @@ async def _publish_approved_metadata(video_id: str) -> dict:
     oauth_client = YouTubeOAuthClient(get_secret_provider())
     credentials = await oauth_client.get_authenticated_service()
     if not _has_write_scope(credentials):
-        raise ActionRequiredWriteOAuth()
+        raise ActionRequiredWriteOAuthError()
 
     youtube_client = YouTubeClient(credentials)
     before_remote = await youtube_client.get_video_details(video_id)
@@ -719,6 +720,9 @@ def _normalize_for_comparison(value, field_name: str):
     return value
 
 
+_normalize_field = _normalize_for_comparison
+
+
 def _normalize_text(value):
     if value is None:
         return None
@@ -732,7 +736,7 @@ def _normalize_text(value):
 
 def _normalize_tags(value):
     if value is None:
-        return tuple()
+        return ()
     if isinstance(value, str):
         value = [value]
     if not isinstance(value, list):
@@ -836,7 +840,7 @@ def publish(video_id):
         click.echo("Remote Verification: PASS")
         click.echo("Unexpected Changes: ZERO")
         click.echo("Status: VERIFIED")
-    except ActionRequiredWriteOAuth:
+    except ActionRequiredWriteOAuthError:
         click.echo("ACTION_REQUIRED_WRITE_OAUTH", err=True)
         sys.exit(1)
     except RemoteStateChangedError as e:
@@ -844,11 +848,31 @@ def publish(video_id):
         click.echo(str(e), err=True)
         sys.exit(1)
     except Exception as e:
-        try:
+        from contextlib import suppress
+
+        with suppress(Exception):
             _mark_latest_changeset_failed(video_id, str(e))
-        except Exception:
-            pass
         click.echo(f"✗ Publish failed: {e}", err=True)
+        sys.exit(1)
+
+
+@cli.command(name="autonomous-publish")
+@click.argument("video_id")
+@click.option("--final-privacy", default="public", type=click.Choice(["private", "unlisted", "public"]))
+def autonomous_publish(video_id: str, final_privacy: str):
+    """Run the autonomous multi-source pipeline."""
+    try:
+        result = asyncio.run(
+            AutonomousPublishUseCase().execute(video_id, final_privacy=final_privacy)
+        )
+        click.echo("Autonomous Publish")
+        click.echo("=" * 50)
+        for key, value in result.summary.items():
+            click.echo(f"{key}: {value}")
+        click.echo(f"SNAPSHOT: {result.snapshot_path}")
+        click.echo(f"CHANGESET: {result.changeset_path}")
+    except Exception as e:
+        click.echo(f"✗ Autonomous publish failed: {e}", err=True)
         sys.exit(1)
 
 
@@ -873,21 +897,26 @@ def check_ffprobe() -> bool:
     return shutil.which("ffprobe") is not None
 
 
-def check_postgres() -> bool:
-    """Check PostgreSQL connection."""
+async def _check_postgres_async() -> bool:
+    """Check PostgreSQL connection asynchronously."""
     try:
-        import psycopg2
+        import asyncpg
 
-        conn = psycopg2.connect(
+        conn = await asyncpg.connect(
             host=os.getenv("DB_HOST", "postgres"),
             user=os.getenv("POSTGRES_USER", "youtube"),
             password=os.getenv("POSTGRES_PASSWORD", "youtube"),
             database=os.getenv("POSTGRES_DB", "youtube_automation"),
         )
-        conn.close()
+        await conn.close()
         return True
     except Exception:
         return False
+
+
+def check_postgres() -> bool:
+    """Check PostgreSQL connection (deprecated, use _check_postgres_async)."""
+    return asyncio.run(_check_postgres_async())
 
 
 def check_redis() -> bool:

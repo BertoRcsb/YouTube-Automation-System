@@ -69,7 +69,9 @@ class AnalyzeVideoUseCase:
             if self._requires_local_file(source):
                 return await self._analyze_local_video(video)
             return await self._analyze_youtube_video(video)
-        except (DeterministicAnalysisError, ProviderCapabilityError, VideoSourceUnavailableError):
+        except DeterministicAnalysisError as e:
+            raise AnalysisError(str(e)) from e
+        except (ProviderCapabilityError, VideoSourceUnavailableError):
             raise
         except FFProbeError as e:
             raise AnalysisError(f"Video probe failed: {e}") from e
@@ -113,17 +115,24 @@ class AnalyzeVideoUseCase:
         await self.analysis_repo.save_edit_plan(edit_plan)
         video.mark_as_analyzed()
         await self.video_repo.save(video)
+        cut_duration = VideoAnalysisService.get_cut_duration(edit_plan)
+        keep_duration = VideoAnalysisService.get_keep_duration(edit_plan)
+        total_duration = probe_result.duration_seconds
+        compression_ratio = 1.0 - (cut_duration / total_duration) if total_duration > 0 else 1.0
         return {
             "video_id": str(video.id),
             "status": "success",
             "analysis_mode": "LOCAL_FILE",
             "local_file_required": True,
-            "duration_seconds": probe_result.duration_seconds,
+            "duration_seconds": total_duration,
             "engagement_score": analysis.engagement_score,
             "key_moments": len(analysis.key_moments),
             "pacing_issues": len(analysis.pacing_issues),
             "segments_generated": len(edit_plan.segments),
             "recommendations": analysis.recommendations,
+            "cut_duration_seconds": cut_duration,
+            "keep_duration_seconds": keep_duration,
+            "compression_ratio": compression_ratio,
         }
 
     async def _analyze_youtube_video(self, video: Video) -> dict:
