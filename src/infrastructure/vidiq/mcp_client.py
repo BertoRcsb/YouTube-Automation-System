@@ -18,17 +18,21 @@ from src.infrastructure.vidiq.settings import VidIQSettings
 
 logger = structlog.get_logger(__name__)
 
+ClientSession: Any
+streamable_http_client: Any
+create_mcp_http_client: Any
+MCP_IMPORT_ERROR: Exception | None
+
 try:
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
     from mcp.shared._httpx_utils import create_mcp_http_client
-except Exception as exc:  # pragma: no cover - dependency wiring is validated in runtime/tests
-    ClientSession = None  # type: ignore[assignment]
-    streamable_http_client = None  # type: ignore[assignment]
-    create_mcp_http_client = None  # type: ignore[assignment]
-    MCP_IMPORT_ERROR: Exception | None = exc
-else:
     MCP_IMPORT_ERROR = None
+except Exception as exc:  # pragma: no cover - dependency wiring is validated in runtime/tests
+    ClientSession = None
+    streamable_http_client = None
+    create_mcp_http_client = None
+    MCP_IMPORT_ERROR = exc
 
 
 class VidIQMcpError(Exception):

@@ -39,7 +39,7 @@ class VidIQJobStore:
     """File-based job persistence under the shared storage volume."""
 
     def __init__(self, storage_path: str | None = None):
-        base = storage_path or os.getenv("STORAGE_PATH", "./storage")
+        base: str = storage_path or os.getenv("STORAGE_PATH") or "./storage"
         self._dir = Path(base) / "vidiq_jobs"
 
     def find(self, youtube_video_id: str, tool: str) -> VidIQJobRecord | None:

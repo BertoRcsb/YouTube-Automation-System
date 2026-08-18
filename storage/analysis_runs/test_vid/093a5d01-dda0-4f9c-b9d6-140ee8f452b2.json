@@ -1,0 +1,19 @@
+{
+  "youtube_video_id": "test_vid",
+  "internal_video_id": "416df8b5-b001-42d5-a1dc-5e0c62071626",
+  "source": "youtube",
+  "run_id": "093a5d01-dda0-4f9c-b9d6-140ee8f452b2",
+  "status": "BLOCKED",
+  "blocker": "VIDIQ_CREDIT_APPROVAL_REQUIRED",
+  "error": "Need approval",
+  "sections": {
+    "TOOL_DISCOVERY": "PASS",
+    "BALANCE": 0,
+    "VIDEO_WATCH": "CREDIT_APPROVAL_REQUIRED"
+  },
+  "evidence_path": null,
+  "artifacts": {},
+  "credits_used": 0.0,
+  "created_at": "2026-08-17T22:50:41.622848+00:00",
+  "updated_at": "2026-08-17T22:50:41.626968+00:00"
+}

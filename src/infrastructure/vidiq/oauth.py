@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import structlog
@@ -9,15 +10,18 @@ from src.application.ports.secret_provider import SecretProvider
 from src.infrastructure.vidiq.settings import VidIQSettings
 from src.infrastructure.vidiq.token_storage import SecretProviderMcpTokenStorage
 
+OAuthClientProvider: Any
+OAuthClientMetadata: Any
+_MCP_IMPORT_ERROR: Exception | None
+
 try:
     from mcp.client.auth import OAuthClientProvider
     from mcp.shared.auth import OAuthClientMetadata
-except Exception as exc:  # pragma: no cover - dependency wiring validated at runtime
-    OAuthClientProvider = None  # type: ignore[assignment]
-    OAuthClientMetadata = None  # type: ignore[assignment]
-    _MCP_IMPORT_ERROR: Exception | None = exc
-else:
     _MCP_IMPORT_ERROR = None
+except Exception as exc:  # pragma: no cover - dependency wiring validated at runtime
+    OAuthClientProvider = None
+    OAuthClientMetadata = None
+    _MCP_IMPORT_ERROR = exc
 
 logger = structlog.get_logger(__name__)
 

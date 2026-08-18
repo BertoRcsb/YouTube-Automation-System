@@ -48,7 +48,7 @@ class AnalysisRunStore:
     """Minimal persistent AnalysisRun mechanism on the shared storage volume."""
 
     def __init__(self, storage_path: str | None = None):
-        base = storage_path or os.getenv("STORAGE_PATH", "./storage")
+        base: str = storage_path or os.getenv("STORAGE_PATH") or "./storage"
         self._dir = Path(base) / "analysis_runs"
 
     def create(self, youtube_video_id: str, internal_video_id: str, source: str) -> AnalysisRun:

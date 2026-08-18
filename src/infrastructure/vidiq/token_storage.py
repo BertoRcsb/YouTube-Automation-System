@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import structlog
 
@@ -10,11 +11,14 @@ from src.infrastructure.vidiq.settings import (
     OAUTH_TOKENS_SECRET_KEY,
 )
 
+OAuthClientInformationFull: Any
+OAuthToken: Any
+
 try:
     from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 except Exception:  # pragma: no cover - exercised via dependency error paths
-    OAuthClientInformationFull = None  # type: ignore[assignment]
-    OAuthToken = None  # type: ignore[assignment]
+    OAuthClientInformationFull = None
+    OAuthToken = None
 
 logger = structlog.get_logger(__name__)
 
