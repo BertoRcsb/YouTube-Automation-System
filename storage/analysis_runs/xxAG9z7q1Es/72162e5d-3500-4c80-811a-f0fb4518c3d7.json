@@ -1,0 +1,18 @@
+{
+  "youtube_video_id": "xxAG9z7q1Es",
+  "internal_video_id": "0c9dcd12-f9d9-429c-8dfe-a493b2ec6c14",
+  "source": "youtube",
+  "run_id": "72162e5d-3500-4c80-811a-f0fb4518c3d7",
+  "status": "FAILED",
+  "blocker": null,
+  "error": "vidIQ job job_ece26d6b-7db1-45c9-917e-e876ca31d428 failed",
+  "sections": {
+    "TOOL_DISCOVERY": "PASS",
+    "BALANCE": 25.0
+  },
+  "evidence_path": null,
+  "artifacts": {},
+  "credits_used": 0.0,
+  "created_at": "2026-08-20T21:08:58.097478+00:00",
+  "updated_at": "2026-08-20T21:09:15.460138+00:00"
+}

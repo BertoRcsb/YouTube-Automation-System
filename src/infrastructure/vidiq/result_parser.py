@@ -82,5 +82,19 @@ def _parse_text_payload(text: str) -> Any:
         try:
             return json.loads(stripped)
         except json.JSONDecodeError:
-            return stripped
+            pass
+
+    # Several vidIQ tools return a human summary followed by a labelled JSON
+    # payload. Decode only a complete trailing object/array; never guess from
+    # arbitrary prose fragments.
+    decoder = json.JSONDecoder()
+    for index, character in enumerate(stripped):
+        if character not in "{[":
+            continue
+        try:
+            value, consumed = decoder.raw_decode(stripped[index:])
+        except json.JSONDecodeError:
+            continue
+        if not stripped[index + consumed :].strip():
+            return value
     return stripped

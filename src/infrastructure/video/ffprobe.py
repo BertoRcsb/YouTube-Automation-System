@@ -37,7 +37,7 @@ class FFProbeWrapper:
                 "-v",
                 "error",
                 "-select_streams",
-                "v:0,a:0",
+                "v:0",
                 "-show_entries",
                 "format=duration,bit_rate:stream=codec_type,codec_name,width,height,r_frame_rate",
                 "-of",

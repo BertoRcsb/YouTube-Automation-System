@@ -47,7 +47,7 @@ class TestChannelRepository:
         await repo.save(channel)
 
         # Assert
-        assert mock_session.add.called
+        assert mock_session.execute.called
         assert mock_session.flush.called
 
     async def test_find_channel_by_id(self):
@@ -109,7 +109,7 @@ class TestVideoRepository:
         await repo.save(video)
 
         # Assert
-        assert mock_session.add.called
+        assert mock_session.execute.called
         assert mock_session.flush.called
 
     async def test_find_video_by_id(self):

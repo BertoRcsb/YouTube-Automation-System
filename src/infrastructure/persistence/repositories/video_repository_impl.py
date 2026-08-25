@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -99,7 +99,7 @@ class VideoRepositoryImpl:
         return [self._model_to_entity(m) for m in models]
 
     async def delete(self, video_id: UUID) -> None:
-        await self.session.execute(select(VideoModel).where(VideoModel.id == video_id))
+        await self.session.execute(delete(VideoModel).where(VideoModel.id == video_id))
         await self.session.flush()
 
     @staticmethod

@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,7 +52,7 @@ class ChannelRepositoryImpl:
         return [self._model_to_entity(m) for m in models]
 
     async def delete(self, channel_id: UUID) -> None:
-        await self.session.execute(select(ChannelModel).where(ChannelModel.id == channel_id))
+        await self.session.execute(delete(ChannelModel).where(ChannelModel.id == channel_id))
         await self.session.flush()
 
     @staticmethod

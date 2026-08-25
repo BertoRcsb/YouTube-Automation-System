@@ -184,7 +184,7 @@ class SyncChannelUseCase:
         description = enriched_video.description if enriched_video and enriched_video.description is not None else basic_video.description
         duration_seconds = enriched_video.duration_seconds if enriched_video else None
         privacy_status = getattr(enriched_video, "privacy_status", None) if enriched_video else None
-        _ = privacy_status  # reserved for future persistence without schema churn
+        source = "youtube_private" if (privacy_status or "").lower() == "private" else "youtube"
 
         return Video(
             channel_id=channel_id,
@@ -192,7 +192,7 @@ class SyncChannelUseCase:
             title=Title(title),
             description=description,
             duration_seconds=duration_seconds,
-            source="youtube",
+            source=source,
         )
 
     @staticmethod

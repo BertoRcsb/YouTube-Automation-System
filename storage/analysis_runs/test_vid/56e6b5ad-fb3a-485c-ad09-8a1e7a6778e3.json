@@ -1,0 +1,15 @@
+{
+  "youtube_video_id": "test_vid",
+  "internal_video_id": "b0f91a03-09fc-4a4d-b8ec-1316a68931b7",
+  "source": "youtube",
+  "run_id": "56e6b5ad-fb3a-485c-ad09-8a1e7a6778e3",
+  "status": "BLOCKED",
+  "blocker": "VIDIQ_RUNTIME_INTEGRATION_REQUIRED",
+  "error": "MCP unavailable",
+  "sections": {},
+  "evidence_path": null,
+  "artifacts": {},
+  "credits_used": 0.0,
+  "created_at": "2026-08-20T20:56:06.929033+00:00",
+  "updated_at": "2026-08-20T20:56:06.930374+00:00"
+}

@@ -6,10 +6,13 @@ Tests that:
 3. alembic_version matches head revision
 """
 
+import sqlite3
+
 import pytest
+from sqlalchemy.ext.asyncio import create_async_engine
+
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy.ext.asyncio import create_async_engine
 
 
 @pytest.mark.integration
@@ -35,7 +38,7 @@ class TestAlembicMigrations:
         heads = migration_context.get_heads()
 
         assert len(heads) > 0, "No migration heads found"
-        assert heads[0] == "001", "Expected head revision to be '001'"
+        assert "003" in heads, "Expected head revision to include '003'"
 
     # ========================================================================
     # TEST: MIGRATION REVISION STRUCTURE
@@ -73,53 +76,73 @@ class TestAlembicMigrations:
         # Get database URL from config
         db_url = alembic_config.get_main_option("sqlalchemy.url")
 
-        # Create engine to check tables
-        engine = create_async_engine(db_url, echo=False)
+        required_tables = {
+            "alembic_version",
+            "channels",
+            "videos",
+            "publications",
+            "edit_plans",
+            "seo_analyses",
+            "video_assets",
+            "workflow_runs",
+            "workflow_audit_events",
+            "workflow_evidence",
+            "workflow_artifacts",
+            "workflow_agent_runs",
+            "workflow_approvals",
+            "workflow_publications",
+            "workflow_performance_snapshots",
+            "workflow_learning_reports",
+            "workflow_idempotency_keys",
+            "workflow_locks",
+            "vidiq_budget",
+        }
 
-        try:
-            async with engine.begin() as conn:
-                # Check alembic_version table
-                result = await conn.execute(
-                    "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
-                )
+        if db_url.startswith("sqlite"):
+            path = db_url.removeprefix("sqlite+aiosqlite:///")
+            with sqlite3.connect(path) as connection:
+                result = connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
                 tables = {row[0] for row in result}
+        else:
+            engine = create_async_engine(db_url, echo=False)
+            try:
+                async with engine.begin() as conn:
+                    result = await conn.exec_driver_sql(
+                        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
+                    )
+                    tables = {row[0] for row in result}
+            finally:
+                await engine.dispose()
 
-                required_tables = {
-                    "alembic_version",
-                    "channels",
-                    "videos",
-                    "publications",
-                    "edit_plans",
-                    "seo_analyses",
-                    "video_assets",
-                }
-
-                missing = required_tables - tables
-                assert not missing, f"Missing tables: {missing}"
-        finally:
-            await engine.dispose()
+        missing = required_tables - tables
+        assert not missing, f"Missing tables: {missing}"
 
     @pytest.mark.asyncio
     async def test_alembic_version_matches_head(self, alembic_config, migration_context):
         """Test that alembic_version in DB matches migration head."""
         db_url = alembic_config.get_main_option("sqlalchemy.url")
-        engine = create_async_engine(db_url, echo=False)
+        if db_url.startswith("sqlite"):
+            path = db_url.removeprefix("sqlite+aiosqlite:///")
+            with sqlite3.connect(path) as connection:
+                result = connection.execute("SELECT version_num FROM alembic_version")
+                db_version = result.fetchone()[0]
+        else:
+            engine = create_async_engine(db_url, echo=False)
+            try:
+                async with engine.begin() as conn:
+                    # Get current version from DB
+                    result = await conn.exec_driver_sql("SELECT version_num FROM alembic_version")
+                    db_version = result.scalar()
+            finally:
+                await engine.dispose()
 
-        try:
-            async with engine.begin() as conn:
-                # Get current version from DB
-                result = await conn.execute("SELECT version_num FROM alembic_version")
-                db_version = result.scalar()
+        # Get head revision
+        heads = migration_context.get_heads()
+        head_revision = heads[0] if heads else None
 
-                # Get head revision
-                heads = migration_context.get_heads()
-                head_revision = heads[0] if heads else None
-
-                assert db_version == head_revision, (
-                    f"DB version {db_version} doesn't match head {head_revision}"
-                )
-        finally:
-            await engine.dispose()
+        assert db_version == head_revision, (
+            f"DB version {db_version} doesn't match head {head_revision}"
+        )
 
     # ========================================================================
     # TEST: DOWNGRADE SAFETY

@@ -1,0 +1,35 @@
+{
+  "youtube_video_id": "yqVPIMBfykI",
+  "internal_video_id": "ff4ffeb9-b3bf-4f1e-8e6b-f8a27fc0bfd9",
+  "source": "youtube",
+  "run_id": "a45375d9-61a9-45ff-9892-10e9be7f1d21",
+  "status": "COMPLETED",
+  "blocker": null,
+  "error": null,
+  "sections": {
+    "TOOL_DISCOVERY": "PASS",
+    "BALANCE": 130.0,
+    "VIDEO_WATCH": "AVAILABLE",
+    "TRANSCRIPT": "UNAVAILABLE",
+    "KEYWORD_RESEARCH": "FAILED",
+    "TRENDING_VIDEOS": "FAILED",
+    "OUTLIERS": "AVAILABLE",
+    "SIMILAR_VIDEOS": "FAILED",
+    "SIMILAR_THUMBNAILS": "FAILED",
+    "ANALYTICS": "FAILED"
+  },
+  "evidence_path": "storage/analysis_runs/yqVPIMBfykI/a45375d9-61a9-45ff-9892-10e9be7f1d21/evidence.json",
+  "artifacts": {
+    "video-analysis.json": "storage/analysis_runs/yqVPIMBfykI/a45375d9-61a9-45ff-9892-10e9be7f1d21/video-analysis.json",
+    "cuts.json": "storage/analysis_runs/yqVPIMBfykI/a45375d9-61a9-45ff-9892-10e9be7f1d21/cuts.json",
+    "seo.json": "storage/analysis_runs/yqVPIMBfykI/a45375d9-61a9-45ff-9892-10e9be7f1d21/seo.json",
+    "thumbnail.json": "storage/analysis_runs/yqVPIMBfykI/a45375d9-61a9-45ff-9892-10e9be7f1d21/thumbnail.json",
+    "shorts-plan.json": "storage/analysis_runs/yqVPIMBfykI/a45375d9-61a9-45ff-9892-10e9be7f1d21/shorts-plan.json",
+    "report.md": "storage/analysis_runs/yqVPIMBfykI/a45375d9-61a9-45ff-9892-10e9be7f1d21/report.md",
+    "video-analysis.md": "storage/analysis_runs/yqVPIMBfykI/a45375d9-61a9-45ff-9892-10e9be7f1d21/video-analysis.md",
+    "evidence.json": "storage/analysis_runs/yqVPIMBfykI/a45375d9-61a9-45ff-9892-10e9be7f1d21/evidence.json"
+  },
+  "credits_used": 50.0,
+  "created_at": "2026-08-25T03:20:17.805253+00:00",
+  "updated_at": "2026-08-25T03:23:18.200910+00:00"
+}

@@ -81,3 +81,17 @@ class CreditBudgetGuard:
         if cost is not None:
             self.spent += cost
         logger.info("vidiq_credit_recorded", tool=tool, cost=cost, spent=self.spent)
+
+    def restore(self, tool: str, cost: float | None) -> None:
+        """Restore a previously committed cost after process recovery."""
+        self.ledger.append({"tool": tool, "cost": cost, "source": "persisted_job"})
+        if cost is not None:
+            self.spent += cost
+        logger.info("vidiq_credit_restored", tool=tool, cost=cost, spent=self.spent)
+
+    def refund(self, tool: str, cost: float | None) -> None:
+        """Record a provider refund and release the committed run budget."""
+        self.ledger.append({"tool": tool, "cost": cost, "source": "provider_refund"})
+        if cost is not None:
+            self.spent = max(0.0, self.spent - cost)
+        logger.info("vidiq_credit_refunded", tool=tool, cost=cost, spent=self.spent)

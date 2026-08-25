@@ -29,6 +29,7 @@ class VidIQJobRecord:
     completed_at: str | None = None
     credits: float | None = None
     result: dict | None = None
+    refunded: bool = False
 
     @property
     def is_terminal(self) -> bool:
@@ -63,7 +64,11 @@ class VidIQJobStore:
         return record
 
     def record_submission(
-        self, youtube_video_id: str, tool: str, provider_job_id: str | None
+        self,
+        youtube_video_id: str,
+        tool: str,
+        provider_job_id: str | None,
+        credit_cost: float | None = None,
     ) -> VidIQJobRecord:
         record = VidIQJobRecord(
             youtube_video_id=youtube_video_id,
@@ -71,6 +76,7 @@ class VidIQJobStore:
             provider_job_id=provider_job_id,
             status="SUBMITTED",
             submitted_at=datetime.now(UTC).isoformat(),
+            credits=credit_cost,
         )
         self.save(record)
         return record
@@ -80,17 +86,42 @@ class VidIQJobStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(asdict(record), indent=2, default=str))
 
-    def mark_completed(self, record: VidIQJobRecord, result: dict | None, credits: float | None) -> None:
+    def mark_completed(
+        self,
+        record: VidIQJobRecord,
+        result: dict | None,
+        credit_cost: float | None,
+    ) -> None:
         record.status = "COMPLETED"
         record.completed_at = datetime.now(UTC).isoformat()
         record.result = result
-        record.credits = credits
+        record.credits = credit_cost
         self.save(record)
 
-    def mark_failed(self, record: VidIQJobRecord, status: str = "FAILED") -> None:
+    def mark_failed(
+        self,
+        record: VidIQJobRecord,
+        status: str = "FAILED",
+        *,
+        result: dict | None = None,
+        refunded: bool = False,
+    ) -> None:
         record.status = status
         record.completed_at = datetime.now(UTC).isoformat()
+        record.result = result
+        record.refunded = refunded
         self.save(record)
+
+    def archive_failed(self, youtube_video_id: str, tool: str) -> Path | None:
+        """Archive, rather than delete, a failed paid job before explicit retry."""
+        record = self.find(youtube_video_id, tool)
+        if record is None or record.status not in {"FAILED", "EXPIRED"}:
+            return None
+        source = self._path(youtube_video_id, tool)
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        target = source.with_name(f"{source.stem}.failed.{stamp}{source.suffix}")
+        source.replace(target)
+        return target
 
     def _path(self, youtube_video_id: str, tool: str) -> Path:
         safe_tool = tool.replace("/", "_")

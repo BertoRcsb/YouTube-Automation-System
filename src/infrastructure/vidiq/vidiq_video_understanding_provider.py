@@ -15,6 +15,7 @@ from src.application.ports.video_understanding_provider import (
 from src.infrastructure.vidiq.credit_guard import CreditBudgetGuard
 from src.infrastructure.vidiq.job_store import VidIQJobRecord, VidIQJobStore
 from src.infrastructure.vidiq.mcp_client import VidIQMcpClient
+from src.infrastructure.vidiq.research_cache import VidIQResearchCache
 from src.infrastructure.vidiq.result_parser import ParsedToolResult
 
 logger = structlog.get_logger(__name__)
@@ -28,6 +29,10 @@ class PrivateVideoUnavailableError(ProviderCapabilityError):
     blocker = "PRIVATE_VIDEO_UNDERSTANDING_UNAVAILABLE"
 
 
+class PaidJobRetryRequiredError(ProviderCapabilityError):
+    blocker = "VIDIQ_PAID_JOB_RETRY_REQUIRED"
+
+
 class VidIQVideoUnderstandingProvider(VideoUnderstandingProvider):
     """Real vidIQ MCP-backed video understanding.
 
@@ -39,13 +44,22 @@ class VidIQVideoUnderstandingProvider(VideoUnderstandingProvider):
         self,
         client: VidIQMcpClient,
         guard: CreditBudgetGuard,
+        *,
+        allow_paid_job_retry: bool | None = None,
         job_store: VidIQJobStore | None = None,
+        research_cache: VidIQResearchCache | None = None,
         poll_interval_seconds: float | None = None,
         poll_timeout_seconds: float | None = None,
     ):
         self.client = client
         self.guard = guard
+        self.allow_paid_job_retry = (
+            client.settings.allow_paid_job_retry
+            if allow_paid_job_retry is None
+            else allow_paid_job_retry
+        )
         self.job_store = job_store or VidIQJobStore()
+        self.research_cache = research_cache or VidIQResearchCache()
         self.poll_interval = poll_interval_seconds or client.settings.job_poll_interval_seconds
         self.poll_timeout = poll_timeout_seconds or client.settings.job_poll_timeout_seconds
 
@@ -58,7 +72,35 @@ class VidIQVideoUnderstandingProvider(VideoUnderstandingProvider):
         assert tool_name is not None
         cost = self._discover_cost(tool_name)
 
+        persisted = self.job_store.find(video_id, tool_name)
+        if persisted is not None and persisted.status in {"FAILED", "EXPIRED"}:
+            if self.allow_paid_job_retry:
+                archived = self.job_store.archive_failed(video_id, tool_name)
+                logger.warning(
+                    "vidiq_failed_paid_job_archived_for_explicit_retry",
+                    youtube_video_id=video_id,
+                    tool=tool_name,
+                    archive=str(archived) if archived else None,
+                )
+                persisted = None
+            elif private:
+                raise PrivateVideoUnavailableError(
+                    "PRIVATE_VIDEO_WATCH_JOB_FAILED; authorize private YouTube access or use a verified local asset"
+                )
+            else:
+                raise PaidJobRetryRequiredError(
+                    "VIDIQ_PAID_JOB_RETRY_REQUIRED; refusing to resubmit a paid job automatically"
+                )
+
         record = self.job_store.find_reusable(video_id, tool_name)
+        if record is not None and record.credits is None:
+            # Compatibility migration for jobs submitted before credit_cost
+            # became part of the durable record. A provider job id is only
+            # persisted after the paid submit returned successfully.
+            record.credits = cost
+            self.job_store.save(record)
+        if record is not None and record.credits:
+            self.guard.restore(tool_name, record.credits)
         if record is not None and record.status == "COMPLETED" and record.result is not None:
             logger.info("vidiq_video_watch_reused", youtube_video_id=video_id, job_id=record.provider_job_id)
             watch_payload: dict[str, Any] = record.result
@@ -69,7 +111,12 @@ class VidIQVideoUnderstandingProvider(VideoUnderstandingProvider):
                 parsed = await self.client.call_tool(tool_name, self._video_arguments(tool_name, video_id))
                 self._raise_if_private(parsed, private)
                 job_id = self._extract_job_id(parsed.data)
-                record = self.job_store.record_submission(video_id, tool_name, job_id)
+                record = self.job_store.record_submission(
+                    video_id,
+                    tool_name,
+                    job_id,
+                    credit_cost=cost,
+                )
                 self.guard.record(tool_name, cost)
                 if job_id is None:
                     # Synchronous result.
@@ -128,7 +175,13 @@ class VidIQVideoUnderstandingProvider(VideoUnderstandingProvider):
                     return value
         return parsed.text
 
-    async def run_research(self, seeds: list[str], *, region: str | None = None) -> dict[str, Any]:
+    async def run_research(
+        self,
+        seeds: list[str],
+        *,
+        video_id: str | None = None,
+        region: str = "BR",
+    ) -> dict[str, Any]:
         """Run non-watch research tools using content-derived seeds.
 
         Each section is independent: unavailable tools report UNAVAILABLE,
@@ -136,34 +189,129 @@ class VidIQVideoUnderstandingProvider(VideoUnderstandingProvider):
         """
         capabilities = await self._ensure_tools()
         sections: dict[str, Any] = {}
-        research_caps = {
-            "keyword_research": {"keywords": seeds, "query": " ".join(seeds[:3])},
-            "trending_videos": {"query": " ".join(seeds[:3])},
-            "outliers": {"query": " ".join(seeds[:3])},
-            "similar_videos": {"query": " ".join(seeds[:3])},
-            "similar_thumbnails": {"query": " ".join(seeds[:3])},
-            "analytics": {},
+        query = " ".join(seeds[:3]).strip()
+        research_caps: dict[str, list[tuple[str, dict[str, Any]]]] = {
+            "keyword_research": [
+                (
+                    "PT_BR",
+                    {
+                        "mode": "research",
+                        "keyword": query,
+                        "includeRelated": True,
+                        "country": region.upper(),
+                    },
+                ),
+                (
+                    "GLOBAL",
+                    {"mode": "research", "keyword": query, "includeRelated": True},
+                ),
+            ],
+            "trending_videos": [
+                (
+                    "PT_BR",
+                    {
+                        "videoFormat": "long",
+                        "titleQuery": query,
+                        "videoTitleLanguage": "pt",
+                        "limit": 20,
+                    },
+                ),
+                (
+                    "EN_GLOBAL",
+                    {
+                        "videoFormat": "long",
+                        "titleQuery": query,
+                        "videoTitleLanguage": "en",
+                        "limit": 20,
+                    },
+                ),
+            ],
+            "outliers": [
+                (
+                    "PT_BR",
+                    {
+                        "keyword": query,
+                        "contentType": "long",
+                        "language": "pt",
+                        "publishedWithin": "sixMonths",
+                        "limit": 20,
+                    },
+                ),
+                (
+                    "EN_GLOBAL",
+                    {
+                        "keyword": query,
+                        "contentType": "long",
+                        "language": "en",
+                        "publishedWithin": "sixMonths",
+                        "limit": 20,
+                    },
+                ),
+            ],
+            "similar_videos": [
+                (
+                    "DIRECT",
+                    {
+                        "videoId": video_id,
+                        "matchOn": "both",
+                        "contentType": "long",
+                        "limit": 20,
+                    },
+                )
+            ],
+            "similar_thumbnails": [
+                ("DIRECT", {"videoId": video_id, "publishedWithin": "oneYear", "limit": 20})
+            ],
+            "analytics": [("CHANNEL", {})],
         }
-        for capability, default_args in research_caps.items():
+        for capability, variants in research_caps.items():
             tool_name = capabilities.resolve(capability)
             if tool_name is None:
                 sections[capability] = {"status": "UNAVAILABLE"}
                 continue
-            cost = self._discover_cost(tool_name)
-            try:
-                if cost:
+            variant_results: dict[str, Any] = {}
+            for market, desired_args in variants:
+                if any(value is None for value in desired_args.values()):
+                    variant_results[market] = {
+                        "status": "SKIPPED",
+                        "reason": "VIDEO_ID_REQUIRED",
+                    }
+                    continue
+                cost = self._discover_cost(tool_name)
+                try:
+                    args = self._schema_arguments(tool_name, desired_args)
+                    cached = self.research_cache.get(tool_name, args)
+                    if cached is not None:
+                        variant_results[market] = {
+                            "status": "AVAILABLE",
+                            "arguments": args,
+                            "result": cached,
+                            "cache": "HIT",
+                        }
+                        continue
                     self.guard.authorize(tool_name, cost)
-                args = self._schema_arguments(tool_name, default_args)
-                parsed = await self.client.call_tool(tool_name, args)
-                if cost:
+                    parsed = await self.client.call_tool(tool_name, args)
                     self.guard.record(tool_name, cost)
-                sections[capability] = {
-                    "status": "FAILED" if parsed.is_error else "AVAILABLE",
-                    "tool": tool_name,
-                    "result": parsed.as_dict(),
-                }
-            except Exception as exc:
-                sections[capability] = {"status": "FAILED", "tool": tool_name, "error": str(exc)}
+                    parsed_result = parsed.as_dict()
+                    if not parsed.is_error:
+                        self.research_cache.put(tool_name, args, parsed_result)
+                    variant_results[market] = {
+                        "status": "FAILED" if parsed.is_error else "AVAILABLE",
+                        "arguments": args,
+                        "result": parsed_result,
+                        "cache": "MISS",
+                    }
+                except Exception as exc:
+                    variant_results[market] = {"status": "FAILED", "error": str(exc)}
+
+            available = [v for v in variant_results.values() if v.get("status") == "AVAILABLE"]
+            primary = available[0] if available else next(iter(variant_results.values()), {})
+            sections[capability] = {
+                "status": "AVAILABLE" if available else "FAILED",
+                "tool": tool_name,
+                "result": primary.get("result", {}),
+                "variants": variant_results,
+            }
         return sections
 
     async def fetch_balance(self) -> float | None:
@@ -183,16 +331,43 @@ class VidIQVideoUnderstandingProvider(VideoUnderstandingProvider):
 
         deadline = asyncio.get_event_loop().time() + self.poll_timeout
         while True:
+            # vidIQ currently requires ``mcpJobId``. Keep the documented
+            # aliases in the desired map so schema filtering remains
+            # compatible with older provider revisions without guessing.
+            poll_arguments = self._schema_arguments(
+                poll_tool,
+                {
+                    "mcpJobId": record.provider_job_id,
+                    "jobId": record.provider_job_id,
+                    "job_id": record.provider_job_id,
+                },
+            )
             parsed = await self.client.call_tool(
-                poll_tool, self._schema_arguments(poll_tool, {"job_id": record.provider_job_id})
+                poll_tool,
+                poll_arguments,
             )
             status = self._extract_status(parsed.data)
             if status in {"COMPLETED", "SUCCEEDED", "DONE", "FINISHED"}:
                 self.job_store.mark_completed(record, parsed.as_dict(), record.credits)
                 return parsed.as_dict()
-            if status in {"FAILED", "ERROR"}:
-                self.job_store.mark_failed(record, "FAILED")
+            if status in {"FAILED", "ERROR", "REFUNDED"}:
+                refunded = status == "REFUNDED" or self._is_refunded(parsed.data)
+                self.job_store.mark_failed(
+                    record,
+                    "REFUNDED" if refunded else "FAILED",
+                    result=parsed.as_dict(),
+                    refunded=refunded,
+                )
+                if refunded:
+                    self.guard.refund(record.tool, record.credits)
                 self._raise_if_private(parsed, private)
+                if private:
+                    message = self._extract_message(parsed.data)
+                    raise PrivateVideoUnavailableError(
+                        "PRIVATE_VIDEO_WATCH_JOB_FAILED"
+                        + (f": {message}" if message else "")
+                        + "; use a verified local asset or retry after provider recovery"
+                    )
                 raise TransientProviderError(f"vidIQ job {record.provider_job_id} failed")
             if status == "EXPIRED":
                 self.job_store.mark_failed(record, "EXPIRED")
@@ -220,7 +395,10 @@ class VidIQVideoUnderstandingProvider(VideoUnderstandingProvider):
                 match = _COST_PATTERN.search(tool.description)
                 if match:
                     return float(match.group(1))
-        return None
+        # The current vidIQ server omits cost metadata for several research
+        # tools that still debit credits. Use the centrally configured
+        # conservative estimate so the per-video budget remains enforceable.
+        return self.client.settings.default_credit_cost
 
     def _video_arguments(self, tool_name: str, video_id: str) -> dict[str, Any]:
         """Map the video identifier onto the tool's real input schema."""
@@ -240,25 +418,38 @@ class VidIQVideoUnderstandingProvider(VideoUnderstandingProvider):
     def _schema_arguments(self, tool_name: str, desired: dict[str, Any]) -> dict[str, Any]:
         properties = self._schema_properties(tool_name)
         if not properties:
-            return {k: v for k, v in desired.items() if v}
+            return {k: v for k, v in desired.items() if v is not None}
         args: dict[str, Any] = {}
         for key, value in desired.items():
-            if key in properties and value:
+            if key in properties and value is not None:
                 args[key] = value
-        if not args and desired:
-            # Fall back to the first schema property with the first value.
-            first = next(iter(properties), None)
-            value = next((v for v in desired.values() if v), None)
-            if first and value is not None:
-                args[first] = value
+
+        schema = self._tool_schema(tool_name)
+        required = schema.get("required", []) if isinstance(schema, dict) else []
+        for key in required:
+            if key in args:
+                continue
+            spec = properties.get(key, {})
+            if isinstance(spec, dict) and "default" in spec:
+                args[key] = spec["default"]
+                continue
+            raise ProviderCapabilityError(
+                f"VIDIQ_SCHEMA_ARGUMENT_REQUIRED: {tool_name}.{key}"
+            )
         return args
 
     def _schema_properties(self, tool_name: str) -> dict[str, Any]:
+        schema = self._tool_schema(tool_name)
+        if isinstance(schema, dict):
+            props = schema.get("properties")
+            if isinstance(props, dict):
+                return props
+        return {}
+
+    def _tool_schema(self, tool_name: str) -> dict[str, Any]:
         for tool in self.client.discovered_tools():
             if tool.name == tool_name and isinstance(tool.input_schema, dict):
-                props = tool.input_schema.get("properties")
-                if isinstance(props, dict):
-                    return props
+                return tool.input_schema
         return {}
 
     @staticmethod
@@ -288,6 +479,20 @@ class VidIQVideoUnderstandingProvider(VideoUnderstandingProvider):
                 value = nested.get("status") or nested.get("state")
                 if isinstance(value, str):
                     return value.upper()
+        return None
+
+    @staticmethod
+    def _is_refunded(data: Any) -> bool:
+        return isinstance(data, dict) and data.get("refunded") is True
+
+    @staticmethod
+    def _extract_message(data: Any) -> str | None:
+        if not isinstance(data, dict):
+            return None
+        for key in ("message", "error", "errorMessage"):
+            value = data.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
         return None
 
     @staticmethod

@@ -534,6 +534,10 @@ class ActionRequiredWriteOAuthError(Exception):
     """Raised when the current OAuth token does not include write scope."""
 
 
+class ActionRequiredWorkflowApprovalError(Exception):
+    """Raised when a remote write is attempted without workflow approval."""
+
+
 class RemoteStateChangedError(Exception):
     """Raised when remote metadata differs from the approved BEFORE snapshot."""
 
@@ -690,7 +694,7 @@ def _verify_after_publish(changeset: dict, before_remote: dict, after_remote: di
         "default_audio_language",
     ]
     for key in unchanged_fields:
-        if _normalize_field(after_remote.get(key)) != _normalize_field(before_remote.get(key)):
+        if _normalize_field(after_remote.get(key), key) != _normalize_field(before_remote.get(key), key):
             errors.append(f"{key} changed unexpectedly")
     return errors
 
@@ -799,9 +803,26 @@ def seo(video_id):
 
 @cli.command()
 @click.argument("video_id")
-def approve(video_id):
+@click.option("--approved-by", default=None, help="Human approver name for the workflow gate")
+def approve(video_id, approved_by):
     """Approve video for publication."""
     try:
+        from src.interfaces.cli import workflow_commands
+
+        approval_name = approved_by or os.getenv("APPROVED_BY", "manual")
+        try:
+            result = asyncio.run(workflow_commands.approve(video_id, approval_name))
+            click.echo("Workflow Approval")
+            click.echo("=" * 50)
+            click.echo(f"run_id: {result['run_id']}")
+            click.echo(f"approved_by: {result['approved_by']}")
+            click.echo(f"approved_at: {result['approved_at']}")
+            click.echo(f"manifest_hash: {result['manifest_hash']}")
+            click.echo("Status: APPROVED")
+            return
+        except ValueError:
+            pass
+
         path, changeset = _load_latest_changeset(video_id, "READY_FOR_REVIEW")
         click.echo("Approve Changeset")
         click.echo("=" * 50)
@@ -831,15 +852,27 @@ def approve(video_id):
 def publish(video_id):
     """Publish video to YouTube."""
     try:
-        result = asyncio.run(_publish_approved_metadata(video_id))
-        click.echo("Publish Metadata")
-        click.echo("=" * 50)
-        click.echo(f"Changeset: {result['changeset_id']}")
-        click.echo("Remote Guard: PASS")
-        click.echo("videos.update: PASS")
-        click.echo("Remote Verification: PASS")
-        click.echo("Unexpected Changes: ZERO")
-        click.echo("Status: VERIFIED")
+        from src.interfaces.cli import workflow_commands
+
+        try:
+            result = asyncio.run(workflow_commands.publish(video_id))
+            click.echo("Workflow Publish")
+            click.echo("=" * 50)
+            click.echo(f"run_id: {result['run_id']}")
+            click.echo(f"status: {result['status']}")
+            click.echo(f"title: {result['title']}")
+            click.echo(f"visibility: {result['visibility']}")
+            click.echo("Status: VERIFIED")
+        except ValueError:
+            result = asyncio.run(_publish_approved_metadata(video_id))
+            click.echo("Publish Metadata")
+            click.echo("=" * 50)
+            click.echo(f"Changeset: {result['changeset_id']}")
+            click.echo("Remote Guard: PASS")
+            click.echo("videos.update: PASS")
+            click.echo("Remote Verification: PASS")
+            click.echo("Unexpected Changes: ZERO")
+            click.echo("Status: VERIFIED")
     except ActionRequiredWriteOAuthError:
         click.echo("ACTION_REQUIRED_WRITE_OAUTH", err=True)
         sys.exit(1)
@@ -874,6 +907,264 @@ def autonomous_publish(video_id: str, final_privacy: str):
     except Exception as e:
         click.echo(f"✗ Autonomous publish failed: {e}", err=True)
         sys.exit(1)
+
+
+@cli.command(name="analyze-wait")
+@click.argument("video_id")
+def analyze_wait(video_id: str):
+    """Run the deterministic workflow until human approval is required."""
+    click.echo("Workflow Analyze")
+    click.echo("=" * 50)
+    try:
+        from src.interfaces.cli import workflow_commands
+
+        result = asyncio.run(workflow_commands.analyze_wait(video_id))
+        click.echo(f"run_id: {result['run_id']}")
+        click.echo(f"video_id: {result['video_id']}")
+        click.echo(f"state: {result['state']}")
+        click.echo(f"artifacts: {len(result['artifacts'])}")
+        click.echo("Status: AWAITING_HUMAN_APPROVAL")
+    except Exception as e:
+        click.echo(f"✗ Workflow analysis failed: {e}", err=True)
+        sys.exit(1)
+
+
+@cli.command(name="analyze-async")
+@click.argument("video_id")
+def analyze_async(video_id: str):
+    """Compatibility alias for the deterministic workflow run."""
+    analyze_wait(video_id)
+
+
+@cli.command(name="analysis-status")
+@click.argument("video_id")
+def analysis_status(video_id: str):
+    """Show workflow status for a video."""
+    click.echo("Workflow Status")
+    click.echo("=" * 50)
+    try:
+        from src.interfaces.cli import workflow_commands
+
+        result = asyncio.run(workflow_commands.analysis_status(video_id))
+        click.echo(f"run_id: {result['run']['run_id']}")
+        click.echo(f"state: {result['run']['current_state']}")
+        click.echo(f"artifact_count: {result['artifact_count']}")
+        click.echo(f"evidence_count: {result['evidence_count']}")
+    except Exception as e:
+        click.echo(f"✗ Workflow status failed: {e}", err=True)
+        sys.exit(1)
+
+
+@cli.command(name="status")
+@click.argument("video_id")
+def status(video_id: str):
+    """Alias for workflow status."""
+    analysis_status(video_id)
+
+
+@cli.command(name="process")
+@click.argument("video_id")
+def process(video_id: str):
+    """Alias for the deterministic workflow execution."""
+    analyze_wait(video_id)
+
+
+@cli.command(name="retry")
+@click.argument("video_id")
+def retry(video_id: str):
+    """Retry the current workflow run."""
+    click.echo("Workflow Retry")
+    click.echo("=" * 50)
+    try:
+        from src.interfaces.cli import workflow_commands
+
+        result = asyncio.run(workflow_commands.retry(video_id))
+        click.echo(f"run_id: {result['run_id']}")
+        click.echo(f"state: {result['current_state']}")
+        click.echo(f"attempt: {result['attempt']}")
+    except Exception as e:
+        click.echo(f"✗ Workflow retry failed: {e}", err=True)
+        sys.exit(1)
+
+
+@cli.command(name="audit")
+@click.argument("video_id")
+def audit(video_id: str):
+    """Audit workflow artifacts and evidence."""
+    click.echo("Workflow Audit")
+    click.echo("=" * 50)
+    try:
+        from src.interfaces.cli import workflow_commands
+
+        result = asyncio.run(workflow_commands.audit(video_id))
+        click.echo(f"run_id: {result['run_id']}")
+        click.echo(f"state: {result['state']}")
+        click.echo(f"artifacts: {len(result['artifacts'])}")
+        click.echo(f"evidences: {len(result['evidences'])}")
+    except Exception as e:
+        click.echo(f"✗ Workflow audit failed: {e}", err=True)
+        sys.exit(1)
+
+
+@cli.command(name="upload-video")
+@click.argument("file_path", type=click.Path(exists=True, dir_okay=False))
+@click.option("--game", required=True, help="Game name used for SEO generation, e.g. 'Arma Reforger'")
+@click.option("--title", default=None, help="Explicit title; if omitted, one is generated from --game")
+@click.option("--description", default=None, help="Explicit description; if omitted, one is generated")
+@click.option("--tags", default=None, help="Comma-separated tags; if omitted, tags are generated from --game")
+@click.option("--thumbnail", default=None, type=click.Path(exists=True, dir_okay=False), help="Custom thumbnail image to set after upload")
+@click.option("--privacy", default="private", type=click.Choice(["private", "unlisted", "public"]))
+@click.option("--category-id", default="20", help="YouTube category ID (20 = Gaming)")
+@click.option(
+    "--workflow-run-id",
+    default=None,
+    help="Persisted workflow run that already has human approval",
+)
+def upload_video(
+    file_path: str,
+    game: str,
+    title: str | None,
+    description: str | None,
+    tags: str | None,
+    thumbnail: str | None,
+    privacy: str,
+    category_id: str,
+    workflow_run_id: str | None,
+):
+    """Upload a local video file to YouTube with SEO metadata."""
+    try:
+        tags_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else None
+        result = asyncio.run(
+            _upload_video(
+                file_path,
+                game,
+                title,
+                description,
+                tags_list,
+                thumbnail,
+                privacy,
+                category_id,
+                workflow_run_id,
+            )
+        )
+        click.echo("Video Upload")
+        click.echo("=" * 50)
+        click.echo(f"video_id: {result['video_id']}")
+        click.echo(f"url: https://youtu.be/{result['video_id']}")
+        click.echo(f"privacy: {privacy}")
+        click.echo(f"thumbnail_set: {result['thumbnail_set']}")
+        click.echo()
+        click.echo(f"TITLE: {result['title']}")
+        click.echo()
+        click.echo(f"DESCRIPTION: {result['description']}")
+        click.echo()
+        click.echo(f"TAGS: {result['tags']}")
+        click.echo()
+        click.echo(f"CHANGESET: {result['changeset_path']}")
+    except ActionRequiredWriteOAuthError:
+        click.echo("ACTION_REQUIRED_WRITE_OAUTH", err=True)
+        click.echo(
+            "Re-run oauth with YOUTUBE_OAUTH_MODE=write to grant the write scope.", err=True
+        )
+        sys.exit(1)
+    except ActionRequiredWorkflowApprovalError:
+        click.echo("ACTION_REQUIRED_WORKFLOW_APPROVAL", err=True)
+        click.echo("Provide --workflow-run-id for a persisted approved workflow run.", err=True)
+        sys.exit(1)
+    except Exception as e:
+        click.echo(f"✗ Upload failed: {e}", err=True)
+        sys.exit(1)
+
+
+async def _upload_video(
+    file_path: str,
+    game: str,
+    title: str | None,
+    description: str | None,
+    tags: list[str] | None,
+    thumbnail: str | None,
+    privacy: str,
+    category_id: str,
+    workflow_run_id: str | None,
+) -> dict:
+    if not workflow_run_id:
+        raise ActionRequiredWorkflowApprovalError()
+
+    from src.interfaces.cli import workflow_commands
+
+    approval = await workflow_commands.approval_for_run(workflow_run_id)
+    if approval is None:
+        raise ActionRequiredWorkflowApprovalError()
+
+    oauth_client = YouTubeOAuthClient(get_secret_provider())
+    credentials = await oauth_client.get_authenticated_service()
+    if not _has_write_scope(credentials):
+        raise ActionRequiredWriteOAuthError()
+
+    final_title = title
+    final_description = description
+    final_tags = tags
+    seo_recommendations: list[str] = []
+
+    if final_title is None or final_description is None or final_tags is None:
+        from src.infrastructure.ai.real_seo_provider import MetadataRecoverySeoProvider
+
+        base_title = title or Path(file_path).stem.replace("_", " ").replace("OTIMIZADO", "").replace("YouTube", "").strip()
+        provider = MetadataRecoverySeoProvider()
+        seo = await provider.generate_seo(
+            title=base_title,
+            transcript="",
+            metadata={"game": game, "description": "", "existing_tags": []},
+        )
+        if final_title is None:
+            final_title = seo.title_candidates[0] if seo.title_candidates else base_title
+        if final_description is None:
+            final_description = seo.description
+            if seo.hashtags:
+                final_description = f"{final_description}\n\n{' '.join(seo.hashtags)}"
+        if final_tags is None:
+            final_tags = seo.tags
+        seo_recommendations = seo.recommendations
+
+    youtube_client = YouTubeClient(credentials)
+    video_id = await youtube_client.upload_video(
+        file_path=file_path,
+        title=final_title,
+        description=final_description,
+        tags=final_tags,
+        category_id=category_id,
+        privacy_status=privacy,
+    )
+
+    thumbnail_set = False
+    if thumbnail:
+        await youtube_client.set_thumbnail(video_id, thumbnail)
+        thumbnail_set = True
+
+    changeset = {
+        "video_id": video_id,
+        "state": "UPLOADED",
+        "source_file": file_path,
+        "privacy_status": privacy,
+        "game": game,
+        "title": final_title,
+        "description": final_description,
+        "tags": final_tags,
+        "thumbnail_set": thumbnail_set,
+        "seo_recommendations": seo_recommendations,
+        "uploaded_at": datetime.now(UTC).isoformat(),
+    }
+    path = _changeset_dir() / f"{video_id}_upload.json"
+    path.write_text(json.dumps(changeset, indent=2, ensure_ascii=False, sort_keys=True))
+
+    return {
+        "video_id": video_id,
+        "title": final_title,
+        "description": final_description,
+        "tags": final_tags,
+        "thumbnail_set": thumbnail_set,
+        "changeset_path": str(path),
+    }
 
 
 def check_python() -> bool:

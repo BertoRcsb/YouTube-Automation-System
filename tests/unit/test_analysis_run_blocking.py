@@ -1,16 +1,17 @@
 """Test that AnalysisRun correctly handles deterministic blockers."""
-import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
-from src.infrastructure.analysis.run_store import AnalysisRun, AnalysisRunStore
+import pytest
+
 from src.application.use_cases.video.vidiq_analysis_pipeline import VidIQAnalysisPipeline
-from src.infrastructure.vidiq.oauth import VidIQAuthRequiredError
+from src.infrastructure.analysis.run_store import AnalysisRun, AnalysisRunStore
 from src.infrastructure.vidiq.credit_guard import (
     CreditApprovalRequiredError,
     InsufficientCreditsError,
 )
 from src.infrastructure.vidiq.mcp_client import VidIQMcpDependencyError
+from src.infrastructure.vidiq.oauth import VidIQAuthRequiredError
 from src.infrastructure.vidiq.vidiq_video_understanding_provider import (
     PrivateVideoUnavailableError,
 )

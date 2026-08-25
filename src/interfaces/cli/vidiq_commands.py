@@ -55,7 +55,12 @@ def build_vidiq_client(
     )
 
 
-def build_vidiq_provider(client: VidIQMcpClient, *, allow_credits: bool) -> VidIQVideoUnderstandingProvider:
+def build_vidiq_provider(
+    client: VidIQMcpClient,
+    *,
+    allow_credits: bool,
+    allow_paid_job_retry: bool = False,
+) -> VidIQVideoUnderstandingProvider:
     """Composition root for the real video understanding provider.
 
     Mock providers must never be constructed here.
@@ -66,11 +71,22 @@ def build_vidiq_provider(client: VidIQMcpClient, *, allow_credits: bool) -> VidI
         max_credits_per_video=settings.max_credits_per_video,
         min_credit_reserve=settings.min_credit_reserve,
     )
-    return VidIQVideoUnderstandingProvider(client, CreditBudgetGuard(policy))
+    return VidIQVideoUnderstandingProvider(
+        client,
+        CreditBudgetGuard(policy),
+        allow_paid_job_retry=allow_paid_job_retry,
+    )
 
 
 def _line(label: str, value: str, width: int = 26) -> str:
     return f"{label} ".ljust(width, ".") + f" {value}"
+
+
+def _schema_debug_targets() -> set[str]:
+    raw = os.getenv("VIDIQ_PRINT_SCHEMAS", "").strip()
+    if not raw:
+        return set()
+    return {item.strip() for item in raw.split(",") if item.strip()}
 
 
 @click.command(name="vidiq-auth")
@@ -136,6 +152,43 @@ async def _vidiq_auth() -> bool:
     finally:
         await client.close()
         await server.stop()
+
+
+@click.command(name="vidiq-youtube-auth")
+def vidiq_youtube_auth():
+    """Start or verify vidIQ's separate YouTube account authorization."""
+    click.echo("vidIQ YouTube Access")
+    click.echo("=" * 50)
+    try:
+        ok = asyncio.run(_vidiq_youtube_auth())
+    except Exception as exc:
+        click.echo(_line("YOUTUBE ACCESS", f"FAIL ({exc})"))
+        sys.exit(1)
+    sys.exit(0 if ok else 1)
+
+
+async def _vidiq_youtube_auth(echo=click.echo) -> bool:
+    client = build_vidiq_client()
+    try:
+        await client.connect()
+        await client.list_tools()
+        if not client.capabilities().is_available("youtube_authorization"):
+            echo(_line("YOUTUBE ACCESS", "UNAVAILABLE"))
+            return False
+        parsed = await client.call_capability("youtube_authorization")
+        if parsed.is_error:
+            echo(_line("YOUTUBE ACCESS", f"FAIL ({parsed.text or 'provider error'})"))
+            return False
+        echo(_line("YOUTUBE ACCESS", "AUTHORIZATION_STARTED_OR_ALREADY_VALID"))
+        if parsed.text:
+            echo(parsed.text)
+        elif parsed.data is not None:
+            echo(str(parsed.data))
+        echo("")
+        echo("Complete any authorization URL shown above, then run make vidiq-doctor.")
+        return True
+    finally:
+        await client.close()
 
 
 @click.command(name="vidiq-doctor")
@@ -219,6 +272,16 @@ async def _vidiq_doctor(echo=click.echo) -> bool:
         }
         for capability, label in labels.items():
             echo(_line(label, matrix.get(capability, "UNAVAILABLE")))
+
+        schema_targets = _schema_debug_targets()
+        if schema_targets:
+            echo("")
+            echo("SCHEMAS")
+            echo("-" * 50)
+            for tool in tools:
+                if tool.name not in schema_targets:
+                    continue
+                echo(_line(tool.name, str(tool.input_schema or {})))
 
         echo("")
         echo(_line("TOOLS FOUND", ", ".join(t.name for t in tools) or "NONE"))
@@ -341,9 +404,17 @@ async def _resolve_video(video_id: str) -> dict:
         if video is None:
             raise click.ClickException(f"Video not found: {video_id}")
         source = (video.source or "").lower()
-        privacy = getattr(video, "privacy_status", None) or (
-            "private" if source == "youtube_private" else None
-        )
+        privacy = getattr(video, "privacy_status", None) or ("private" if source == "youtube_private" else None)
+        if privacy is None and video.youtube_video_id:
+            try:
+                from src.interfaces.cli.main import _fetch_video_details
+
+                details = await _fetch_video_details(video.youtube_video_id)
+                privacy = details.get("privacy_status")
+            except Exception:
+                privacy = None
+        if (privacy or "").lower() == "private" and source == "youtube":
+            source = "youtube_private"
         return {
             "youtube_video_id": video.youtube_video_id,
             "internal_video_id": str(video.id.value),
@@ -355,6 +426,20 @@ async def _resolve_video(video_id: str) -> dict:
 
 def _credits_authorized() -> bool:
     return os.getenv("VIDIQ_CREDITS", "").strip() in {"1", "true", "yes"}
+
+
+def _paid_retry_authorized() -> bool:
+    """Return the operator's explicit authorization for one paid resubmission.
+
+    This value is copied into the durable Dramatiq message. Reading the
+    worker's environment would be incorrect because the CLI and worker are
+    separate processes and may run on separate hosts.
+    """
+    return os.getenv("VIDIQ_RETRY_PAID_JOB", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
 
 
 @click.command(name="analyze-wait")
@@ -424,9 +509,16 @@ async def _queue_analysis_async(video_id: str) -> dict | None:
         run.run_id,
         _credits_authorized(),
         info["private"],
+        _paid_retry_authorized(),
     )
     click.echo(f"✓ vidIQ analysis queued (run {run.run_id})")
     return {"run_id": run.run_id, "youtube_video_id": info["youtube_video_id"], "video": info}
+
+
+def _queue_analysis(video_id: str) -> dict | None:
+    """Synchronous wrapper for tests; calls the async version."""
+    import asyncio
+    return asyncio.run(_queue_analysis_async(video_id))
 
 
 def _wait_for_run(youtube_video_id: str, run_id: str, timeout: float) -> str | None:
@@ -518,15 +610,13 @@ def process(video_id: str, timeout: float):
             click.echo(_line("EVIDENCE", "MISMATCH"))
             click.echo(_line("REMOTE_WRITE", "NOT_EXECUTED"))
             sys.exit(1)
-        if run.sections.get("VIDEO_WATCH") != "AVAILABLE":
-            click.echo(_line("VIDEO_WATCH", str(run.sections.get("VIDEO_WATCH"))))
-            click.echo(_line("STATUS", "BLOCKED"))
-            click.echo(_line("REMOTE_WRITE", "NOT_EXECUTED"))
-            sys.exit(0)
 
         click.echo(_line("EVIDENCE", run.evidence_path))
         try:
-            from src.application.use_cases.youtube_max_optimizer import YouTubeMaxOptimizer
+            from src.application.use_cases.youtube_max_optimizer import (
+                EvidenceValidationError,
+                YouTubeMaxOptimizer,
+            )
             from src.interfaces.cli.main import _fetch_video_details
 
             youtube_data = None
@@ -537,6 +627,12 @@ def process(video_id: str, timeout: float):
             report = YouTubeMaxOptimizer().build_report(info["youtube_video_id"], youtube_data)
             click.echo(report)
             click.echo(_line("OPTIMIZE-MAX", "PASS"))
+        except EvidenceValidationError as exc:
+            click.echo(_line("OPTIMIZE-MAX", f"BLOCKED ({exc})"))
+            click.echo(_line("STATUS", "BLOCKED"))
+            click.echo(_line("BLOCKER", "VIDEO_WATCH_MISMATCH"))
+            click.echo(_line("REMOTE_WRITE", "NOT_EXECUTED"))
+            sys.exit(0)
         except Exception as exc:
             click.echo(_line("OPTIMIZE-MAX", f"FAIL ({exc})"))
             click.echo(_line("REMOTE_WRITE", "NOT_EXECUTED"))
@@ -563,6 +659,7 @@ def _is_fresh(updated_at: str, max_age_hours: float) -> bool:
 
 def register(cli_group: click.Group) -> None:
     cli_group.add_command(vidiq_auth)
+    cli_group.add_command(vidiq_youtube_auth)
     cli_group.add_command(vidiq_doctor)
     cli_group.add_command(doctor)
     cli_group.add_command(analysis_status)

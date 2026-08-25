@@ -58,7 +58,14 @@ def build_optimization_workflow() -> StateGraph:
     workflow.add_edge("validate_quality", "render_assets")
     workflow.add_edge("render_assets", "prepare_private_upload")
     workflow.add_edge("prepare_private_upload", "await_human_approval")
-    workflow.add_edge("await_human_approval", "publish_approved")
+    workflow.add_conditional_edges(
+        "await_human_approval",
+        _route_after_approval,
+        {
+            "publish_approved": "publish_approved",
+            "finish": "finish",
+        },
+    )
     workflow.add_edge("publish_approved", "confirm_remote_state")
     workflow.add_edge("confirm_remote_state", "finish")
 
@@ -140,9 +147,15 @@ async def _await_human_approval(state: OptimizationState) -> OptimizationState:
     return state
 
 
+def _route_after_approval(state: OptimizationState) -> str:
+    return "publish_approved" if state.get("approved") else "finish"
+
+
 async def _publish_approved(state: OptimizationState) -> OptimizationState:
     """Publish after approval."""
     logger.info("publish_approved", job_id=state.get("job_id"))
+    if not state.get("approved"):
+        raise ValueError("Publication requires explicit approval")
     state["current_stage"] = "publishing"
     state["last_updated"] = datetime.now(UTC).isoformat()
     return state

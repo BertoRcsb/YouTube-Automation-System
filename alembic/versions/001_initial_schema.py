@@ -60,6 +60,7 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(["video_id"], ["videos.id"]),
+        sa.UniqueConstraint("video_id"),
     )
 
     # Create edit_plans table
@@ -67,7 +68,7 @@ def upgrade() -> None:
         "edit_plans",
         sa.Column("id", sa.UUID(), nullable=False),
         sa.Column("video_id", sa.UUID(), nullable=False),
-        sa.Column("segments", sa.JSON(), nullable=False),
+        sa.Column("segments_data", sa.JSON(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.PrimaryKeyConstraint("id"),
@@ -84,7 +85,7 @@ def upgrade() -> None:
         sa.Column("tags", sa.JSON(), nullable=False),
         sa.Column("keywords", sa.JSON(), nullable=False),
         sa.Column("hashtags", sa.JSON(), nullable=False),
-        sa.Column("score", sa.Float(), nullable=False),
+        sa.Column("seo_score", sa.Float(), nullable=True),
         sa.Column("recommendations", sa.JSON(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
@@ -99,9 +100,8 @@ def upgrade() -> None:
         sa.Column("video_id", sa.UUID(), nullable=False),
         sa.Column("asset_type", sa.String(), nullable=False),
         sa.Column("file_path", sa.String(), nullable=False),
-        sa.Column("file_size_bytes", sa.Integer(), nullable=False),
+        sa.Column("size_bytes", sa.Integer(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(["video_id"], ["videos.id"]),
     )

@@ -38,6 +38,12 @@ class VidIQSettings:
     allow_credit_usage: bool = field(default_factory=lambda: _env_bool("VIDIQ_ALLOW_CREDIT_USAGE", False))
     max_credits_per_video: float = field(default_factory=lambda: _env_float("VIDIQ_MAX_CREDITS_PER_VIDEO", 50.0))
     min_credit_reserve: float = field(default_factory=lambda: _env_float("VIDIQ_MIN_CREDIT_RESERVE", 0.0))
+    default_credit_cost: float = field(
+        default_factory=lambda: _env_float("VIDIQ_DEFAULT_CREDIT_COST", 5.0)
+    )
+    allow_paid_job_retry: bool = field(
+        default_factory=lambda: _env_bool("VIDIQ_RETRY_PAID_JOB", False)
+    )
     expected_channel_id: str = field(
         default_factory=lambda: os.getenv("VIDIQ_EXPECTED_CHANNEL_ID", "UC6nfEaEIdeBvJzt_jTfE0Dw")
     )

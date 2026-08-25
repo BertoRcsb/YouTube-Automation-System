@@ -277,3 +277,56 @@ class MetadataRecoverySeoProvider:
             recommendations.append("Fix typo: 'ARMAN' should be 'ARMA'")
 
         return recommendations[:3]  # Top 3 recommendations
+
+    async def analyze_competition(
+        self,
+        keywords: list[str],
+        game: str | None = None,
+    ) -> dict:
+        """Analyze competitive landscape for keywords without external data.
+
+        Returns conservative estimates based on keyword characteristics only.
+        """
+        if not keywords:
+            return {"keywords": [], "competition_level": "unknown", "opportunities": []}
+
+        competition_data = {
+            "keywords": keywords,
+            "competition_level": self._estimate_competition_level(keywords, game),
+            "estimated_search_volume": self._estimate_search_volume(keywords),
+            "ranking_difficulty": "medium",  # Conservative estimate without real data
+            "opportunities": self._identify_opportunities(keywords, game),
+        }
+        return competition_data
+
+    def _estimate_competition_level(self, keywords: list[str], game: str | None) -> str:
+        """Estimate competition level from keyword characteristics."""
+        if not keywords:
+            return "unknown"
+
+        long_tail_keywords = sum(1 for k in keywords if len(k.split()) > 2)
+        if long_tail_keywords >= len(keywords) * 0.5:
+            return "low"
+        elif len(keywords) > 5:
+            return "high"
+        else:
+            return "medium"
+
+    def _estimate_search_volume(self, keywords: list[str]) -> dict:
+        """Estimate search volume from keyword characteristics."""
+        return {
+            "primary_keyword": keywords[0] if keywords else None,
+            "estimated_monthly_searches": "unknown",
+            "trend": "stable",
+        }
+
+    def _identify_opportunities(self, keywords: list[str], game: str | None) -> list[str]:
+        """Identify keyword opportunities without external data."""
+        opportunities = []
+        if keywords and not any(word in keywords[0].lower() for word in ["top", "best"]):
+            opportunities.append("Consider 'top X' variations for higher intent")
+        if game:
+            opportunities.append(f"Leverage '{game}' community keywords")
+        if len(keywords) < 5:
+            opportunities.append("Expand keyword coverage with long-tail variations")
+        return opportunities

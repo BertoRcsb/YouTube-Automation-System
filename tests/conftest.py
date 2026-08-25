@@ -9,6 +9,8 @@ os.environ["DATABASE_TEST_URL"] = os.getenv(
     "DATABASE_TEST_URL",
     "postgresql+asyncpg://youtube:youtube@127.0.0.1:5432/youtube_automation_test",
 )
+# Configure Dramatiq with AsyncIO middleware for async actor tests
+os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 
 
 @pytest.fixture
@@ -39,11 +41,20 @@ def mock_youtube_client():
 
 
 def pytest_configure(config):
-    """Configure pytest markers."""
+    """Configure pytest markers and Dramatiq middleware."""
     config.addinivalue_line("markers", "unit: unit test")
     config.addinivalue_line("markers", "integration: integration test")
     config.addinivalue_line("markers", "api: API test")
     config.addinivalue_line("markers", "e2e: end-to-end test")
+
+    # Initialize Dramatiq broker with AsyncIO middleware for test session
+    import dramatiq
+    from dramatiq.brokers.redis import RedisBroker
+    from dramatiq.middleware import AsyncIO
+
+    broker = RedisBroker(url=os.getenv("REDIS_URL", "redis://localhost:6379/0"))
+    broker.add_middleware(AsyncIO())
+    dramatiq.set_broker(broker)
 
 
 @pytest.fixture

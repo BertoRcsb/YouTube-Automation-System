@@ -1,0 +1,15 @@
+{
+  "youtube_video_id": "test_vid",
+  "internal_video_id": "a485f3a7-2113-4365-a102-1206343ceb4a",
+  "source": "youtube",
+  "run_id": "0d5a4e2b-b6c3-4e25-b5a6-c88a58fa7b89",
+  "status": "BLOCKED",
+  "blocker": "VIDIQ_AUTH_REQUIRED",
+  "error": "VIDIQ_AUTH_REQUIRED",
+  "sections": {},
+  "evidence_path": null,
+  "artifacts": {},
+  "credits_used": 0.0,
+  "created_at": "2026-08-18T10:27:21.631480+00:00",
+  "updated_at": "2026-08-18T10:27:21.634201+00:00"
+}

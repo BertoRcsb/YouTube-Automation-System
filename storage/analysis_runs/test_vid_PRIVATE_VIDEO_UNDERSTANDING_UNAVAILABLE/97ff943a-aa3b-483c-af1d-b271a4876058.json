@@ -1,0 +1,15 @@
+{
+  "youtube_video_id": "test_vid_PRIVATE_VIDEO_UNDERSTANDING_UNAVAILABLE",
+  "internal_video_id": "4ac8e974-c757-48cb-8f75-9bdf8814d766",
+  "source": "youtube",
+  "run_id": "97ff943a-aa3b-483c-af1d-b271a4876058",
+  "status": "BLOCKED",
+  "blocker": "PRIVATE_VIDEO_UNDERSTANDING_UNAVAILABLE",
+  "error": null,
+  "sections": {},
+  "evidence_path": null,
+  "artifacts": {},
+  "credits_used": 0.0,
+  "created_at": "2026-08-25T12:32:23.595120+00:00",
+  "updated_at": "2026-08-25T12:32:23.595127+00:00"
+}

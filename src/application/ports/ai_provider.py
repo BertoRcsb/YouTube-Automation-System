@@ -38,11 +38,15 @@ class VideoAnalysisResult:
         pacing_issues: list[PacingIssue],
         engagement_score: float,
         recommendations: list[str],
+        capability: str = "AVAILABLE",
+        scenes: list[dict] | None = None,
     ):
         self.key_moments = key_moments
         self.pacing_issues = pacing_issues
         self.engagement_score = engagement_score
         self.recommendations = recommendations
+        self.capability = capability
+        self.scenes = scenes or []
 
 
 class AiProvider(Protocol):

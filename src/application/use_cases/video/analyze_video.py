@@ -15,11 +15,18 @@ from src.application.ports.video_understanding_provider import (
     VideoUnderstandingProvider,
 )
 from src.domain.entities.video import Video
+from src.domain.enums.video_asset_type import VideoAssetType
 from src.domain.services.video_analysis_service import VideoAnalysisService
-from src.infrastructure.persistence.repositories.analysis_repository_impl import AnalysisRepositoryImpl
+from src.infrastructure.persistence.repositories.analysis_repository_impl import (
+    AnalysisRepositoryImpl,
+)
 from src.infrastructure.persistence.repositories.video_repository_impl import VideoRepositoryImpl
 from src.infrastructure.video.ffmpeg_processor import FFMpegProcessor
 from src.infrastructure.video.ffprobe import FFProbeError, FFProbeWrapper
+from src.infrastructure.video.local_asset_resolver import (
+    LocalVideoAssetResolver,
+    ResolvedLocalVideoAsset,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -47,12 +54,14 @@ class AnalyzeVideoUseCase:
         analysis_repo: AnalysisRepositoryImpl,
         ai_provider: AiProvider,
         video_understanding_provider: VideoUnderstandingProvider | None = None,
+        video_asset_repo=None,
         storage_path: str = "./storage",
     ):
         self.video_repo = video_repo
         self.analysis_repo = analysis_repo
         self.ai_provider = ai_provider
         self.video_understanding_provider = video_understanding_provider
+        self.video_asset_repo = video_asset_repo
         self.storage_path = storage_path
 
     async def execute(self, video_id: UUID) -> dict:
@@ -68,6 +77,9 @@ class AnalyzeVideoUseCase:
             source = (video.source or "").lower()
             if self._requires_local_file(source):
                 return await self._analyze_local_video(video)
+            local_asset = await self._resolve_local_fallback(video)
+            if local_asset is not None:
+                return await self._analyze_local_video(video, local_asset=local_asset)
             return await self._analyze_youtube_video(video)
         except DeterministicAnalysisError as e:
             raise AnalysisError(str(e)) from e
@@ -80,35 +92,39 @@ class AnalyzeVideoUseCase:
         except Exception as e:
             raise AnalysisError(f"Analysis failed: {e}") from e
 
-    async def _analyze_local_video(self, video: Video) -> dict:
-        video_file = self._get_local_video_file(video)
+    async def _analyze_local_video(
+        self,
+        video: Video,
+        *,
+        local_asset: ResolvedLocalVideoAsset | None = None,
+    ) -> dict:
+        from src.application.services.local_content_analysis import run_local_content_analysis
+
+        video_file = local_asset.path if local_asset is not None else self._get_local_video_file(video)
         if not video_file.exists():
             raise DeterministicAnalysisError(f"Video file not found: {video_file}")
-
-        probe_result = FFProbeWrapper.probe_video(str(video_file))
-        frames_dir = Path(self.storage_path) / "working" / str(video.id) / "frames"
-        frames = FFMpegProcessor.extract_frames(
-            str(video_file), str(frames_dir), interval_seconds=5.0, max_frames=100
-        )
-        audio_dir = Path(self.storage_path) / "working" / str(video.id)
-        FFMpegProcessor.extract_audio(str(video_file), str(audio_dir / "audio.wav"))
 
         metadata = {
             "title": video.title.value,
             "description": video.description or "",
             "game": video.game or "",
-            "video_duration_seconds": probe_result.duration_seconds,
-            "resolution": f"{probe_result.width}x{probe_result.height}",
-            "fps": probe_result.fps,
             "source": video.source,
             "youtube_video_id": video.youtube_video_id,
         }
-        transcript = f"[Video: {video.title.value}]\n[Duration: {probe_result.duration_seconds:.0f}s]\n[Frames analyzed: {len(frames)}]"
-        analysis = await self.ai_provider.analyze_video(
-            transcript=transcript,
+
+        # Run complete local analysis: ffmpeg extraction + Whisper transcription + Claude vision
+        analysis_result = await run_local_content_analysis(
+            video_path=str(video_file),
+            storage_path=self.storage_path,
+            video_id=str(video.id),
             metadata=metadata,
-            frames_analysis={"frame_count": len(frames)},
+            ai_provider=self.ai_provider,
         )
+
+        probe_result = analysis_result.probe_result
+        analysis = analysis_result.ai_analysis
+        frames = analysis_result.frame_paths
+
         edit_plan = VideoAnalysisService.create_edit_plan_from_analysis(
             video.id.value, analysis, probe_result.duration_seconds
         )
@@ -133,7 +149,22 @@ class AnalyzeVideoUseCase:
             "cut_duration_seconds": cut_duration,
             "keep_duration_seconds": keep_duration,
             "compression_ratio": compression_ratio,
+            "source_evidence": {
+                "path": str(video_file),
+                "sha256": local_asset.sha256 if local_asset else None,
+                "match_source": local_asset.match_source if local_asset else "DECLARED_LOCAL_SOURCE",
+                "duration_delta_seconds": local_asset.duration_delta_seconds if local_asset else None,
+            },
         }
+
+    async def _resolve_local_fallback(self, video: Video) -> ResolvedLocalVideoAsset | None:
+        assets = []
+        if self.video_asset_repo is not None:
+            assets = await self.video_asset_repo.find_by_video_and_type(
+                video.id.value,
+                VideoAssetType.ORIGINAL,
+            )
+        return LocalVideoAssetResolver(self.storage_path).resolve(video, assets)
 
     async def _analyze_youtube_video(self, video: Video) -> dict:
         if self.video_understanding_provider is None:

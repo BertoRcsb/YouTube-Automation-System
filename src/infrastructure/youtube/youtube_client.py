@@ -3,6 +3,7 @@ from typing import Any
 
 import structlog
 from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload
 
 from src.application.ports.youtube_gateway import (
     YouTubeChannelData,
@@ -206,7 +207,7 @@ class YouTubeClient(YouTubeGatewayPort):
             items = response.get("items", [])
             if not items:
                 raise YouTubeApiError("Video not found")
-            return items[0]
+            return dict(items[0])
         except Exception as e:
             logger.error("youtube_api_error", error=str(e))
             raise YouTubeApiError(f"Failed to get video resource: {e}") from e
@@ -239,7 +240,7 @@ class YouTubeClient(YouTubeGatewayPort):
                     "snippet": snippet,
                 },
             )
-            return request.execute()
+            return dict(request.execute())
         except Exception as e:
             logger.error("youtube_api_error", error=str(e))
             raise YouTubeApiError(f"Failed to update video metadata: {e}") from e
@@ -247,32 +248,97 @@ class YouTubeClient(YouTubeGatewayPort):
     async def list_videos(self, channel_id: str, max_results: int = 50) -> list[dict[str, Any]]:
         """Backward-compatible wrapper used by legacy tests."""
         try:
-            request = self.service.search().list(
-                part="snippet",
-                channelId=channel_id,
-                order="date",
-                maxResults=max_results,
-                type="video",
-            )
-            response = request.execute()
             videos: list[dict[str, Any]] = []
-            for item in response.get("items", []):
-                video_id = item.get("id", {}).get("videoId")
-                snippet = item.get("snippet", {})
-                if not video_id:
-                    continue
-                videos.append(
-                    {
-                        "youtube_video_id": video_id,
-                        "title": snippet.get("title") or "",
-                        "description": snippet.get("description"),
-                        "published_at": snippet.get("publishedAt"),
-                    }
+            page_token: str | None = None
+
+            while len(videos) < max_results:
+                request = self.service.search().list(
+                    part="snippet",
+                    channelId=channel_id,
+                    order="date",
+                    maxResults=min(50, max_results - len(videos)),
+                    type="video",
+                    pageToken=page_token,
                 )
+                response = request.execute()
+
+                for item in response.get("items", []):
+                    if len(videos) >= max_results:
+                        break
+                    video_id = item.get("id", {}).get("videoId")
+                    snippet = item.get("snippet", {})
+                    if not video_id:
+                        continue
+                    videos.append(
+                        {
+                            "youtube_video_id": video_id,
+                            "title": snippet.get("title") or "",
+                            "description": snippet.get("description"),
+                            "published_at": snippet.get("publishedAt"),
+                        }
+                    )
+
+                page_token = response.get("nextPageToken")
+                if not page_token:
+                    break
+
             return videos
         except Exception as e:
             logger.error("youtube_api_error", error=str(e))
             raise YouTubeApiError(f"Failed to list videos: {e}") from e
+
+    async def upload_video(
+        self,
+        file_path: str,
+        title: str,
+        description: str,
+        tags: list[str],
+        category_id: str = "20",
+        privacy_status: str = "private",
+    ) -> str:
+        """Upload a local video file via resumable upload. Returns the new video_id."""
+        try:
+            body = {
+                "snippet": {
+                    "title": title,
+                    "description": description,
+                    "tags": tags,
+                    "categoryId": category_id,
+                },
+                "status": {
+                    "privacyStatus": privacy_status,
+                    "selfDeclaredMadeForKids": False,
+                },
+            }
+            media = MediaFileUpload(file_path, chunksize=8 * 1024 * 1024, resumable=True)
+            request = self.service.videos().insert(part="snippet,status", body=body, media_body=media)
+
+            response = None
+            while response is None:
+                status, response = request.next_chunk()
+                if status:
+                    logger.info(
+                        "youtube_upload_progress",
+                        file=file_path,
+                        progress_percent=round(status.progress() * 100, 1),
+                    )
+
+            video_id = str(response["id"])
+            logger.info("youtube_upload_complete", video_id=video_id, file=file_path)
+            return video_id
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e))
+            raise YouTubeApiError(f"Failed to upload video: {e}") from e
+
+    async def set_thumbnail(self, video_id: str, image_path: str) -> dict[str, Any]:
+        """Upload and set a custom thumbnail for a video."""
+        try:
+            media = MediaFileUpload(image_path)
+            request = self.service.thumbnails().set(videoId=video_id, media_body=media)
+            return dict(request.execute())
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e))
+            raise YouTubeApiError(f"Failed to set thumbnail: {e}") from e
 
     async def get_video_duration(self, video_id: str) -> float:
         """Backward-compatible wrapper used by legacy tests."""

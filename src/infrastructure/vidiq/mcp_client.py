@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any
@@ -51,6 +52,17 @@ class VidIQMcpDependencyError(VidIQMcpError):
     pass
 
 
+def _find_nested_exception(exc: BaseException, exc_type: type[BaseException]) -> BaseException | None:
+    if isinstance(exc, exc_type):
+        return exc
+    if isinstance(exc, BaseExceptionGroup):
+        for nested in exc.exceptions:
+            found = _find_nested_exception(nested, exc_type)
+            if found is not None:
+                return found
+    return None
+
+
 # Capability -> (exact alias candidates, substring hints). Real availability is
 # always decided by the server's list_tools response, never assumed.
 CAPABILITY_HINTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -64,6 +76,10 @@ CAPABILITY_HINTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "similar_videos": (("vidiq_similar_videos",), ("similar_video",)),
     "similar_thumbnails": (("vidiq_similar_thumbnails",), ("similar_thumbnail", "thumbnail")),
     "analytics": (("vidiq_channel_analytics",), ("analytic",)),
+    "youtube_authorization": (
+        ("vidiq_authorize_with_youtube",),
+        ("authorize_with_youtube", "youtube_authorization"),
+    ),
     "job_poll": (("vidiq_job_poll",), ("job_poll", "poll_job", "job_status", "job")),
 }
 
@@ -161,16 +177,29 @@ class VidIQMcpClient:
             )
             session = await stack.enter_async_context(ClientSession(read_stream, write_stream))
             await session.initialize()
-        except VidIQAuthRequiredError:
-            await stack.aclose()
-            raise
-        except httpx.HTTPStatusError as exc:
-            await stack.aclose()
-            if exc.response.status_code in (401, 403):
-                raise VidIQMcpAuthError("VIDIQ_AUTH_REQUIRED") from exc
-            raise VidIQMcpError(f"MCP HTTP error: {exc.response.status_code}") from exc
-        except BaseException:
-            await stack.aclose()
+        except BaseException as exc:
+            close_exc: BaseException | None = None
+            try:
+                await stack.aclose()
+            except BaseException as stack_exc:
+                close_exc = stack_exc
+
+            auth_exc = _find_nested_exception(exc, VidIQAuthRequiredError)
+            if auth_exc is None and close_exc is not None:
+                auth_exc = _find_nested_exception(close_exc, VidIQAuthRequiredError)
+            if auth_exc is not None:
+                raise VidIQAuthRequiredError("VIDIQ_AUTH_REQUIRED") from exc
+
+            http_exc = _find_nested_exception(exc, httpx.HTTPStatusError)
+            if http_exc is None and close_exc is not None:
+                http_exc = _find_nested_exception(close_exc, httpx.HTTPStatusError)
+            if isinstance(http_exc, httpx.HTTPStatusError):
+                if http_exc.response.status_code in (401, 403):
+                    raise VidIQMcpAuthError("VIDIQ_AUTH_REQUIRED") from http_exc
+                raise VidIQMcpError(f"MCP HTTP error: {http_exc.response.status_code}") from http_exc
+
+            if close_exc is not None:
+                raise close_exc from exc
             raise
 
         self._stack = stack
@@ -181,6 +210,11 @@ class VidIQMcpClient:
         if self._stack is not None:
             try:
                 await self._stack.aclose()
+                # streamable-http closes an async response generator in a
+                # scheduled task. Give that task a loop turn before CLI code
+                # closes its event loop, otherwise Python reports a destroyed
+                # pending task even though the transport was closed.
+                await asyncio.sleep(0.05)
             finally:
                 self._stack = None
                 self._session = None

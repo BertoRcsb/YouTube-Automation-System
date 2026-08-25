@@ -1,0 +1,18 @@
+{
+  "youtube_video_id": "test_vid",
+  "internal_video_id": "c47cd6dd-45d9-4526-a606-bb29d0a62c8b",
+  "source": "youtube",
+  "run_id": "7e3a51ba-14c1-43f3-ae16-18b270bf7c20",
+  "status": "BLOCKED",
+  "blocker": "VIDIQ_CREDITS_INSUFFICIENT",
+  "error": "Not enough credits",
+  "sections": {
+    "TOOL_DISCOVERY": "PASS",
+    "BALANCE": 0
+  },
+  "evidence_path": null,
+  "artifacts": {},
+  "credits_used": 0.0,
+  "created_at": "2026-08-18T13:07:49.900509+00:00",
+  "updated_at": "2026-08-18T13:07:49.910706+00:00"
+}

@@ -1,3 +1,5 @@
+import inspect
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import select
@@ -20,7 +22,9 @@ class PublicationRepositoryImpl:
             created_at=publication.created_at,
             updated_at=publication.updated_at,
         )
-        self.session.add(model)
+        result = cast(Any, self.session).add(model)
+        if inspect.isawaitable(result):
+            await result
         await self.session.flush()
 
     async def find_by_id(self, publication_id: UUID) -> Publication | None:

@@ -1,4 +1,4 @@
-.PHONY: setup dev down test test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze analyze-async analysis-status process seo approve publish autonomous-publish autonomous-publish-help security quality architecture vidiq-auth vidiq-doctor doctor
+.PHONY: setup dev down test test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze analyze-async analysis-status process status retry audit seo approve publish autonomous-publish autonomous-publish-help security quality architecture vidiq-auth vidiq-private-auth vidiq-doctor doctor
 
 setup:
 	pip install -e ".[dev]"
@@ -123,16 +123,22 @@ analysis-status:
 	fi; \
 	docker compose exec -T api python3 -m src.interfaces.cli.main analysis-status "$$VIDEO_ID"
 
+status:
+	@$(MAKE) analysis-status VIDEO_ID=$${VIDEO_ID}
+
 process:
 	@set -e; \
 	if [ -z "$$VIDEO_ID" ]; then \
 		echo "VIDEO_ID is required"; \
 		exit 1; \
 	fi; \
-	docker compose exec -T -e VIDIQ_CREDITS="$$VIDIQ_CREDITS" -e ANALYZE_TIMEOUT="$${ANALYZE_TIMEOUT:-1800}" api python3 -m src.interfaces.cli.main process "$$VIDEO_ID"
+	docker compose exec -T -e VIDIQ_CREDITS="$$VIDIQ_CREDITS" -e VIDIQ_RETRY_PAID_JOB="$$VIDIQ_RETRY_PAID_JOB" -e ANALYZE_TIMEOUT="$${ANALYZE_TIMEOUT:-1800}" api python3 -m src.interfaces.cli.main process "$$VIDEO_ID"
 
 vidiq-auth:
 	docker compose exec -T api python3 -m src.interfaces.cli.main vidiq-auth
+
+vidiq-private-auth:
+	docker compose exec -T api python3 -m src.interfaces.cli.main vidiq-youtube-auth
 
 vidiq-doctor:
 	docker compose exec -T api python3 -m src.interfaces.cli.main vidiq-doctor
@@ -155,7 +161,7 @@ approve:
 		echo "VIDEO_ID is required"; \
 		exit 1; \
 	fi; \
-	docker compose exec -T api python3 -m src.interfaces.cli.main approve "$$VIDEO_ID"
+	docker compose exec -T api python3 -m src.interfaces.cli.main approve "$$VIDEO_ID" --approved-by "$${APPROVED_BY:-manual}"
 
 publish:
 	@set -e; \
@@ -164,6 +170,22 @@ publish:
 		exit 1; \
 	fi; \
 	docker compose exec -T api python3 -m src.interfaces.cli.main publish "$$VIDEO_ID"
+
+retry:
+	@set -e; \
+	if [ -z "$$VIDEO_ID" ]; then \
+		echo "VIDEO_ID is required"; \
+		exit 1; \
+	fi; \
+	docker compose exec -T api python3 -m src.interfaces.cli.main retry "$$VIDEO_ID"
+
+audit:
+	@set -e; \
+	if [ -z "$$VIDEO_ID" ]; then \
+		echo "VIDEO_ID is required"; \
+		exit 1; \
+	fi; \
+	docker compose exec -T api python3 -m src.interfaces.cli.main audit "$$VIDEO_ID"
 
 autonomous-publish:
 	@set -e; \

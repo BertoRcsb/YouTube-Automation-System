@@ -1,3 +1,5 @@
+import inspect
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import select
@@ -31,7 +33,9 @@ class AnalysisRepositoryImpl:
             created_at=analysis.created_at,
             updated_at=analysis.updated_at,
         )
-        self.session.add(model)
+        result = cast(Any, self.session).add(model)
+        if inspect.isawaitable(result):
+            await result
         await self.session.flush()
 
     async def find_seo_analysis_by_video(self, video_id: UUID) -> SeoAnalysis | None:
@@ -58,7 +62,9 @@ class AnalysisRepositoryImpl:
             created_at=plan.created_at,
             updated_at=plan.updated_at,
         )
-        self.session.add(model)
+        result = cast(Any, self.session).add(model)
+        if inspect.isawaitable(result):
+            await result
         await self.session.flush()
 
     async def find_edit_plan_by_video(self, video_id: UUID) -> EditPlan | None:
