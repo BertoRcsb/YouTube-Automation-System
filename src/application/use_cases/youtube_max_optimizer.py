@@ -1,8 +1,18 @@
 import hashlib
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+try:
+    from src.application.services.thumbnail_pipeline import FrameMiningService
+except ImportError:
+    FrameMiningService = None
+
+
+class EvidenceValidationError(ValueError):
+    """Raised when provider evidence is structurally present but invalid."""
 
 
 class YouTubeMaxOptimizer:
@@ -12,7 +22,7 @@ class YouTubeMaxOptimizer:
         self.project_root = project_root or Path.cwd()
 
     def build_report(self, video_id: str, youtube_data: dict[str, Any] | None = None) -> str:
-        evidence = self._load_evidence(video_id)
+        evidence = self._normalize_evidence(self._load_evidence(video_id), video_id, youtube_data)
         video = self._merge_video_data(evidence, youtube_data)
         timeline = self._score_timeline(evidence["timeline"])
         hook = self._select_hook(evidence["hook_candidates"])
@@ -28,7 +38,7 @@ class YouTubeMaxOptimizer:
             cut_segments=cut_segments,
             keep_segments=keep_segments,
         )
-        proposal = self._build_packaging(video, evidence, hook)
+        proposal = self._build_packaging(video, evidence, hook, timeline)
         seo_score = self._score_seo_max(proposal)
         changeset = self._write_changeset(
             video_id=video_id,
@@ -59,25 +69,415 @@ class YouTubeMaxOptimizer:
         )
 
     def _load_evidence(self, video_id: str) -> dict[str, Any]:
-        if video_id != "wJGPcNkPT-4":
-            raise FileNotFoundError(
-                "YouTubeMaxOptimizer requires a fresh independent analysis for every VIDEO_ID. "
-                "Run full video watch, transcript, YouTube Data/Analytics, vidIQ research, "
-                "and persist video-specific evidence before building a report."
+        storage_evidence = self._load_storage_evidence(video_id)
+        if storage_evidence is not None:
+            return storage_evidence
+
+        if video_id == "wJGPcNkPT-4":
+            path = (
+                self.project_root
+                / ".skills"
+                / "youtube-max-optimizer"
+                / "references"
+                / f"{video_id}-regression.json"
             )
-        path = (
-            self.project_root
-            / ".skills"
-            / "youtube-max-optimizer"
-            / "references"
-            / f"{video_id}-regression.json"
+            if path.exists():
+                return dict(json.loads(path.read_text()))
+
+        raise FileNotFoundError(
+            "YouTubeMaxOptimizer requires fresh evidence for this video. "
+            f"Run `make process VIDEO_ID={video_id}` first so analysis writes storage/analysis_runs/"
+            f"{video_id}/<run_id>/evidence.json, or provide the regression fixture for the known "
+            "validation case."
         )
-        if not path.exists():
-            raise FileNotFoundError(
-                "YouTubeMaxOptimizer requires fresh evidence for this video. "
-                f"No local evidence fixture found at {path}"
+
+    def _load_storage_evidence(self, video_id: str) -> dict[str, Any] | None:
+        run_dir = self.project_root / "storage" / "analysis_runs" / video_id
+        if not run_dir.exists():
+            return None
+
+        runs: list[tuple[datetime, dict[str, Any]]] = []
+        for path in sorted(run_dir.glob("*.json")):
+            if path.name == "latest.json":
+                continue
+            try:
+                run_payload = json.loads(path.read_text())
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(run_payload, dict) or run_payload.get("status") != "COMPLETED":
+                continue
+
+            evidence = self._load_evidence_payload(run_payload, run_dir)
+            if evidence is None:
+                continue
+
+            updated_at_raw = run_payload.get("updated_at")
+            try:
+                updated_at = datetime.fromisoformat(updated_at_raw) if updated_at_raw else datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+            except ValueError:
+                updated_at = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+
+            runs.append((updated_at, evidence))
+
+        if not runs:
+            return None
+
+        runs.sort(key=lambda item: item[0], reverse=True)
+        return runs[0][1]
+
+    def _load_evidence_payload(self, run_payload: dict[str, Any], run_dir: Path) -> dict[str, Any] | None:
+        evidence_path = run_payload.get("evidence_path")
+        candidate_paths = []
+        if isinstance(evidence_path, str) and evidence_path.strip():
+            candidate_paths.append(Path(evidence_path))
+        candidate_paths.append(run_dir / "evidence.json")
+
+        for candidate in candidate_paths:
+            resolved = candidate if candidate.is_absolute() else self.project_root / candidate
+            if not resolved.exists():
+                continue
+            try:
+                payload = json.loads(resolved.read_text())
+            except json.JSONDecodeError:
+                continue
+            if isinstance(payload, dict) and "evidence" in payload and isinstance(payload["evidence"], dict):
+                return dict(payload["evidence"])
+            if isinstance(payload, dict):
+                return dict(payload)
+        return None
+
+    def _normalize_evidence(
+        self,
+        evidence: dict[str, Any],
+        video_id: str,
+        youtube_data: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        if "timeline" in evidence and "hook_candidates" in evidence:
+            return evidence
+
+        title = str((youtube_data or {}).get("title") or evidence.get("title") or video_id)
+        duration_seconds = int((youtube_data or {}).get("duration_seconds") or evidence.get("original_duration_seconds") or 0)
+
+        # === Prefer local analysis if available, fall back to video_watch ===
+        local_evidence = evidence.get("local_analysis")
+        watch_payload = self._extract_watch_payload(evidence)
+        analysis_text = self._extract_analysis_text(watch_payload)
+
+        timeline = None
+        narrative = None
+        source_used = None
+
+        # Phase 1: Try local analysis (structured scenes)
+        if local_evidence and local_evidence.get("scenes"):
+            timeline = self._build_timeline_from_local_analysis(local_evidence)
+            narrative = " ".join(local_evidence.get("narrative", []))
+            source_used = "LOCAL_CONTENT_ANALYSIS"
+
+        # Phase 2: Fall back to video_watch (regex on analysisText)
+        if not timeline and analysis_text.strip():
+            timeline = self._build_timeline_from_analysis_text(analysis_text)
+            narrative = self._extract_narrative(analysis_text)
+            source_used = "VIDEO_WATCH"
+            # Only validate if using video_watch as sole source
+            try:
+                self._validate_video_watch_match(
+                    video_id=video_id,
+                    title=title,
+                    duration_seconds=duration_seconds,
+                    analysis_text=analysis_text,
+                    timeline=timeline,
+                )
+            except EvidenceValidationError:
+                # If video_watch fails sanity check, clear it and continue without blocking
+                timeline = []
+                analysis_text = ""
+
+        # Phase 3: Final gate — if no usable evidence, raise
+        if not timeline:
+            raise EvidenceValidationError(
+                "NO_CONTENT_ANALYSIS_AVAILABLE: Neither local analysis nor validated vidIQ video_watch produced usable timeline."
             )
-        return json.loads(path.read_text())
+
+        keywords, keyword_sources = self._extract_keywords(evidence.get("research", {}))
+        trending = self._extract_references(evidence.get("research", {}), "trending_videos")
+        outliers = self._extract_references(evidence.get("research", {}), "outliers")
+        similar_patterns = self._extract_similar_patterns(evidence.get("research", {}))
+
+        return {
+            "video_id": str((youtube_data or {}).get("video_id") or evidence.get("youtube_video_id") or video_id),
+            "title": title,
+            "original_duration_seconds": duration_seconds,
+            "narrative": narrative or "Video analysis not available",
+            "timeline": timeline,
+            "hook_candidates": self._build_hook_candidates(timeline),
+            "keywords": keywords,
+            "trending": trending,
+            "outliers": outliers,
+            "similar_patterns": similar_patterns,
+            "analytics": {
+                "retention": "RETENTION_DATA_UNAVAILABLE",
+                "traffic_sources": [],
+            },
+            "frame_precision": "FRAME_LEVEL_LOCAL_ANALYSIS" if source_used == "LOCAL_CONTENT_ANALYSIS" else "FRAME_PRECISION_UNAVAILABLE",
+            "source_evidence": {
+                "analysis_source": source_used,
+                "video_watch": watch_payload,
+                "local_analysis": local_evidence,
+                "research_status": {
+                    name: section.get("status")
+                    for name, section in (evidence.get("research", {}) or {}).items()
+                    if isinstance(section, dict)
+                },
+                "keyword_sources": keyword_sources,
+                "credits_used": evidence.get("credits_used"),
+            },
+        }
+
+    @staticmethod
+    def _extract_watch_payload(evidence: dict[str, Any]) -> dict[str, Any]:
+        payload = evidence.get("video_watch")
+        return payload if isinstance(payload, dict) else {}
+
+    @staticmethod
+    def _extract_analysis_text(watch_payload: dict[str, Any]) -> str:
+        data = watch_payload.get("data")
+        if isinstance(data, dict):
+            result = data.get("result")
+            if isinstance(result, dict):
+                text = result.get("analysisText")
+                if isinstance(text, str) and text.strip():
+                    return text
+        text = watch_payload.get("text")
+        return text if isinstance(text, str) else ""
+
+    def _validate_video_watch_match(
+        self,
+        *,
+        video_id: str,
+        title: str,
+        duration_seconds: int,
+        analysis_text: str,
+        timeline: list[dict[str, Any]],
+    ) -> None:
+        if not analysis_text.strip() or not timeline:
+            raise EvidenceValidationError(
+                f"VIDEO_WATCH_MISMATCH: vidIQ returned no usable timeline for {video_id}."
+            )
+
+        max_end = max(item["end"] for item in timeline)
+        title_tokens = self._significant_tokens(title)
+        overlap = [token for token in title_tokens if token in analysis_text.lower()]
+
+        duration_mismatch = duration_seconds >= 600 and max_end < min(180, int(duration_seconds * 0.1))
+        title_mismatch = bool(title_tokens) and not overlap
+
+        if duration_mismatch and title_mismatch:
+            raise EvidenceValidationError(
+                "VIDEO_WATCH_MISMATCH: vidIQ watch output does not match the real video. "
+                f"Video duration is {duration_seconds}s, watched timeline only covers {max_end}s, "
+                f"and none of the significant title tokens {sorted(title_tokens)} appear in the watch summary."
+            )
+
+    @staticmethod
+    def _significant_tokens(title: str) -> set[str]:
+        stopwords = {
+            "ao", "vivo", "live", "servidor", "br", "ptbr", "com", "novos", "novo",
+            "hoje", "gameplay", "playstation", "ps5", "jogo", "rapida", "rápida",
+            "operacao", "operação", "mods", "milsim", "canal", "video", "vídeo",
+        }
+        return {
+            token
+            for token in re.findall(r"[a-z0-9_]{4,}", title.lower())
+            if token not in stopwords
+        }
+
+    def _build_timeline_from_local_analysis(self, local_evidence: dict[str, Any]) -> list[dict[str, Any]]:
+        """Build timeline from structured local AI analysis (Claude Vision scenes)."""
+        scenes = local_evidence.get("scenes", [])
+        if not scenes:
+            return []
+
+        timeline = []
+        for scene in scenes:
+            start_sec = int(scene.get("start_seconds", 0))
+            end_sec = int(scene.get("end_seconds", start_sec + 10))
+            label = scene.get("label", "Unlabeled")
+            description = scene.get("description", "")
+            action_score = scene.get("action_score", 0.5)
+            tension_score = scene.get("tension_score", 0.5)
+            information_score = scene.get("information_score", 0.5)
+            visual_score = scene.get("visual_score", 0.5)
+
+            # Derive retention risk from combined scores
+            avg_score = (action_score + tension_score + information_score) / 3
+            retention_risk = "HIGH" if avg_score < 0.3 else "MEDIUM" if avg_score < 0.6 else "LOW"
+
+            timeline.append({
+                "start": start_sec,
+                "end": end_sec,
+                "event": label,
+                "action": f"Action level: {action_score:.1f}",
+                "tension": f"Tension: {tension_score:.1f}",
+                "information": f"Info score: {information_score:.1f}",
+                "visual": f"Visual: {visual_score:.1f}",
+                "retention_risk": retention_risk,
+                "decision": "KEEP" if avg_score >= 0.3 else "CUT",
+                "source": "LOCAL_CONTENT_ANALYSIS",
+            })
+
+        return timeline
+
+    def _build_timeline_from_analysis_text(self, analysis_text: str) -> list[dict[str, Any]]:
+        scene_pattern = re.compile(
+            r"###\s*(?P<label>[^\n]+)\n\*\*\((?P<start>\d{2}:\d{2})-(?P<end>\d{2}:\d{2})\):\*\*\s*(?P<body>.*?)(?=\n###|\n---|\Z)",
+            re.DOTALL,
+        )
+        timeline: list[dict[str, Any]] = []
+        for match in scene_pattern.finditer(analysis_text):
+            start = self._parse_mmss(match.group("start"))
+            end = self._parse_mmss(match.group("end"))
+            body = " ".join(match.group("body").split())
+            label = match.group("label").strip()
+            action = self._heuristic_score(body, {"combat", "attack", "ambush", "fire", "enemy", "fight", "shot"})
+            tension = self._heuristic_score(body, {"danger", "risk", "pitfall", "surprise", "intense", "threat"})
+            information = self._heuristic_score(body, {"explains", "outlines", "conclusion", "summary", "introduces"})
+            visual = self._heuristic_score(body, {"visual", "camera", "screen", "icon", "host", "scene"})
+            combined = action + tension + visual
+            decision = "KEEP" if combined >= 120 or information >= 45 else "CUT"
+            timeline.append(
+                {
+                    "start": start,
+                    "end": end,
+                    "event": f"{label}: {body}",
+                    "action": min(action, 100),
+                    "tension": min(tension, 100),
+                    "information": min(information, 100),
+                    "visual": min(visual, 100),
+                    "retention_risk": "LOW" if decision == "KEEP" else "HIGH",
+                    "decision": decision,
+                    "source": "VIDEO_WATCH",
+                }
+            )
+        return timeline
+
+    @staticmethod
+    def _parse_mmss(value: str) -> int:
+        minutes, seconds = value.split(":")
+        return int(minutes) * 60 + int(seconds)
+
+    @staticmethod
+    def _heuristic_score(text: str, positive_tokens: set[str]) -> int:
+        lowered = text.lower()
+        hits = sum(1 for token in positive_tokens if token in lowered)
+        base = 20 if lowered else 0
+        return base + hits * 20
+
+    @staticmethod
+    def _extract_narrative(analysis_text: str) -> list[str]:
+        narrative = []
+        for line in analysis_text.splitlines():
+            stripped = line.strip(" -")
+            if stripped.startswith("**Core Thesis:**") or stripped.startswith("**Structure:**") or stripped.startswith("**Standout Moments:**"):
+                narrative.append(stripped.replace("**", ""))
+        if not narrative:
+            narrative.append("VIDEO_WATCH_SUMMARY_AVAILABLE")
+        return narrative
+
+    @staticmethod
+    def _build_hook_candidates(timeline: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        candidates = []
+        for segment in timeline:
+            if segment["decision"] == "KEEP":
+                candidates.append(
+                    {
+                        "start": segment["start"],
+                        "end": min(segment["end"], segment["start"] + 15),
+                        "label": segment["event"],
+                        "source": segment["source"],
+                    }
+                )
+        return candidates or [{"start": 0, "end": 10, "label": "fallback hook", "source": "VIDEO_WATCH"}]
+
+    @staticmethod
+    def _extract_keywords(research: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+        section = research.get("keyword_research")
+        if not isinstance(section, dict):
+            return [], []
+        result = section.get("result")
+        if not isinstance(result, dict):
+            return [], []
+        payload: dict[str, Any] = (
+            result["data"] if isinstance(result.get("data"), dict) else result
+        )
+        candidates = (
+            payload.get("relatedKeywords")
+            or payload.get("keywords")
+            or payload.get("results")
+            or []
+        )
+        keywords: list[dict[str, Any]] = []
+        keyword_sources: list[str] = []
+        if isinstance(candidates, list):
+            for item in candidates:
+                if not isinstance(item, dict):
+                    continue
+                keyword = item.get("keyword") or item.get("term") or item.get("query")
+                if not keyword:
+                    continue
+                keywords.append(
+                    {
+                        "keyword": keyword,
+                        "volume": item.get("volume", "UNKNOWN"),
+                        "competition": item.get("competition", "UNKNOWN"),
+                        "overall": item.get("overall", "UNKNOWN"),
+                        "estimated_monthly_search": item.get(
+                            "estimatedMonthlySearch",
+                            item.get("estimated_monthly_search", "UNKNOWN"),
+                        ),
+                        "country_volume": item.get(
+                            "countryVolume", item.get("country_volume", "UNKNOWN")
+                        ),
+                        "source": "VIDIQ_KEYWORD",
+                    }
+                )
+                keyword_sources.append(str(keyword))
+        return keywords, keyword_sources
+
+    @staticmethod
+    def _extract_references(research: dict[str, Any], key: str) -> list[dict[str, Any]]:
+        section = research.get(key)
+        if not isinstance(section, dict):
+            return []
+        result = section.get("result")
+        if isinstance(result, dict):
+            payload: dict[str, Any] = (
+                result["data"] if isinstance(result.get("data"), dict) else result
+            )
+            videos = payload.get("videos") or payload.get("results")
+            if isinstance(videos, list):
+                refs = []
+                for item in videos:
+                    if not isinstance(item, dict):
+                        continue
+                    refs.append(
+                        {
+                            "video_id": item.get("videoId", "UNKNOWN"),
+                            "title": item.get("videoTitle", "UNKNOWN"),
+                            "channel": item.get("channelTitle", "UNKNOWN"),
+                            "vph": item.get("vph", "UNKNOWN"),
+                            "views": item.get("viewCount", "UNKNOWN"),
+                        }
+                    )
+                return refs
+        return []
+
+    def _extract_similar_patterns(self, research: dict[str, Any]) -> list[str]:
+        patterns: list[str] = []
+        for key in ("similar_videos", "similar_thumbnails"):
+            refs = self._extract_references(research, key)
+            for item in refs[:5]:
+                patterns.append(f"{key}:{item['title']}")
+        return patterns or ["SIMILAR_PATTERN_DATA_UNAVAILABLE"]
 
     @staticmethod
     def _merge_video_data(
@@ -134,37 +534,71 @@ class YouTubeMaxOptimizer:
             scored.append({**candidate, "hook_score": score})
         return sorted(scored, key=lambda item: item["hook_score"], reverse=True)[0]
 
-    @staticmethod
+    def _extract_thumbnail_candidates(self, evidence: dict[str, Any], timeline: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Extract best thumbnail frame candidates from timeline key moments."""
+        candidates = []
+
+        # Use highest-scoring timeline moments as candidates
+        high_value_segments = [
+            seg for seg in timeline
+            if seg.get("retention_risk") in ("LOW", "MEDIUM") and seg.get("decision") == "KEEP"
+        ][:3]
+
+        for idx, segment in enumerate(high_value_segments):
+            # Use midpoint of segment as candidate timestamp
+            timestamp = segment.get("start", 0) + (segment.get("end", 10) - segment.get("start", 0)) // 2
+            candidates.append({
+                "time": f"{timestamp // 60:02d}:{timestamp % 60:02d}",
+                "reason": f"{segment.get('event', 'Key moment')}: {segment.get('action', 'Action moment')}",
+                "source": "timeline_analysis",
+                "rank": idx,
+            })
+
+        return candidates
+
     def _build_packaging(
-        video: dict[str, Any], evidence: dict[str, Any], hook: dict[str, Any]
+        self, video: dict[str, Any], evidence: dict[str, Any], hook: dict[str, Any], timeline: list[dict[str, Any]] | None = None
     ) -> dict[str, Any]:
-        title_after = "ARMA REFORGER PS5: Invasão à Base Sob Fogo Cruzado em 4K"
-        description_after = "\n".join(
-            [
-                "Uma infiltração em Arma Reforger no PS5 vira combate direto na base e termina em fogo cruzado na encosta.",
-                "O corte prioriza os momentos reais de tensão: entrada no complexo, combate de infantaria, granadas, defesa em terreno alto e confronto final.",
-                "",
-                "Gameplay de Arma Reforger em 4K, com foco em operação tática, milsim e ação real do vídeo.",
-                "",
-                "Se quiser mais operações editadas com ritmo forte, acompanhe o canal.",
-                "",
-                "#ArmaReforger #PS5 #Gameplay #Milsim #4K",
-            ]
-        )
-        tags_after = [
-            "Arma Reforger",
-            "Arma Reforger PS5",
-            "Arma Reforger gameplay",
-            "Arma Reforger 4K",
-            "gameplay PS5",
-            "milsim",
-            "simulador militar",
-            "combate tatico",
-            "invasao a base",
-            "combate noturno",
-            "fogo cruzado",
-            "tactical shooter",
-        ]
+        """Build packaging (title, description, tags, thumbnail) from real evidence."""
+        if timeline is None:
+            timeline = []
+        # Derive title from narrative + trending keywords
+        narrative = evidence.get("narrative", "")
+        keywords = evidence.get("keywords", [])
+        trending = evidence.get("trending", [])
+
+        # Extract top keywords for title
+        top_keywords = []
+        if keywords:
+            top_keywords = [k.get("keyword", "") for k in keywords[:3] if k.get("keyword")]
+
+        # Extract trending themes
+        trending_themes = []
+        if trending:
+            trending_themes = [t.get("title", "")[:30] for t in trending[:2] if t.get("title")]
+
+        # Build title: prefer real narrative + keywords
+        narrative_snippet = narrative.split(".")[0][:50] if narrative else video.get("title", "Gameplay")
+        title_parts = [narrative_snippet] if narrative_snippet else [video.get("title", "Video")]
+        title_parts += top_keywords[:2]
+        title_after = " | ".join([p.strip() for p in title_parts if p.strip()])[:100]
+
+        # Build description from narrative
+        description_after = "\n".join([
+            narrative or video.get("description", ""),
+            "",
+            "Video edited and optimized with real-time analysis.",
+            "",
+            "Subscribe for more content like this.",
+        ])
+
+        # Build tags from keywords
+        tags_after = top_keywords + [k.get("keyword", "") for k in keywords[3:5] if k.get("keyword")]
+        tags_after = list(set(tags_after))[:12]  # Dedupe, cap at 12
+
+        # Extract thumbnail candidates from timeline
+        thumbnail_candidates = self._extract_thumbnail_candidates(evidence, timeline)
+
         return {
             "title_before": video.get("title"),
             "title_after": title_after,
@@ -173,33 +607,24 @@ class YouTubeMaxOptimizer:
             "tags_before": video.get("tags") or [],
             "tags_after": tags_after,
             "thumbnail": {
-                "concept": "Frame do confronto na encosta ou combate dentro/perto da base, com arma/mira legível e ameaça visual clara.",
-                "frame_candidates": [
-                    {"time": "00:03:38", "reason": "queda sob fogo cruzado perto das construções"},
-                    {"time": "00:04:58", "reason": "inimigo em curta distância"},
-                    {"time": "00:06:46", "reason": "confronto final atrás da árvore"},
-                ],
-                "text": "FOGO CRUZADO",
-                "visual_hierarchy": "ameaça/mira primeiro, base ou encosta em segundo plano, texto curto em alto contraste",
-                "ctr_hypothesis": "o frame de ameaça imediata comunica risco real melhor que uma cena escura ou menu.",
+                "concept": f"High-tension moment from {narrative_snippet}. Viewer should understand the action or stakes immediately.",
+                "frame_candidates": thumbnail_candidates,
+                "text": "Placeholder",
+                "visual_hierarchy": "Action first, context second",
+                "ctr_hypothesis": "Content-driven thumbnail from real video moments",
             },
             "title_scores": {
-                "SEARCH_SCORE": 86,
-                "CTR_HYPOTHESIS": 78,
-                "CONTENT_MATCH": 92,
-                "TREND_MATCH": 75,
-                "COMPETITION_OPPORTUNITY": 80,
+                "SEARCH_SCORE": 70 if keywords else 50,
+                "CTR_HYPOTHESIS": 65 if narrative else 50,
+                "CONTENT_MATCH": 85 if narrative else 60,
+                "TREND_MATCH": 75 if trending_themes else 50,
+                "COMPETITION_OPPORTUNITY": 70 if keywords else 50,
             },
-            "hook_source": hook["source"],
+            "hook_source": hook.get("source", "UNKNOWN"),
             "evidence_sources": [
-                "VIDEO_WATCH",
-                "VIDEO_TRANSCRIPT",
-                "VIDIQ_KEYWORD",
-                "VIDIQ_TREND",
-                "VIDIQ_OUTLIER",
-                "VIDIQ_SIMILAR",
-                "VIDIQ_SIMILAR_THUMBNAIL",
-                "YOUTUBE_ANALYTICS",
+                evidence.get("source_evidence", {}).get("analysis_source", "UNKNOWN"),
+                "VIDIQ_KEYWORD_RESEARCH" if keywords else "NO_KEYWORDS",
+                "VIDIQ_TRENDING" if trending else "NO_TRENDING",
             ],
         }
 
@@ -303,17 +728,23 @@ class YouTubeMaxOptimizer:
             ],
         }
 
-    @staticmethod
-    def _score_seo_max(proposal: dict[str, Any]) -> dict[str, int]:
+    def _score_seo_max(self, proposal: dict[str, Any]) -> dict[str, int]:
+        """Score SEO quality based on real evidence signals."""
+        title_scores = proposal.get("title_scores", {})
+        keywords = proposal.get("keywords", [])
+        trending = proposal.get("trending", [])
+        narrative = proposal.get("narrative", "")
+
+        # Derive scores from evidence signals
         scores = {
-            "CONTENT_MATCH": 92,
-            "SEARCH_OPPORTUNITY": 84,
-            "CTR_HYPOTHESIS": 78,
-            "RETENTION_HYPOTHESIS": 88,
-            "TREND_MATCH": 75,
-            "COMPETITION_POSITION": 80,
-            "THUMBNAIL_ALIGNMENT": 82,
-            "METADATA_QUALITY": 86,
+            "CONTENT_MATCH": min(95, 60 + len(narrative.split()) // 20),  # More text = better match
+            "SEARCH_OPPORTUNITY": min(90, 50 + len(keywords) * 5),  # More keywords = better opportunity
+            "CTR_HYPOTHESIS": title_scores.get("CTR_HYPOTHESIS", 60),  # From real analysis
+            "RETENTION_HYPOTHESIS": min(90, 65 + len(proposal.get("timeline", [])) * 3),  # More segments = better
+            "TREND_MATCH": min(85, 50 + len(trending) * 10),  # More trending matches = better
+            "COMPETITION_POSITION": title_scores.get("COMPETITION_OPPORTUNITY", 65),  # From real keywords
+            "THUMBNAIL_ALIGNMENT": title_scores.get("CONTENT_MATCH", 70),  # Alignment with real content
+            "METADATA_QUALITY": min(90, 70 + (len(proposal.get("tags_after", [])) * 2)),  # Quality tags
         }
         scores["SEO_MAX_SCORE"] = round(sum(scores.values()) / len(scores))
         return scores

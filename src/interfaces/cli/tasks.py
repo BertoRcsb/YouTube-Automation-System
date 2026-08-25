@@ -2,28 +2,31 @@ import os
 from uuid import UUID
 
 import dramatiq
-from dramatiq.middleware import AsyncIO
-from dramatiq.brokers.redis import RedisBroker
 import structlog
+from dramatiq.brokers.redis import RedisBroker
+from dramatiq.middleware import AsyncIO
 
 from src.application.use_cases.channel.sync_channel import SyncChannelUseCase
 from src.application.use_cases.seo.generate_seo import GenerateSeoUseCase
 from src.application.use_cases.video.analyze_video import (
-    AnalyzeVideoUseCase,
     AnalysisError,
+    AnalyzeVideoUseCase,
     DeterministicAnalysisError,
     ProviderCapabilityError,
-    TransientProviderError,
     VideoNotFoundError,
 )
-from src.infrastructure.ai.mock_ai_provider import MockAiProvider
+from src.infrastructure.ai.claude_vision_provider import ClaudeVisionProvider
 from src.infrastructure.ai.real_seo_provider import MetadataRecoverySeoProvider
+from src.infrastructure.secrets.keyring_provider import KeyringSecretProvider
 from src.infrastructure.persistence.database import get_db_context
 from src.infrastructure.persistence.repositories.analysis_repository_impl import (
     AnalysisRepositoryImpl,
 )
 from src.infrastructure.persistence.repositories.channel_repository_impl import (
     ChannelRepositoryImpl,
+)
+from src.infrastructure.persistence.repositories.video_asset_repository_impl import (
+    VideoAssetRepositoryImpl,
 )
 from src.infrastructure.persistence.repositories.video_repository_impl import (
     VideoRepositoryImpl,
@@ -44,7 +47,7 @@ async def sync_channel_task() -> dict[str, object]:
     try:
         result = await _async_sync_channel()
         logger.info("task_complete", task="sync_channel")
-        return result.to_dict()
+        return result
     except Exception as e:
         logger.error("task_failed", task="sync_channel", error=str(e))
         raise
@@ -85,6 +88,7 @@ async def vidiq_analysis_task(
     run_id: str,
     allow_credits: bool = False,
     private: bool = False,
+    allow_paid_job_retry: bool = False,
 ) -> dict:
     """Run the full vidIQ MCP analysis pipeline for one AnalysisRun.
 
@@ -92,7 +96,9 @@ async def vidiq_analysis_task(
     Resume/poll idempotency is handled by the VidIQJobStore.
     """
     from src.application.use_cases.video.vidiq_analysis_pipeline import VidIQAnalysisPipeline
+    from src.application.services.local_content_analysis import run_local_content_analysis
     from src.infrastructure.analysis.run_store import AnalysisRunStore
+    from src.infrastructure.video.local_asset_resolver import LocalVideoAssetResolver
     from src.interfaces.cli.vidiq_commands import build_vidiq_client, build_vidiq_provider
 
     store = AnalysisRunStore()
@@ -103,8 +109,64 @@ async def vidiq_analysis_task(
         store.save(run)
 
     client = build_vidiq_client()
-    provider = build_vidiq_provider(client, allow_credits=allow_credits)
-    pipeline = VidIQAnalysisPipeline(client, provider, store)
+    provider = build_vidiq_provider(
+        client,
+        allow_credits=allow_credits,
+        allow_paid_job_retry=allow_paid_job_retry,
+    )
+
+    # Build local content analyzer (best-effort, optional)
+    local_content_analyzer = None
+    storage_path = "./storage"
+    try:
+        async with get_db_context() as session:
+            video_repo = VideoRepositoryImpl(session)
+            video_asset_repo = VideoAssetRepositoryImpl(session)
+
+            async def _local_analyzer(vid_id: str):
+                """Best-effort local content analysis for this video."""
+                try:
+                    video = await video_repo.find_by_youtube_id(vid_id)
+                    if not video:
+                        logger.debug("local_analyzer_video_not_found", video_id=vid_id)
+                        return None
+
+                    metadata = {
+                        "title": video.title.value if video.title else "Untitled",
+                        "description": video.description or "",
+                        "game": video.game or "",
+                        "source": video.source,
+                        "youtube_video_id": video.youtube_video_id,
+                    }
+
+                    local_resolver = LocalVideoAssetResolver(storage_path)
+                    assets = await video_asset_repo.find_by_video_and_type(video.id.value, "ORIGINAL")
+                    local_asset = local_resolver.resolve(video, assets)
+                    if not local_asset:
+                        logger.debug("local_analyzer_no_asset", video_id=vid_id)
+                        return None
+
+                    return await run_local_content_analysis(
+                        video_path=str(local_asset.path),
+                        storage_path=storage_path,
+                        video_id=vid_id,
+                        metadata=metadata,
+                        ai_provider=ClaudeVisionProvider(KeyringSecretProvider()),
+                    )
+                except Exception as exc:
+                    logger.warning("local_analyzer_error", video_id=vid_id, error=str(exc))
+                    return None
+
+            local_content_analyzer = _local_analyzer
+    except Exception as exc:
+        logger.debug("local_analyzer_init_failed", error=str(exc))
+
+    pipeline = VidIQAnalysisPipeline(
+        client, provider, store,
+        local_content_analyzer=local_content_analyzer,
+        local_asset_resolver=LocalVideoAssetResolver(storage_path),
+        storage_path=storage_path,
+    )
     result = await pipeline.execute(run, private=private)
     logger.info(
         "task_complete",
@@ -185,8 +247,9 @@ async def _async_analyze(video_id: str) -> dict[str, object]:
     """
     async with get_db_context() as session:
         video_repo = VideoRepositoryImpl(session)
+        video_asset_repo = VideoAssetRepositoryImpl(session)
         analysis_repo = AnalysisRepositoryImpl(session)
-        ai_provider = MockAiProvider()
+        ai_provider = ClaudeVisionProvider(KeyringSecretProvider())
 
         internal_video_id = await _resolve_internal_video_id(video_repo, video_id)
         try:
@@ -201,6 +264,7 @@ async def _async_analyze(video_id: str) -> dict[str, object]:
             analysis_repo=analysis_repo,
             ai_provider=ai_provider,
             video_understanding_provider=provider,
+            video_asset_repo=video_asset_repo,
         )
 
         result = await use_case.execute(internal_video_id)
@@ -259,4 +323,4 @@ async def _async_sync_channel() -> dict[str, object]:
         result = await use_case.execute()
 
         await session.commit()
-        return result
+        return result.to_dict()

@@ -51,6 +51,7 @@ services:
       VIDIQ_ALLOW_CREDIT_USAGE: ${VIDIQ_ALLOW_CREDIT_USAGE:-false}
       VIDIQ_MAX_CREDITS_PER_VIDEO: ${VIDIQ_MAX_CREDITS_PER_VIDEO:-50}
       VIDIQ_MIN_CREDIT_RESERVE: ${VIDIQ_MIN_CREDIT_RESERVE:-0}
+      VIDIQ_DEFAULT_CREDIT_COST: ${VIDIQ_DEFAULT_CREDIT_COST:-5}
       VIDIQ_EXPECTED_CHANNEL_ID: ${VIDIQ_EXPECTED_CHANNEL_ID:-UC6nfEaEIdeBvJzt_jTfE0Dw}
       VIDIQ_OAUTH_CALLBACK_PORT: "8889"
       VIDIQ_OAUTH_REDIRECT_BASE: ${VIDIQ_OAUTH_REDIRECT_BASE:-http://localhost:8889}
@@ -96,7 +97,13 @@ services:
       VIDIQ_ALLOW_CREDIT_USAGE: ${VIDIQ_ALLOW_CREDIT_USAGE:-false}
       VIDIQ_MAX_CREDITS_PER_VIDEO: ${VIDIQ_MAX_CREDITS_PER_VIDEO:-50}
       VIDIQ_MIN_CREDIT_RESERVE: ${VIDIQ_MIN_CREDIT_RESERVE:-0}
+      VIDIQ_DEFAULT_CREDIT_COST: ${VIDIQ_DEFAULT_CREDIT_COST:-5}
       VIDIQ_EXPECTED_CHANNEL_ID: ${VIDIQ_EXPECTED_CHANNEL_ID:-UC6nfEaEIdeBvJzt_jTfE0Dw}
+      ANTHROPIC_API_KEY_SECRET: ${ANTHROPIC_API_KEY_SECRET:-ANTHROPIC_API_KEY}
+      CLAUDE_VISION_MODEL: ${CLAUDE_VISION_MODEL:-claude-sonnet-4-5}
+      WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-small}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
     depends_on:
       postgres:
         condition: service_healthy
@@ -106,6 +113,7 @@ services:
       - .:/app
       - /app/__pycache__
       - ./storage:/app/storage
+      - ./storage/models:/home/user/.cache/huggingface
       - /home/ronan/.config/youtube-automation:/root/.config/youtube-automation
       - youtube_keyring_data:/root/.local/share/python_keyring
     command: python -m dramatiq src.interfaces.cli.workers --queues default --processes 1 --threads 4

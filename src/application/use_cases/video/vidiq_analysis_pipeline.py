@@ -11,7 +11,9 @@ from src.application.ports.video_understanding_provider import (
     ProviderCapabilityError,
     TransientProviderError,
 )
+from src.application.services.local_content_analysis import LocalContentAnalysisResult
 from src.infrastructure.analysis.run_store import AnalysisRun, AnalysisRunStore
+from src.infrastructure.video.local_asset_resolver import LocalVideoAssetResolver
 from src.infrastructure.vidiq.credit_guard import (
     CreditApprovalRequiredError,
     InsufficientCreditsError,
@@ -23,6 +25,7 @@ from src.infrastructure.vidiq.mcp_client import (
 )
 from src.infrastructure.vidiq.oauth import VidIQAuthRequiredError
 from src.infrastructure.vidiq.vidiq_video_understanding_provider import (
+    PaidJobRetryRequiredError,
     PrivateVideoUnavailableError,
     VidIQVideoUnderstandingProvider,
 )
@@ -47,10 +50,16 @@ class VidIQAnalysisPipeline:
         client: VidIQMcpClient,
         provider: VidIQVideoUnderstandingProvider,
         run_store: AnalysisRunStore,
+        local_content_analyzer: Any | None = None,
+        local_asset_resolver: LocalVideoAssetResolver | None = None,
+        storage_path: str = "./storage",
     ):
         self.client = client
         self.provider = provider
         self.run_store = run_store
+        self.local_content_analyzer = local_content_analyzer
+        self.local_asset_resolver = local_asset_resolver
+        self.storage_path = storage_path
 
     async def execute(self, run: AnalysisRun, *, private: bool = False) -> AnalysisRun:
         self.run_store.mark_running(run)
@@ -74,6 +83,9 @@ class VidIQAnalysisPipeline:
             await self.client.close()
             return run
 
+        local_evidence: dict[str, Any] | None = None
+        video_watch_evidence: dict[str, Any] | None = None
+
         # Main analysis flow
         try:
             await self.client.list_tools()
@@ -83,15 +95,76 @@ class VidIQAnalysisPipeline:
             self.provider.guard.balance = balance
             run.sections["BALANCE"] = balance if balance is not None else "UNKNOWN"
 
-            evidence = await self.provider.analyze_video(run.youtube_video_id, private=private)
-            run.sections["VIDEO_WATCH"] = "AVAILABLE"
-            run.sections["TRANSCRIPT"] = (
-                "AVAILABLE" if evidence.get("transcript") else "UNAVAILABLE"
-            )
+            # === PHASE A: Best-effort local content analysis (non-fatal) ===
+            if self.local_content_analyzer:
+                try:
+                    logger.info("phase_a_local_analysis_start", run_id=run.run_id)
+                    local_analysis_result: LocalContentAnalysisResult = await self.local_content_analyzer(
+                        run.youtube_video_id
+                    )
+                    if local_analysis_result:
+                        local_evidence = {
+                            "narrative": local_analysis_result.ai_analysis.recommendations
+                            if local_analysis_result.ai_analysis.recommendations
+                            else ["Video analyzed with local AI provider"],
+                            "scenes": local_analysis_result.ai_analysis.scenes or [],
+                            "key_moments": [
+                                {"timestamp": km.timestamp, "description": km.description, "type": km.moment_type}
+                                for km in (local_analysis_result.ai_analysis.key_moments or [])
+                            ],
+                            "transcript": local_analysis_result.transcript,
+                            "transcript_segments": local_analysis_result.transcript_segments,
+                            "source": "LOCAL_CONTENT_ANALYSIS",
+                        }
+                        run.sections["LOCAL_ANALYSIS"] = "AVAILABLE"
+                        logger.info(
+                            "phase_a_local_analysis_complete",
+                            run_id=run.run_id,
+                            scene_count=len(local_analysis_result.ai_analysis.scenes or []),
+                        )
+                except Exception as exc:
+                    logger.warning("phase_a_local_analysis_failed", run_id=run.run_id, error=str(exc))
+                    run.sections["LOCAL_ANALYSIS"] = "FAILED"
 
+            # === PHASE B: Best-effort vidIQ video_watch (non-fatal) ===
+            try:
+                logger.info("phase_b_vidiq_analysis_start", run_id=run.run_id)
+                video_watch_evidence = await self.provider.analyze_video(run.youtube_video_id, private=private)
+                run.sections["VIDEO_WATCH"] = "AVAILABLE"
+                run.sections["TRANSCRIPT"] = (
+                    "AVAILABLE" if video_watch_evidence.get("transcript") else "UNAVAILABLE"
+                )
+                logger.info("phase_b_vidiq_analysis_complete", run_id=run.run_id)
+            except (
+                VidIQAuthRequiredError,
+                VidIQMcpAuthError,
+                CreditApprovalRequiredError,
+                InsufficientCreditsError,
+                PrivateVideoUnavailableError,
+                PaidJobRetryRequiredError,
+            ) as exc:
+                logger.warning("phase_b_vidiq_capability_error", run_id=run.run_id, error=str(exc).__class__.__name__)
+                run.sections["VIDEO_WATCH"] = "UNAVAILABLE"
+
+            # === FINAL GATE: Check if we have ANY usable evidence ===
+            if not local_evidence and not video_watch_evidence:
+                logger.error("no_content_analysis_available", run_id=run.run_id)
+                self.run_store.mark_blocked(run, "NO_CONTENT_ANALYSIS_AVAILABLE", "Neither local nor vidIQ analysis produced usable evidence")
+                return run
+
+            # === Use whichever evidence source is available (prefer local if both exist) ===
+            evidence = local_evidence or video_watch_evidence
+            if not evidence:
+                evidence = {}
+
+            # Derive research seeds from whichever analysis source we have
             seeds = derive_content_seeds(evidence)
             if seeds:
-                research = await self.provider.run_research(seeds)
+                research = await self.provider.run_research(
+                    seeds,
+                    video_id=run.youtube_video_id,
+                    region="BR",
+                )
             else:
                 research = {"status": "SKIPPED_NO_CONTENT_SEEDS"}
             evidence["research"] = research
@@ -109,6 +182,15 @@ class VidIQAnalysisPipeline:
                     section.get("status") if isinstance(section, dict) else "UNAVAILABLE"
                 )
 
+            # Persist both local and video_watch evidence if both are available
+            if local_evidence and video_watch_evidence:
+                evidence["local_analysis"] = local_evidence
+                evidence["video_watch"] = video_watch_evidence
+            elif local_evidence:
+                evidence["local_analysis"] = local_evidence
+            elif video_watch_evidence:
+                evidence["video_watch"] = video_watch_evidence
+
             run.credits_used = self.provider.guard.spent
             self._write_artifacts(run, evidence)
             self.run_store.mark_completed(run)
@@ -120,17 +202,6 @@ class VidIQAnalysisPipeline:
         except VidIQMcpAuthError as exc:
             logger.error("vidiq_mcp_auth_error_during_analysis", run_id=run.run_id, error=str(exc))
             self.run_store.mark_blocked(run, "VIDIQ_AUTH_REQUIRED", str(exc))
-        except CreditApprovalRequiredError as exc:
-            logger.error("vidiq_credit_approval_required", run_id=run.run_id, error=str(exc))
-            run.sections["VIDEO_WATCH"] = "CREDIT_APPROVAL_REQUIRED"
-            self.run_store.mark_blocked(run, "VIDIQ_CREDIT_APPROVAL_REQUIRED", str(exc))
-        except InsufficientCreditsError as exc:
-            logger.error("vidiq_credits_insufficient", run_id=run.run_id, error=str(exc))
-            self.run_store.mark_blocked(run, "VIDIQ_CREDITS_INSUFFICIENT", str(exc))
-        except PrivateVideoUnavailableError as exc:
-            logger.error("private_video_unavailable", run_id=run.run_id, error=str(exc))
-            run.sections["VIDEO_WATCH"] = "UNAVAILABLE"
-            self.run_store.mark_blocked(run, "PRIVATE_VIDEO_UNDERSTANDING_UNAVAILABLE", str(exc))
         except ProviderCapabilityError as exc:
             logger.error("provider_capability_error", run_id=run.run_id, error=str(exc))
             self.run_store.mark_blocked(run, "VIDIQ_RUNTIME_INTEGRATION_REQUIRED", str(exc))
@@ -215,9 +286,10 @@ class VidIQAnalysisPipeline:
 
 
 def derive_content_seeds(evidence: dict[str, Any]) -> list[str]:
-    """Derive research seeds from REAL watched content, never from the
-    current (possibly generic) metadata title."""
-    watch = evidence.get("video_watch") or {}
+    """Derive research seeds from REAL watched content, preferring local analysis over vidIQ video_watch.
+    Never seed from the current (possibly generic) metadata title."""
+    # Prefer local analysis if available; fall back to video_watch
+    watch = evidence.get("local_analysis") or evidence.get("video_watch") or {}
     seeds: list[str] = []
 
     def collect(value: Any) -> None:
@@ -232,7 +304,7 @@ def derive_content_seeds(evidence: dict[str, Any]) -> list[str]:
         if depth > 4 or not isinstance(node, dict):
             return
         for key, value in node.items():
-            if key.lower() in {"game", "topic", "topics", "keywords", "tags", "subject", "category", "intent"}:
+            if key.lower() in {"game", "topic", "topics", "keywords", "tags", "subject", "category", "intent", "narrative"}:
                 collect(value)
             elif isinstance(value, dict):
                 walk(value, depth + 1)

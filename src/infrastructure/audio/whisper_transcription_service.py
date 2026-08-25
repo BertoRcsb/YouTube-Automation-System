@@ -1,0 +1,144 @@
+"""Whisper-based audio transcription service using faster-whisper."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import structlog
+
+logger = structlog.get_logger(__name__)
+
+# Lazy-load faster_whisper to avoid import overhead if not used
+_whisper_model = None
+
+
+@dataclass
+class TranscriptionSegment:
+    """A segment of transcribed audio with timing."""
+
+    start_seconds: float
+    end_seconds: float
+    text: str
+
+
+@dataclass
+class TranscriptionResult:
+    """Result of audio transcription."""
+
+    full_text: str
+    segments: list[TranscriptionSegment]
+    language: str = "en"
+    duration_seconds: float = 0.0
+
+
+class WhisperTranscriptionService:
+    """Transcribe audio using faster-whisper (CTranslate2 backend, fast on CPU)."""
+
+    def __init__(
+        self, model_size: str = "small", device: str = "cpu", compute_type: str = "int8"
+    ):
+        """
+        Initialize Whisper transcription service.
+
+        Args:
+            model_size: Model size ('tiny', 'small', 'medium', 'large'). Default 'small' (~450MB)
+            device: Device to use ('cpu' or 'cuda'). Default 'cpu'
+            compute_type: Compute type ('int8', 'int16', 'float16', 'float32'). Default 'int8' (quantized)
+        """
+        self.model_size = model_size
+        self.device = device
+        self.compute_type = compute_type
+        self._model = None
+
+    def _get_model(self):
+        """Lazily load and cache Whisper model (loaded once per process)."""
+        global _whisper_model
+
+        if _whisper_model is not None:
+            return _whisper_model
+
+        try:
+            from faster_whisper import WhisperModel
+
+            logger.info(
+                "loading_whisper_model",
+                model_size=self.model_size,
+                device=self.device,
+                compute_type=self.compute_type,
+            )
+
+            model = WhisperModel(
+                self.model_size,
+                device=self.device,
+                compute_type=self.compute_type,
+            )
+            _whisper_model = model
+            logger.info("whisper_model_loaded", model_size=self.model_size)
+            return model
+        except ImportError as exc:
+            logger.error("faster_whisper_not_installed")
+            raise RuntimeError("faster-whisper not installed") from exc
+
+    def transcribe(self, audio_path: str) -> TranscriptionResult:
+        """
+        Transcribe an audio file to text.
+
+        Args:
+            audio_path: Path to audio file (.wav, .mp3, .m4a, .flac, etc.)
+
+        Returns:
+            TranscriptionResult with full text and segment-level timings
+        """
+        audio_file = Path(audio_path)
+
+        if not audio_file.exists():
+            logger.error("audio_file_not_found", path=audio_path)
+            return TranscriptionResult(full_text="", segments=[])
+
+        try:
+            model = self._get_model()
+
+            logger.info("transcribing_audio", audio_path=audio_path, size_mb=audio_file.stat().st_size / 1e6)
+
+            # Transcribe with segment-level accuracy
+            segments, info = model.transcribe(
+                str(audio_file),
+                language="pt",  # Portuguese, can be adjusted per video
+                temperature=0.0,  # Deterministic (no randomness)
+            )
+
+            # Collect segments
+            result_segments = []
+            full_text_parts = []
+
+            for segment in segments:
+                result_segments.append(
+                    TranscriptionSegment(
+                        start_seconds=segment.start,
+                        end_seconds=segment.end,
+                        text=segment.text.strip(),
+                    )
+                )
+                if segment.text.strip():
+                    full_text_parts.append(segment.text.strip())
+
+            full_text = " ".join(full_text_parts)
+
+            logger.info(
+                "transcription_complete",
+                duration_seconds=info.duration,
+                segment_count=len(result_segments),
+                full_text_length=len(full_text),
+                language=info.language,
+            )
+
+            return TranscriptionResult(
+                full_text=full_text,
+                segments=result_segments,
+                language=info.language or "en",
+                duration_seconds=info.duration,
+            )
+
+        except Exception as exc:
+            logger.error("transcription_error", audio_path=audio_path, error=str(exc))
+            # Return empty result instead of failing — allows pipeline to continue with no audio text
+            return TranscriptionResult(full_text="", segments=[])
