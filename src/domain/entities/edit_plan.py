@@ -58,11 +58,13 @@ class EditPlan:
         if not segments:
             raise ValueError("EditPlan must have at least one segment")
 
-        self._validate_segments(segments)
+        # Auto-sort segments by start_time
+        sorted_segments = sorted(segments, key=lambda s: s.start.milliseconds)
+        self._validate_segments(sorted_segments)
 
         self.id = entity_id or uuid4()
         self.video_id = video_id
-        self.segments = segments
+        self.segments = sorted_segments
         self.created_at = created_at or datetime.now(UTC)
         self.updated_at = updated_at or datetime.now(UTC)
 
