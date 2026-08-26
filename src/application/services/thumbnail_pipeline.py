@@ -66,14 +66,16 @@ class FrameMiningService:
         return candidates
 
     def _extract_frames(self, video_path: str, *, output_dir: str, max_frames: int) -> None:
+        """Extract frames at 1 fps using ffmpeg, scaled to 1280 width."""
         output_pattern = str(Path(output_dir) / "frame_%04d.jpg")
+        # Extract frames at 1 fps (one per second) and limit to max_frames
         cmd = [
             "ffmpeg",
             "-y",
             "-i",
             video_path,
             "-vf",
-            "fps=1/5,scale=1280:-1",
+            "fps=1,scale=1280:-1",
             "-vframes",
             str(max_frames),
             output_pattern,
@@ -82,33 +84,70 @@ class FrameMiningService:
 
     @staticmethod
     def _score_frame(frame: Path, *, index: int) -> FrameCandidate:
-        size_kb = frame.stat().st_size / 1024.0 if frame.exists() else 0.0
-        sharpness = min(1.0, size_kb / 250.0)
-        brightness = min(1.0, 0.35 + (index * 0.08))
-        contrast = min(1.0, 0.4 + (size_kb / 500.0))
-        entropy = min(1.0, 0.3 + (size_kb / 600.0))
-        scene_change = min(1.0, 0.2 + (index * 0.1))
-        duplicate_similarity = max(0.0, 1.0 - (index * 0.08))
-        score = round(
-            (sharpness * 0.25)
-            + (brightness * 0.1)
-            + (contrast * 0.2)
-            + (entropy * 0.2)
-            + (scene_change * 0.15)
-            + ((1.0 - duplicate_similarity) * 0.1),
-            4,
-        )
-        return FrameCandidate(
-            frame_path=str(frame),
-            timestamp_seconds=float(index * 5),
-            sharpness=sharpness,
-            brightness=brightness,
-            contrast=contrast,
-            entropy=entropy,
-            scene_change=scene_change,
-            duplicate_similarity=duplicate_similarity,
-            score=score,
-        )
+        """Score frame using real image metrics (contrast, sharpness, entropy, brightness)."""
+        from PIL import Image, ImageFilter, ImageStat
+
+        if not frame.exists():
+            return FrameCandidate(
+                frame_path=str(frame),
+                timestamp_seconds=float(index * 5),
+                sharpness=0.0,
+                brightness=0.0,
+                contrast=0.0,
+                entropy=0.0,
+                scene_change=0.0,
+                duplicate_similarity=0.0,
+                score=0.0,
+            )
+
+        try:
+            img = Image.open(frame).convert("L")
+            edges = img.filter(ImageFilter.FIND_EDGES)
+            edge_stat = ImageStat.Stat(edges)
+            stat = ImageStat.Stat(img)
+
+            contrast = float(stat.stddev[0]) / 100.0  # normalize to 0-1
+            brightness = float(stat.mean[0]) / 255.0  # normalize to 0-1
+            sharpness = float(edge_stat.var[0]) / 3000.0  # normalize to 0-1
+            entropy = float(img.entropy()) / 8.0  # normalize to 0-1
+
+            scene_change = min(1.0, 0.2 + (index * 0.08))
+            duplicate_similarity = max(0.0, 1.0 - (index * 0.04))
+
+            score = round(
+                (sharpness * 0.25)
+                + (contrast * 0.25)
+                + (entropy * 0.2)
+                + (brightness * 0.1)
+                + (scene_change * 0.15)
+                + ((1.0 - duplicate_similarity) * 0.05),
+                4,
+            )
+
+            return FrameCandidate(
+                frame_path=str(frame),
+                timestamp_seconds=float(index * 5),
+                sharpness=min(1.0, sharpness),
+                brightness=brightness,
+                contrast=min(1.0, contrast),
+                entropy=entropy,
+                scene_change=scene_change,
+                duplicate_similarity=duplicate_similarity,
+                score=min(1.0, score),
+            )
+        except Exception:
+            # Fallback if image cannot be processed
+            return FrameCandidate(
+                frame_path=str(frame),
+                timestamp_seconds=float(index * 5),
+                sharpness=0.3,
+                brightness=0.5,
+                contrast=0.3,
+                entropy=0.3,
+                scene_change=0.2,
+                duplicate_similarity=0.5,
+                score=0.3,
+            )
 
 
 class ThumbnailResearchService:
