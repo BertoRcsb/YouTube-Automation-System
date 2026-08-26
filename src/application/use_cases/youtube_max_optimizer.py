@@ -5,10 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-try:
-    from src.application.services.thumbnail_pipeline import FrameMiningService
-except ImportError:
-    FrameMiningService = None
+from src.application.services.title_scorer import TitleScorer
 
 
 class EvidenceValidationError(ValueError):
@@ -20,6 +17,7 @@ class YouTubeMaxOptimizer:
 
     def __init__(self, project_root: Path | None = None):
         self.project_root = project_root or Path.cwd()
+        self.title_scorer = TitleScorer()
 
     def build_report(self, video_id: str, youtube_data: dict[str, Any] | None = None) -> str:
         evidence = self._normalize_evidence(self._load_evidence(video_id), video_id, youtube_data)
@@ -170,27 +168,21 @@ class YouTubeMaxOptimizer:
         # Phase 1: Try local analysis (structured scenes)
         if local_evidence and local_evidence.get("scenes"):
             timeline = self._build_timeline_from_local_analysis(local_evidence)
-            narrative = " ".join(local_evidence.get("narrative", []))
+            narrative = self._narrative_text(local_evidence.get("narrative", ""))
             source_used = "LOCAL_CONTENT_ANALYSIS"
 
         # Phase 2: Fall back to video_watch (regex on analysisText)
         if not timeline and analysis_text.strip():
             timeline = self._build_timeline_from_analysis_text(analysis_text)
-            narrative = self._extract_narrative(analysis_text)
+            narrative = "\n".join(self._extract_narrative(analysis_text))
             source_used = "VIDEO_WATCH"
-            # Only validate if using video_watch as sole source
-            try:
-                self._validate_video_watch_match(
-                    video_id=video_id,
-                    title=title,
-                    duration_seconds=duration_seconds,
-                    analysis_text=analysis_text,
-                    timeline=timeline,
-                )
-            except EvidenceValidationError:
-                # If video_watch fails sanity check, clear it and continue without blocking
-                timeline = []
-                analysis_text = ""
+            self._validate_video_watch_match(
+                video_id=video_id,
+                title=title,
+                duration_seconds=duration_seconds,
+                analysis_text=analysis_text,
+                timeline=timeline,
+            )
 
         # Phase 3: Final gate — if no usable evidence, raise
         if not timeline:
@@ -232,6 +224,14 @@ class YouTubeMaxOptimizer:
                 "credits_used": evidence.get("credits_used"),
             },
         }
+
+    @staticmethod
+    def _narrative_text(narrative: Any) -> str:
+        if isinstance(narrative, str):
+            return narrative
+        if isinstance(narrative, list):
+            return " ".join(str(item) for item in narrative if str(item).strip())
+        return str(narrative) if narrative is not None else ""
 
     @staticmethod
     def _extract_watch_payload(evidence: dict[str, Any]) -> dict[str, Any]:
@@ -302,7 +302,6 @@ class YouTubeMaxOptimizer:
             start_sec = int(scene.get("start_seconds", 0))
             end_sec = int(scene.get("end_seconds", start_sec + 10))
             label = scene.get("label", "Unlabeled")
-            description = scene.get("description", "")
             action_score = scene.get("action_score", 0.5)
             tension_score = scene.get("tension_score", 0.5)
             information_score = scene.get("information_score", 0.5)
@@ -559,11 +558,14 @@ class YouTubeMaxOptimizer:
     def _build_packaging(
         self, video: dict[str, Any], evidence: dict[str, Any], hook: dict[str, Any], timeline: list[dict[str, Any]] | None = None
     ) -> dict[str, Any]:
-        """Build packaging (title, description, tags, thumbnail) from real evidence."""
+        """Build packaging (title, description, tags, thumbnail) from real evidence.
+
+        FIX09: Uses TitleScorer for comprehensive multisource title evaluation.
+        """
         if timeline is None:
             timeline = []
         # Derive title from narrative + trending keywords
-        narrative = evidence.get("narrative", "")
+        narrative = self._narrative_text(evidence.get("narrative", ""))
         keywords = evidence.get("keywords", [])
         trending = evidence.get("trending", [])
 
@@ -577,11 +579,58 @@ class YouTubeMaxOptimizer:
         if trending:
             trending_themes = [t.get("title", "")[:30] for t in trending[:2] if t.get("title")]
 
-        # Build title: prefer real narrative + keywords
+        # Build title candidates with multisource scoring (FIX09)
         narrative_snippet = narrative.split(".")[0][:50] if narrative else video.get("title", "Gameplay")
-        title_parts = [narrative_snippet] if narrative_snippet else [video.get("title", "Video")]
-        title_parts += top_keywords[:2]
-        title_after = " | ".join([p.strip() for p in title_parts if p.strip()])[:100]
+        title_candidates = []
+
+        # Candidate 1: Narrative + Keywords (highest content match)
+        title_parts_1 = [narrative_snippet] if narrative_snippet else [video.get("title", "Video")]
+        title_parts_1 += top_keywords[:2]
+        title_candidate_1 = " | ".join([p.strip() for p in title_parts_1 if p.strip()])[:100]
+        title_candidates.append({"title": title_candidate_1})
+
+        # Candidate 2: Keywords only (highest search opportunity)
+        if top_keywords:
+            title_candidate_2 = " | ".join(top_keywords[:3])[:100]
+            title_candidates.append({"title": title_candidate_2})
+
+        # Candidate 3: Original title as fallback (lowest risk)
+        title_candidate_3 = video.get("title", "Gameplay")
+        title_candidates.append({"title": title_candidate_3})
+
+        # Candidate 4: Game + Platform + Hook pattern (SEO playbook format)
+        if top_keywords:
+            # Try to extract game name from first keyword
+            game_name = top_keywords[0]
+            hook_label = hook.get("label", "gameplay")[:30]
+            title_candidate_4 = f"{game_name}: {hook_label} [2026]"
+            title_candidates.append({"title": title_candidate_4})
+
+        # Use TitleScorer to rank candidates based on multisource evidence (FIX09)
+        ranked_candidates = self.title_scorer.rank_candidates(
+            title_candidates,
+            keywords=keywords,
+            trending=trending,
+            narrative=narrative,
+            timeline=timeline,
+        )
+
+        # Build title_candidates output with scores from multisource evaluation
+        title_candidates_with_scores = []
+        for ranked in ranked_candidates:
+            title_candidates_with_scores.append({
+                "title": ranked["title"],
+                "score": ranked["score"],
+                "criteria": f"MULTISOURCE_SCORE: {ranked['score']} - "
+                           f"Search {ranked['details'].get('SEARCH_SCORE', 0)} | "
+                           f"Narrative {ranked['details'].get('NARRATIVE_ALIGNMENT', 0)} | "
+                           f"Trend {ranked['details'].get('TREND_ALIGNMENT', 0)} | "
+                           f"Retention {ranked['details'].get('RETENTION_QUALITY', 0)} | "
+                           f"Structure {ranked['details'].get('STRUCTURE_QUALITY', 0)}"
+            })
+
+        # Use highest-scored candidate as title_after
+        title_after = ranked_candidates[0]["title"] if ranked_candidates else video.get("title", "Video")
 
         # Build description from narrative
         description_after = "\n".join([
@@ -614,11 +663,12 @@ class YouTubeMaxOptimizer:
                 "ctr_hypothesis": "Content-driven thumbnail from real video moments",
             },
             "title_scores": {
-                "SEARCH_SCORE": 70 if keywords else 50,
-                "CTR_HYPOTHESIS": 65 if narrative else 50,
-                "CONTENT_MATCH": 85 if narrative else 60,
-                "TREND_MATCH": 75 if trending_themes else 50,
-                "COMPETITION_OPPORTUNITY": 70 if keywords else 50,
+                "SEARCH_SCORE": ranked_candidates[0]["details"].get("SEARCH_SCORE", 70) if ranked_candidates else 50,
+                "CTR_HYPOTHESIS": ranked_candidates[0]["details"].get("NARRATIVE_ALIGNMENT", 65) if ranked_candidates else 50,
+                "CONTENT_MATCH": ranked_candidates[0]["details"].get("NARRATIVE_ALIGNMENT", 85) if ranked_candidates else 60,
+                "TREND_MATCH": ranked_candidates[0]["details"].get("TREND_ALIGNMENT", 75) if ranked_candidates else 50,
+                "COMPETITION_OPPORTUNITY": ranked_candidates[0]["details"].get("SEARCH_SCORE", 70) if ranked_candidates else 50,
+                "TITLE_SCORE": ranked_candidates[0]["score"] if ranked_candidates else 60,
             },
             "hook_source": hook.get("source", "UNKNOWN"),
             "evidence_sources": [
@@ -626,6 +676,12 @@ class YouTubeMaxOptimizer:
                 "VIDIQ_KEYWORD_RESEARCH" if keywords else "NO_KEYWORDS",
                 "VIDIQ_TRENDING" if trending else "NO_TRENDING",
             ],
+            # SEO MAX scoring inputs (real evidence, not invented)
+            "keywords": keywords,
+            "trending": trending,
+            "narrative": narrative,
+            "timeline": timeline,
+            "title_candidates": title_candidates_with_scores,  # FIX09: Now includes multisource scores
         }
 
     @staticmethod
@@ -729,24 +785,39 @@ class YouTubeMaxOptimizer:
         }
 
     def _score_seo_max(self, proposal: dict[str, Any]) -> dict[str, int]:
-        """Score SEO quality based on real evidence signals."""
+        """Score SEO quality based on real multisource evidence signals (FIX09).
+
+        Uses TitleScorer's multisource evaluation for TITLE_SCORE instead of hardcoded values.
+        """
         title_scores = proposal.get("title_scores", {})
         keywords = proposal.get("keywords", [])
         trending = proposal.get("trending", [])
         narrative = proposal.get("narrative", "")
+        timeline = proposal.get("timeline", [])
 
         # Derive scores from evidence signals
+        # FIX09: Use TITLE_SCORE from multisource evaluation instead of guessing
         scores = {
-            "CONTENT_MATCH": min(95, 60 + len(narrative.split()) // 20),  # More text = better match
-            "SEARCH_OPPORTUNITY": min(90, 50 + len(keywords) * 5),  # More keywords = better opportunity
-            "CTR_HYPOTHESIS": title_scores.get("CTR_HYPOTHESIS", 60),  # From real analysis
-            "RETENTION_HYPOTHESIS": min(90, 65 + len(proposal.get("timeline", [])) * 3),  # More segments = better
-            "TREND_MATCH": min(85, 50 + len(trending) * 10),  # More trending matches = better
-            "COMPETITION_POSITION": title_scores.get("COMPETITION_OPPORTUNITY", 65),  # From real keywords
-            "THUMBNAIL_ALIGNMENT": title_scores.get("CONTENT_MATCH", 70),  # Alignment with real content
-            "METADATA_QUALITY": min(90, 70 + (len(proposal.get("tags_after", [])) * 2)),  # Quality tags
+            "CONTENT_MATCH": title_scores.get("CONTENT_MATCH", min(95, 60 + len(narrative.split()) // 20)),
+            "SEARCH_OPPORTUNITY": title_scores.get("SEARCH_SCORE", min(90, 50 + len(keywords) * 5)),
+            "TITLE_SCORE": title_scores.get("TITLE_SCORE", 70),  # FIX09: Real multisource title score
+            "CTR_HYPOTHESIS": title_scores.get("CTR_HYPOTHESIS", 60),
+            "RETENTION_HYPOTHESIS": min(90, 65 + len(timeline) * 3),
+            "TREND_MATCH": title_scores.get("TREND_MATCH", min(85, 50 + len(trending) * 10)),
+            "COMPETITION_POSITION": title_scores.get("COMPETITION_OPPORTUNITY", 65),
+            "THUMBNAIL_ALIGNMENT": title_scores.get("CONTENT_MATCH", 70),
+            "METADATA_QUALITY": min(90, 70 + (len(proposal.get("tags_after", [])) * 2)),
         }
-        scores["SEO_MAX_SCORE"] = round(sum(scores.values()) / len(scores))
+        # FIX09: Weight TITLE_SCORE more heavily in final SEO score
+        weighted_sum = (
+            (scores.get("TITLE_SCORE", 70) * 0.25) +
+            (scores.get("SEARCH_OPPORTUNITY", 50) * 0.20) +
+            (scores.get("CONTENT_MATCH", 60) * 0.20) +
+            (scores.get("CTR_HYPOTHESIS", 60) * 0.15) +
+            (scores.get("RETENTION_HYPOTHESIS", 65) * 0.10) +
+            (scores.get("TREND_MATCH", 50) * 0.10)
+        )
+        scores["SEO_MAX_SCORE"] = round(weighted_sum)
         return scores
 
     def _write_changeset(
