@@ -230,6 +230,25 @@ class TestCreditBudgetGuard:
         guard = CreditBudgetGuard(CreditPolicy(allow_credit_usage=True))
         guard.authorize("vidiq_video_watch", None)
 
+    def test_initialize_run_resets_lifecycle_preserves_policy(self):
+        """Test that initialize_run clears spent/ledger but keeps the policy."""
+        guard = CreditBudgetGuard(
+            CreditPolicy(allow_credit_usage=True, max_credits_per_video=50)
+        )
+        guard.record("tool1", 5.0)
+        guard.record("tool2", 3.0)
+        assert guard.spent == 8.0
+        assert len(guard.ledger) == 2
+
+        # Initialize run with a new balance
+        guard.initialize_run(balance=100.0)
+        assert guard.spent == 0.0
+        assert guard.balance == 100.0
+        assert len(guard.ledger) == 0
+        # Policy should be unchanged
+        assert guard.policy.allow_credit_usage is True
+        assert guard.policy.max_credits_per_video == 50
+
 
 # ---------------------------------------------------------------------------
 # Provider: idempotency, polling, private video, balance

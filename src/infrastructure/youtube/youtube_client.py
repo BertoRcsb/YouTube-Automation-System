@@ -340,6 +340,52 @@ class YouTubeClient(YouTubeGatewayPort):
             logger.error("youtube_api_error", error=str(e))
             raise YouTubeApiError(f"Failed to set thumbnail: {e}") from e
 
+    async def update_video_privacy(self, video_id: str, privacy_status: str) -> dict[str, Any]:
+        """Update only the privacy status of a video, preserving other status fields."""
+        if privacy_status not in {"private", "unlisted", "public"}:
+            raise YouTubeApiError(f"Invalid privacy status: {privacy_status}")
+        try:
+            current = self.service.videos().list(part="status", id=video_id).execute()
+            items = current.get("items", [])
+            if not items:
+                raise YouTubeApiError("Video not found")
+            status = items[0].get("status", {})
+            status["privacyStatus"] = privacy_status
+            request = self.service.videos().update(
+                part="status",
+                body={"id": video_id, "status": status},
+            )
+            response = request.execute()
+            logger.info("youtube_privacy_updated", video_id=video_id, privacy=privacy_status)
+            return dict(response)
+        except YouTubeApiError:
+            raise
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e))
+            raise YouTubeApiError(f"Failed to update privacy: {e}") from e
+
+    async def get_video_status(self, video_id: str) -> dict[str, Any]:
+        """Fetch privacy/upload/processing status for verification steps."""
+        try:
+            request = self.service.videos().list(part="status,processingDetails", id=video_id)
+            response = request.execute()
+            items = response.get("items", [])
+            if not items:
+                raise YouTubeApiError("Video not found")
+            status = items[0].get("status", {})
+            processing = items[0].get("processingDetails", {})
+            return {
+                "privacy_status": status.get("privacyStatus"),
+                "upload_status": status.get("uploadStatus"),
+                "processing_status": processing.get("processingStatus"),
+                "failure_reason": status.get("failureReason"),
+            }
+        except YouTubeApiError:
+            raise
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e))
+            raise YouTubeApiError(f"Failed to get video status: {e}") from e
+
     async def get_video_duration(self, video_id: str) -> float:
         """Backward-compatible wrapper used by legacy tests."""
         try:

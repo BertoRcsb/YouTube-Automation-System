@@ -166,12 +166,17 @@ class TestVerifyRemotePublicationUseCase:
             final_privacy_status="public",
         )
 
-        assert result["status"] == "VERIFICATION_PARTIAL"
+        assert result["status"] == "VERIFICATION_BLOCKED_MISMATCH"
         assert len(result["metadata_mismatches"]) > 0
         title_mismatch = next((m for m in result["metadata_mismatches"] if m["field"] == "title"), None)
         assert title_mismatch is not None
         assert title_mismatch["expected"] == expected_title
         assert title_mismatch["actual"] == actual_title
+
+        # CRITICAL (ERR-WS08-002): a metadata mismatch must NEVER result in the
+        # video being made public.
+        youtube_client_mock.update_video_privacy.assert_not_called()
+        assert result["privacy_verified"] is False
 
     # ========================================================================
     # TEST: METADATA MISMATCH - TAGS MISSING/EXTRA
@@ -224,12 +229,16 @@ class TestVerifyRemotePublicationUseCase:
             final_privacy_status="public",
         )
 
-        assert result["status"] == "VERIFICATION_PARTIAL"
+        assert result["status"] == "VERIFICATION_BLOCKED_MISMATCH"
         tags_mismatch = next((m for m in result["metadata_mismatches"] if m["field"] == "tags"), None)
         assert tags_mismatch is not None
         assert "arma" in tags_mismatch["missing"]
         assert "competitive" in tags_mismatch["missing"]
         assert "tutorial" in tags_mismatch["extra"]
+
+        # CRITICAL (ERR-WS08-002): a metadata mismatch must NEVER result in the
+        # video being made public.
+        youtube_client_mock.update_video_privacy.assert_not_called()
 
     # ========================================================================
     # TEST: THUMBNAIL MISMATCH
@@ -287,11 +296,15 @@ class TestVerifyRemotePublicationUseCase:
             final_privacy_status="public",
         )
 
-        assert result["status"] == "VERIFICATION_PARTIAL"
+        assert result["status"] == "VERIFICATION_BLOCKED_MISMATCH"
         assert result["thumbnail_mismatch"] is not None
         assert result["thumbnail_mismatch"]["match"] is False
         assert result["thumbnail_mismatch"]["expected"] == expected_thumbnail_url
         assert actual_thumbnail_url in result["thumbnail_mismatch"]["actual"].values()
+
+        # CRITICAL (ERR-WS08-002): a thumbnail mismatch must NEVER result in
+        # the video being made public.
+        youtube_client_mock.update_video_privacy.assert_not_called()
 
     # ========================================================================
     # TEST: PROCESSING NOT COMPLETE
@@ -594,8 +607,145 @@ class TestVerifyRemotePublicationUseCase:
             final_privacy_status="public",
         )
 
-        assert result["status"] == "VERIFICATION_PARTIAL"
+        assert result["status"] == "VERIFICATION_BLOCKED_MISMATCH"
         # Should detect multiple mismatches
         assert len(result["metadata_mismatches"]) >= 4
         fields = {m["field"] for m in result["metadata_mismatches"]}
         assert fields == {"title", "description", "tags", "category_id"}
+
+        # CRITICAL (ERR-WS08-002): metadata mismatches must NEVER result in
+        # the video being made public.
+        youtube_client_mock.update_video_privacy.assert_not_called()
+
+    # ========================================================================
+    # TEST (ERR-WS08-002 REGRESSION PROOF): MISMATCH MUST BLOCK BEFORE
+    # set_public/update_video_privacy IS EVER CALLED
+    # ========================================================================
+
+    @pytest.mark.asyncio
+    async def test_metadata_mismatch_blocks_before_set_public_is_ever_called(
+        self, use_case, youtube_client_mock
+    ):
+        """Regression proof for ERR-WS08-002.
+
+        Given a metadata mismatch, update_video_privacy (the method that makes
+        a video public on YouTube) must NEVER be invoked — no matter what
+        privacy status is eventually reported. The bug this guards against:
+        the use case used to call _set_final_privacy() UNCONDITIONALLY before
+        mismatches were ever checked, so a video could go public despite
+        having the wrong title/description/tags/category.
+        """
+        video_id = "test_video_regression_001"
+
+        # Only ONE get_remote call should ever happen: mismatches are detected
+        # from the pre-state alone, before any second GET or privacy write.
+        youtube_client_mock.get_video_details.return_value = {
+            "video_id": video_id,
+            "title": "Wrong Title On YouTube",  # Mismatch!
+            "description": "Correct Description",
+            "tags": ["gaming"],
+            "category_id": "20",
+            "privacy_status": "private",
+            "published_at": "2026-01-01T00:00:00Z",
+            "thumbnails": {},
+        }
+        youtube_client_mock.get_video_status.return_value = {
+            "privacy_status": "private",
+            "upload_status": "processed",
+            "processing_status": "succeeded",
+        }
+
+        result = await use_case.execute(
+            video_id=video_id,
+            expected_title="Correct Title",
+            expected_description="Correct Description",
+            expected_tags=["gaming"],
+            expected_category_id="20",
+            final_privacy_status="public",
+        )
+
+        # The mismatch must block the transition entirely.
+        assert result["status"] == "VERIFICATION_BLOCKED_MISMATCH"
+        assert len(result["metadata_mismatches"]) > 0
+        assert result["privacy_verified"] is False
+
+        # THE CRITICAL ASSERTION: set_public / update_video_privacy is never
+        # invoked when a mismatch is present.
+        youtube_client_mock.update_video_privacy.assert_not_called()
+
+    # ========================================================================
+    # TEST (ERR-WS08-003 REGRESSION PROOF): FAILED PRIVACY READBACK TRIGGERS
+    # ROLLBACK INSTEAD OF BEING SILENTLY IGNORED
+    # ========================================================================
+
+    @pytest.mark.asyncio
+    async def test_privacy_readback_false_triggers_rollback(self, use_case, youtube_client_mock):
+        """Regression proof for ERR-WS08-003.
+
+        When update_video_privacy() succeeds (no exception) but the
+        subsequent GET readback shows the privacy status did NOT change to
+        the expected value, the use case must actively call
+        _attempt_rollback() (i.e. set the video back to private) instead of
+        silently returning rollback_status="NOT_REQUIRED".
+        """
+        video_id = "test_video_regression_002"
+
+        youtube_client_mock.get_video_details.side_effect = [
+            {
+                "video_id": video_id,
+                "title": "Title",
+                "description": "Desc",
+                "tags": [],
+                "category_id": "20",
+                "privacy_status": "private",
+                "published_at": "2026-01-01T00:00:00Z",
+                "thumbnails": {},
+            },
+            # Post-state readback: privacy_status is STILL "private" even
+            # though update_video_privacy did not raise an exception.
+            {
+                "video_id": video_id,
+                "title": "Title",
+                "description": "Desc",
+                "tags": [],
+                "category_id": "20",
+                "privacy_status": "private",
+                "published_at": "2026-01-01T00:00:00Z",
+                "thumbnails": {},
+            },
+        ]
+
+        youtube_client_mock.get_video_status.side_effect = [
+            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
+            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
+            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
+            # Status check performed by _attempt_rollback() to confirm rollback
+            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
+        ]
+
+        # update_video_privacy does NOT raise — it just silently fails to take
+        # effect (this is exactly the scenario the old code ignored).
+        youtube_client_mock.update_video_privacy.return_value = {"id": video_id}
+
+        result = await use_case.execute(
+            video_id=video_id,
+            expected_title="Title",
+            expected_description="Desc",
+            expected_tags=[],
+            expected_category_id="20",
+            final_privacy_status="public",
+        )
+
+        assert result["status"] == "VERIFICATION_FAILED_PRIVACY_MISMATCH"
+        assert result["privacy_verified"] is False
+
+        # THE CRITICAL ASSERTION: rollback must be actively attempted, not
+        # silently skipped as "NOT_REQUIRED".
+        assert result["rollback_status"] == "ROLLBACK_SUCCESS"
+
+        # update_video_privacy must be called exactly twice: once to attempt
+        # the public transition, and once by _attempt_rollback() to revert to
+        # private.
+        assert youtube_client_mock.update_video_privacy.call_count == 2
+        rollback_call = youtube_client_mock.update_video_privacy.call_args_list[-1]
+        assert rollback_call.args[1] == "private" or rollback_call.kwargs.get("privacy_status") == "private"

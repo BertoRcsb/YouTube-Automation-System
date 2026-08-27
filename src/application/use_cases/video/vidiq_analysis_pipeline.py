@@ -37,6 +37,15 @@ _STOPWORDS = {
     "https", "http", "www", "com", "watch",
 }
 
+_VIDIQ_CAPABILITY_BLOCKERS: dict[type[Exception], str] = {
+    VidIQAuthRequiredError: "VIDIQ_AUTH_REQUIRED",
+    VidIQMcpAuthError: "VIDIQ_AUTH_REQUIRED",
+    CreditApprovalRequiredError: "VIDIQ_CREDIT_APPROVAL_REQUIRED",
+    InsufficientCreditsError: "VIDIQ_CREDITS_INSUFFICIENT",
+    PrivateVideoUnavailableError: "PRIVATE_VIDEO_UNDERSTANDING_UNAVAILABLE",
+    PaidJobRetryRequiredError: "VIDIQ_PAID_JOB_RETRY_REQUIRED",
+}
+
 
 class VidIQAnalysisPipeline:
     """Runs the full vidIQ analysis for one AnalysisRun and persists evidence.
@@ -85,6 +94,7 @@ class VidIQAnalysisPipeline:
 
         local_evidence: dict[str, Any] | None = None
         video_watch_evidence: dict[str, Any] | None = None
+        video_watch_blocker: str | None = None
 
         # Main analysis flow
         try:
@@ -92,7 +102,8 @@ class VidIQAnalysisPipeline:
             run.sections["TOOL_DISCOVERY"] = "PASS"
 
             balance = await self.provider.fetch_balance()
-            self.provider.guard.balance = balance
+            # Initialize the guard lifecycle with a fresh balance for this run
+            self.provider.guard.initialize_run(balance)
             run.sections["BALANCE"] = balance if balance is not None else "UNKNOWN"
 
             # === PHASE A: Best-effort local content analysis (non-fatal) ===
@@ -143,19 +154,22 @@ class VidIQAnalysisPipeline:
                 PrivateVideoUnavailableError,
                 PaidJobRetryRequiredError,
             ) as exc:
-                logger.warning("phase_b_vidiq_capability_error", run_id=run.run_id, error=str(exc).__class__.__name__)
+                video_watch_blocker = _VIDIQ_CAPABILITY_BLOCKERS[type(exc)]
+                logger.warning("phase_b_vidiq_capability_error", run_id=run.run_id, error=exc.__class__.__name__)
                 run.sections["VIDEO_WATCH"] = "UNAVAILABLE"
 
             # === FINAL GATE: Check if we have ANY usable evidence ===
             if not local_evidence and not video_watch_evidence:
-                logger.error("no_content_analysis_available", run_id=run.run_id)
-                self.run_store.mark_blocked(run, "NO_CONTENT_ANALYSIS_AVAILABLE", "Neither local nor vidIQ analysis produced usable evidence")
+                if video_watch_blocker is not None:
+                    logger.error("vidiq_capability_blocked", run_id=run.run_id, blocker=video_watch_blocker)
+                    self.run_store.mark_blocked(run, video_watch_blocker, "vidIQ video_watch unavailable")
+                else:
+                    logger.error("no_content_analysis_available", run_id=run.run_id)
+                    self.run_store.mark_blocked(run, "NO_CONTENT_ANALYSIS_AVAILABLE", "Neither local nor vidIQ analysis produced usable evidence")
                 return run
 
             # === Use whichever evidence source is available (prefer local if both exist) ===
-            evidence = local_evidence or video_watch_evidence
-            if not evidence:
-                evidence = {}
+            evidence = dict(local_evidence or video_watch_evidence or {})
 
             # Derive research seeds from whichever analysis source we have
             seeds = derive_content_seeds(evidence)

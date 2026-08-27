@@ -47,31 +47,20 @@ Location:
 
 - [`src/application/services/approval_policy.py`](/home/ronan/YouTube-Automation-System/src/application/services/approval_policy.py)
 
-### Optimization
+### Local Golden Path
 
-- `OptimizationEngine`
-- Produces a simple optimization result from evidence availability
-
-Location:
-
-- [`src/application/services/optimization_engine.py`](/home/ronan/YouTube-Automation-System/src/application/services/optimization_engine.py)
-
-### Autonomous Publish Use Case
-
-- `AutonomousPublishUseCase`
-- Writes a snapshot JSON file
-- Writes a changeset JSON file
-- Does not perform live remote write yet
+- `publish-local` analyzes a local video, researches evidence, renders `final.mp4`, generates SEO and thumbnails, and stops at `READY_FOR_REVIEW`.
+- `approve-run` records explicit human approval for remote writes.
+- `resume-run` uploads private, verifies, applies thumbnail, publishes to requested privacy, verifies, and writes a baseline monitor snapshot.
 
 Location:
 
-- [`src/application/use_cases/autonomous_publish.py`](/home/ronan/YouTube-Automation-System/src/application/use_cases/autonomous_publish.py)
+- [`src/interfaces/cli/pipeline_commands.py`](/home/ronan/YouTube-Automation-System/src/interfaces/cli/pipeline_commands.py)
 
 ### CLI and Makefile
 
-- Added `autonomous-publish` CLI command
-- Added `make autonomous-publish`
-- Added `make autonomous-publish-help`
+- Added `publish-local`, `approve-run`, `resume-run`, `run-status`, `publication-status`, and `monitor-video`
+- `make autonomous-publish` remains a dry-run entry for existing YouTube videos.
 
 Locations:
 

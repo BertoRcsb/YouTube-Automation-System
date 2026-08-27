@@ -9,8 +9,6 @@ from pathlib import Path
 import click
 import structlog
 
-from src.application.use_cases.autonomous_publish import AutonomousPublishUseCase
-from src.infrastructure.ai.mock_seo_provider import MockSeoProvider
 from src.infrastructure.secrets.keyring_provider import KeyringSecretProvider
 from src.infrastructure.youtube.youtube_client import YouTubeClient
 from src.infrastructure.youtube.youtube_oauth import WRITE_SCOPE, YouTubeOAuthClient
@@ -272,7 +270,7 @@ async def _sync_channel():
     db_url = os.getenv(
         "DATABASE_URL", "postgresql+asyncpg://youtube:youtube@localhost:5432/youtube_automation"
     )
-    engine = create_async_engine(_async_database_url(db_url), poolclass=None)
+    engine = create_async_engine(_async_database_url(db_url))
 
     async with AsyncSession(engine) as session:
         # Create repositories
@@ -328,7 +326,7 @@ async def _inspect_video(video_id: str) -> dict:
 async def _optimize_video(video_id: str) -> dict:
     detailed = await _fetch_video_details(video_id)
     snapshot = _write_snapshot(video_id, detailed)
-    proposal = _build_optimization_proposal(detailed)
+    proposal = await _build_optimization_proposal(detailed)
     changeset = _write_changeset(video_id, detailed, proposal, snapshot)
     return {
         "video": detailed,
@@ -346,41 +344,41 @@ async def _fetch_video_details(video_id: str) -> dict:
     return await youtube_client.get_video_details(video_id)
 
 
-def _build_optimization_proposal(video: dict) -> dict:
+async def _build_optimization_proposal(video: dict) -> dict:
+    """Build an SEO optimization proposal derived from the video's real metadata.
+
+    Uses MetadataRecoverySeoProvider (real data: current title/description/tags),
+    never a hardcoded/branded placeholder unrelated to the actual video content.
+    """
+    from src.infrastructure.ai.real_seo_provider import MetadataRecoverySeoProvider
+
     title = video["title"]
     description = video.get("description") or ""
     tags = video.get("tags") or []
-    provider = MockSeoProvider()
-    _ = provider
-    title_after = "Arma Reforger PS5: Invasão à Base na Escuridão Total | 4K"
-    description_after = "\n".join(
-        [
-            "Gameplay real de Arma Reforger no PS5 com clima noturno e invasão à base.",
-            "Este canário mantém o contexto original do vídeo e melhora a leitura para CTR.",
-            "",
-            "Se curtir esse tipo de operação, acompanhe os próximos cortes e análises do canal.",
-            "",
-            "#ArmaReforger #PS5 #4K #Gameplay #TacticalShooter",
-        ]
+
+    provider = MetadataRecoverySeoProvider()
+    seo = await provider.generate_seo(
+        title=title,
+        transcript="",
+        metadata={
+            "game": video.get("game", "") or "",
+            "description": description,
+            "existing_tags": tags,
+        },
     )
-    tags_after = [
-        "Arma Reforger",
-        "Arma Reforger PS5",
-        "PS5",
-        "gameplay",
-        "4K",
-        "tactical shooter",
-        "invasao a base",
-        "operacao noturna",
-        "milsim",
-    ]
+
+    title_after = next(
+        (candidate for candidate in seo.title_candidates if candidate != title),
+        seo.title_candidates[0] if seo.title_candidates else title,
+    )
+
     return {
         "title_before": title,
         "title_after": title_after,
         "description_before": description,
-        "description_after": description_after,
+        "description_after": seo.description or description,
         "tags_before": tags,
-        "tags_after": tags_after,
+        "tags_after": seo.tags or tags,
     }
 
 
@@ -850,29 +848,28 @@ def approve(video_id, approved_by):
 @cli.command()
 @click.argument("video_id")
 def publish(video_id):
-    """Publish video to YouTube."""
-    try:
-        from src.interfaces.cli import workflow_commands
+    """Publish an APPROVED metadata changeset to YouTube (real API call + verification).
 
-        try:
-            result = asyncio.run(workflow_commands.publish(video_id))
-            click.echo("Workflow Publish")
-            click.echo("=" * 50)
-            click.echo(f"run_id: {result['run_id']}")
-            click.echo(f"status: {result['status']}")
-            click.echo(f"title: {result['title']}")
-            click.echo(f"visibility: {result['visibility']}")
-            click.echo("Status: VERIFIED")
-        except ValueError:
-            result = asyncio.run(_publish_approved_metadata(video_id))
-            click.echo("Publish Metadata")
-            click.echo("=" * 50)
-            click.echo(f"Changeset: {result['changeset_id']}")
-            click.echo("Remote Guard: PASS")
-            click.echo("videos.update: PASS")
-            click.echo("Remote Verification: PASS")
-            click.echo("Unexpected Changes: ZERO")
-            click.echo("Status: VERIFIED")
+    This calls the YouTube Data API (videos.update) through YouTubeClient and
+    verifies the remote state after the call before ever reporting VERIFIED.
+    It never reports success without a real API round-trip. (ERR-WS09-002:
+    the previous DB-workflow fake-publish fallback, which fabricated a
+    PUBLISHED status with zero YouTube API calls, has been removed.)
+
+    Requires an APPROVED changeset produced by the `approve` command. For a
+    full record-to-publish run (upload + processing wait + privacy flip),
+    use `publish-local` / `approve-run` / `resume-run` instead.
+    """
+    try:
+        result = asyncio.run(_publish_approved_metadata(video_id))
+        click.echo("Publish Metadata")
+        click.echo("=" * 50)
+        click.echo(f"Changeset: {result['changeset_id']}")
+        click.echo("Remote Guard: PASS")
+        click.echo("videos.update: PASS")
+        click.echo("Remote Verification: PASS")
+        click.echo("Unexpected Changes: ZERO")
+        click.echo("Status: VERIFIED")
     except ActionRequiredWriteOAuthError:
         click.echo("ACTION_REQUIRED_WRITE_OAUTH", err=True)
         sys.exit(1)
@@ -886,26 +883,6 @@ def publish(video_id):
         with suppress(Exception):
             _mark_latest_changeset_failed(video_id, str(e))
         click.echo(f"✗ Publish failed: {e}", err=True)
-        sys.exit(1)
-
-
-@cli.command(name="autonomous-publish")
-@click.argument("video_id")
-@click.option("--final-privacy", default="public", type=click.Choice(["private", "unlisted", "public"]))
-def autonomous_publish(video_id: str, final_privacy: str):
-    """Run the autonomous multi-source pipeline."""
-    try:
-        result = asyncio.run(
-            AutonomousPublishUseCase().execute(video_id, final_privacy=final_privacy)
-        )
-        click.echo("Autonomous Publish")
-        click.echo("=" * 50)
-        for key, value in result.summary.items():
-            click.echo(f"{key}: {value}")
-        click.echo(f"SNAPSHOT: {result.snapshot_path}")
-        click.echo(f"CHANGESET: {result.changeset_path}")
-    except Exception as e:
-        click.echo(f"✗ Autonomous publish failed: {e}", err=True)
         sys.exit(1)
 
 
@@ -1051,7 +1028,7 @@ def upload_video(
         click.echo("=" * 50)
         click.echo(f"video_id: {result['video_id']}")
         click.echo(f"url: https://youtu.be/{result['video_id']}")
-        click.echo(f"privacy: {privacy}")
+        click.echo(f"privacy: {result['privacy_status']} (requested: {privacy})")
         click.echo(f"thumbnail_set: {result['thumbnail_set']}")
         click.echo()
         click.echo(f"TITLE: {result['title']}")
@@ -1127,13 +1104,33 @@ async def _upload_video(
         seo_recommendations = seo.recommendations
 
     youtube_client = YouTubeClient(credentials)
+    # BLOCKER FIX (ERR-WS07-002): initial upload must ALWAYS be private, even
+    # when --privacy requested public/unlisted. YouTube requires processing to
+    # finish before a privacy change is safe, and this command has no
+    # processing-wait/verification step, so silently uploading straight to
+    # public would bypass those protections entirely. Any non-private
+    # --privacy request is recorded but NOT applied here; use the
+    # `publish-local` / `resume-run` pipeline commands (which now wait for
+    # processing before flipping privacy) for a real public/unlisted release.
+    upload_privacy_status = "private"
+    requested_privacy = privacy
+    if privacy != "private":
+        click.echo(
+            f"WARNING: --privacy={privacy} requested, but initial upload is "
+            "always PRIVATE for safety. Processing must complete before a "
+            "privacy change is safe, and this command performs no "
+            "processing-wait/verification. Use the pipeline "
+            "publish-local/resume-run commands to go public.",
+            err=True,
+        )
+
     video_id = await youtube_client.upload_video(
         file_path=file_path,
         title=final_title,
         description=final_description,
         tags=final_tags,
         category_id=category_id,
-        privacy_status=privacy,
+        privacy_status=upload_privacy_status,
     )
 
     thumbnail_set = False
@@ -1145,7 +1142,8 @@ async def _upload_video(
         "video_id": video_id,
         "state": "UPLOADED",
         "source_file": file_path,
-        "privacy_status": privacy,
+        "privacy_status": upload_privacy_status,
+        "requested_privacy": requested_privacy,
         "game": game,
         "title": final_title,
         "description": final_description,
@@ -1164,6 +1162,8 @@ async def _upload_video(
         "tags": final_tags,
         "thumbnail_set": thumbnail_set,
         "changeset_path": str(path),
+        "privacy_status": upload_privacy_status,
+        "requested_privacy": requested_privacy,
     }
 
 
@@ -1269,9 +1269,13 @@ def check_worker() -> bool:
         return False
 
 
+from src.interfaces.cli.pipeline_commands import (  # noqa: E402
+    register as _register_pipeline_commands,
+)
 from src.interfaces.cli.vidiq_commands import register as _register_vidiq_commands  # noqa: E402
 
 _register_vidiq_commands(cli)
+_register_pipeline_commands(cli)
 
 
 if __name__ == "__main__":

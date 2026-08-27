@@ -5,12 +5,12 @@ from uuid import uuid4
 
 import pytest
 
+from src.application.use_cases.video.analyze_video import VideoNotFoundError
 from src.interfaces.cli.tasks import (
     _async_analyze,
     _async_generate_seo,
     _resolve_internal_video_id,
 )
-from src.application.use_cases.video.analyze_video import VideoNotFoundError
 
 
 @pytest.mark.unit
@@ -26,22 +26,24 @@ class TestAsyncAnalyzeWrapper:
             mock_session = AsyncMock()
             mock_db.return_value.__aenter__.return_value = mock_session
 
-            with patch("src.interfaces.cli.tasks.VideoRepositoryImpl") as MockVideoRepo:
-                with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl") as MockAnalysisRepo:
-                    with patch("src.interfaces.cli.tasks.ClaudeVisionProvider") as MockAI:
-                        with patch("src.interfaces.cli.tasks.AnalyzeVideoUseCase") as MockUseCase:
-                            mock_use_case = AsyncMock()
-                            mock_use_case.execute.return_value = {
-                                "video_id": video_id,
-                                "status": "analyzed",
-                            }
-                            MockUseCase.return_value = mock_use_case
+            with (
+                patch("src.interfaces.cli.tasks.VideoRepositoryImpl") as mock_video_repo_cls,
+                patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl") as mock_analysis_repo_cls,
+                patch("src.interfaces.cli.tasks.build_ai_provider"),
+                patch("src.interfaces.cli.tasks.AnalyzeVideoUseCase") as mock_use_case_cls,
+            ):
+                mock_use_case = AsyncMock()
+                mock_use_case.execute.return_value = {
+                    "video_id": video_id,
+                    "status": "analyzed",
+                }
+                mock_use_case_cls.return_value = mock_use_case
 
-                            result = await _async_analyze(video_id)
+                result = await _async_analyze(video_id)
 
-                            assert result["video_id"] == video_id
-                            assert result["status"] == "analyzed"
-                            assert mock_session.commit.called
+                assert result["video_id"] == video_id
+                assert result["status"] == "analyzed"
+                assert mock_session.commit.called
 
     @pytest.mark.asyncio
     async def test_async_analyze_commits_transaction(self):
@@ -52,17 +54,19 @@ class TestAsyncAnalyzeWrapper:
             mock_session = AsyncMock()
             mock_db.return_value.__aenter__.return_value = mock_session
 
-            with patch("src.interfaces.cli.tasks.VideoRepositoryImpl"):
-                with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"):
-                    with patch("src.interfaces.cli.tasks.ClaudeVisionProvider"):
-                        with patch("src.interfaces.cli.tasks.AnalyzeVideoUseCase") as MockUseCase:
-                            mock_use_case = AsyncMock()
-                            mock_use_case.execute.return_value = {"video_id": video_id}
-                            MockUseCase.return_value = mock_use_case
+            with (
+                patch("src.interfaces.cli.tasks.VideoRepositoryImpl"),
+                patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"),
+                patch("src.interfaces.cli.tasks.build_ai_provider"),
+                patch("src.interfaces.cli.tasks.AnalyzeVideoUseCase") as mock_use_case_cls,
+            ):
+                mock_use_case = AsyncMock()
+                mock_use_case.execute.return_value = {"video_id": video_id}
+                mock_use_case_cls.return_value = mock_use_case
 
-                            await _async_analyze(video_id)
+                await _async_analyze(video_id)
 
-                            mock_session.commit.assert_called_once()
+                mock_session.commit.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_async_analyze_creates_repositories(self):
@@ -73,18 +77,20 @@ class TestAsyncAnalyzeWrapper:
             mock_session = AsyncMock()
             mock_db.return_value.__aenter__.return_value = mock_session
 
-            with patch("src.interfaces.cli.tasks.VideoRepositoryImpl") as MockVideoRepo:
-                with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl") as MockAnalysisRepo:
-                    with patch("src.interfaces.cli.tasks.ClaudeVisionProvider"):
-                        with patch("src.interfaces.cli.tasks.AnalyzeVideoUseCase") as MockUseCase:
-                            mock_use_case = AsyncMock()
-                            mock_use_case.execute.return_value = {"video_id": video_id}
-                            MockUseCase.return_value = mock_use_case
+            with (
+                patch("src.interfaces.cli.tasks.VideoRepositoryImpl") as mock_video_repo_cls,
+                patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl") as mock_analysis_repo_cls,
+                patch("src.interfaces.cli.tasks.build_ai_provider"),
+                patch("src.interfaces.cli.tasks.AnalyzeVideoUseCase") as mock_use_case_cls,
+            ):
+                mock_use_case = AsyncMock()
+                mock_use_case.execute.return_value = {"video_id": video_id}
+                mock_use_case_cls.return_value = mock_use_case
 
-                            await _async_analyze(video_id)
+                await _async_analyze(video_id)
 
-                            MockVideoRepo.assert_called_once_with(mock_session)
-                            MockAnalysisRepo.assert_called_once_with(mock_session)
+                mock_video_repo_cls.assert_called_once_with(mock_session)
+                mock_analysis_repo_cls.assert_called_once_with(mock_session)
 
     @pytest.mark.asyncio
     async def test_async_analyze_error_propagates(self):
@@ -106,19 +112,21 @@ class TestAsyncAnalyzeWrapper:
             mock_session = AsyncMock()
             mock_db.return_value.__aenter__.return_value = mock_session
 
-            with patch("src.interfaces.cli.tasks.VideoRepositoryImpl"):
-                with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"):
-                    with patch("src.interfaces.cli.tasks.ClaudeVisionProvider"):
-                        with patch("src.interfaces.cli.tasks.AnalyzeVideoUseCase") as MockUseCase:
-                            expected = {"video_id": video_id, "score": 0.85}
-                            mock_use_case = AsyncMock()
-                            mock_use_case.execute.return_value = expected
-                            MockUseCase.return_value = mock_use_case
+            with (
+                patch("src.interfaces.cli.tasks.VideoRepositoryImpl"),
+                patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"),
+                patch("src.interfaces.cli.tasks.build_ai_provider"),
+                patch("src.interfaces.cli.tasks.AnalyzeVideoUseCase") as mock_use_case_cls,
+            ):
+                expected = {"video_id": video_id, "score": 0.85}
+                mock_use_case = AsyncMock()
+                mock_use_case.execute.return_value = expected
+                mock_use_case_cls.return_value = mock_use_case
 
-                            result = await _async_analyze(video_id)
+                result = await _async_analyze(video_id)
 
-                            assert isinstance(result, dict)
-                            assert result == expected
+                assert isinstance(result, dict)
+                assert result == expected
 
 
 @pytest.mark.unit
@@ -134,22 +142,24 @@ class TestAsyncGenerateSeoWrapper:
             mock_session = AsyncMock()
             mock_db.return_value.__aenter__.return_value = mock_session
 
-            with patch("src.interfaces.cli.tasks.VideoRepositoryImpl") as MockVideoRepo:
-                with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl") as MockAnalysisRepo:
-                    with patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider") as MockSEO:
-                        with patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as MockUseCase:
-                            mock_use_case = AsyncMock()
-                            mock_use_case.execute.return_value = {
-                                "video_id": video_id,
-                                "seo_id": str(uuid4()),
-                            }
-                            MockUseCase.return_value = mock_use_case
+            with (
+                patch("src.interfaces.cli.tasks.VideoRepositoryImpl") as mock_video_repo_cls,
+                patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl") as mock_analysis_repo_cls,
+                patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider") as mock_seo_cls,
+                patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as mock_use_case_cls,
+            ):
+                mock_use_case = AsyncMock()
+                mock_use_case.execute.return_value = {
+                    "video_id": video_id,
+                    "seo_id": str(uuid4()),
+                }
+                mock_use_case_cls.return_value = mock_use_case
 
-                            result = await _async_generate_seo(video_id)
+                result = await _async_generate_seo(video_id)
 
-                            assert result["video_id"] == video_id
-                            assert "seo_id" in result
-                            assert mock_session.commit.called
+                assert result["video_id"] == video_id
+                assert "seo_id" in result
+                assert mock_session.commit.called
 
     @pytest.mark.asyncio
     async def test_async_generate_seo_commits_transaction(self):
@@ -160,17 +170,19 @@ class TestAsyncGenerateSeoWrapper:
             mock_session = AsyncMock()
             mock_db.return_value.__aenter__.return_value = mock_session
 
-            with patch("src.interfaces.cli.tasks.VideoRepositoryImpl"):
-                with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"):
-                    with patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider"):
-                        with patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as MockUseCase:
-                            mock_use_case = AsyncMock()
-                            mock_use_case.execute.return_value = {"video_id": video_id}
-                            MockUseCase.return_value = mock_use_case
+            with (
+                patch("src.interfaces.cli.tasks.VideoRepositoryImpl"),
+                patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"),
+                patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider"),
+                patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as mock_use_case_cls,
+            ):
+                mock_use_case = AsyncMock()
+                mock_use_case.execute.return_value = {"video_id": video_id}
+                mock_use_case_cls.return_value = mock_use_case
 
-                            await _async_generate_seo(video_id)
+                await _async_generate_seo(video_id)
 
-                            mock_session.commit.assert_called_once()
+                mock_session.commit.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_async_generate_seo_creates_repositories(self):
@@ -181,18 +193,20 @@ class TestAsyncGenerateSeoWrapper:
             mock_session = AsyncMock()
             mock_db.return_value.__aenter__.return_value = mock_session
 
-            with patch("src.interfaces.cli.tasks.VideoRepositoryImpl") as MockVideoRepo:
-                with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl") as MockAnalysisRepo:
-                    with patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider"):
-                        with patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as MockUseCase:
-                            mock_use_case = AsyncMock()
-                            mock_use_case.execute.return_value = {"video_id": video_id}
-                            MockUseCase.return_value = mock_use_case
+            with (
+                patch("src.interfaces.cli.tasks.VideoRepositoryImpl") as mock_video_repo_cls,
+                patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl") as mock_analysis_repo_cls,
+                patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider"),
+                patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as mock_use_case_cls,
+            ):
+                mock_use_case = AsyncMock()
+                mock_use_case.execute.return_value = {"video_id": video_id}
+                mock_use_case_cls.return_value = mock_use_case
 
-                            await _async_generate_seo(video_id)
+                await _async_generate_seo(video_id)
 
-                            MockVideoRepo.assert_called_once_with(mock_session)
-                            MockAnalysisRepo.assert_called_once_with(mock_session)
+                mock_video_repo_cls.assert_called_once_with(mock_session)
+                mock_analysis_repo_cls.assert_called_once_with(mock_session)
 
     @pytest.mark.asyncio
     async def test_async_generate_seo_uses_seo_provider(self):
@@ -203,17 +217,19 @@ class TestAsyncGenerateSeoWrapper:
             mock_session = AsyncMock()
             mock_db.return_value.__aenter__.return_value = mock_session
 
-            with patch("src.interfaces.cli.tasks.VideoRepositoryImpl"):
-                with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"):
-                    with patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider") as MockSEO:
-                        with patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as MockUseCase:
-                            mock_use_case = AsyncMock()
-                            mock_use_case.execute.return_value = {"video_id": video_id}
-                            MockUseCase.return_value = mock_use_case
+            with (
+                patch("src.interfaces.cli.tasks.VideoRepositoryImpl"),
+                patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"),
+                patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider") as mock_seo_cls,
+                patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as mock_use_case_cls,
+            ):
+                mock_use_case = AsyncMock()
+                mock_use_case.execute.return_value = {"video_id": video_id}
+                mock_use_case_cls.return_value = mock_use_case
 
-                            await _async_generate_seo(video_id)
+                await _async_generate_seo(video_id)
 
-                            MockSEO.assert_called_once()
+                mock_seo_cls.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_async_generate_seo_error_propagates(self):
@@ -235,19 +251,21 @@ class TestAsyncGenerateSeoWrapper:
             mock_session = AsyncMock()
             mock_db.return_value.__aenter__.return_value = mock_session
 
-            with patch("src.interfaces.cli.tasks.VideoRepositoryImpl"):
-                with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"):
-                    with patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider"):
-                        with patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as MockUseCase:
-                            expected = {"video_id": video_id, "seo_score": 0.92}
-                            mock_use_case = AsyncMock()
-                            mock_use_case.execute.return_value = expected
-                            MockUseCase.return_value = mock_use_case
+            with (
+                patch("src.interfaces.cli.tasks.VideoRepositoryImpl"),
+                patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"),
+                patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider"),
+                patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as mock_use_case_cls,
+            ):
+                expected = {"video_id": video_id, "seo_score": 0.92}
+                mock_use_case = AsyncMock()
+                mock_use_case.execute.return_value = expected
+                mock_use_case_cls.return_value = mock_use_case
 
-                            result = await _async_generate_seo(video_id)
+                result = await _async_generate_seo(video_id)
 
-                            assert isinstance(result, dict)
-                            assert result == expected
+                assert isinstance(result, dict)
+                assert result == expected
 
 
 @pytest.mark.unit
@@ -300,23 +318,25 @@ class TestVideoIdentityResolution:
             mock_session = AsyncMock()
             mock_db.return_value.__aenter__.return_value = mock_session
 
-            with patch("src.interfaces.cli.tasks.VideoRepositoryImpl") as MockVideoRepo:
-                with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"):
-                    with patch("src.interfaces.cli.tasks.ClaudeVisionProvider"):
-                        with patch("src.interfaces.cli.tasks.AnalyzeVideoUseCase") as MockUseCase:
-                            mock_video_repo = AsyncMock()
-                            mock_video_repo.find_by_youtube_id.return_value = MagicMock(id=MagicMock(value=internal_id))
-                            mock_video_repo.find_by_id.return_value = MagicMock(source="youtube")
-                            MockVideoRepo.return_value = mock_video_repo
+            with (
+                patch("src.interfaces.cli.tasks.VideoRepositoryImpl") as mock_video_repo_cls,
+                patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"),
+                patch("src.interfaces.cli.tasks.build_ai_provider"),
+                patch("src.interfaces.cli.tasks.AnalyzeVideoUseCase") as mock_use_case_cls,
+            ):
+                mock_video_repo = AsyncMock()
+                mock_video_repo.find_by_youtube_id.return_value = MagicMock(id=MagicMock(value=internal_id))
+                mock_video_repo.find_by_id.return_value = MagicMock(source="youtube")
+                mock_video_repo_cls.return_value = mock_video_repo
 
-                            mock_use_case = AsyncMock()
-                            mock_use_case.execute.return_value = {"video_id": youtube_id}
-                            MockUseCase.return_value = mock_use_case
+                mock_use_case = AsyncMock()
+                mock_use_case.execute.return_value = {"video_id": youtube_id}
+                mock_use_case_cls.return_value = mock_use_case
 
-                            result = await _async_analyze(youtube_id)
+                result = await _async_analyze(youtube_id)
 
-                            assert result["video_id"] == youtube_id
-                            mock_video_repo.find_by_youtube_id.assert_called()
+                assert result["video_id"] == youtube_id
+                mock_video_repo.find_by_youtube_id.assert_called()
 
     @pytest.mark.asyncio
     async def test_async_analyze_unknown_youtube_id_raises_not_found(self):
@@ -327,10 +347,10 @@ class TestVideoIdentityResolution:
             mock_session = AsyncMock()
             mock_db.return_value.__aenter__.return_value = mock_session
 
-            with patch("src.interfaces.cli.tasks.VideoRepositoryImpl") as MockVideoRepo:
+            with patch("src.interfaces.cli.tasks.VideoRepositoryImpl") as mock_video_repo_cls:
                 mock_video_repo = AsyncMock()
                 mock_video_repo.find_by_youtube_id.return_value = None
-                MockVideoRepo.return_value = mock_video_repo
+                mock_video_repo_cls.return_value = mock_video_repo
 
                 with pytest.raises(VideoNotFoundError):
                     await _async_analyze(youtube_id)
@@ -345,19 +365,21 @@ class TestVideoIdentityResolution:
             mock_session = AsyncMock()
             mock_db.return_value.__aenter__.return_value = mock_session
 
-            with patch("src.interfaces.cli.tasks.VideoRepositoryImpl") as MockVideoRepo:
-                with patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"):
-                    with patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider"):
-                        with patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as MockUseCase:
-                            mock_video_repo = AsyncMock()
-                            mock_video_repo.find_by_youtube_id.return_value = MagicMock(id=MagicMock(value=internal_id))
-                            MockVideoRepo.return_value = mock_video_repo
+            with (
+                patch("src.interfaces.cli.tasks.VideoRepositoryImpl") as mock_video_repo_cls,
+                patch("src.interfaces.cli.tasks.AnalysisRepositoryImpl"),
+                patch("src.interfaces.cli.tasks.MetadataRecoverySeoProvider"),
+                patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as mock_use_case_cls,
+            ):
+                mock_video_repo = AsyncMock()
+                mock_video_repo.find_by_youtube_id.return_value = MagicMock(id=MagicMock(value=internal_id))
+                mock_video_repo_cls.return_value = mock_video_repo
 
-                            mock_use_case = AsyncMock()
-                            mock_use_case.execute.return_value = {"video_id": youtube_id, "seo_id": str(uuid4())}
-                            MockUseCase.return_value = mock_use_case
+                mock_use_case = AsyncMock()
+                mock_use_case.execute.return_value = {"video_id": youtube_id, "seo_id": str(uuid4())}
+                mock_use_case_cls.return_value = mock_use_case
 
-                            result = await _async_generate_seo(youtube_id)
+                result = await _async_generate_seo(youtube_id)
 
-                            assert result["video_id"] == youtube_id
-                            mock_video_repo.find_by_youtube_id.assert_called()
+                assert result["video_id"] == youtube_id
+                mock_video_repo.find_by_youtube_id.assert_called()

@@ -575,9 +575,8 @@ class YouTubeMaxOptimizer:
             top_keywords = [k.get("keyword", "") for k in keywords[:3] if k.get("keyword")]
 
         # Extract trending themes
-        trending_themes = []
         if trending:
-            trending_themes = [t.get("title", "")[:30] for t in trending[:2] if t.get("title")]
+            _trending_themes = [t.get("title", "")[:30] for t in trending[:2] if t.get("title")]
 
         # Build title candidates with multisource scoring (FIX09)
         narrative_snippet = narrative.split(".")[0][:50] if narrative else video.get("title", "Gameplay")

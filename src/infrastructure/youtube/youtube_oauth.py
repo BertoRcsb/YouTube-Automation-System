@@ -53,7 +53,7 @@ class YouTubeOAuthClient:
             return credentials
         except Exception as e:
             logger.error("oauth_error", error=str(e))
-            raise
+            raise RuntimeError(f"OAuth authentication failed: {e}") from e
 
     async def authenticate_user(self, client_secrets_json: str) -> None:
         """

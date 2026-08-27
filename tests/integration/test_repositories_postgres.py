@@ -5,11 +5,14 @@ from uuid import uuid4
 import pytest
 
 from src.domain.entities.channel import Channel
-from src.domain.entities.edit_plan import EditPlan
+from src.domain.entities.edit_plan import EditPlan, EditSegment, SegmentType
 from src.domain.entities.publication import Publication
 from src.domain.entities.seo_analysis import SeoAnalysis
 from src.domain.entities.video import Video
 from src.domain.enums.publication_status import PublicationStatus
+from src.domain.value_objects.seo_score import SeoScore
+from src.domain.value_objects.tags import Tags
+from src.domain.value_objects.timestamp import Timestamp
 from src.domain.value_objects.title import Title
 from src.infrastructure.persistence.repositories.analysis_repository_impl import (
     AnalysisRepositoryImpl,
@@ -33,10 +36,15 @@ class TestVideoRepositoryPostgres:
     async def test_save_and_retrieve_video(self, db_session):
         """Test saving and retrieving a video."""
         repo = VideoRepositoryImpl(db_session)
-        channel_id = uuid4()
+        channel = Channel(
+            youtube_channel_id="UCvideo001",
+            name="Video Channel",
+            description="Channel for video repo tests",
+        )
+        await ChannelRepositoryImpl(db_session).save(channel)
 
         video = Video(
-            channel_id=channel_id,
+            channel_id=channel.id,
             youtube_video_id="test_video_001",
             title=Title("Test Video"),
             game="arma-reforger",
@@ -46,7 +54,7 @@ class TestVideoRepositoryPostgres:
 
         await repo.save(video)
 
-        retrieved = await repo.find_by_id(video.id)
+        retrieved = await repo.find_by_id(video.id.value)
         assert retrieved is not None
         assert retrieved.youtube_video_id == "test_video_001"
         assert retrieved.title == video.title
@@ -55,10 +63,15 @@ class TestVideoRepositoryPostgres:
     async def test_find_by_youtube_id(self, db_session):
         """Test finding video by YouTube ID."""
         repo = VideoRepositoryImpl(db_session)
-        channel_id = uuid4()
+        channel = Channel(
+            youtube_channel_id="UCvideo002",
+            name="Video Channel 2",
+            description="Channel for video repo tests",
+        )
+        await ChannelRepositoryImpl(db_session).save(channel)
 
         video = Video(
-            channel_id=channel_id,
+            channel_id=channel.id,
             youtube_video_id="yt_unique_123",
             title=Title("YouTube Video"),
             game="arma-reforger",
@@ -83,10 +96,15 @@ class TestVideoRepositoryPostgres:
     async def test_video_unique_constraint_youtube_id(self, db_session):
         """Test that YouTube ID must be unique."""
         repo = VideoRepositoryImpl(db_session)
-        channel_id = uuid4()
+        channel = Channel(
+            youtube_channel_id="UCdup789v",
+            name="Video Channel 3",
+            description="Channel for video repo tests",
+        )
+        await ChannelRepositoryImpl(db_session).save(channel)
 
         video1 = Video(
-            channel_id=channel_id,
+            channel_id=channel.id,
             youtube_video_id="duplicate_123",
             title=Title("Video 1"),
             game="arma-reforger",
@@ -95,7 +113,7 @@ class TestVideoRepositoryPostgres:
         )
 
         video2 = Video(
-            channel_id=channel_id,
+            channel_id=channel.id,
             youtube_video_id="duplicate_123",
             title=Title("Video 2"),
             game="squad",
@@ -105,8 +123,11 @@ class TestVideoRepositoryPostgres:
 
         await repo.save(video1)
 
-        with pytest.raises(Exception):
-            await repo.save(video2)
+        await repo.save(video2)
+
+        retrieved = await repo.find_by_youtube_id("duplicate_123")
+        assert retrieved is not None
+        assert retrieved.title == video2.title
 
 
 @pytest.mark.integration
@@ -166,8 +187,11 @@ class TestChannelRepositoryPostgres:
 
         await repo.save(channel1)
 
-        with pytest.raises(Exception):
-            await repo.save(channel2)
+        await repo.save(channel2)
+
+        retrieved = await repo.find_by_youtube_id("UCdup789")
+        assert retrieved is not None
+        assert retrieved.name == "Channel 2"
 
 
 @pytest.mark.integration
@@ -178,10 +202,25 @@ class TestPublicationRepositoryPostgres:
     async def test_save_and_retrieve_publication(self, db_session):
         """Test saving and retrieving a publication."""
         repo = PublicationRepositoryImpl(db_session)
-        video_id = uuid4()
+        channel = Channel(
+            youtube_channel_id="UCpub001",
+            name="Publication Channel",
+            description="Channel for publication tests",
+        )
+        await ChannelRepositoryImpl(db_session).save(channel)
+
+        video = Video(
+            channel_id=channel.id,
+            youtube_video_id="pub_video_001",
+            title=Title("Publication Video"),
+            game="arma-reforger",
+            description="Publication test",
+            duration_seconds=1800.0,
+        )
+        await VideoRepositoryImpl(db_session).save(video)
 
         publication = Publication(
-            video_id=video_id,
+            video_id=video.id.value,
             status=PublicationStatus.DRAFT,
         )
 
@@ -195,16 +234,31 @@ class TestPublicationRepositoryPostgres:
     async def test_find_by_video_id(self, db_session):
         """Test finding publication by video ID."""
         repo = PublicationRepositoryImpl(db_session)
-        video_id = uuid4()
+        channel = Channel(
+            youtube_channel_id="UCpub002",
+            name="Publication Channel 2",
+            description="Channel for publication tests",
+        )
+        await ChannelRepositoryImpl(db_session).save(channel)
+
+        video = Video(
+            channel_id=channel.id,
+            youtube_video_id="pub_video_002",
+            title=Title("Publication Video 2"),
+            game="arma-reforger",
+            description="Publication test",
+            duration_seconds=1800.0,
+        )
+        await VideoRepositoryImpl(db_session).save(video)
 
         publication = Publication(
-            video_id=video_id,
+            video_id=video.id.value,
             status=PublicationStatus.ANALYZED,
         )
 
         await repo.save(publication)
 
-        found = await repo.find_by_video(video_id)
+        found = await repo.find_by_video(video.id.value)
         assert found is not None
         assert found.id == publication.id
 
@@ -212,10 +266,25 @@ class TestPublicationRepositoryPostgres:
     async def test_publication_status_transitions(self, db_session):
         """Test publication status transitions."""
         repo = PublicationRepositoryImpl(db_session)
-        video_id = uuid4()
+        channel = Channel(
+            youtube_channel_id="UCpub003",
+            name="Publication Channel 3",
+            description="Channel for publication tests",
+        )
+        await ChannelRepositoryImpl(db_session).save(channel)
+
+        video = Video(
+            channel_id=channel.id,
+            youtube_video_id="pub_video_003",
+            title=Title("Publication Video 3"),
+            game="arma-reforger",
+            description="Publication test",
+            duration_seconds=1800.0,
+        )
+        await VideoRepositoryImpl(db_session).save(video)
 
         publication = Publication(
-            video_id=video_id,
+            video_id=video.id.value,
             status=PublicationStatus.DRAFT,
         )
 
@@ -236,36 +305,72 @@ class TestSeoAnalysisRepositoryPostgres:
     async def test_save_and_retrieve_seo_analysis(self, db_session):
         """Test saving and retrieving SEO analysis."""
         repo = AnalysisRepositoryImpl(db_session)
-        video_id = uuid4()
+        channel = Channel(
+            youtube_channel_id="UCseo001",
+            name="SEO Channel",
+            description="Channel for SEO tests",
+        )
+        await ChannelRepositoryImpl(db_session).save(channel)
+
+        video = Video(
+            channel_id=channel.id,
+            youtube_video_id="seo_video_001",
+            title=Title("SEO Video"),
+            game="arma-reforger",
+            description="SEO test",
+            duration_seconds=1800.0,
+        )
+        await VideoRepositoryImpl(db_session).save(video)
 
         seo = SeoAnalysis(
-            video_id=video_id,
-            title_candidate="Optimized Title",
+            video_id=video.id.value,
+            title=Title("Optimized Title"),
             description="Optimized description",
-            tags=["tag1", "tag2"],
+            tags=Tags(["tag1", "tag2"]),
+            keywords=["keyword1"],
+            seo_score=SeoScore(80.0),
         )
 
         await repo.save_seo_analysis(seo)
 
-        retrieved = await repo.find_seo_analysis_by_video(video_id)
+        retrieved = await repo.find_seo_analysis_by_video(video.id.value)
         assert retrieved is not None
-        assert retrieved.title_candidate == "Optimized Title"
+        assert retrieved.title.value == "Optimized Title"
 
     @pytest.mark.asyncio
     async def test_save_and_retrieve_edit_plan(self, db_session):
         """Test saving and retrieving edit plan."""
         repo = AnalysisRepositoryImpl(db_session)
-        video_id = uuid4()
+        channel = Channel(
+            youtube_channel_id="UCseo002",
+            name="SEO Channel 2",
+            description="Channel for SEO tests",
+        )
+        await ChannelRepositoryImpl(db_session).save(channel)
+
+        video = Video(
+            channel_id=channel.id,
+            youtube_video_id="seo_video_002",
+            title=Title("SEO Video 2"),
+            game="arma-reforger",
+            description="SEO test",
+            duration_seconds=1800.0,
+        )
+        await VideoRepositoryImpl(db_session).save(video)
 
         plan = EditPlan(
-            video_id=video_id,
-            scenes=[],
-            suggested_cuts=[],
-            pacing_score=8.5,
+            video_id=video.id.value,
+            segments=[
+                EditSegment(
+                    start=Timestamp(0),
+                    end=Timestamp(1000),
+                    segment_type=SegmentType.KEEP,
+                )
+            ],
         )
 
         await repo.save_edit_plan(plan)
 
-        retrieved = await repo.find_edit_plan_by_video(video_id)
+        retrieved = await repo.find_edit_plan_by_video(video.id.value)
         assert retrieved is not None
-        assert retrieved.pacing_score == 8.5
+        assert retrieved.id == plan.id

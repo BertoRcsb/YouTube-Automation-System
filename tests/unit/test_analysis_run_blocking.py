@@ -22,9 +22,9 @@ class TestAnalysisRunBlocking:
     """Verify deterministic blockers transition run to BLOCKED state."""
 
     @pytest.mark.asyncio
-    async def test_vidiq_auth_required_marks_run_blocked(self):
+    async def test_vidiq_auth_required_marks_run_blocked(self, tmp_path):
         """Auth error during connect() should mark run as BLOCKED."""
-        store = AnalysisRunStore()
+        store = AnalysisRunStore(str(tmp_path))
         run = AnalysisRun(
             youtube_video_id="test_vid",
             internal_video_id=str(uuid4()),
@@ -52,9 +52,9 @@ class TestAnalysisRunBlocking:
         assert loaded.blocker == "VIDIQ_AUTH_REQUIRED"
 
     @pytest.mark.asyncio
-    async def test_credit_approval_required_marks_run_blocked(self):
+    async def test_credit_approval_required_marks_run_blocked(self, tmp_path):
         """Credit approval error should mark run as BLOCKED."""
-        store = AnalysisRunStore()
+        store = AnalysisRunStore(str(tmp_path))
         run = AnalysisRun(
             youtube_video_id="test_vid",
             internal_video_id=str(uuid4()),
@@ -78,9 +78,9 @@ class TestAnalysisRunBlocking:
         assert result.blocker == "VIDIQ_CREDIT_APPROVAL_REQUIRED"
 
     @pytest.mark.asyncio
-    async def test_insufficient_credits_marks_run_blocked(self):
+    async def test_insufficient_credits_marks_run_blocked(self, tmp_path):
         """Insufficient credits error should mark run as BLOCKED."""
-        store = AnalysisRunStore()
+        store = AnalysisRunStore(str(tmp_path))
         run = AnalysisRun(
             youtube_video_id="test_vid",
             internal_video_id=str(uuid4()),
@@ -104,9 +104,9 @@ class TestAnalysisRunBlocking:
         assert result.blocker == "VIDIQ_CREDITS_INSUFFICIENT"
 
     @pytest.mark.asyncio
-    async def test_private_video_marks_run_blocked(self):
+    async def test_private_video_marks_run_blocked(self, tmp_path):
         """Private video error should mark run as BLOCKED."""
-        store = AnalysisRunStore()
+        store = AnalysisRunStore(str(tmp_path))
         run = AnalysisRun(
             youtube_video_id="test_vid",
             internal_video_id=str(uuid4()),
@@ -130,9 +130,9 @@ class TestAnalysisRunBlocking:
         assert result.blocker == "PRIVATE_VIDEO_UNDERSTANDING_UNAVAILABLE"
 
     @pytest.mark.asyncio
-    async def test_runtime_integration_error_marks_run_blocked(self):
+    async def test_runtime_integration_error_marks_run_blocked(self, tmp_path):
         """Runtime integration error should mark run as BLOCKED."""
-        store = AnalysisRunStore()
+        store = AnalysisRunStore(str(tmp_path))
         run = AnalysisRun(
             youtube_video_id="test_vid",
             internal_video_id=str(uuid4()),
@@ -152,9 +152,9 @@ class TestAnalysisRunBlocking:
         assert result.blocker == "VIDIQ_RUNTIME_INTEGRATION_REQUIRED"
 
     @pytest.mark.asyncio
-    async def test_run_never_consumed_credits_on_blocker(self):
+    async def test_run_never_consumed_credits_on_blocker(self, tmp_path):
         """Blocked runs should report 0 credits used."""
-        store = AnalysisRunStore()
+        store = AnalysisRunStore(str(tmp_path))
         run = AnalysisRun(
             youtube_video_id="test_vid",
             internal_video_id=str(uuid4()),
@@ -174,9 +174,9 @@ class TestAnalysisRunBlocking:
         assert result.credits_used == 0.0
 
     @pytest.mark.asyncio
-    async def test_run_always_closes_client_on_blocker(self):
+    async def test_run_always_closes_client_on_blocker(self, tmp_path):
         """Client must be closed even on blocker."""
-        store = AnalysisRunStore()
+        store = AnalysisRunStore(str(tmp_path))
         run = AnalysisRun(
             youtube_video_id="test_vid",
             internal_video_id=str(uuid4()),
@@ -208,9 +208,9 @@ class TestAnalysisRunBlocking:
 
         assert run.is_terminal is True
 
-    def test_blocker_validation_on_save(self):
+    def test_blocker_validation_on_save(self, tmp_path):
         """Save should reject invalid blocker codes."""
-        store = AnalysisRunStore()
+        store = AnalysisRunStore(str(tmp_path))
         run = AnalysisRun(
             youtube_video_id="test_vid",
             internal_video_id=str(uuid4()),
@@ -222,9 +222,9 @@ class TestAnalysisRunBlocking:
         with pytest.raises(ValueError, match="Invalid AnalysisRun blocker"):
             store.save(run)
 
-    def test_valid_blockers_can_be_saved(self):
+    def test_valid_blockers_can_be_saved(self, tmp_path):
         """All valid blockers should be saveable."""
-        store = AnalysisRunStore()
+        store = AnalysisRunStore(str(tmp_path))
         valid_blockers = [
             "VIDIQ_AUTH_REQUIRED",
             "VIDIQ_CREDIT_APPROVAL_REQUIRED",

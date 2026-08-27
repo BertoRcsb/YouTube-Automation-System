@@ -181,6 +181,24 @@ class LearningReport(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
+class RemotePublicationDraft(BaseModel):
+    model_config = ConfigDict(frozen=False, extra="forbid")
+
+    video_id: str
+    youtube_video_id: str | None = None
+    privacy: str = "private"
+    processing_status: str = "PENDING"  # PENDING, UPLOADING, UPLOADED, PROCESSING, READY
+    metadata_apply_status: str = "PENDING"  # PENDING, APPLYING, APPLIED, FAILED
+    thumbnail_apply_status: str = "PENDING"  # PENDING, APPLYING, APPLIED, FAILED
+    verification_status: str = "SKIPPED"  # SKIPPED, VERIFYING, VERIFIED, VERIFICATION_FAILED, VERIFICATION_ERROR (FIX 13-14)
+    rollback_status: str = "NOT_REQUIRED"  # NOT_REQUIRED, ROLLBACK_ATTEMPTED, ERROR (FIX 13-14)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    metadata_error: str | None = None
+    thumbnail_error: str | None = None
+    verification_error: str | None = None  # FIX 13-14
+
+
 class WorkflowRunRecord(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 

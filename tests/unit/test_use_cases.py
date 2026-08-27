@@ -7,7 +7,11 @@ import pytest
 
 from src.application.use_cases.analytics.collect_analytics import CollectAnalyticsUseCase
 from src.application.use_cases.publishing.approve_video import ApproveVideoUseCase
-from src.application.use_cases.seo.generate_seo import GenerateSeoUseCase, VideoNotFoundError
+from src.application.use_cases.seo.generate_seo import (
+    GenerateSeoUseCase,
+    SeoGenerationError,
+    VideoNotFoundError,
+)
 from src.application.use_cases.shorts.identify_shorts import IdentifyShortsUseCase
 from src.domain.entities.edit_plan import EditPlan, EditSegment, SegmentType
 from src.domain.entities.publication import Publication
@@ -132,7 +136,7 @@ class TestGenerateSeoUseCase:
         mock_seo_provider.generate_seo.side_effect = Exception("Provider error")
         use_case = GenerateSeoUseCase(mock_video_repo, mock_analysis_repo, mock_seo_provider)
 
-        with pytest.raises(Exception):
+        with pytest.raises(SeoGenerationError):
             await use_case.execute(sample_video.id.value)
 
     @pytest.mark.asyncio

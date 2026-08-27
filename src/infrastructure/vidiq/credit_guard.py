@@ -40,12 +40,25 @@ class CreditBudgetGuard:
     Costs are never hardcoded: a cost is only known when discovered from
     the server (tool metadata or a prior result). Unknown costs require
     explicit per-run authorization.
+
+    Lifecycle: initialize_run() resets the ledger/spent for each new analysis.
     """
 
     policy: CreditPolicy
     balance: float | None = None
     spent: float = 0.0
     ledger: list[dict] = field(default_factory=list)
+
+    def initialize_run(self, balance: float | None = None) -> None:
+        """Reset guard state for a new analysis run.
+
+        Sets a fresh balance and clears accumulated spend from the prior run,
+        but preserves the policy (allow_credit_usage, max_credits_per_video, etc).
+        """
+        self.balance = balance
+        self.spent = 0.0
+        self.ledger.clear()
+        logger.info("vidiq_guard_initialized", balance=balance)
 
     def authorize(self, tool: str, cost: float | None) -> None:
         """Raise unless a (possibly) credited call to ``tool`` may proceed."""

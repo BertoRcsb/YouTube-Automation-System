@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 import structlog
 
 from src.domain.entities.evidence import EvidenceRecord, EvidenceSource, EvidenceStatus
-from src.infrastructure.youtube.youtube_client import YouTubeClient, YouTubeApiError
+from src.infrastructure.youtube.youtube_client import YouTubeApiError, YouTubeClient
 
 logger = structlog.get_logger(__name__)
 

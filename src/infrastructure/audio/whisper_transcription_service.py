@@ -34,7 +34,8 @@ class WhisperTranscriptionService:
     """Transcribe audio using faster-whisper (CTranslate2 backend, fast on CPU)."""
 
     def __init__(
-        self, model_size: str = "small", device: str = "cpu", compute_type: str = "int8"
+        self, model_size: str = "small", device: str = "cpu", compute_type: str = "int8",
+        language: str | None = None
     ):
         """
         Initialize Whisper transcription service.
@@ -43,10 +44,12 @@ class WhisperTranscriptionService:
             model_size: Model size ('tiny', 'small', 'medium', 'large'). Default 'small' (~450MB)
             device: Device to use ('cpu' or 'cuda'). Default 'cpu'
             compute_type: Compute type ('int8', 'int16', 'float16', 'float32'). Default 'int8' (quantized)
+            language: ISO-639-1 language code (e.g., 'en', 'pt', 'es'). Default None (auto-detect)
         """
         self.model_size = model_size
         self.device = device
         self.compute_type = compute_type
+        self.language = language  # None = auto-detect
         self._model = None
 
     def _get_model(self):
@@ -100,9 +103,10 @@ class WhisperTranscriptionService:
             logger.info("transcribing_audio", audio_path=audio_path, size_mb=audio_file.stat().st_size / 1e6)
 
             # Transcribe with segment-level accuracy
+            # language=None triggers auto-detection; set self.language for specific language
             segments, info = model.transcribe(
                 str(audio_file),
-                language="pt",  # Portuguese, can be adjusted per video
+                language=self.language,  # None = auto-detect, or specify ISO-639-1 code (e.g. 'en', 'pt', 'es')
                 temperature=0.0,  # Deterministic (no randomness)
             )
 

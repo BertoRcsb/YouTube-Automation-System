@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 import structlog
 
 from src.domain.entities.evidence import EvidenceRecord, EvidenceSource, EvidenceStatus
@@ -15,21 +13,42 @@ logger = structlog.get_logger(__name__)
 class YouTubeTrendingProvider:
     """Collects trending video evidence using YouTube Data API videos.list with chart=mostPopular."""
 
-    def __init__(self, youtube_client: YouTubeClient):
+    DEFAULT_REGION = "BR"
+    DEFAULT_CATEGORY_ID = "20"  # Gaming category
+    CATEGORY_LABELS = {"20": "Gaming"}
+
+    def __init__(
+        self,
+        youtube_client: YouTubeClient,
+        region: str | None = None,
+        category_id: str | None = None,
+    ):
+        """Create the provider.
+
+        Args:
+            youtube_client: Authenticated YouTube API client.
+            region: Region code for the market being researched (from config).
+                Falls back to DEFAULT_REGION when not supplied.
+            category_id: YouTube video category to pull trending videos from,
+                derived from the content being optimized. Falls back to the
+                gaming category when not supplied.
+        """
         self.client = youtube_client
+        self.region = region or self.DEFAULT_REGION
+        self.category_id = category_id or self.DEFAULT_CATEGORY_ID
 
     async def collect(self, video_id: str) -> EvidenceRecord:
         """Collect trending video evidence for market research.
 
-        Returns the currently trending videos in the gaming category (category 20)
-        to provide market context for optimization decisions.
+        Returns the currently trending videos in the configured region and
+        category to provide market context for optimization decisions.
         """
         try:
             request = self.client.service.videos().list(
                 part="snippet,statistics",
                 chart="mostPopular",
-                regionCode="BR",
-                videoCategoryId="20",  # Gaming category
+                regionCode=self.region,
+                videoCategoryId=self.category_id,
                 maxResults=10,
             )
             response = request.execute()
@@ -45,8 +64,8 @@ class YouTubeTrendingProvider:
                 )
 
             payload = {
-                "region": "BR",
-                "category": "Gaming",
+                "region": self.region,
+                "category": self.CATEGORY_LABELS.get(self.category_id, self.category_id),
                 "items": [
                     {
                         "video_id": item.get("id"),

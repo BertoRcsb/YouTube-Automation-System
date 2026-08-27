@@ -15,9 +15,9 @@ from src.application.use_cases.video.analyze_video import (
     ProviderCapabilityError,
     VideoNotFoundError,
 )
-from src.infrastructure.ai.claude_vision_provider import ClaudeVisionProvider
+from src.domain.enums.video_asset_type import VideoAssetType
+from src.infrastructure.ai.provider_factory import build_ai_provider
 from src.infrastructure.ai.real_seo_provider import MetadataRecoverySeoProvider
-from src.infrastructure.secrets.keyring_provider import KeyringSecretProvider
 from src.infrastructure.persistence.database import get_db_context
 from src.infrastructure.persistence.repositories.analysis_repository_impl import (
     AnalysisRepositoryImpl,
@@ -31,6 +31,7 @@ from src.infrastructure.persistence.repositories.video_asset_repository_impl imp
 from src.infrastructure.persistence.repositories.video_repository_impl import (
     VideoRepositoryImpl,
 )
+from src.infrastructure.secrets.keyring_provider import KeyringSecretProvider
 from src.infrastructure.youtube.youtube_client import YouTubeClient
 from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
 
@@ -95,8 +96,8 @@ async def vidiq_analysis_task(
     max_retries=0: paid submissions must never be repeated by the queue.
     Resume/poll idempotency is handled by the VidIQJobStore.
     """
-    from src.application.use_cases.video.vidiq_analysis_pipeline import VidIQAnalysisPipeline
     from src.application.services.local_content_analysis import run_local_content_analysis
+    from src.application.use_cases.video.vidiq_analysis_pipeline import VidIQAnalysisPipeline
     from src.infrastructure.analysis.run_store import AnalysisRunStore
     from src.infrastructure.video.local_asset_resolver import LocalVideoAssetResolver
     from src.interfaces.cli.vidiq_commands import build_vidiq_client, build_vidiq_provider
@@ -140,18 +141,22 @@ async def vidiq_analysis_task(
                     }
 
                     local_resolver = LocalVideoAssetResolver(storage_path)
-                    assets = await video_asset_repo.find_by_video_and_type(video.id.value, "ORIGINAL")
+                    assets = await video_asset_repo.find_by_video_and_type(
+                        video.id.value, VideoAssetType.ORIGINAL
+                    )
                     local_asset = local_resolver.resolve(video, assets)
                     if not local_asset:
                         logger.debug("local_analyzer_no_asset", video_id=vid_id)
                         return None
+
+                    ai_provider = build_ai_provider(KeyringSecretProvider())
 
                     return await run_local_content_analysis(
                         video_path=str(local_asset.path),
                         storage_path=storage_path,
                         video_id=vid_id,
                         metadata=metadata,
-                        ai_provider=ClaudeVisionProvider(KeyringSecretProvider()),
+                        ai_provider=ai_provider,
                     )
                 except Exception as exc:
                     logger.warning("local_analyzer_error", video_id=vid_id, error=str(exc))
@@ -249,7 +254,7 @@ async def _async_analyze(video_id: str) -> dict[str, object]:
         video_repo = VideoRepositoryImpl(session)
         video_asset_repo = VideoAssetRepositoryImpl(session)
         analysis_repo = AnalysisRepositoryImpl(session)
-        ai_provider = ClaudeVisionProvider(KeyringSecretProvider())
+        ai_provider = build_ai_provider(KeyringSecretProvider())
 
         internal_video_id = await _resolve_internal_video_id(video_repo, video_id)
         try:

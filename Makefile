@@ -1,4 +1,4 @@
-.PHONY: setup dev down test test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze analyze-async analysis-status process status retry audit seo approve publish autonomous-publish autonomous-publish-help security quality architecture vidiq-auth vidiq-private-auth vidiq-doctor doctor
+.PHONY: setup dev down test test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze analyze-async analysis-status process status retry audit seo approve publish publish-local approve-run resume-run run-status publication-status monitor-video autonomous-publish autonomous-publish-help security quality architecture vidiq-auth vidiq-private-auth vidiq-doctor doctor
 
 setup:
 	pip install -e ".[dev]"
@@ -163,6 +163,11 @@ approve:
 	fi; \
 	docker compose exec -T api python3 -m src.interfaces.cli.main approve "$$VIDEO_ID" --approved-by "$${APPROVED_BY:-manual}"
 
+# Publishes an APPROVED metadata changeset to an EXISTING YouTube video via a
+# real videos.update API call + remote verification (see `approve` target for
+# creating the changeset). This is not a dry-run and does not fabricate
+# success (ERR-WS09-002 fix). For a full upload-to-publish run, use
+# publish-local / approve-run / resume-run instead.
 publish:
 	@set -e; \
 	if [ -z "$$VIDEO_ID" ]; then \
@@ -170,6 +175,54 @@ publish:
 		exit 1; \
 	fi; \
 	docker compose exec -T api python3 -m src.interfaces.cli.main publish "$$VIDEO_ID"
+
+publish-local:
+ifndef VIDEO_PATH
+	$(error VIDEO_PATH is required)
+endif
+	docker compose exec -T \
+		-e HOST_PROJECT_ROOT="$(CURDIR)" \
+		-e FINAL_PRIVACY="$${FINAL_PRIVACY:-private}" \
+		-e OPTIMIZATION_LEVEL="$${OPTIMIZATION_LEVEL:-MAX}" \
+		-e GAME="$${GAME:-}" \
+		-e AI_PROVIDER="$${AI_PROVIDER:-local}" \
+		-e ENABLE_WHISPER="$${ENABLE_WHISPER:-false}" \
+		-e AUTO_PUBLISH="$${AUTO_PUBLISH:-true}" \
+		api python3 -m src.interfaces.cli.main publish-local "$(VIDEO_PATH)" \
+		--final-privacy "$${FINAL_PRIVACY:-private}" \
+		--optimization-level "$${OPTIMIZATION_LEVEL:-MAX}" \
+		$(if $(RUN_ID),--run-id "$(RUN_ID)",) \
+		$(if $(SKIP_VIDIQ),--skip-vidiq,)
+
+approve-run:
+ifndef RUN_ID
+	$(error RUN_ID is required)
+endif
+	docker compose exec -T api python3 -m src.interfaces.cli.main approve-run "$(RUN_ID)" --approved-by "$${APPROVED_BY:-manual}"
+
+resume-run:
+ifndef RUN_ID
+	$(error RUN_ID is required)
+endif
+	docker compose exec -T api python3 -m src.interfaces.cli.main resume-run "$(RUN_ID)"
+
+run-status:
+ifndef RUN_ID
+	$(error RUN_ID is required)
+endif
+	docker compose exec -T api python3 -m src.interfaces.cli.main run-status "$(RUN_ID)"
+
+publication-status:
+ifndef VIDEO_ID
+	$(error VIDEO_ID is required)
+endif
+	docker compose exec -T api python3 -m src.interfaces.cli.main publication-status "$(VIDEO_ID)"
+
+monitor-video:
+ifndef VIDEO_ID
+	$(error VIDEO_ID is required)
+endif
+	docker compose exec -T api python3 -m src.interfaces.cli.main monitor-video "$(VIDEO_ID)"
 
 retry:
 	@set -e; \
@@ -197,11 +250,17 @@ autonomous-publish:
 		echo "FINAL_PRIVACY is required"; \
 		exit 1; \
 	fi; \
-	docker compose exec -T api python3 -m src.interfaces.cli.main autonomous-publish "$$VIDEO_ID" --final-privacy "$$FINAL_PRIVACY"
+	if [ "$$FINAL_PRIVACY" != "public" ]; then \
+		echo "FINAL_PRIVACY=public is required"; \
+		exit 1; \
+	fi; \
+	docker compose exec -T api python3 -m src.interfaces.cli.main publish "$$VIDEO_ID"
 
 autonomous-publish-help:
-	@echo "Usage: make autonomous-publish VIDEO_ID=<id> FINAL_PRIVACY=public"
-	@echo "Runs the autonomous multi-source pipeline and performs safe publication when approved."
+	@echo "Usage local: make publish-local VIDEO_PATH=/path/video.mp4 FINAL_PRIVACY=public"
+	@echo "Approve:     make approve-run RUN_ID=<run>"
+	@echo "Resume:      make resume-run RUN_ID=<run>"
+	@echo "Existing YouTube video dry-run remains: make autonomous-publish VIDEO_ID=<id> FINAL_PRIVACY=public"
 
 shell:
 	docker compose exec api python3

@@ -21,8 +21,7 @@ from src.infrastructure.persistence.repositories.analysis_repository_impl import
     AnalysisRepositoryImpl,
 )
 from src.infrastructure.persistence.repositories.video_repository_impl import VideoRepositoryImpl
-from src.infrastructure.video.ffmpeg_processor import FFMpegProcessor
-from src.infrastructure.video.ffprobe import FFProbeError, FFProbeWrapper
+from src.infrastructure.video.ffprobe import FFProbeError
 from src.infrastructure.video.local_asset_resolver import (
     LocalVideoAssetResolver,
     ResolvedLocalVideoAsset,
@@ -123,8 +122,6 @@ class AnalyzeVideoUseCase:
 
         probe_result = analysis_result.probe_result
         analysis = analysis_result.ai_analysis
-        frames = analysis_result.frame_paths
-
         edit_plan = VideoAnalysisService.create_edit_plan_from_analysis(
             video.id.value, analysis, probe_result.duration_seconds
         )

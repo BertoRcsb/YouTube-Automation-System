@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from PIL import Image
@@ -188,7 +187,7 @@ async def test_thumbnail_quality_evaluation_performed(
     assert len(evaluations) > 0
 
     # Verify evaluation structure
-    for concept_id, evaluation in evaluations.items():
+    for _concept_id, evaluation in evaluations.items():
         assert "concept" in evaluation
         assert "title_pair" in evaluation
         assert "gate" in evaluation
@@ -350,6 +349,213 @@ def test_title_pair_scoring():
     assert "clarity" in result
     assert "non_redundancy" in result
     assert all(0.0 <= v <= 1.0 for v in result.values())
+
+
+def test_concept_dicts_carry_real_per_concept_score():
+    """Regression: each concept dict must carry its OWN real "score" key.
+
+    Prior to the fix, concept dicts never had a "score" key at all, so
+    generate_thumbnails.py's `concept.get("score", 85)` silently defaulted
+    to a constant 85 for every concept regardless of title/video (the
+    reported tautology). This test locks in that every concept now carries
+    a real, concept-specific score.
+    """
+    from src.application.services.thumbnail_pipeline import ThumbnailConceptService
+
+    service = ThumbnailConceptService()
+    research = {"emerging_patterns": ["real-frame-first"]}
+
+    concepts = service.build(
+        run_id="test-run",
+        video_id="test-vid",
+        title="Some Title",
+        research=research,
+        evidence_ids=[],
+    ).payload["concepts"]
+
+    for concept in concepts:
+        assert "score" in concept
+        assert isinstance(concept["score"], int)
+        assert 0 <= concept["score"] <= 100
+
+
+def test_concept_scores_vary_with_title_not_constant():
+    """Regression: per-concept scores must respond to the real title.
+
+    Different titles must not collapse to the same constant score (the
+    previously-observed 85-for-everyone tautology).
+    """
+    from src.application.services.thumbnail_pipeline import ThumbnailConceptService
+
+    service = ThumbnailConceptService()
+    research = {"emerging_patterns": ["real-frame-first"]}
+
+    titles = [
+        "single strong subject under threat combat close up",
+        "large battlefield scale with vehicle or helicopter context flying",
+        "unexpected but faithful moment from the video surprise",
+    ]
+
+    score_sets = []
+    winners = []
+    for title in titles:
+        artifact = service.build(
+            run_id="test-run",
+            video_id="test-vid",
+            title=title,
+            research=research,
+            evidence_ids=[],
+        )
+        scores = {c["concept_id"]: c["score"] for c in artifact.payload["concepts"]}
+        score_sets.append(scores)
+        winners.append(artifact.payload["winner"]["concept_id"])
+
+    # Not all score dicts must be identical (constant-85 tautology broken).
+    assert len({tuple(sorted(s.items())) for s in score_sets}) > 1
+    # The per-title "winner" concept must not always collapse to the same one.
+    assert len(set(winners)) > 1
+
+
+def test_text_overlay_is_derived_from_real_title_not_hardcoded_none():
+    """Regression: text_overlay must be derived from the real title.
+
+    Prior to the fix, generate_thumbnails.py hardcoded text_overlay=None
+    for every candidate, forcing ThumbnailTitlePairService.score() to
+    always evaluate a constant, title-independent pairing score.
+    """
+    from src.application.services.thumbnail_pipeline import derive_text_overlay
+
+    concept_a = {"text_strategy": "0-3 words"}
+    concept_c = {"text_strategy": "minimal text"}
+
+    overlay_1 = derive_text_overlay("Arma Reforger Intense Firefight", concept_a)
+    overlay_2 = derive_text_overlay("Elden Ring Boss Rush No Damage", concept_a)
+
+    assert overlay_1 and overlay_2
+    assert overlay_1 != overlay_2  # varies with the real title
+    assert "ARMA" in overlay_1
+
+    # Different concepts (different text_strategy) derive different-length
+    # overlays from the *same* title.
+    overlay_short = derive_text_overlay("Arma Reforger Intense Firefight", concept_c)
+    assert len(overlay_short.split()) <= len(overlay_1.split())
+
+
+def test_research_payload_marks_itself_as_non_web_synthesized():
+    """Regression: research artifact must be honestly marked as NOT real
+    web/vidIQ research, since ThumbnailResearchService makes zero HTTP calls.
+    """
+    from src.application.services.thumbnail_pipeline import ThumbnailResearchService
+
+    service = ThumbnailResearchService()
+    research = service.build(
+        run_id="test-run",
+        video_id="test-vid",
+        title="Any Title",
+        game="Any Game",
+        evidence_ids=[],
+        queries_used=["Any Title"],
+    )
+
+    assert research.payload.get("status") == "SYNTHESIZED_LOCAL"
+    assert research.payload.get("data_source") == "PATTERN_BASED_NO_WEB"
+
+
+@pytest.mark.asyncio
+async def test_use_case_scores_differ_across_titles_for_same_video(
+    temp_video_file: Path,
+    mock_video_repo,
+    mock_analysis_repo,
+):
+    """End-to-end regression proving the winner-selection tautology is fixed.
+
+    Runs the full use case for the SAME video with different titles and
+    asserts that the resulting gate scores are not identical across runs
+    (the winner AND/OR the underlying score must differ per the audit's
+    acceptance criteria).
+    """
+    use_case = GenerateThumbnailsUseCase(mock_video_repo, mock_analysis_repo)
+
+    titles = [
+        "Arma Reforger Intense Firefight Ambush",
+        "Elden Ring Boss Rush No Damage Run",
+    ]
+
+    winners = []
+    gate_score_sets = []
+    for idx, title in enumerate(titles):
+        result = await use_case.execute(
+            video_id=f"test-video-scores-{idx}",
+            video_path=str(temp_video_file),
+            title=title,
+            game="TestGame",
+            run_id=f"test-run-scores-{idx}",
+        )
+        winners.append(result["winner_concept"])
+        evaluations = result["artifacts"]["evaluations"]
+        gate_score_sets.append(
+            tuple(sorted((cid, e["gate"]["score"]) for cid, e in evaluations.items()))
+        )
+
+    # Winner differs OR the underlying gate scores differ across titles.
+    assert len(set(winners)) > 1 or len(set(gate_score_sets)) > 1
+
+
+@pytest.mark.asyncio
+async def test_use_case_winner_is_not_constant_across_many_titles(
+    temp_video_file: Path,
+    mock_video_repo,
+    mock_analysis_repo,
+):
+    """Strict regression for the "always C" (or any always-same-letter)
+    constant-winner bug.
+
+    A prior fix eliminated an "always A" tautology but an independent
+    audit proved (13/13 runs) that it had merely relocated to "always C":
+    each concept had a hardcoded, concept-identity-fixed overlay word
+    count (A=3, B=2, C=1 words), and mobile_strength/clarity in the
+    quality gate were driven almost entirely by that fixed overlay
+    length, so C structurally won regardless of title content.
+
+    This test runs the SAME video through the full use case with 5+
+    meaningfully different titles (including titles engineered to match
+    each concept's own visual_story/theme keywords) and asserts the
+    winner set has more than one distinct value. A constant winner here
+    means the selection is concept-identity-driven, not title-driven, and
+    must fail this test.
+    """
+    use_case = GenerateThumbnailsUseCase(mock_video_repo, mock_analysis_repo)
+
+    titles = [
+        "Arma Reforger Intense Firefight Ambush",
+        "single strong subject under threat combat close up",
+        "large battlefield scale with vehicle or helicopter context flying",
+        "unexpected but faithful moment from the video surprise",
+        "PS5 Gaming Session Highlights",
+        "Minecraft Survival Base Tour Day 100",
+    ]
+
+    winners = []
+    for idx, title in enumerate(titles):
+        result = await use_case.execute(
+            video_id=f"test-video-nonconstant-{idx}",
+            video_path=str(temp_video_file),
+            title=title,
+            game="TestGame",
+            run_id=f"test-run-nonconstant-{idx}",
+        )
+        winners.append(result["winner_concept"])
+
+    # The winner must NOT be identical for every title -- this is the
+    # exact assertion that would have caught the "always C" regression
+    # (a weak OR-based assertion on scores alone does not catch it, since
+    # gate scores can differ slightly per title while the winner still
+    # always collapses to the same concept).
+    assert len(set(winners)) > 1, (
+        f"Winner collapsed to a single concept across all titles: {winners!r}. "
+        "This indicates a concept-identity-fixed structural bias, not "
+        "genuine title-driven selection."
+    )
 
 
 def test_preview_service_creates_multiple_sizes(tmp_path: Path):

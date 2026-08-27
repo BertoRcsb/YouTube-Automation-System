@@ -31,11 +31,11 @@ class VidIQSettings:
     """Runtime configuration for the vidIQ MCP integration.
 
     All values come from the environment with safe defaults: credit
-    usage is disabled unless explicitly authorized.
+    usage is disabled unless explicitly authorized via VIDIQ_CREDITS=1.
     """
 
     mcp_url: str = field(default_factory=lambda: os.getenv("VIDIQ_MCP_URL", DEFAULT_VIDIQ_MCP_URL))
-    allow_credit_usage: bool = field(default_factory=lambda: _env_bool("VIDIQ_ALLOW_CREDIT_USAGE", False))
+    allow_credit_usage: bool = field(default_factory=lambda: _env_bool("VIDIQ_CREDITS", False))
     max_credits_per_video: float = field(default_factory=lambda: _env_float("VIDIQ_MAX_CREDITS_PER_VIDEO", 50.0))
     min_credit_reserve: float = field(default_factory=lambda: _env_float("VIDIQ_MIN_CREDIT_RESERVE", 0.0))
     default_credit_cost: float = field(

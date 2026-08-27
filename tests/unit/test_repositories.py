@@ -201,7 +201,7 @@ class TestPublicationRepository:
         await repo.save(publication)
 
         # Assert
-        assert mock_session.add.called
+        assert mock_session.execute.called
         assert mock_session.flush.called
 
     async def test_find_publication_by_video(self):

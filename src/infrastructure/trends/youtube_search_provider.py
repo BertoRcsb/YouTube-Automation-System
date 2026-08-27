@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 import structlog
 
 from src.domain.entities.evidence import EvidenceRecord, EvidenceSource, EvidenceStatus
@@ -19,27 +17,46 @@ class YouTubeSearchProvider:
     video_id itself. It uses context from the video to perform market research.
     """
 
-    def __init__(self, youtube_client: YouTubeClient):
+    DEFAULT_QUERY = "gaming highlights gameplay"
+    DEFAULT_REGION = "BR"
+
+    def __init__(
+        self,
+        youtube_client: YouTubeClient,
+        query: str | None = None,
+        region: str | None = None,
+    ):
+        """Create the provider.
+
+        Args:
+            youtube_client: Authenticated YouTube API client.
+            query: Content-derived search query (e.g. game/topic name pulled
+                from the video's ContentIdentity). Falls back to a generic
+                gaming query when not supplied so existing call sites keep
+                working.
+            region: Region code for the market being researched. Falls back
+                to DEFAULT_REGION when not supplied.
+        """
         self.client = youtube_client
+        self.query = query or self.DEFAULT_QUERY
+        self.region = region or self.DEFAULT_REGION
 
     async def collect(self, video_id: str) -> EvidenceRecord:
         """Collect search evidence by finding related videos.
 
-        Returns the most relevant related videos from the market.
-        Since video_id is typically a local generated ID, we search using
-        common contextual terms instead.
+        Returns the most relevant related videos from the market, using the
+        content-derived query/region configured on this provider instead of
+        the specific video_id (which may not exist on YouTube).
         """
         try:
-            # For market research, we search for general gaming content
-            # rather than the specific video_id (which may not exist on YouTube)
-            query = "gaming highlights gameplay"
+            query = self.query
 
             request = self.client.service.search().list(
                 part="snippet",
                 q=query,
                 type="video",
                 order="relevance",
-                regionCode="BR",
+                regionCode=self.region,
                 maxResults=10,
             )
             response = request.execute()

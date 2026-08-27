@@ -63,19 +63,13 @@ async def approve(video_id: str, approved_by: str) -> dict[str, Any]:
         return decision.model_dump(mode="json")
 
 
-async def publish(video_id: str) -> dict[str, Any]:
-    async with get_db_context() as session:
-        orchestrator = YouTubeMasterOrchestrator(
-            video_repo=VideoRepositoryImpl(session),
-            workflow_repo=WorkflowRepositoryImpl(session),
-            publication_repo=PublicationRepositoryImpl(session),
-        )
-        run = await orchestrator.latest_run(video_id)
-        if run is None:
-            raise ValueError(f"No workflow run found for {video_id}")
-        publication = await orchestrator.publish(run.run_id)
-        await session.commit()
-        return publication.model_dump(mode="json")
+# NOTE (ERR-WS09-002 corrective fix): a `publish()` helper used to live here,
+# delegating to YouTubeMasterOrchestrator.publish(), which fabricated a
+# PublicationResult(status="PUBLISHED") without ever calling the YouTube API.
+# It has been removed. The real, verified publish flow is
+# src.interfaces.cli.main._publish_approved_metadata, wired to the `publish`
+# CLI command / `make publish`, which performs a genuine YouTubeClient call
+# and remote verification before reporting success.
 
 
 async def retry(video_id: str) -> dict[str, Any]:

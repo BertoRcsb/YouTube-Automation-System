@@ -92,7 +92,33 @@ class VerifyRemotePublicationUseCase:
             logger.info("step_verify_processing", video_id=video_id)
             processing_status = await self._verify_processing(video_id)
 
-            # Step 5: Set final privacy
+            # ================================================================
+            # CRITICAL GATE (ERR-WS08-002 fix): ALL mismatches MUST be known
+            # BEFORE the video is ever made public. If anything doesn't match
+            # the expected metadata/thumbnail, _set_final_privacy() is NEVER
+            # called and the video remains in its current (private) state.
+            # ================================================================
+            has_mismatches = bool(metadata_mismatches or thumbnail_mismatch)
+
+            if has_mismatches:
+                logger.error(
+                    "verification_blocked_before_public_transition",
+                    video_id=video_id,
+                    metadata_issues=len(metadata_mismatches),
+                    thumbnail_issue=thumbnail_mismatch is not None,
+                )
+                return {
+                    "video_id": video_id,
+                    "status": "VERIFICATION_BLOCKED_MISMATCH",
+                    "metadata_mismatches": metadata_mismatches,
+                    "thumbnail_mismatch": thumbnail_mismatch,
+                    "processing_status": processing_status,
+                    "privacy_verified": False,
+                    "final_privacy_status": state.pre_state.get("privacy_status"),
+                    "rollback_status": "NOT_REQUIRED",
+                }
+
+            # Step 5: Set final privacy — only reached when there are NO mismatches
             logger.info("step_set_final_privacy", video_id=video_id, privacy=final_privacy_status)
             await self._set_final_privacy(video_id, final_privacy_status)
 
@@ -101,22 +127,33 @@ class VerifyRemotePublicationUseCase:
             state.post_state = await self._get_remote(video_id)
             privacy_verified = await self._verify_privacy(state, final_privacy_status)
 
-            # Determine overall result
-            has_mismatches = bool(metadata_mismatches or thumbnail_mismatch)
-
-            if has_mismatches:
-                logger.warning(
-                    "verification_complete_with_mismatches",
+            if not privacy_verified:
+                # ERR-WS08-003 fix: the public transition was requested but the
+                # readback shows it didn't take effect. Do not silently accept
+                # this — actively attempt to roll back to a safe (private) state.
+                logger.error(
+                    "privacy_readback_mismatch_attempting_rollback",
                     video_id=video_id,
-                    metadata_issues=len(metadata_mismatches),
-                    thumbnail_issue=thumbnail_mismatch is not None,
+                    expected=final_privacy_status,
+                    actual=state.post_state.get("privacy_status"),
                 )
-            else:
-                logger.info("verification_success", video_id=video_id)
+                rollback_status = await self._attempt_rollback(video_id)
+                return {
+                    "video_id": video_id,
+                    "status": "VERIFICATION_FAILED_PRIVACY_MISMATCH",
+                    "metadata_mismatches": metadata_mismatches,
+                    "thumbnail_mismatch": thumbnail_mismatch,
+                    "processing_status": processing_status,
+                    "privacy_verified": False,
+                    "final_privacy_status": final_privacy_status,
+                    "rollback_status": rollback_status,
+                }
+
+            logger.info("verification_success", video_id=video_id)
 
             return {
                 "video_id": video_id,
-                "status": "VERIFICATION_SUCCESS" if not has_mismatches else "VERIFICATION_PARTIAL",
+                "status": "VERIFICATION_SUCCESS",
                 "metadata_mismatches": metadata_mismatches,
                 "thumbnail_mismatch": thumbnail_mismatch,
                 "processing_status": processing_status,

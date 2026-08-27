@@ -612,6 +612,12 @@ def process(video_id: str, timeout: float):
             sys.exit(1)
 
         click.echo(_line("EVIDENCE", run.evidence_path))
+
+        if run.sections.get("VIDEO_WATCH") != "AVAILABLE":
+            click.echo(_line("VIDEO_WATCH", run.sections.get("VIDEO_WATCH", "UNAVAILABLE")))
+            click.echo(_line("REMOTE_WRITE", "NOT_EXECUTED"))
+            sys.exit(0)
+
         try:
             from src.application.use_cases.youtube_max_optimizer import (
                 EvidenceValidationError,

@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 
 from src.application.use_cases.publishing.approve_video import ApproveVideoUseCase
-from src.application.use_cases.seo.generate_seo import GenerateSeoUseCase
+from src.application.use_cases.seo.generate_seo import GenerateSeoUseCase, VideoNotFoundError
 from src.domain.entities.publication import Publication
 from src.domain.entities.video import Video
 from src.domain.enums.publication_status import PublicationStatus
@@ -130,7 +130,7 @@ class TestGenerateSeoUseCaseImproved:
             mock_seo_provider,
         )
 
-        with pytest.raises(Exception):
+        with pytest.raises(VideoNotFoundError):
             await use_case.execute(uuid4())
 
     @pytest.mark.asyncio

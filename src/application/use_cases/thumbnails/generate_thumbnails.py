@@ -27,12 +27,11 @@ from src.application.services.thumbnail_pipeline import (
     ThumbnailResearchService,
     ThumbnailTitlePairService,
     build_thumbnail_evaluation,
+    derive_text_overlay,
+    tie_break_seed,
 )
 from src.application.workflow.contracts import (
     ThumbnailCandidateSet,
-    ThumbnailConceptSet,
-    ThumbnailEvaluation,
-    ThumbnailResearch,
 )
 from src.infrastructure.ai.thumbnail_provider import ThumbnailProvider
 from src.infrastructure.persistence.repositories.analysis_repository_impl import (
@@ -177,7 +176,7 @@ class GenerateThumbnailsUseCase:
                     },
                     "previews": previews,
                     "concept_intent": concept.get("intent"),
-                    "text_overlay": None,
+                    "text_overlay": derive_text_overlay(title, concept),
                 }
                 candidates_by_concept[concept_id] = candidate_info
 
@@ -205,10 +204,11 @@ class GenerateThumbnailsUseCase:
                     concepts[0],
                 )
 
-                # Score title/thumbnail text pairing
+                # Score title/thumbnail text pairing using the REAL derived
+                # overlay text for this concept (never a hardcoded None).
                 title_pair_score = ThumbnailTitlePairService().score(
                     title=title,
-                    thumbnail_text=None,
+                    thumbnail_text=candidate.get("text_overlay"),
                     concept=concept,
                 )
 
@@ -243,14 +243,33 @@ class GenerateThumbnailsUseCase:
             )
 
             # Phase 6: Select winner via quality + Claude Vision (if available)
+            # Winner is the highest-scoring PASSING candidate (real per-concept
+            # score, not a fixed A/B/C order), so the winner can genuinely
+            # differ across titles/videos. Falls back to the highest overall
+            # gate score if none pass.
             logger.info("thumbnail_winner_selection_start")
             winner_concept_id = None
-            for concept_id in ["A", "B", "C"]:
-                if concept_id in evaluations:
-                    gate = evaluations[concept_id].get("gate", {})
-                    if gate.get("pass"):
-                        winner_concept_id = concept_id
-                        break
+            passing_ids = [
+                cid
+                for cid, evaluation in evaluations.items()
+                if evaluation.get("gate", {}).get("pass")
+            ]
+            if passing_ids:
+                winner_concept_id = max(
+                    passing_ids,
+                    key=lambda cid: (
+                        evaluations[cid].get("gate", {}).get("score", 0.0),
+                        tie_break_seed(title, cid),
+                    ),
+                )
+            elif evaluations:
+                winner_concept_id = max(
+                    evaluations,
+                    key=lambda cid: (
+                        evaluations[cid].get("gate", {}).get("score", 0.0),
+                        tie_break_seed(title, cid),
+                    ),
+                )
 
             if not winner_concept_id:
                 winner_concept_id = "A"

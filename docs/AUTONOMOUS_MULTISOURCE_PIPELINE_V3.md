@@ -1,5 +1,7 @@
 # Autonomous Multi-Source Pipeline V3
 
+Status: superseded by the local golden path in `src/interfaces/cli/pipeline_commands.py`.
+
 This document describes the implementation currently in the repository.
 
 ## Goals
@@ -14,10 +16,10 @@ This document describes the implementation currently in the repository.
 - `EvidenceRecord`, `EvidenceBundle`, `EvidenceSource`, `EvidenceStatus`, `OptimizationLevel`
 - `EvidenceAggregator`
 - `AutoApprovalPolicy`
-- `OptimizationEngine`
-- `AutonomousPublishUseCase`
-- CLI command: `autonomous-publish`
-- Make target: `make autonomous-publish`
+- local golden-path CLI: `publish-local`
+- review gate CLI: `approve-run`
+- resumable remote CLI: `resume-run`
+- Make targets: `make publish-local`, `make approve-run`, `make resume-run`
 
 ## Evidence Model
 
@@ -31,7 +33,7 @@ Evidence is collected as records. Missing evidence is recorded as `UNAVAILABLE` 
 
 ## Approval
 
-Approval is machine-driven through `AutoApprovalPolicy`.
+Remote-write approval is human-gated after a `READY_FOR_REVIEW` report.
 
 Current implementation checks:
 
@@ -51,12 +53,14 @@ Default threshold:
 
 ## Publishing
 
-The current autonomous publish workflow writes:
+The current local golden path writes:
 
-- snapshot JSON
-- changeset JSON
+- pipeline state JSON
+- `READY_FOR_REVIEW.md`
+- rendered `final.mp4`
+- thumbnail candidates
 
-The flow is designed to reuse the existing safe publication model already present in `src/interfaces/cli/main.py`.
+Remote upload/publication is only performed by `resume-run` after `approve-run`.
 
 ## Notes
 

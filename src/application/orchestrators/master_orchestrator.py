@@ -30,7 +30,6 @@ from src.application.workflow.contracts import (
     EvidenceRecord,
     LearningReport,
     PerformanceSnapshot,
-    PublicationResult,
     WorkflowArtifact,
     WorkflowRunRecord,
 )
@@ -228,46 +227,17 @@ class YouTubeMasterOrchestrator:
         await self.workflow_repo.upsert_run(updated)
         return decision
 
-    async def publish(self, run_id: str) -> PublicationResult:
-        run = await self._require_run(run_id)
-        if run.current_state != WorkflowState.APPROVED:
-            raise PublicationGateError("Publish requires APPROVED state")
-        approval = await self.workflow_repo.latest_approval(run_id)
-        if approval is None:
-            raise PublicationGateError("Publish requires persisted approval")
-
-        artifacts = await self.workflow_repo.list_artifacts(run_id)
-        seo = self._select_artifact_payload(artifacts, "SEO_PLAN")
-        thumbnail = self._select_artifact_payload(artifacts, "THUMBNAIL_EVALUATION")
-        title = self._extract_title_from_seo(seo) or run.context.get("title") or run.youtube_video_id
-        description = self._extract_description_from_seo(seo) or run.context.get("title") or ""
-        publication = PublicationResult(
-            run_id=run_id,
-            video_id=run.video_id,
-            youtube_video_id=run.youtube_video_id,
-            title=title,
-            description=description,
-            thumbnail=thumbnail.get("thumbnail") if isinstance(thumbnail, dict) else None,
-            visibility="private",
-            playlist=None,
-            status="PUBLISHED",
-        )
-        await self.workflow_repo.save_publication(publication)
-        await self.workflow_repo.append_audit_event(
-            run_id=run_id,
-            video_id=run.video_id,
-            event_type="PUBLISHED",
-            payload={"publication_id": publication.publication_id},
-        )
-        updated = run.model_copy(
-            update={
-                "current_state": WorkflowState.PUBLISHED,
-                "state_version": run.state_version + 1,
-                "updated_at": datetime.now(UTC),
-            }
-        )
-        await self.workflow_repo.upsert_run(updated)
-        return publication
+    # NOTE (ERR-WS09-002 corrective fix): this orchestrator previously exposed
+    # a `publish()` method that constructed a PUBLISHED PublicationResult
+    # and flipped the run to WorkflowState.PUBLISHED WITHOUT ever calling the
+    # YouTube API (no YouTubeClient/youtube_gateway/upload_video usage anywhere
+    # in this module). That method has been removed entirely: it fabricated
+    # publication success. The real, verified publish path lives in
+    # src.interfaces.cli.main._publish_approved_metadata (invoked by the
+    # `publish` CLI command / `make publish`), which performs an actual
+    # videos.update call via YouTubeClient and verifies the remote state
+    # before ever reporting "VERIFIED". Do not reintroduce a publish() here
+    # unless it is wired to a real YouTubeClient call and real verification.
 
     async def measure(self, run_id: str) -> list[PerformanceSnapshot]:
         run = await self._require_run(run_id)

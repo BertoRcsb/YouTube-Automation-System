@@ -3,6 +3,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.domain.entities.publication import Publication
@@ -15,14 +16,32 @@ class PublicationRepositoryImpl:
         self.session = session
 
     async def save(self, publication: Publication) -> None:
-        model = PublicationModel(
+        created_at = (
+            publication.created_at.replace(tzinfo=None)
+            if publication.created_at.tzinfo
+            else publication.created_at
+        )
+        updated_at = (
+            publication.updated_at.replace(tzinfo=None)
+            if publication.updated_at.tzinfo
+            else publication.updated_at
+        )
+        stmt = insert(PublicationModel).values(
             id=publication.id,
             video_id=publication.video_id,
             status=publication.status.value,
-            created_at=publication.created_at,
-            updated_at=publication.updated_at,
+            created_at=created_at,
+            updated_at=updated_at,
         )
-        result = cast(Any, self.session).add(model)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[PublicationModel.id],
+            set_={
+                "video_id": stmt.excluded.video_id,
+                "status": stmt.excluded.status,
+                "updated_at": stmt.excluded.updated_at,
+            },
+        )
+        result = cast(Any, self.session).execute(stmt)
         if inspect.isawaitable(result):
             await result
         await self.session.flush()

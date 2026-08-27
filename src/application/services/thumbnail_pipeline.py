@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,31 +14,94 @@ from src.application.workflow.contracts import (
 )
 
 
+def tie_break_seed(title: str, concept_id: str) -> int:
+    """Deterministic, title-dependent (never concept-identity-fixed) tiebreak.
+
+    Used only when two concepts have an EXACT score tie (e.g. a title that
+    shares zero theme keywords with any concept, so the content signal is
+    genuinely neutral for all three). Python's ``max()`` otherwise always
+    picks the first element in insertion order on ties, which would make
+    "A" the silent default winner for every neutral title -- a milder
+    echo of the same concept-identity anti-pattern this fix removes. This
+    seed varies with the title text, so neutral titles do not all
+    collapse onto the same letter either, while staying fully
+    deterministic/reproducible for a given (title, concept_id) pair.
+    """
+    return zlib.crc32(f"{title}|{concept_id}".encode())
+
+
+_STOP_WORDS = {
+    "a",
+    "de",
+    "da",
+    "do",
+    "das",
+    "dos",
+    "e",
+    "em",
+    "no",
+    "na",
+    "um",
+    "uma",
+    "the",
+    "of",
+    "and",
+    "to",
+    "for",
+    "ps5",
+}
+
+
 def _normalize_tokens(text: str | None) -> set[str]:
     if not text:
         return set()
     tokens = re.findall(r"[a-z0-9]+", text.lower())
-    stop_words = {
-        "a",
-        "de",
-        "da",
-        "do",
-        "das",
-        "dos",
-        "e",
-        "em",
-        "no",
-        "na",
-        "um",
-        "uma",
-        "the",
-        "of",
-        "and",
-        "to",
-        "for",
-        "ps5",
-    }
-    return {token for token in tokens if token not in stop_words}
+    return {token for token in tokens if token not in _STOP_WORDS}
+
+
+def derive_text_overlay(title: str, concept: dict[str, Any]) -> str:
+    """Derive a short, title-driven thumbnail hook.
+
+    IMPORTANT: overlay word count is derived from the REAL title length
+    using the SAME formula for every concept (A/B/C). It must never be a
+    fixed per-concept constant (e.g. "concept C always gets 1 word") --
+    that previously made ``mobile_strength``/``clarity`` in the quality
+    gate structurally favor whichever concept happened to own the
+    shortest hardcoded word count, regardless of title content, which
+    made the winner deterministically constant across every title (the
+    confirmed "always C" regression).
+
+    Concepts may still differ in *which* slice of the title they
+    emphasize (a legitimate creative variation for real thumbnails), but
+    never in overlay *length*, so structural length-based gate terms stay
+    roughly equal across concepts and the content-driven concept score
+    can actually decide the winner.
+    """
+    if not title:
+        return ""
+    ordered_tokens = re.findall(r"[^\s:._\-|]+", title)
+    significant = [t for t in ordered_tokens if t.lower() not in _STOP_WORDS] or ordered_tokens
+    if not significant:
+        return ""
+
+    # Same word-count formula for every concept: scales mildly with title
+    # length, bounded to a realistic thumbnail-hook size (2-4 words).
+    word_count = max(2, min(4, (len(significant) + 1) // 2))
+    word_count = min(word_count, len(significant))
+
+    concept_id = (concept.get("concept_id") or "").upper()
+    if concept_id == "B" and len(significant) > word_count:
+        # Emphasize the middle of the title.
+        offset = max(0, len(significant) - word_count) // 2
+        chosen = significant[offset : offset + word_count]
+    elif concept_id == "C" and len(significant) > word_count:
+        # Emphasize the payoff/tail of the title.
+        chosen = significant[-word_count:]
+    else:
+        # Emphasize the lead of the title.
+        chosen = significant[:word_count]
+
+    return " ".join(chosen).upper()
 
 
 @dataclass(slots=True)
@@ -90,7 +154,7 @@ class FrameMiningService:
         if not frame.exists():
             return FrameCandidate(
                 frame_path=str(frame),
-                timestamp_seconds=float(index * 5),
+                timestamp_seconds=float(index),
                 sharpness=0.0,
                 brightness=0.0,
                 contrast=0.0,
@@ -126,7 +190,7 @@ class FrameMiningService:
 
             return FrameCandidate(
                 frame_path=str(frame),
-                timestamp_seconds=float(index * 5),
+                timestamp_seconds=float(index),
                 sharpness=min(1.0, sharpness),
                 brightness=brightness,
                 contrast=min(1.0, contrast),
@@ -139,7 +203,7 @@ class FrameMiningService:
             # Fallback if image cannot be processed
             return FrameCandidate(
                 frame_path=str(frame),
-                timestamp_seconds=float(index * 5),
+                timestamp_seconds=float(index),
                 sharpness=0.3,
                 brightness=0.5,
                 contrast=0.3,
@@ -151,8 +215,28 @@ class FrameMiningService:
 
 
 class ThumbnailResearchService:
+    """Builds a thumbnail-research artifact.
+
+    NOTE: this service makes ZERO HTTP/vidIQ calls. The pattern lists below
+    are curated local heuristics (a static knowledge base), not live
+    competitive research. The payload is marked with
+    ``status="SYNTHESIZED_LOCAL"`` / ``data_source="PATTERN_BASED_NO_WEB"``
+    so downstream consumers and human reviewers never mistake this for real
+    web/vidIQ research (mirrors how VIDIQ_AUTH_REQUIRED and similar markers
+    are used elsewhere in this codebase to flag non-real data honestly).
+
+    A real vidIQ "similar_thumbnails" capability exists
+    (``VidIQVideoUnderstandingProvider``), but it requires an already
+    published ``video_id`` and credit-guarded MCP calls, which is not
+    available at this pre-publish thumbnail-generation stage. Routing
+    through it is left as a follow-up; honest status marking is the
+    minimum fix for now.
+    """
+
     def build(self, *, run_id: str, video_id: str, title: str, game: str | None, evidence_ids: list[str], queries_used: list[str]) -> ThumbnailResearch:
         payload = {
+            "status": "SYNTHESIZED_LOCAL",
+            "data_source": "PATTERN_BASED_NO_WEB",
             "niche": game or "gaming",
             "game": game,
             "queries_used": queries_used,
@@ -186,11 +270,11 @@ class ThumbnailResearchService:
 
 class ThumbnailConceptService:
     def build(self, *, run_id: str, video_id: str, title: str, research: dict[str, Any], evidence_ids: list[str]) -> ThumbnailConceptSet:
-        concepts = [
+        concepts: list[dict[str, Any]] = [
             {
                 "concept_id": "A",
-                "intent": "tension",
-                "primary_emotion": "tension",
+                "intent": "action_impact",
+                "primary_emotion": "impact",
                 "visual_story": "single strong subject under threat",
                 "foreground": "operator / weapon",
                 "midground": "battlefield action",
@@ -200,7 +284,7 @@ class ThumbnailConceptService:
             },
             {
                 "concept_id": "B",
-                "intent": "scale",
+                "intent": "tension_curiosity",
                 "primary_emotion": "spectacle",
                 "visual_story": "large battlefield scale with vehicle or helicopter context",
                 "foreground": "vehicle / weapon",
@@ -211,7 +295,7 @@ class ThumbnailConceptService:
             },
             {
                 "concept_id": "C",
-                "intent": "curiosity",
+                "intent": "payoff_objective",
                 "primary_emotion": "surprise",
                 "visual_story": "unexpected but faithful moment from the video",
                 "foreground": "best frame",
@@ -221,27 +305,53 @@ class ThumbnailConceptService:
                 "expected_click_reason": "oddity",
             },
         ]
-        score = self._score_concepts(title, concepts, research)
+        scores = self._score_concepts(title, concepts, research)
+        for concept in concepts:
+            concept["score"] = scores[concept["concept_id"]]
+        winner = max(
+            concepts,
+            key=lambda c: (c["score"], tie_break_seed(title, c["concept_id"])),
+        )
         return ThumbnailConceptSet(
             run_id=run_id,
             video_id=video_id,
             source_agent="thumbnail_concept_service",
-            payload={"concepts": concepts, "winner": concepts[0], "concept_score": score},
+            payload={"concepts": concepts, "winner": winner, "concept_score": winner["score"]},
             evidence_ids=tuple(evidence_ids),
         )
 
-    @staticmethod
-    def _score_concepts(title: str, concepts: list[dict[str, Any]], research: dict[str, Any]) -> int:
+    _THEME_FIELDS = (
+        "visual_story",
+        "foreground",
+        "midground",
+        "background",
+        "primary_emotion",
+        "expected_click_reason",
+    )
+
+    @classmethod
+    def _score_concepts(cls, title: str, concepts: list[dict[str, Any]], research: dict[str, Any]) -> dict[str, int]:
+        """Compute a REAL per-concept score driven by title/content fit.
+
+        This is intentionally the DOMINANT, widest-range signal in the
+        pipeline: each concept-title token overlap adds a large, visible
+        increment, so the score genuinely reflects how well a concept's
+        own theme (visual story, subjects, emotion, click reason) matches
+        THIS title -- rather than a concept-identity-fixed constant (e.g.
+        deriving a bonus from ``len(text_strategy)``, which is the same
+        for every title and previously masked the real signal). Different
+        titles/concepts must not collapse to the same value or range.
+        """
         title_tokens = _normalize_tokens(title)
         novelty_bonus = 5 if "real-frame-first" in str(research.get("emerging_patterns", [])) else 0
-        best = 0
+        scores: dict[str, int] = {}
         for concept in concepts:
-            tokens = _normalize_tokens(concept.get("visual_story"))
-            overlap = len(title_tokens & tokens)
-            clarity = 20 - len(concept.get("text_strategy", ""))
-            score = 80 + novelty_bonus - overlap + max(0, clarity // 4)
-            best = max(best, min(100, score))
-        return best
+            theme_text = " ".join(str(concept.get(field, "")) for field in cls._THEME_FIELDS)
+            theme_tokens = _normalize_tokens(theme_text)
+            overlap = len(title_tokens & theme_tokens)
+            score = 55 + novelty_bonus + (overlap * 9)
+            scores[concept["concept_id"]] = max(0, min(100, score))
+        return scores
 
 
 class ThumbnailTitlePairService:
@@ -251,7 +361,7 @@ class ThumbnailTitlePairService:
         overlap = title_tokens & thumbnail_tokens
         redundancy = len(overlap) / max(len(title_tokens | thumbnail_tokens), 1)
         curiosity = 1.0 - redundancy
-        if concept and concept.get("intent") == "curiosity":
+        if concept and "curiosity" in (concept.get("intent") or ""):
             curiosity = min(1.0, curiosity + 0.1)
         return {
             "curiosity": round(curiosity, 3),
@@ -348,4 +458,3 @@ def build_thumbnail_evaluation(
         },
         evidence_ids=tuple(evidence_ids),
     )
-

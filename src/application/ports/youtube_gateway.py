@@ -76,3 +76,86 @@ class YouTubeGatewayPort(ABC):
         - statistics (views, likes, comments)
         - status (privacy_status)
         """
+
+    @abstractmethod
+    async def upload_video(
+        self,
+        file_path: str,
+        title: str,
+        description: str,
+        tags: list[str],
+        category_id: str = "20",
+        privacy_status: str = "private",
+    ) -> str:
+        """
+        Upload a video to YouTube.
+
+        Args:
+            file_path: Path to video file to upload
+            title: Video title
+            description: Video description
+            tags: List of tags/keywords
+            category_id: YouTube category ID (default: 20 = Gaming)
+            privacy_status: Privacy status ('private', 'unlisted', 'public')
+
+        Returns:
+            YouTube video ID of the uploaded video
+        """
+
+    @abstractmethod
+    async def get_video_status(self, video_id: str) -> dict:
+        """
+        Get video status information.
+
+        Returns:
+            Dict with privacy_status, upload_status, processing_status, failure_reason
+        """
+
+    @abstractmethod
+    async def update_video_metadata(
+        self, video_id: str, title: str, description: str, tags: list[str]
+    ) -> dict:
+        """
+        Update video metadata after upload.
+
+        Args:
+            video_id: YouTube video ID
+            title: New video title
+            description: New video description
+            tags: New list of tags
+
+        Returns:
+            Dict with updated video metadata
+
+        Raises:
+            Exception: If metadata update fails
+        """
+
+    @abstractmethod
+    async def set_thumbnail(self, video_id: str, image_path: str) -> dict:
+        """
+        Set custom thumbnail for uploaded video.
+
+        Args:
+            video_id: YouTube video ID
+            image_path: Path to thumbnail image file
+
+        Returns:
+            Dict with thumbnail upload result
+
+        Raises:
+            Exception: If thumbnail upload fails
+        """
+
+    @abstractmethod
+    async def update_video_privacy(self, video_id: str, privacy_status: str) -> dict:
+        """
+        Update video privacy status.
+
+        Args:
+            video_id: YouTube video ID
+            privacy_status: New privacy status ('private', 'unlisted', 'public')
+
+        Returns:
+            Dict with updated video status
+        """

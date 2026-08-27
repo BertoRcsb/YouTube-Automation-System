@@ -23,7 +23,6 @@ class TestSeoCompositionRoot:
 
         # This test serves as documentation that this is required.
         # Dynamic import test: verify the imports are correct
-        from src.interfaces.cli.tasks import _async_generate_seo
 
         # Check that the module imports the real provider
         import src.interfaces.cli.tasks as tasks_module
@@ -42,7 +41,6 @@ class TestSeoCompositionRoot:
 
     def test_real_provider_implements_seo_protocol(self):
         """Verify real provider implements the SeoProvider protocol."""
-        from src.application.ports.seo_provider import SeoProvider
 
         provider = MetadataRecoverySeoProvider()
 
@@ -99,9 +97,17 @@ class TestSeoCompositionRoot:
 
     def test_mock_provider_not_in_production_imports(self):
         """Verify MockSeoProvider is not accidentally imported in production."""
-        # Check main.py - it might have test code that imports it
         import src.interfaces.cli.main as main_module
+        import src.interfaces.cli.tasks as tasks_module
+        import src.interfaces.cli.workflow_commands as workflow_commands_module
 
-        # MockSeoProvider is imported but it's only used in test/demo code
-        # (_build_optimization_proposal), not in the CLI command path itself
-        # which is fine as long as the seo command itself doesn't use it
+        for module in (main_module, tasks_module, workflow_commands_module):
+            assert MockSeoProvider not in module.__dict__.values(), (
+                f"MockSeoProvider must not be imported into {module.__name__} "
+                "(production CLI entry points). Use MetadataRecoverySeoProvider "
+                "instead."
+            )
+            assert "MockSeoProvider" not in module.__dict__, (
+                f"MockSeoProvider must not be a bound name in {module.__name__} "
+                "(production CLI entry points)."
+            )

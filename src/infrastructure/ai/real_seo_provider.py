@@ -1,5 +1,4 @@
 import re
-from collections import Counter
 
 import structlog
 
@@ -46,7 +45,6 @@ class MetadataRecoverySeoProvider:
             video_watch_available=False,
         )
 
-        youtube_video_id = metadata.get("youtube_video_id")
         game = metadata.get("game", "").lower()
 
         # Extract keywords from CURRENT metadata only
@@ -147,7 +145,7 @@ class MetadataRecoverySeoProvider:
             ):
                 keywords.add(word_clean)
 
-        return sorted(list(keywords))
+        return sorted(keywords)
 
     def _merge_tags(self, existing_tags: list, keywords: list, game: str) -> list:
         """Merge existing tags with new keywords.
@@ -228,7 +226,7 @@ class MetadataRecoverySeoProvider:
         # Gaming-related hashtags
         hashtags.update(["#gaming", "#gameplay", "#gamingcommunity"])
 
-        return sorted(list(hashtags))
+        return sorted(hashtags)
 
     def _determine_intent(self, title: str) -> str:
         """Determine search intent from title keywords."""
@@ -236,12 +234,11 @@ class MetadataRecoverySeoProvider:
 
         if any(word in title_lower for word in ["how", "tutorial", "guide", "tips"]):
             return "educational"
-        elif any(word in title_lower for word in ["best", "top", "pro", "competitive"]):
+        if any(word in title_lower for word in ["best", "top", "pro", "competitive"]):
             return "informational"
-        elif any(word in title_lower for word in ["funny", "crazy", "epic", "moments"]):
+        if any(word in title_lower for word in ["funny", "crazy", "epic", "moments"]):
             return "entertainment"
-        else:
-            return "gameplay"
+        return "gameplay"
 
     def _generate_recommendations_from_history(
         self, game: str, keywords: list, existing_tags: list, new_tags: list
@@ -290,14 +287,13 @@ class MetadataRecoverySeoProvider:
         if not keywords:
             return {"keywords": [], "competition_level": "unknown", "opportunities": []}
 
-        competition_data = {
+        return {
             "keywords": keywords,
             "competition_level": self._estimate_competition_level(keywords, game),
             "estimated_search_volume": self._estimate_search_volume(keywords),
             "ranking_difficulty": "medium",  # Conservative estimate without real data
             "opportunities": self._identify_opportunities(keywords, game),
         }
-        return competition_data
 
     def _estimate_competition_level(self, keywords: list[str], game: str | None) -> str:
         """Estimate competition level from keyword characteristics."""
@@ -307,10 +303,9 @@ class MetadataRecoverySeoProvider:
         long_tail_keywords = sum(1 for k in keywords if len(k.split()) > 2)
         if long_tail_keywords >= len(keywords) * 0.5:
             return "low"
-        elif len(keywords) > 5:
+        if len(keywords) > 5:
             return "high"
-        else:
-            return "medium"
+        return "medium"
 
     def _estimate_search_volume(self, keywords: list[str]) -> dict:
         """Estimate search volume from keyword characteristics."""

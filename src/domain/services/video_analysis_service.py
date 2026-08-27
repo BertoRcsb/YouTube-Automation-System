@@ -65,7 +65,10 @@ class VideoAnalysisService:
             )
             segments.append(final_segment)
 
-        # Mark key moments as HIGHLIGHT or SHORT_CANDIDATE
+        # Mark key moments as HIGHLIGHT or SHORT_CANDIDATE by splicing them
+        # into the KEEP/CUT timeline built above. A highlight window almost
+        # always falls inside an existing KEEP span, so it must split that
+        # span rather than be appended as an overlapping segment.
         for moment in analysis.key_moments:
             # Extend moment to 10 second window for editing
             window_size = 5000  # 5 seconds before and after
@@ -75,6 +78,8 @@ class VideoAnalysisService:
                 total_duration_ms,
                 moment.timestamp.milliseconds + window_size,
             )
+            if end_ms <= start_ms:
+                continue
 
             # Determine segment type based on moment type and confidence
             if moment.moment_type == "kill" and moment.confidence > 0.8:
@@ -84,18 +89,15 @@ class VideoAnalysisService:
             else:
                 seg_type = SegmentType.HIGHLIGHT
 
-            moment_segment = EditSegment(
-                start=Timestamp(start_ms),
-                end=Timestamp(end_ms),
-                segment_type=seg_type,
+            segments = VideoAnalysisService._insert_marker_segment(
+                segments,
+                marker_start=Timestamp(start_ms),
+                marker_end=Timestamp(end_ms),
+                marker_type=seg_type,
                 reason=f"{moment.moment_type} (confidence: {moment.confidence:.0%})",
             )
-            segments.append(moment_segment)
 
-        # Sort segments by start time
-        segments.sort(key=lambda x: x.start.milliseconds)
-
-        # Merge overlapping segments
+        # Merge adjacent segments of the same type (e.g. two nearby highlights)
         segments = VideoAnalysisService._merge_segments(segments)
 
         if not segments:
@@ -112,6 +114,52 @@ class VideoAnalysisService:
             video_id=video_id,
             segments=segments,
         )
+
+    @staticmethod
+    def _insert_marker_segment(
+        segments: list[EditSegment],
+        marker_start: Timestamp,
+        marker_end: Timestamp,
+        marker_type: SegmentType,
+        reason: str,
+    ) -> list[EditSegment]:
+        """Insert a marker (HIGHLIGHT/SHORT_CANDIDATE) into timeline by splitting overlapping segments."""
+        result = []
+        for seg in segments:
+            if marker_end <= seg.start or marker_start >= seg.end:
+                result.append(seg)
+                continue
+
+            if marker_start > seg.start:
+                result.append(
+                    EditSegment(
+                        start=seg.start,
+                        end=marker_start,
+                        segment_type=seg.segment_type,
+                        reason=seg.reason,
+                    )
+                )
+
+            result.append(
+                EditSegment(
+                    start=marker_start,
+                    end=marker_end,
+                    segment_type=marker_type,
+                    reason=reason,
+                )
+            )
+
+            if marker_end < seg.end:
+                result.append(
+                    EditSegment(
+                        start=marker_end,
+                        end=seg.end,
+                        segment_type=seg.segment_type,
+                        reason=seg.reason,
+                    )
+                )
+
+        return result
 
     @staticmethod
     def _merge_segments(segments: list[EditSegment]) -> list[EditSegment]:

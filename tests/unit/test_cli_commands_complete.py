@@ -39,9 +39,10 @@ class TestCliGetSecretProvider:
 
     def test_get_secret_provider_invalid(self):
         """Test get_secret_provider with invalid type."""
-        with patch.dict(os.environ, {"SECRET_PROVIDER": "invalid"}, clear=False):
-            with pytest.raises(ValueError, match="Unknown secret provider"):
-                get_secret_provider()
+        with patch.dict(os.environ, {"SECRET_PROVIDER": "invalid"}, clear=False), pytest.raises(
+            ValueError, match="Unknown secret provider"
+        ):
+            get_secret_provider()
 
 
 @pytest.mark.unit
@@ -71,9 +72,9 @@ class TestCliCommands:
             with open("client_secret.json", "w") as f:
                 f.write('{"installed": {"client_id": "test"}}')
 
-            with patch("src.interfaces.cli.main.YouTubeOAuthClient") as MockOAuth:
+            with patch("src.interfaces.cli.main.YouTubeOAuthClient") as mock_oauth_client:
                 mock_oauth = MagicMock()
-                MockOAuth.return_value = mock_oauth
+                mock_oauth_client.return_value = mock_oauth
                 mock_oauth.authenticate_user = AsyncMock()
 
                 result = runner.invoke(cli, ["oauth"], input="client_secret.json\n")
@@ -86,59 +87,38 @@ class TestCliCommands:
 
     def test_health_command_exists(self, runner):
         """Test health command exists and runs."""
-        with patch("src.interfaces.cli.main.check_python", return_value=True):
-            with patch("src.interfaces.cli.main.check_ffmpeg", return_value=True):
-                with patch("src.interfaces.cli.main.check_ffprobe", return_value=True):
-                    with patch("src.interfaces.cli.main.check_postgres", return_value=True):
-                        with patch("src.interfaces.cli.main.check_redis", return_value=True):
-                            with patch("src.interfaces.cli.main.check_api", return_value=True):
-                                with patch(
-                                    "src.interfaces.cli.main.check_worker", return_value=True
-                                ):
-                                    with patch(
-                                        "src.interfaces.cli.main.check_secret_provider",
-                                        return_value=True,
-                                    ):
-                                        with patch(
-                                            "src.interfaces.cli.main.check_youtube_oauth",
-                                            return_value=True,
-                                        ):
-                                            with patch(
-                                                "src.interfaces.cli.main.check_storage",
-                                                return_value=True,
-                                            ):
-                                                result = runner.invoke(cli, ["health"])
-
-                                                assert "System Health Check" in result.output
+        with (
+            patch("src.interfaces.cli.main.check_python", return_value=True),
+            patch("src.interfaces.cli.main.check_ffmpeg", return_value=True),
+            patch("src.interfaces.cli.main.check_ffprobe", return_value=True),
+            patch("src.interfaces.cli.main.check_postgres", return_value=True),
+            patch("src.interfaces.cli.main.check_redis", return_value=True),
+            patch("src.interfaces.cli.main.check_api", return_value=True),
+            patch("src.interfaces.cli.main.check_worker", return_value=True),
+            patch("src.interfaces.cli.main.check_secret_provider", return_value=True),
+            patch("src.interfaces.cli.main.check_youtube_oauth", return_value=True),
+            patch("src.interfaces.cli.main.check_storage", return_value=True),
+        ):
+            result = runner.invoke(cli, ["health"])
+            assert "System Health Check" in result.output
 
     def test_health_command_shows_status(self, runner):
         """Test health command shows status symbols."""
-        with patch("src.interfaces.cli.main.check_python", return_value=True):
-            with patch("src.interfaces.cli.main.check_ffmpeg", return_value=False):
-                with patch("src.interfaces.cli.main.check_ffprobe", return_value=True):
-                    with patch("src.interfaces.cli.main.check_postgres", return_value=True):
-                        with patch("src.interfaces.cli.main.check_redis", return_value=True):
-                            with patch("src.interfaces.cli.main.check_api", return_value=True):
-                                with patch(
-                                    "src.interfaces.cli.main.check_worker", return_value=True
-                                ):
-                                    with patch(
-                                        "src.interfaces.cli.main.check_secret_provider",
-                                        return_value=True,
-                                    ):
-                                        with patch(
-                                            "src.interfaces.cli.main.check_youtube_oauth",
-                                            return_value=True,
-                                        ):
-                                            with patch(
-                                                "src.interfaces.cli.main.check_storage",
-                                                return_value=True,
-                                            ):
-                                                result = runner.invoke(cli, ["health"])
-
-                                                # Should show failure for FFmpeg
-                                                assert "FFmpeg" in result.output
-                                                assert result.exit_code != 0
+        with (
+            patch("src.interfaces.cli.main.check_python", return_value=True),
+            patch("src.interfaces.cli.main.check_ffmpeg", return_value=False),
+            patch("src.interfaces.cli.main.check_ffprobe", return_value=True),
+            patch("src.interfaces.cli.main.check_postgres", return_value=True),
+            patch("src.interfaces.cli.main.check_redis", return_value=True),
+            patch("src.interfaces.cli.main.check_api", return_value=True),
+            patch("src.interfaces.cli.main.check_worker", return_value=True),
+            patch("src.interfaces.cli.main.check_secret_provider", return_value=True),
+            patch("src.interfaces.cli.main.check_youtube_oauth", return_value=True),
+            patch("src.interfaces.cli.main.check_storage", return_value=True),
+        ):
+            result = runner.invoke(cli, ["health"])
+            assert "FFmpeg" in result.output
+            assert result.exit_code != 0
 
     # ========================================================================
     # TEST: ANALYZE COMMAND
@@ -267,8 +247,7 @@ class TestCliHealthChecks:
     def test_check_postgres_connected(self):
         """Test PostgreSQL check when connected."""
         async def mock_connect(*args, **kwargs):
-            mock_conn = AsyncMock()
-            return mock_conn
+            return AsyncMock()
 
         with patch("asyncpg.connect", side_effect=mock_connect):
             assert check_postgres() is True
@@ -348,9 +327,10 @@ class TestCliHealthChecks:
 
     def test_check_storage_exists(self):
         """Test storage check when directory exists."""
-        with patch("os.path.exists", return_value=True):
-            with patch("os.path.isdir", return_value=True):
-                assert check_storage() is True
+        with patch("os.path.exists", return_value=True), patch(
+            "os.path.isdir", return_value=True
+        ):
+            assert check_storage() is True
 
     def test_check_storage_not_found(self):
         """Test storage check when directory missing."""
@@ -359,9 +339,10 @@ class TestCliHealthChecks:
 
     def test_check_storage_not_directory(self):
         """Test storage check when path is not a directory."""
-        with patch("os.path.exists", return_value=True):
-            with patch("os.path.isdir", return_value=False):
-                assert check_storage() is False
+        with patch("os.path.exists", return_value=True), patch(
+            "os.path.isdir", return_value=False
+        ):
+            assert check_storage() is False
 
     # ========================================================================
     # TEST: CHECK_API

@@ -100,7 +100,7 @@ class TitleScorer:
             return 50  # Neutral score if no keywords available
 
         title_lower = title.lower()
-        score = 0
+        score = 0.0
         keyword_count = len(keywords)
 
         # Check for top keywords in title
@@ -120,12 +120,12 @@ class TitleScorer:
 
         # Average the keyword presence score
         if keyword_count > 0:
-            base_score = min(100, (matched / min(3, keyword_count)) * 75)
-            score = min(100, score + base_score)
+            base_score = min(100.0, (matched / min(3, keyword_count)) * 75)
+            score = min(100.0, score + base_score)
         else:
-            score = min(100, score + 50)
+            score = min(100.0, score + 50)
 
-        return min(100, score)
+        return int(min(100.0, score))
 
     def _score_narrative_alignment(self, title: str, narrative: str | None) -> int:
         """Score how well title reflects the video narrative.
@@ -142,11 +142,11 @@ class TitleScorer:
         title_lower = title.lower()
 
         # Extract key terms from narrative (first 100 chars, split on punctuation)
-        narrative_terms = set(
+        narrative_terms = {
             term.strip()
             for term in narrative_lower.replace(".", " ").replace(",", " ").split()
             if len(term) > 3
-        )
+        }
 
         # Count how many narrative terms appear in title
         title_terms = set(title_lower.split())
@@ -170,7 +170,7 @@ class TitleScorer:
             return 50  # Neutral without trending data
 
         title_lower = title.lower()
-        score = 50  # Base score
+        score = 50.0  # Base score
 
         # Check for common trending patterns
         trending_titles = [str(t.get("title", "")).lower() for t in trending[:5]]
@@ -178,11 +178,7 @@ class TitleScorer:
         # Extract key terms from trending titles
         trending_terms = set()
         for t_title in trending_titles:
-            words = set(
-                w.strip()
-                for w in t_title.replace(":", " ").split()
-                if len(w) > 3
-            )
+            words = {w.strip() for w in t_title.replace(":", " ").split() if len(w) > 3}
             trending_terms.update(words)
 
         # Count term overlap
@@ -197,10 +193,10 @@ class TitleScorer:
 
         # Add overlap bonus
         if trending_terms:
-            overlap_bonus = min(20, (overlap / len(trending_terms)) * 20)
+            overlap_bonus = min(20.0, (overlap / len(trending_terms)) * 20)
             score += overlap_bonus
 
-        return min(100, score)
+        return int(min(100.0, score))
 
     def _score_timeline_retention(self, title: str, timeline: list[dict[str, Any]]) -> int:
         """Score alignment with high-retention timeline segments.
@@ -241,7 +237,7 @@ class TitleScorer:
             score += 10
 
         # Check for climactic keywords
-        climax_keywords = {"final", "ultimate", "best", "top", "ultimate", "impossible"}
+        climax_keywords = {"final", "ultimate", "best", "top", "impossible"}
         climax_count = sum(1 for kw in climax_keywords if kw in title_lower)
         score += min(15, climax_count * 5)
 

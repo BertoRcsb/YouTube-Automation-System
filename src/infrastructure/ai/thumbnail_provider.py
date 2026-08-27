@@ -45,7 +45,7 @@ class ThumbnailProvider:
                     candidates.append(
                         ThumbnailCandidate(
                             frame_path=frames[mid_idx],
-                            timestamp_seconds=float(mid_idx * 5),  # 5-second intervals
+                            timestamp_seconds=float(mid_idx),
                             score=0.7,
                             reason="Climax moment",
                         )
@@ -54,7 +54,7 @@ class ThumbnailProvider:
 
         # Score frames based on key moments
         for i, frame in enumerate(frames[:20]):  # Sample first 20 frames
-            timestamp = i * 5.0  # Assume 5-second intervals
+            timestamp = float(i)
 
             # Find nearest key moment
             nearest_moment = (

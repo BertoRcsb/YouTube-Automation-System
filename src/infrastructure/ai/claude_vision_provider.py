@@ -1,6 +1,5 @@
 """Claude Vision-based video content analyzer using Anthropic API."""
 
-import asyncio
 import base64
 import json
 from dataclasses import dataclass
@@ -10,8 +9,19 @@ from typing import Any
 import anthropic
 import structlog
 
-from src.application.ports.ai_provider import AiProvider, VideoAnalysisResult
+from src.application.ports.ai_provider import (
+    KeyMoment,
+    PacingIssue,
+    ValueSignal,
+    VideoAnalysisResult,
+)
 from src.application.ports.secret_provider import SecretProvider
+from src.application.ports.video_understanding_provider import (
+    ProviderCapabilityError,
+    TransientProviderError,
+)
+from src.domain.value_objects.timestamp import Timestamp
+from src.infrastructure.video.ffmpeg_processor import FrameSample
 
 logger = structlog.get_logger(__name__)
 
@@ -78,10 +88,10 @@ class ClaudeVisionProvider:
                 scenes=None,
             )
 
-        frame_paths = frames_analysis.get("frame_paths", [])
+        frame_samples = self._normalize_frame_samples(frames_analysis)
         video_duration = metadata.get("video_duration_seconds", 0)
 
-        if not frame_paths:
+        if not frame_samples:
             logger.warning("empty_frame_paths")
             return VideoAnalysisResult(
                 key_moments=[],
@@ -97,32 +107,31 @@ class ClaudeVisionProvider:
 
             # Process frames in batches to respect payload limits
             all_scenes = []
-            all_key_moments = []
+            raw_key_moments: list[dict[str, Any]] = []
             engagement_scores = []
 
-            for batch_start in range(0, len(frame_paths), self.max_frames_per_batch):
-                batch_end = min(batch_start + self.max_frames_per_batch, len(frame_paths))
-                batch_paths = frame_paths[batch_start:batch_end]
+            for batch_start in range(0, len(frame_samples), self.max_frames_per_batch):
+                batch_end = min(batch_start + self.max_frames_per_batch, len(frame_samples))
+                batch_samples = frame_samples[batch_start:batch_end]
 
                 logger.info(
                     "analyze_frame_batch",
                     batch_start=batch_start,
                     batch_end=batch_end,
-                    total_frames=len(frame_paths),
+                    total_frames=len(frame_samples),
                 )
 
                 result = await self._analyze_frame_batch(
                     client,
-                    batch_paths,
+                    batch_samples,
                     transcript,
                     metadata,
                     video_duration,
-                    batch_start,
                 )
 
                 if result:
                     all_scenes.extend(result.get("scenes", []))
-                    all_key_moments.extend(result.get("key_moments", []))
+                    raw_key_moments.extend(result.get("key_moments", []))
                     engagement_scores.append(result.get("engagement_score", 0.5))
 
             # Aggregate results
@@ -132,16 +141,31 @@ class ClaudeVisionProvider:
                 else 0.5
             )
 
+            all_key_moments = [
+                KeyMoment(
+                    timestamp=Timestamp(int(moment.get("timestamp_seconds", 0) * 1000)),
+                    moment_type=moment.get("moment_type", "unknown"),
+                    description=moment.get("description", ""),
+                    confidence=float(moment.get("hook_strength", 0.5)),
+                )
+                for moment in raw_key_moments
+            ]
+
             # Derive pacing issues from scene gaps or low-engagement scenes
             pacing_issues = [
-                {
-                    "start": scene.get("start_seconds", 0),
-                    "end": scene.get("end_seconds", 10),
-                    "reason": "Low engagement or downtime detected",
-                }
+                PacingIssue(
+                    start=Timestamp(int(scene.get("start_seconds", 0) * 1000)),
+                    end=Timestamp(int(scene.get("end_seconds", 10) * 1000)),
+                    issue_type="low_engagement",
+                    severity=1.0 - scene.get("tension_score", 0.5),
+                )
                 for scene in all_scenes
                 if scene.get("tension_score", 0.5) < 0.3
             ]
+
+            # Classify real scene/moment analysis into ValueSignal instances
+            # (used downstream by the editor to keep/cut segments by value).
+            value_signals = self._derive_value_signals(all_scenes, raw_key_moments)
 
             logger.info(
                 "analyze_video_complete",
@@ -162,10 +186,11 @@ class ClaudeVisionProvider:
                 ],
                 capability="AVAILABLE",
                 scenes=all_scenes,
+                value_signals=value_signals,
             )
 
         except anthropic.RateLimitError as exc:
-            logger.warning("claude_rate_limit", retry_after_seconds=exc.retry_after)
+            logger.warning("claude_rate_limit", retry_after_seconds=getattr(exc, "retry_after", None))
             raise TransientProviderError(f"Claude API rate limit: {exc}") from exc
         except anthropic.APIStatusError as exc:
             if exc.status_code >= 500:
@@ -174,23 +199,93 @@ class ClaudeVisionProvider:
             logger.error("claude_api_error_permanent", status=exc.status_code)
             raise ProviderCapabilityError(f"Claude API error: {exc}") from exc
 
+    @staticmethod
+    def _derive_value_signals(
+        scenes: list[dict[str, Any]],
+        key_moments: list[dict[str, Any]],
+    ) -> list[ValueSignal]:
+        """Classify real Claude Vision scene/moment output into ValueSignal instances.
+
+        This maps the actual scores and labels returned by the vision analysis
+        (action/tension/information scores, scene labels, moment types) onto the
+        ValueSignal taxonomy so downstream editing can keep/cut segments by value.
+        """
+        signals: list[ValueSignal] = []
+
+        moment_type_to_signal = {
+            "hook": "SURPRISE",
+            "climax": "TENSION",
+            "discovery": "STORY_PROGRESS",
+            "failure": "NO_PROGRESS",
+            "humor": "FUNNY",
+        }
+        for moment in key_moments:
+            moment_type = str(moment.get("moment_type", "")).strip().lower()
+            signal_type = moment_type_to_signal.get(moment_type, "PAYOFF")
+            signals.append(
+                ValueSignal(
+                    timestamp=Timestamp(int(moment.get("timestamp_seconds", 0) * 1000)),
+                    signal_type=signal_type,
+                    confidence=float(moment.get("hook_strength", 0.5)),
+                    description=str(moment.get("description", "")),
+                )
+            )
+
+        label_to_signal = {
+            "combat": "ACTION",
+            "traversal": "USELESS_TRAVEL",
+            "objective": "STORY_PROGRESS",
+            "dialogue": "TACTICAL_DIALOGUE",
+            "loading": "LOADING",
+            "menu": "MENU",
+        }
+        for scene in scenes:
+            label = str(scene.get("label", "")).strip().lower()
+            action_score = float(scene.get("action_score", 0.0))
+            tension_score = float(scene.get("tension_score", 0.5))
+            information_score = float(scene.get("information_score", 0.0))
+
+            if label in label_to_signal:
+                signal_type = label_to_signal[label]
+            elif action_score >= 0.6:
+                signal_type = "ACTION"
+            elif tension_score >= 0.6:
+                signal_type = "TENSION"
+            elif information_score >= 0.6:
+                signal_type = "INFORMATION"
+            elif action_score < 0.2 and tension_score < 0.2:
+                signal_type = "DEAD_TIME"
+            else:
+                # Not confident enough about real signal derived from this scene.
+                continue
+
+            signals.append(
+                ValueSignal(
+                    timestamp=Timestamp(int(scene.get("start_seconds", 0) * 1000)),
+                    signal_type=signal_type,
+                    confidence=max(action_score, tension_score, information_score),
+                    description=str(scene.get("description", "")),
+                )
+            )
+
+        return signals
+
     async def _analyze_frame_batch(
         self,
         client: anthropic.Anthropic,
-        frame_paths: list[str],
+        frame_samples: list[FrameSample],
         transcript: str,
         metadata: dict[str, Any],
         video_duration: float,
-        batch_offset_frame_index: int,
     ) -> dict[str, Any] | None:
         """Analyze a single batch of frames using Claude Vision."""
         # Convert frames to base64 content
         frame_contents = []
-        for path in frame_paths:
+        for sample in frame_samples:
             try:
-                frame_path = Path(path)
+                frame_path = Path(sample.path)
                 if not frame_path.exists():
-                    logger.warning("frame_file_not_found", path=path)
+                    logger.warning("frame_file_not_found", path=sample.path)
                     continue
                 with open(frame_path, "rb") as f:
                     frame_data = base64.standard_b64encode(f.read()).decode("utf-8")
@@ -205,7 +300,7 @@ class ClaudeVisionProvider:
                         }
                     )
             except Exception as exc:
-                logger.warning("frame_read_error", path=path, error=str(exc))
+                logger.warning("frame_read_error", path=sample.path, error=str(exc))
                 continue
 
         if not frame_contents:
@@ -216,7 +311,8 @@ class ClaudeVisionProvider:
         title = metadata.get("title", "Untitled Video")
         game = metadata.get("game", "Unknown Game")
         frames_per_second = metadata.get("fps", 30)
-        frame_interval_seconds = 5.0  # Matches FFMpegProcessor.extract_frames default
+        batch_start_seconds = frame_samples[0].timestamp_seconds if frame_samples else 0.0
+        batch_end_seconds = frame_samples[-1].timestamp_seconds if frame_samples else batch_start_seconds
 
         prompt = f"""Analyze this video game footage and provide a detailed breakdown.
 
@@ -225,7 +321,7 @@ Video Information:
 - Game: {game}
 - Duration: ~{video_duration:.0f} seconds ({video_duration/60:.1f} minutes)
 - FPS: {frames_per_second}
-- Frames shown: Every {frame_interval_seconds} seconds (frame index {batch_offset_frame_index * frame_interval_seconds:.0f}s to {(batch_offset_frame_index + len(frame_contents)) * frame_interval_seconds:.0f}s)
+- Frames shown: Real extracted timestamps from {batch_start_seconds:.2f}s to {batch_end_seconds:.2f}s
 
 Transcript/Summary:
 {transcript}
@@ -277,7 +373,7 @@ Format your response as a valid JSON object with this structure:
                 messages=[
                     {
                         "role": "user",
-                        "content": frame_contents
+                        "content": frame_contents  # type: ignore[typeddict-item]
                         + [
                             {
                                 "type": "text",
@@ -289,7 +385,8 @@ Format your response as a valid JSON object with this structure:
             )
 
             # Extract and parse JSON response
-            response_text = message.content[0].text
+            first_block = message.content[0]
+            response_text = str(getattr(first_block, "text", ""))
             json_start = response_text.find("{")
             json_end = response_text.rfind("}") + 1
 
@@ -297,24 +394,17 @@ Format your response as a valid JSON object with this structure:
                 logger.warning("no_json_in_response", response=response_text[:200])
                 return None
 
-            result = json.loads(response_text[json_start:json_end])
+            result: dict[str, Any] = json.loads(response_text[json_start:json_end])
 
-            # Adjust timestamps based on batch offset
+            # Adjust timestamps based on the real extraction timestamps.
+            # The model returns offsets relative to the batch; we anchor them
+            # to the first real timestamp in this batch.
             for scene in result.get("scenes", []):
-                scene["start_seconds"] = int(
-                    batch_offset_frame_index * frame_interval_seconds
-                    + scene.get("start_seconds", 0)
-                )
-                scene["end_seconds"] = int(
-                    batch_offset_frame_index * frame_interval_seconds
-                    + scene.get("end_seconds", 5)
-                )
+                scene["start_seconds"] = int(batch_start_seconds + scene.get("start_seconds", 0))
+                scene["end_seconds"] = int(batch_start_seconds + scene.get("end_seconds", 5))
 
             for moment in result.get("key_moments", []):
-                moment["timestamp_seconds"] = int(
-                    batch_offset_frame_index * frame_interval_seconds
-                    + moment.get("timestamp_seconds", 0)
-                )
+                moment["timestamp_seconds"] = int(batch_start_seconds + moment.get("timestamp_seconds", 0))
 
             logger.info("frame_batch_analyzed", scenes=len(result.get("scenes", [])))
             return result
@@ -326,9 +416,24 @@ Format your response as a valid JSON object with this structure:
             logger.error("claude_batch_error", error=str(exc))
             raise
 
+    @staticmethod
+    def _normalize_frame_samples(frames_analysis: dict[str, Any] | None) -> list[FrameSample]:
+        samples = (frames_analysis or {}).get("frame_samples") or []
+        normalized: list[FrameSample] = []
+        for sample in samples:
+            if isinstance(sample, FrameSample):
+                normalized.append(sample)
+            elif isinstance(sample, dict) and sample.get("path"):
+                normalized.append(
+                    FrameSample(
+                        path=str(sample["path"]),
+                        timestamp_seconds=float(sample.get("timestamp_seconds", 0.0)),
+                        source_width=sample.get("source_width"),
+                        source_height=sample.get("source_height"),
+                    )
+                )
+        if normalized:
+            return normalized
 
-# Import after defining class to avoid circular imports
-from src.application.ports.video_understanding_provider import (
-    ProviderCapabilityError,
-    TransientProviderError,
-)
+        frame_paths = (frames_analysis or {}).get("frame_paths") or []
+        return [FrameSample(path=str(path), timestamp_seconds=0.0) for path in frame_paths]

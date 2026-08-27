@@ -26,6 +26,12 @@ storage/thumbnails/*
 storage/transcripts/*
 storage/exports/*
 storage/changesets/*
+storage/analysis_runs/*
+storage/vidiq_jobs/*
+storage/cache/*
+storage/frames/*
+storage/tmp/*
+storage/models/*
 
 !storage/**/.gitkeep
 
@@ -48,6 +54,7 @@ env/
 *.swp
 *.swo
 *~
+.claude/settings.local.json
 
 .DS_Store
 Thumbs.db
@@ -66,3 +73,11 @@ dist/
 build/
 *.egg-info/
 .config/youtube-automation/
+
+*.mp4
+*.mkv
+*.mov
+storage/pipeline_runs/
+storage/rendered/
+storage/analytics/
+storage/thumbnails_generated/

@@ -280,10 +280,10 @@ class TestYouTubeOAuthClient:
             "YT_CLIENT_SECRET": "secret123",
         }.get(key)
 
-        with patch("src.infrastructure.youtube.youtube_oauth.Credentials") as MockCreds:
+        with patch("src.infrastructure.youtube.youtube_oauth.Credentials") as mock_creds_cls:
             mock_creds = MagicMock()
             mock_creds.valid = True
-            MockCreds.return_value = mock_creds
+            mock_creds_cls.return_value = mock_creds
 
             result = await oauth_client.get_authenticated_service()
 
@@ -296,7 +296,7 @@ class TestYouTubeOAuthClient:
         """Test error when refresh token missing."""
         mock_secret_provider.get.side_effect = Exception("Token not found")
 
-        with pytest.raises(Exception):
+        with pytest.raises(RuntimeError):
             await oauth_client.get_authenticated_service()
 
     @pytest.mark.asyncio
@@ -308,18 +308,20 @@ class TestYouTubeOAuthClient:
             "YT_CLIENT_SECRET": "secret123",
         }.get(key)
 
-        with patch("src.infrastructure.youtube.youtube_oauth.Credentials") as MockCreds:
-            with patch("src.infrastructure.youtube.youtube_oauth.Request") as MockRequest:
-                mock_creds = MagicMock()
-                mock_creds.valid = False
-                mock_creds.expired = True
-                mock_creds.refresh_token = "refresh123"
-                MockCreds.return_value = mock_creds
+        with (
+            patch("src.infrastructure.youtube.youtube_oauth.Credentials") as mock_creds_cls,
+            patch("src.infrastructure.youtube.youtube_oauth.Request"),
+        ):
+            mock_creds = MagicMock()
+            mock_creds.valid = False
+            mock_creds.expired = True
+            mock_creds.refresh_token = "refresh123"
+            mock_creds_cls.return_value = mock_creds
 
-                result = await oauth_client.get_authenticated_service()
+            result = await oauth_client.get_authenticated_service()
 
-                # Verify refresh was called
-                mock_creds.refresh.assert_called_once()
+            # Verify refresh was called
+            mock_creds.refresh.assert_called_once()
 
     # ========================================================================
     # TEST: AUTHENTICATE USER
@@ -347,14 +349,14 @@ class TestYouTubeOAuthClient:
             )
         )
 
-        with patch("src.infrastructure.youtube.youtube_oauth.InstalledAppFlow") as MockFlow:
+        with patch("src.infrastructure.youtube.youtube_oauth.InstalledAppFlow") as mock_flow_cls:
             mock_flow = MagicMock()
             mock_creds = MagicMock()
             mock_creds.refresh_token = "refresh123"
             mock_creds.client_id = "client123"
             mock_creds.client_secret = "secret123"
             mock_flow.run_local_server.return_value = mock_creds
-            MockFlow.from_client_secrets_file.return_value = mock_flow
+            mock_flow_cls.from_client_secrets_file.return_value = mock_flow
 
             await oauth_client.authenticate_user(str(secrets_file))
 
