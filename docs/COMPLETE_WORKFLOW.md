@@ -1,5 +1,11 @@
 # Complete YouTube Automation Workflow
 
+> Operational safety update (2026-08-31): the requested final privacy defaults
+> to `PUBLIC`, while upload remains private only during processing and remote
+> verification. Preparation stops at `READY_FOR_REVIEW`; automatic approval is
+> disabled, and remote publication requires explicit `approve-run` followed by
+> deliberate `resume-run`. See [`AI_HANDOFF.md`](AI_HANDOFF.md).
+
 **Phases 0-15** — End-to-end video management system for gaming channels.
 
 ## Architecture Overview

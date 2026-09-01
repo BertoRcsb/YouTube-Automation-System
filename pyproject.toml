@@ -45,6 +45,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+studio = [
+    "playwright>=1.55.0",
+]
 dev = [
     "pytest>=7.4.0",
     "pytest-asyncio>=0.21.0",

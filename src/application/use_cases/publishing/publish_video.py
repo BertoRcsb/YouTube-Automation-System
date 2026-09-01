@@ -107,7 +107,7 @@ class PublishVideoUseCase:
         description: str,
         tags: list[str],
         thumbnail_path: str | None = None,
-        final_privacy: str = "private",
+        final_privacy: str = "public",
     ) -> dict:
         """
         Publish video through full flow: upload (PRIVATE) -> metadata -> thumbnail -> publish.
@@ -362,33 +362,9 @@ class PublishVideoUseCase:
                 # verification succeeded with no mismatches.
                 draft.privacy = final_privacy
             elif final_privacy != "private":
-                # No verifier but need to set public - fallback to direct privacy update
-                logger.warning(
-                    "no_verifier_available_fallback_to_direct_privacy",
-                    video_id=str(video_id),
-                    youtube_video_id=youtube_video_id,
+                raise RemoteVerificationError(
+                    "Remote verifier is required before changing video privacy from private"
                 )
-
-                try:
-                    await self.youtube_gateway.update_video_privacy(
-                        youtube_video_id, final_privacy
-                    )
-                    draft.privacy = final_privacy
-
-                    logger.info(
-                        "privacy_updated",
-                        video_id=str(video_id),
-                        youtube_video_id=youtube_video_id,
-                        privacy=final_privacy,
-                    )
-                except Exception as e:
-                    logger.error(
-                        "privacy_update_failed",
-                        video_id=str(video_id),
-                        youtube_video_id=youtube_video_id,
-                        error=str(e),
-                    )
-                    raise
 
             # ===== MARK PUBLISHED =====
             publication.mark_published()

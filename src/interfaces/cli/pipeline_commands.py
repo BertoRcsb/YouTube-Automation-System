@@ -10,6 +10,7 @@ Remote writes only run after explicit approval of that run.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import uuid
@@ -61,6 +62,41 @@ def _storage() -> Path:
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _file_sha256(path_value: str | Path) -> str:
+    path = Path(path_value)
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _publication_manifest(store: PipelineRunStore) -> dict[str, Any]:
+    """Build the immutable payload a human approves for remote publication."""
+    rendered_file = store.get("rendered_file")
+    thumbnail = store.get("thumbnail_winner")
+    if not rendered_file or not Path(rendered_file).is_file():
+        raise click.ClickException("Approved rendered video is missing")
+    if not thumbnail or not Path(thumbnail).is_file():
+        raise click.ClickException("Approved thumbnail is missing")
+    return {
+        "run_id": store.run_id,
+        "rendered_file": str(Path(rendered_file).resolve()),
+        "rendered_sha256": _file_sha256(rendered_file),
+        "thumbnail_file": str(Path(thumbnail).resolve()),
+        "thumbnail_sha256": _file_sha256(thumbnail),
+        "title": store.get("final_title"),
+        "description": store.get("final_description"),
+        "tags": store.get("final_tags"),
+        "final_privacy": store.state.get("final_privacy", "public"),
+    }
+
+
+def _manifest_sha256(manifest: dict[str, Any]) -> str:
+    payload = json.dumps(manifest, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _json_default(value: Any) -> Any:
@@ -517,6 +553,9 @@ async def _run_prepare(
         click.echo("QUALITY_GATE done: PASS")
 
     if not store.done("READY_FOR_REVIEW"):
+        manifest = _publication_manifest(store)
+        store.put("publication_manifest", manifest)
+        store.put("publication_manifest_sha256", _manifest_sha256(manifest))
         report = _build_ready_report(store)
         store.report_path.write_text(report)
         store.put("ready_report", str(store.report_path))
@@ -1068,8 +1107,9 @@ def _build_ready_report(store: PipelineRunStore) -> str:
             "remote_verification: NOT_STARTED_READY_AFTER_QUALITY_GATE",
             "",
             "APPROVAL:",
-            "auto_publish: enabled by publish-local unless AUTO_PUBLISH=false",
-            f"manual override: make approve-run RUN_ID={store.run_id} && make resume-run RUN_ID={store.run_id}",
+            "auto_publish: disabled",
+            f"manifest_sha256: {store.get('publication_manifest_sha256')}",
+            f"required: make approve-run RUN_ID={store.run_id} && make resume-run RUN_ID={store.run_id}",
         ]
     )
     return "\n".join(lines)
@@ -1085,11 +1125,25 @@ async def _run_remote(run_id: str) -> PipelineRunStore:
         raise click.ClickException("Run is not READY_FOR_REVIEW yet")
     if not store.state.get("approval", {}).get("approved"):
         raise click.ClickException(f"Run not approved. Execute: make approve-run RUN_ID={run_id}")
+    approval = store.state["approval"]
+    current_manifest = _publication_manifest(store)
+    current_hash = _manifest_sha256(current_manifest)
+    if not approval.get("manifest_sha256") or approval["manifest_sha256"] != current_hash:
+        raise click.ClickException(
+            "Approved publication manifest changed; create and approve a new READY_FOR_REVIEW run"
+        )
 
     credentials = await YouTubeOAuthClient(get_secret_provider()).get_authenticated_service()
     if not _has_write_scope(credentials):
         raise click.ClickException("YouTube OAuth token lacks write scope. Run: make oauth")
     yt = YouTubeClient(credentials)
+    expected_channel_id = os.getenv("YOUTUBE_EXPECTED_CHANNEL_ID", "").strip()
+    if expected_channel_id:
+        channel = await yt.get_authenticated_channel()
+        if channel.youtube_channel_id != expected_channel_id:
+            raise click.ClickException(
+                "Authenticated YouTube channel does not match YOUTUBE_EXPECTED_CHANNEL_ID"
+            )
 
     if not store.done("UPLOAD_PRIVATE"):
         if store.get("youtube_video_id"):
@@ -1155,7 +1209,7 @@ async def _run_remote(run_id: str) -> PipelineRunStore:
         store.mark("VERIFY_THUMBNAIL", "DONE", remote_thumbnail_keys=list(thumbs.keys()))
         click.echo("VERIFY_THUMBNAIL done")
 
-    final_privacy = store.state.get("final_privacy", "private")
+    final_privacy = store.state.get("final_privacy", "public")
 
     # BLOCKER FIX (ERR-WS07-002): YouTube processing must complete before it is
     # safe to flip privacy away from private. Without this wait, a video whose
@@ -1316,7 +1370,7 @@ def pipeline_group():
 @click.argument("video_file", type=click.Path())
 @click.option("--game", default=lambda: os.getenv("GAME"), show_default="derived from GAME env or video metadata")
 @click.option("--title", default=None)
-@click.option("--final-privacy", default=lambda: os.getenv("FINAL_PRIVACY", "private"))
+@click.option("--final-privacy", default=lambda: os.getenv("FINAL_PRIVACY", "public"), type=click.Choice(["private", "unlisted", "public"]))
 @click.option("--optimization-level", default=lambda: os.getenv("OPTIMIZATION_LEVEL", "MAX"))
 @click.option("--run-id", default=None)
 @click.option("--from-step", default=None, type=click.Choice(ALL_STEPS))
@@ -1341,18 +1395,18 @@ def pipeline_run(video_file, game, title, final_privacy, optimization_level, run
 
 @click.command(name="publish-local")
 @click.argument("video_path", type=click.Path())
-@click.option("--final-privacy", default=lambda: os.getenv("FINAL_PRIVACY", "private"))
+@click.option("--final-privacy", default=lambda: os.getenv("FINAL_PRIVACY", "public"), type=click.Choice(["private", "unlisted", "public"]))
 @click.option("--optimization-level", default=lambda: os.getenv("OPTIMIZATION_LEVEL", "MAX"))
 @click.option("--game", default=lambda: os.getenv("GAME"), show_default="derived from GAME env or video metadata")
 @click.option("--title", default=None)
 @click.option("--run-id", default=None)
 @click.option("--skip-vidiq", is_flag=True, default=False)
-@click.option("--auto-publish/--no-auto-publish", default=lambda: os.getenv("AUTO_PUBLISH", "true").lower() == "true")
+@click.option("--auto-publish/--no-auto-publish", default=False, hidden=True)
 def publish_local(video_path, final_privacy, optimization_level, game, title, run_id, skip_vidiq, auto_publish):
     """Prepare a local video and publish it after QUALITY_GATE PASS when enabled."""
     rid = run_id or uuid.uuid4().hex[:12]
     click.echo(f"RUN_ID: {rid}")
-    store = asyncio.run(
+    asyncio.run(
         _run_prepare(
             video_file=video_path,
             final_privacy=final_privacy,
@@ -1364,15 +1418,9 @@ def publish_local(video_path, final_privacy, optimization_level, game, title, ru
         )
     )
     if auto_publish:
-        store.state["approval"] = {
-            "approved": True,
-            "approved_by": "auto_quality_gate",
-            "approved_at": _now(),
-            "basis": "QUALITY_GATE_PASS",
-        }
-        store.mark("APPROVED", "DONE", approved_by="auto_quality_gate")
-        click.echo("AUTO_APPROVED: QUALITY_GATE_PASS")
-        asyncio.run(_run_remote(rid))
+        raise click.ClickException(
+            "Automatic publication is disabled. Review READY_FOR_REVIEW, then run approve-run and resume-run."
+        )
 
 
 @click.command(name="approve-run")
@@ -1383,8 +1431,18 @@ def approve_run(run_id: str, approved_by: str):
     store = PipelineRunStore(run_id)
     if not store.done("READY_FOR_REVIEW"):
         raise click.ClickException("Run is not READY_FOR_REVIEW")
-    store.state["approval"] = {"approved": True, "approved_by": approved_by, "approved_at": _now()}
-    store.mark("APPROVED", "DONE", approved_by=approved_by)
+    manifest = _publication_manifest(store)
+    manifest_hash = _manifest_sha256(manifest)
+    ready_hash = store.get("publication_manifest_sha256")
+    if not ready_hash or ready_hash != manifest_hash:
+        raise click.ClickException("READY_FOR_REVIEW artifacts changed; rerun preparation before approval")
+    store.state["approval"] = {
+        "approved": True,
+        "approved_by": approved_by,
+        "approved_at": _now(),
+        "manifest_sha256": manifest_hash,
+    }
+    store.mark("APPROVED", "DONE", approved_by=approved_by, manifest_sha256=manifest_hash)
     click.echo(f"APPROVED: {run_id}")
     click.echo(f"Resume remote publication: make resume-run RUN_ID={run_id}")
 
@@ -1401,7 +1459,7 @@ def resume_run(run_id: str):
         asyncio.run(
             _run_prepare(
                 video_file=video_file,
-                final_privacy=store.state.get("final_privacy", "private"),
+                final_privacy=store.state.get("final_privacy", "public"),
                 optimization_level=store.state.get("optimization_level", "MAX"),
                 game=str(store.state.get("game") or ""),
                 title=None,

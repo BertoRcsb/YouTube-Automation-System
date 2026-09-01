@@ -66,12 +66,17 @@ def _invoke_publish_local(tmp_path, monkeypatch, fake_client, run_id: str, *, ma
             "STORAGE_PATH": str(tmp_path / "storage"),
             "AI_PROVIDER": "local",
             "ENABLE_WHISPER": "false",
-            "AUTO_PUBLISH": "true",
+            "AUTO_PUBLISH": "false",
             "FINAL_PRIVACY": "public",
             "OPTIMIZATION_LEVEL": "MAX",
             "GAME": "",
         },
     )
+    if result.exit_code == 0:
+        approval = CliRunner().invoke(pipeline_commands.approve_run, [run_id])
+        if approval.exit_code != 0:
+            return source_path, approval
+        result = CliRunner().invoke(pipeline_commands.resume_run, [run_id])
     return source_path, result
 
 
@@ -150,13 +155,25 @@ def test_vidiq_unavailable_degrades(tmp_path, monkeypatch):
             "STORAGE_PATH": str(tmp_path / "storage"),
             "AI_PROVIDER": "local",
             "ENABLE_WHISPER": "false",
-            "AUTO_PUBLISH": "true",
+            "AUTO_PUBLISH": "false",
             "FINAL_PRIVACY": "public",
             "OPTIMIZATION_LEVEL": "MAX",
             "GAME": "",
             "SKIP_VIDIQ": "false",
         },
     )
+    if result.exit_code == 0:
+        command_env = {"STORAGE_PATH": str(tmp_path / "storage")}
+        assert CliRunner().invoke(
+            pipeline_commands.approve_run,
+            ["e2e-vidiq-unavailable"],
+            env=command_env,
+        ).exit_code == 0
+        result = CliRunner().invoke(
+            pipeline_commands.resume_run,
+            ["e2e-vidiq-unavailable"],
+            env=command_env,
+        )
     assert result.exit_code == 0, result.output
     assert "set_public" in fake_client.events
 
@@ -177,12 +194,24 @@ def test_vidiq_insufficient_credits_degrades(tmp_path, monkeypatch):
             "STORAGE_PATH": str(tmp_path / "storage"),
             "AI_PROVIDER": "local",
             "ENABLE_WHISPER": "false",
-            "AUTO_PUBLISH": "true",
+            "AUTO_PUBLISH": "false",
             "FINAL_PRIVACY": "public",
             "OPTIMIZATION_LEVEL": "MAX",
             "GAME": "",
             "SKIP_VIDIQ": "false",
         },
     )
+    if result.exit_code == 0:
+        command_env = {"STORAGE_PATH": str(tmp_path / "storage")}
+        assert CliRunner().invoke(
+            pipeline_commands.approve_run,
+            ["e2e-vidiq-credits"],
+            env=command_env,
+        ).exit_code == 0
+        result = CliRunner().invoke(
+            pipeline_commands.resume_run,
+            ["e2e-vidiq-credits"],
+            env=command_env,
+        )
     assert result.exit_code == 0, result.output
     assert fake_client.events.count("upload_private") == 1

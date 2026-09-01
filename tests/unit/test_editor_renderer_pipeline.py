@@ -322,6 +322,23 @@ class TestFFMpegRenderingRealFile:
         assert result["codec_video"] == "h264"
         assert result["has_audio"]
 
+    def test_verify_rendered_video_rejects_resolution_downgrade(self, temp_dirs):
+        """A 4K master contract must not silently accept a lower-resolution output."""
+        input_video = Path(temp_dirs["tmpdir"]) / "valid_1080p.mp4"
+        generate_test_video(
+            str(input_video),
+            duration_seconds=2.0,
+            width=1920,
+            height=1080,
+        )
+
+        with pytest.raises(RenderError, match="rendered width changed"):
+            verify_rendered_video(
+                str(input_video),
+                expected_width=3840,
+                expected_height=2160,
+            )
+
 
 class TestRenderingPreserves4K:
     """Verify 4K resolution is preserved through rendering pipeline."""

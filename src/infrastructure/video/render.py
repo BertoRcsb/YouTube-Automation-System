@@ -31,7 +31,14 @@ def _probe_duration(path: str) -> float:
         return 0.0
 
 
-def verify_rendered_video(path: str, expected_min_duration: float = 1.0) -> dict:
+def verify_rendered_video(
+    path: str,
+    expected_min_duration: float = 1.0,
+    *,
+    expected_width: int | None = None,
+    expected_height: int | None = None,
+    expected_fps: float | None = None,
+) -> dict:
     """Validate a rendered video artifact with FFprobe."""
     out = Path(path)
     if not out.exists():
@@ -48,6 +55,18 @@ def verify_rendered_video(path: str, expected_min_duration: float = 1.0) -> dict
         raise RenderError("rendered video has invalid resolution")
     if not probe.has_audio:
         raise RenderError("rendered video has no audio stream")
+    if expected_width is not None and probe.width != expected_width:
+        raise RenderError(
+            f"rendered width changed: {probe.width} != expected {expected_width}"
+        )
+    if expected_height is not None and probe.height != expected_height:
+        raise RenderError(
+            f"rendered height changed: {probe.height} != expected {expected_height}"
+        )
+    if expected_fps is not None and abs(probe.fps - expected_fps) > 0.05:
+        raise RenderError(
+            f"rendered fps changed: {probe.fps:.3f} != expected {expected_fps:.3f}"
+        )
 
     data = asdict(probe)
     data["size_bytes"] = out.stat().st_size

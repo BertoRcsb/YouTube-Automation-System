@@ -105,7 +105,7 @@ def test_publish_local_golden_path(tmp_path, monkeypatch):
             "STORAGE_PATH": str(tmp_path / "storage"),
             "AI_PROVIDER": "local",
             "ENABLE_WHISPER": "false",
-            "AUTO_PUBLISH": "true",
+            "AUTO_PUBLISH": "false",
             "FINAL_PRIVACY": "public",
             "OPTIMIZATION_LEVEL": "MAX",
             "GAME": "",
@@ -114,6 +114,10 @@ def test_publish_local_golden_path(tmp_path, monkeypatch):
     )
 
     assert result.exit_code == 0, result.output
+    approval = runner.invoke(pipeline_commands.approve_run, [run_id], catch_exceptions=False)
+    assert approval.exit_code == 0, approval.output
+    resumed = runner.invoke(pipeline_commands.resume_run, [run_id], catch_exceptions=False)
+    assert resumed.exit_code == 0, resumed.output
     store = PipelineRunStore(run_id)
     rendered = tmp_path / "storage" / "rendered" / run_id / "final.mp4"
     thumbnail_dir = tmp_path / "storage" / "thumbnails_generated" / run_id

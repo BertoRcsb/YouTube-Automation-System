@@ -470,7 +470,7 @@ class TestPublishVideoWithVerification:
     # ========================================================================
 
     @pytest.mark.asyncio
-    async def test_no_verifier_fallback_to_direct_privacy_update(
+    async def test_no_verifier_blocks_direct_privacy_update(
         self,
         sample_video,
         approved_publication,
@@ -478,7 +478,7 @@ class TestPublishVideoWithVerification:
         mock_publication_repo,
         fake_gateway,
     ):
-        """Test fallback to direct privacy update when verifier is not available."""
+        """A missing verifier must fail closed and keep the upload private."""
         video_id = sample_video.id.value
 
         # Create use case WITHOUT verifier
@@ -489,16 +489,15 @@ class TestPublishVideoWithVerification:
             verifier=None,  # No verifier
         )
 
-        result = await use_case.execute(
-            video_id=video_id,
-            file_path="/tmp/test_video.mp4",
-            title="Test Title",
-            description="Test Description",
-            tags=["gaming"],
-            final_privacy="public",
-        )
+        with pytest.raises(RemoteVerificationError, match="verifier is required"):
+            await use_case.execute(
+                video_id=video_id,
+                file_path="/tmp/test_video.mp4",
+                title="Test Title",
+                description="Test Description",
+                tags=["gaming"],
+                final_privacy="public",
+            )
 
-        # Verify privacy update still happens via direct call
-        assert result["privacy"] == "public"
-        assert result["verification_status"] == "SKIPPED"
-        assert result["rollback_status"] == "NOT_REQUIRED"
+        uploaded = next(iter(fake_gateway.get_fake_videos().values()))
+        assert uploaded["status"]["privacyStatus"] == "private"

@@ -74,6 +74,9 @@ build/
 *.egg-info/
 .config/youtube-automation/
 
+# Local tooling, downloads, and scratch files (kept on disk, never versioned)
+work/
+
 *.mp4
 *.mkv
 *.mov

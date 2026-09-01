@@ -101,6 +101,33 @@ make approve        # Mark video for publication
 make publish        # Publish to YouTube
 ```
 
+### Safe local-to-public workflow
+
+The requested final privacy defaults to `public`. Preparation never writes to
+YouTube and automatic approval is disabled. A real publication requires a real
+local video, valid write-scoped OAuth for the expected channel, a reviewed
+`READY_FOR_REVIEW` report, and two deliberate commands:
+
+```bash
+make publish-local VIDEO_PATH=/path/to/real-video.mp4 FINAL_PRIVACY=public
+make approve-run RUN_ID=<run-id>
+make resume-run RUN_ID=<run-id>
+```
+
+The upload is held private while YouTube processes it, then changed directly to
+the requested `public` state only after remote verification. Tests use mocks and
+dry-runs; they never publish synthetic content.
+
+Local PS5 exports and Shorts can be prepared without remote writes:
+
+```bash
+python -m src.interfaces.cli.main media ingest /path/to/ps5-export.mp4 --source-kind ps5_export
+python -m src.interfaces.cli.main media render-short source.mp4 short.mp4 --start 10 --end 45
+```
+
+Add `--execute` to render the Short locally with FFmpeg. The default only writes
+an auditable dry-run manifest.
+
 ### Database
 
 ```bash
@@ -122,8 +149,7 @@ make clean          # Remove Python cache files
 - [Security Policy](SECURITY.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Development Guide](docs/DEVELOPMENT.md)
-- [YouTube Integration](docs/YOUTUBE.md)
-- [SEO Pipeline](docs/SEO_PIPELINE.md)
+- [Operational handoff](docs/AI_HANDOFF.md)
 
 ## Security
 

@@ -1,5 +1,10 @@
 # System Status Report
 
+> Historical snapshot from 2026-08-12. It is retained as audit history and is
+> not the current production-readiness statement. See
+> [`AI_HANDOFF.md`](AI_HANDOFF.md) for the verified 2026-08-31 state, safe
+> `PUBLIC` workflow, tests and remaining limitations.
+
 Generated from the current repository state at 2026-08-12.
 
 This document is intended to be machine-readable and factual. It does not assume

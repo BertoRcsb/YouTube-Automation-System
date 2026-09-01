@@ -182,14 +182,14 @@ ifndef VIDEO_PATH
 endif
 	docker compose exec -T \
 		-e HOST_PROJECT_ROOT="$(CURDIR)" \
-		-e FINAL_PRIVACY="$${FINAL_PRIVACY:-private}" \
+		-e FINAL_PRIVACY="$${FINAL_PRIVACY:-public}" \
 		-e OPTIMIZATION_LEVEL="$${OPTIMIZATION_LEVEL:-MAX}" \
 		-e GAME="$${GAME:-}" \
 		-e AI_PROVIDER="$${AI_PROVIDER:-local}" \
 		-e ENABLE_WHISPER="$${ENABLE_WHISPER:-false}" \
-		-e AUTO_PUBLISH="$${AUTO_PUBLISH:-true}" \
+		-e AUTO_PUBLISH="false" \
 		api python3 -m src.interfaces.cli.main publish-local "$(VIDEO_PATH)" \
-		--final-privacy "$${FINAL_PRIVACY:-private}" \
+		--final-privacy "$${FINAL_PRIVACY:-public}" \
 		--optimization-level "$${OPTIMIZATION_LEVEL:-MAX}" \
 		$(if $(RUN_ID),--run-id "$(RUN_ID)",) \
 		$(if $(SKIP_VIDIQ),--skip-vidiq,)

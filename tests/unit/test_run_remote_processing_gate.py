@@ -18,7 +18,31 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from src.interfaces.cli.pipeline_commands import PipelineRunStore, _run_remote
+from src.interfaces.cli.pipeline_commands import (
+    PipelineRunStore,
+    _manifest_sha256,
+    _publication_manifest,
+    _run_remote,
+)
+
+
+def _approve_test_store(store: PipelineRunStore, tmp_path) -> None:
+    rendered = tmp_path / "final.mp4"
+    thumbnail = tmp_path / "thumb.jpg"
+    rendered.write_bytes(b"real-video-test-fixture")
+    thumbnail.write_bytes(b"real-thumbnail-test-fixture")
+    store.put("rendered_file", str(rendered))
+    store.put("thumbnail_winner", str(thumbnail))
+    manifest = _publication_manifest(store)
+    manifest_hash = _manifest_sha256(manifest)
+    store.put("publication_manifest", manifest)
+    store.put("publication_manifest_sha256", manifest_hash)
+    store.state["approval"] = {
+        "approved": True,
+        "approved_by": "test",
+        "manifest_sha256": manifest_hash,
+    }
+    store.save()
 
 
 class _FakeYouTubeClient:
@@ -88,14 +112,13 @@ async def test_run_remote_blocks_public_when_processing_failed(tmp_path, monkeyp
         {
             "input": "irrelevant.mp4",
             "final_privacy": "public",  # operator requested PUBLIC
-            "approval": {"approved": True, "approved_by": "test"},
+            "approval": {"approved": False},
         }
     )
-    store.put("rendered_file", str(tmp_path / "final.mp4"))
     store.put("final_title", "Test Title")
     store.put("final_description", "Test Description")
     store.put("final_tags", ["test"])
-    store.put("thumbnail_winner", str(tmp_path / "thumb.jpg"))
+    _approve_test_store(store, tmp_path)
     store.mark("READY_FOR_REVIEW", "DONE")
     store.mark("APPROVED", "DONE", approved_by="test")
 
@@ -141,14 +164,13 @@ async def test_run_remote_allows_public_when_processing_succeeded(tmp_path, monk
         {
             "input": "irrelevant.mp4",
             "final_privacy": "public",
-            "approval": {"approved": True, "approved_by": "test"},
+            "approval": {"approved": False},
         }
     )
-    store.put("rendered_file", str(tmp_path / "final.mp4"))
     store.put("final_title", "Test Title")
     store.put("final_description", "Test Description")
     store.put("final_tags", ["test"])
-    store.put("thumbnail_winner", str(tmp_path / "thumb.jpg"))
+    _approve_test_store(store, tmp_path)
     store.mark("READY_FOR_REVIEW", "DONE")
     store.mark("APPROVED", "DONE", approved_by="test")
 
@@ -182,3 +204,21 @@ async def test_run_remote_allows_public_when_processing_succeeded(tmp_path, monk
     assert fake_client.privacy_status == "public"
     assert result_store.step_status("WAIT_PROCESSING") == "DONE"
     assert result_store.step_status("PUBLISH") == "DONE"
+
+
+@pytest.mark.asyncio
+async def test_run_remote_blocks_artifact_mutation_after_approval(tmp_path, monkeypatch):
+    monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
+    store = PipelineRunStore("manifest-mutation")
+    store.state.update({"final_privacy": "public"})
+    store.put("final_title", "Approved title")
+    store.put("final_description", "Approved description")
+    store.put("final_tags", ["approved"])
+    _approve_test_store(store, tmp_path)
+    store.mark("READY_FOR_REVIEW", "DONE")
+    store.mark("APPROVED", "DONE")
+
+    (tmp_path / "final.mp4").write_bytes(b"mutated-after-human-approval")
+
+    with pytest.raises(Exception, match="manifest changed"):
+        await _run_remote("manifest-mutation")

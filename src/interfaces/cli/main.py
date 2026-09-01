@@ -990,7 +990,7 @@ def audit(video_id: str):
 @click.option("--description", default=None, help="Explicit description; if omitted, one is generated")
 @click.option("--tags", default=None, help="Comma-separated tags; if omitted, tags are generated from --game")
 @click.option("--thumbnail", default=None, type=click.Path(exists=True, dir_okay=False), help="Custom thumbnail image to set after upload")
-@click.option("--privacy", default="private", type=click.Choice(["private", "unlisted", "public"]))
+@click.option("--privacy", default="public", type=click.Choice(["private", "unlisted", "public"]))
 @click.option("--category-id", default="20", help="YouTube category ID (20 = Gaming)")
 @click.option(
     "--workflow-run-id",
@@ -1269,11 +1269,13 @@ def check_worker() -> bool:
         return False
 
 
+from src.interfaces.cli.media_commands import register as _register_media_commands  # noqa: E402
 from src.interfaces.cli.pipeline_commands import (  # noqa: E402
     register as _register_pipeline_commands,
 )
 from src.interfaces.cli.vidiq_commands import register as _register_vidiq_commands  # noqa: E402
 
+_register_media_commands(cli)
 _register_vidiq_commands(cli)
 _register_pipeline_commands(cli)
 

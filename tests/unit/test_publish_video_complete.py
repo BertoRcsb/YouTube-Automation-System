@@ -6,6 +6,9 @@ from uuid import uuid4
 import pytest
 
 from src.application.use_cases.publishing.publish_video import PublishVideoUseCase
+from src.application.use_cases.verifying.verify_remote_publication import (
+    VerifyRemotePublicationUseCase,
+)
 from src.application.workflow.contracts import RemotePublicationDraft
 from src.domain.entities.publication import Publication
 from src.domain.entities.video import Video
@@ -107,7 +110,12 @@ class TestPublishVideoUseCaseWithFakeGateway:
         fake_gateway,
     ):
         """Test that upload ALWAYS uses privacy_status='private' regardless of final_privacy."""
-        use_case = PublishVideoUseCase(mock_video_repo, mock_publication_repo, fake_gateway)
+        use_case = PublishVideoUseCase(
+            mock_video_repo,
+            mock_publication_repo,
+            fake_gateway,
+            verifier=VerifyRemotePublicationUseCase(fake_gateway),
+        )
 
         # Even requesting final_privacy="public", upload should be PRIVATE
         result = await use_case.execute(
@@ -381,7 +389,12 @@ class TestPublishVideoUseCaseWithFakeGateway:
         fake_gateway,
     ):
         """Test that video is uploaded PRIVATE but then changed to PUBLIC."""
-        use_case = PublishVideoUseCase(mock_video_repo, mock_publication_repo, fake_gateway)
+        use_case = PublishVideoUseCase(
+            mock_video_repo,
+            mock_publication_repo,
+            fake_gateway,
+            verifier=VerifyRemotePublicationUseCase(fake_gateway),
+        )
 
         result = await use_case.execute(
             video_id=sample_video.id.value,
