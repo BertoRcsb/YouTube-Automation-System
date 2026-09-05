@@ -1,7 +1,8 @@
 import structlog
 
-from src.application.ports.ai_provider import VideoAnalysisResult
+from src.application.ports.ai_provider import PacingIssue, VideoAnalysisResult
 from src.domain.entities.edit_plan import EditPlan, EditSegment, SegmentType
+from src.domain.services.value_signal_mapping import derive_signal_cut_windows
 from src.domain.value_objects.timestamp import Timestamp
 
 logger = structlog.get_logger(__name__)
@@ -32,6 +33,25 @@ class VideoAnalysisService:
 
         # Sort pacing issues by start time
         pacing_issues = sorted(analysis.pacing_issues, key=lambda x: x.start.milliseconds)
+
+        # Value signals: high-confidence negative signals (dead time, repetition)
+        # propose extra cuts; positive signals protect overlapping windows.
+        # Empty value_signals leaves pacing_issues untouched (regression guard).
+        signal_cut_windows = derive_signal_cut_windows(
+            getattr(analysis, "value_signals", []),
+            video_duration_seconds,
+        )
+        if signal_cut_windows:
+            for cut_start, cut_end in signal_cut_windows:
+                pacing_issues.append(
+                    PacingIssue(
+                        start=Timestamp(int(cut_start * 1000)),
+                        end=Timestamp(int(cut_end * 1000)),
+                        issue_type="low_value_signal",
+                        severity=1.0,
+                    )
+                )
+            pacing_issues = VideoAnalysisService._merge_pacing_issues(pacing_issues)
 
         current_position = 0
 
@@ -114,6 +134,25 @@ class VideoAnalysisService:
             video_id=video_id,
             segments=segments,
         )
+
+    @staticmethod
+    def _merge_pacing_issues(pacing_issues: list[PacingIssue]) -> list[PacingIssue]:
+        """Merge overlapping/touching cut ranges so the KEEP/CUT sweep stays valid."""
+        merged: list[PacingIssue] = []
+        for issue in sorted(pacing_issues, key=lambda x: x.start.milliseconds):
+            if merged and issue.start.milliseconds <= merged[-1].end.milliseconds:
+                previous = merged[-1]
+                merged[-1] = PacingIssue(
+                    start=previous.start,
+                    end=Timestamp(
+                        max(previous.end.milliseconds, issue.end.milliseconds)
+                    ),
+                    issue_type=previous.issue_type,
+                    severity=max(previous.severity, issue.severity),
+                )
+            else:
+                merged.append(issue)
+        return merged
 
     @staticmethod
     def _insert_marker_segment(

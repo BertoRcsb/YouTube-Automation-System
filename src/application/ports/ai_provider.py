@@ -1,5 +1,6 @@
 from typing import Protocol
 
+from src.domain.value_objects.content_identity import ContentIdentity
 from src.domain.value_objects.timestamp import Timestamp
 
 
@@ -97,6 +98,7 @@ class VideoAnalysisResult:
         capability: str = "AVAILABLE",
         scenes: list[dict] | None = None,
         value_signals: list[ValueSignal] | None = None,
+        identity: ContentIdentity | None = None,
     ):
         self.key_moments = key_moments
         self.pacing_issues = pacing_issues
@@ -105,6 +107,7 @@ class VideoAnalysisResult:
         self.capability = capability
         self.scenes = scenes or []
         self.value_signals = value_signals or []
+        self.identity = identity
 
 
 class AiProvider(Protocol):

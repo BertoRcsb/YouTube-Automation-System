@@ -1,3 +1,4 @@
+from src.domain.value_objects.content_identity import ContentIdentity
 from src.domain.value_objects.seo_score import SeoScore
 from src.domain.value_objects.tags import Tags
 from src.domain.value_objects.timestamp import Timestamp
@@ -10,4 +11,5 @@ __all__ = [
     "Title",
     "Tags",
     "SeoScore",
+    "ContentIdentity",
 ]

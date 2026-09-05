@@ -1,5 +1,6 @@
 """Orchestrate local content analysis: ffmpeg extraction + Whisper transcription + Claude vision."""
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -7,6 +8,7 @@ from typing import Any
 import structlog
 
 from src.application.ports.ai_provider import AiProvider
+from src.domain.value_objects.content_identity import ContentIdentity
 from src.infrastructure.audio.whisper_transcription_service import WhisperTranscriptionService
 from src.infrastructure.video.ffmpeg_processor import FFMpegProcessor, FrameSample
 from src.infrastructure.video.ffprobe import FFProbeWrapper
@@ -28,6 +30,43 @@ class LocalContentAnalysisResult:
     @property
     def frame_paths(self) -> list[str]:
         return [sample.path for sample in self.frame_samples]
+
+
+_FILENAME_NOISE = re.compile(
+    r"\b(\d{2,4}[-._]\d{1,2}[-._]\d{1,4}|\d+p|\d+fps|final|edit(ed)?|clip|raw|video|gameplay|replay|\d+)\b",
+    re.IGNORECASE,
+)
+
+
+def derive_heuristic_identity(metadata: dict[str, Any], video_path: str) -> ContentIdentity | None:
+    """Best-effort, low-confidence identity from metadata or filename.
+
+    Used when no semantic (vision) provider produced an identity. Confidence is
+    capped at 0.3 so it never passes the automatic-use threshold on its own.
+    """
+    game = str(metadata.get("game") or "").strip()
+    title = str(metadata.get("title") or "").strip()
+    if game and game.lower() != "unknown game":
+        return ContentIdentity(
+            game=game,
+            subject=title,
+            content_type="gameplay",
+            confidence=0.3,
+            evidence=(f"metadata:game={game}",),
+        )
+
+    stem = Path(video_path).stem
+    cleaned = _FILENAME_NOISE.sub(" ", stem.replace("_", " ").replace("-", " "))
+    cleaned = " ".join(cleaned.split()).strip()
+    if cleaned:
+        return ContentIdentity(
+            game=cleaned.title(),
+            subject=title or cleaned,
+            content_type="gameplay",
+            confidence=0.2,
+            evidence=(f"filename:{Path(video_path).name}",),
+        )
+    return None
 
 
 async def run_local_content_analysis(
@@ -169,6 +208,12 @@ Transcript:
         metadata=metadata,
         frames_analysis=frames_analysis,
     )
+    if getattr(ai_analysis, "identity", None) is None:
+        heuristic = derive_heuristic_identity(metadata, video_path)
+        if heuristic is not None:
+            ai_analysis.identity = heuristic
+            logger.info("identity_heuristic_applied", game=heuristic.game, confidence=heuristic.confidence)
+
     logger.info(
         "video_analyzed",
         scene_count=len(ai_analysis.scenes) if ai_analysis.scenes else 0,

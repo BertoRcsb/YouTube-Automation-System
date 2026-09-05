@@ -59,32 +59,39 @@ def _score_image(path: str) -> dict:
     }
 
 
-def _load_font(size: int):
+def _load_font(size: int, preferred_paths: list[str] | None = None):
     from PIL import ImageFont
 
-    for fp in FONT_PATHS:
-        if Path(fp).exists():
+    for fp in (preferred_paths or []) + FONT_PATHS:
+        if fp and Path(fp).exists():
             return ImageFont.truetype(fp, size)
     return ImageFont.load_default()
 
 
-def _overlay_text(img, text: str, position: str):
+def _overlay_text(
+    img,
+    text: str,
+    position: str,
+    fill: str = "white",
+    stroke: str = "black",
+    font_paths: list[str] | None = None,
+):
     from PIL import ImageDraw
 
     draw = ImageDraw.Draw(img)
     max_width = 1120
     font_size = 112
-    font = _load_font(font_size)
+    font = _load_font(font_size, font_paths)
     bbox = draw.textbbox((0, 0), text, font=font)
     text_w = bbox[2] - bbox[0]
     while text_w > max_width and font_size > 46:
         font_size -= 8
-        font = _load_font(font_size)
+        font = _load_font(font_size, font_paths)
         bbox = draw.textbbox((0, 0), text, font=font)
         text_w = bbox[2] - bbox[0]
     x = 50
     y = 720 - (bbox[3] - bbox[1]) - 70 if position == "bottom" else 40
-    draw.text((x, y), text, font=font, fill="white", stroke_width=8, stroke_fill="black")
+    draw.text((x, y), text, font=font, fill=fill, stroke_width=8, stroke_fill=stroke)
     return img
 
 
@@ -111,6 +118,46 @@ def _derive_overlay_text(title: str, game: str | None) -> str:
     return text[:18]
 
 
+def _brief_render_options(brief) -> dict:
+    """Translate a ThumbnailBrief (object or dict) into render options.
+
+    Patterns from competitive research (text placement/case/length, palette)
+    are mirrored using the USER's identity colors/fonts -- competitor assets
+    are never touched. Returns {} when brief is None so behavior is unchanged.
+    """
+    if brief is None:
+        return {}
+    data = brief if isinstance(brief, dict) else getattr(brief, "to_dict", lambda: {})()
+    text_style = data.get("text_style") or {}
+    identity = data.get("identity") or {}
+    brand_colors = identity.get("brand_colors") or {}
+    palette = data.get("color_palette") or []
+    fonts = identity.get("fonts") or {}
+    options: dict = {}
+    # User identity wins for text colors; researched palette is the fallback.
+    fill = brand_colors.get("text_fill") or (palette[0] if palette else None)
+    stroke = brand_colors.get("text_stroke") or (palette[1] if len(palette) > 1 else None)
+    if fill:
+        options["fill"] = fill
+    if stroke:
+        options["stroke"] = stroke
+    font_paths = [p for p in [fonts.get("primary"), fonts.get("fallback")] if p]
+    if font_paths:
+        options["font_paths"] = font_paths
+    placement = str(text_style.get("placement", "")).lower()
+    if "top" in placement:
+        options["position"] = "top"
+    elif "bottom" in placement:
+        options["position"] = "bottom"
+    try:
+        max_words = int(text_style.get("max_words"))
+        if max_words > 0:
+            options["max_words"] = max_words
+    except (TypeError, ValueError):
+        pass
+    return options
+
+
 def generate_three(
     video_path: str,
     timestamps: list[float],
@@ -118,8 +165,14 @@ def generate_three(
     title: str,
     game: str | None,
     output_dir: str,
+    brief=None,
 ) -> list[ThumbnailCandidate]:
-    """Extract frames at the given timestamps, score them, build 3 composed variants."""
+    """Extract frames at the given timestamps, score them, build 3 composed variants.
+
+    ``brief`` (optional ThumbnailBrief or its dict form) mirrors researched
+    competitor patterns with the user's own visual identity; when None the
+    legacy behavior is fully unchanged.
+    """
     from PIL import Image, ImageEnhance, ImageOps
 
     out = Path(output_dir)
@@ -151,7 +204,11 @@ def generate_three(
     while len(picked) < 6:
         picked.append(scored[len(picked) % len(scored)])
 
+    render_options = _brief_render_options(brief)
     text = _derive_overlay_text(title, game)
+    max_words = render_options.get("max_words")
+    if max_words and text:
+        text = " ".join(text.split()[:max_words])
     results: list[ThumbnailCandidate] = []
     concepts = [
         ("A", "clean", None),
@@ -166,8 +223,17 @@ def generate_three(
             w, h = img.size
             img = img.crop((int(w * 0.08), int(h * 0.08), int(w * 0.92), int(h * 0.92))).resize((1280, 720))
         if overlay:
-            position = "top" if style == "zoom_text_top" else "bottom"
-            img = _overlay_text(img, overlay, position)
+            position = render_options.get(
+                "position", "top" if style == "zoom_text_top" else "bottom"
+            )
+            img = _overlay_text(
+                img,
+                overlay,
+                position,
+                fill=render_options.get("fill", "white"),
+                stroke=render_options.get("stroke", "black"),
+                font_paths=render_options.get("font_paths"),
+            )
         final_path = str(out / f"thumb_{concept_id}.jpg")
         _save_jpeg_under_2mb(img, final_path)
         results.append(

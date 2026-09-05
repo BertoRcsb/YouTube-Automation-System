@@ -1,17 +1,70 @@
 from __future__ import annotations
 
+import base64
+import json
 import re
 import subprocess
+import urllib.request
 import zlib
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+
+import structlog
 
 from src.application.workflow.contracts import (
     ThumbnailConceptSet,
     ThumbnailEvaluation,
     ThumbnailResearch,
 )
+
+logger = structlog.get_logger(__name__)
+
+VISUAL_IDENTITY_CONFIG = Path("config/visual_identity.yaml")
+
+
+@dataclass(slots=True)
+class ThumbnailBrief:
+    """Distilled competitive-thumbnail patterns + the user's visual identity.
+
+    Patterns are MIRRORED from real top-performing niche thumbnails (layout,
+    text style, colors, framing) -- source assets are never copied. The
+    ``identity`` block carries the user's own fonts/colors/logo so generation
+    applies the observed patterns with the user's branding.
+    """
+
+    layout: str = ""
+    text_style: dict[str, Any] = field(default_factory=dict)
+    color_palette: list[str] = field(default_factory=list)
+    framing: str = ""
+    composition_notes: list[str] = field(default_factory=list)
+    evidence_video_ids: list[str] = field(default_factory=list)
+    data_source: str = "PATTERN_BASED_NO_WEB"
+    identity: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> ThumbnailBrief | None:
+        if not data:
+            return None
+        allowed = {f for f in cls.__dataclass_fields__}
+        return cls(**{k: v for k, v in data.items() if k in allowed})
+
+
+def load_visual_identity(config_path: Path | str = VISUAL_IDENTITY_CONFIG) -> dict[str, Any]:
+    """Load the user's visual identity + research config; empty dict if absent."""
+    try:
+        import yaml
+
+        path = Path(config_path)
+        if not path.exists():
+            return {}
+        return yaml.safe_load(path.read_text()) or {}
+    except Exception as exc:
+        logger.warning("visual_identity_config_load_failed", error=str(exc)[:200])
+        return {}
 
 
 def tie_break_seed(title: str, concept_id: str) -> int:
@@ -217,7 +270,20 @@ class FrameMiningService:
 class ThumbnailResearchService:
     """Builds a thumbnail-research artifact.
 
-    NOTE: this service makes ZERO HTTP/vidIQ calls. The pattern lists below
+    Two modes:
+
+    1. REAL competitive research (``build_researched``): when a YouTube
+       client and secret provider are supplied, searches top-viewed niche
+       videos ("{game} {content_type}") plus the configured reference
+       channels (config/visual_identity.yaml), downloads up to
+       ``max_thumbnails`` competitor thumbnail images and sends them to
+       Claude Vision to extract patterns (layout, text style, colors,
+       framing). Result is a ``ThumbnailBrief`` with
+       ``data_source="YOUTUBE_API_VISION"``. Patterns are mirrored; source
+       assets are never copied. On ANY failure it degrades gracefully to
+       mode 2.
+
+    2. Synthesized fallback (``build``): ZERO HTTP calls. The pattern lists below
     are curated local heuristics (a static knowledge base), not live
     competitive research. The payload is marked with
     ``status="SYNTHESIZED_LOCAL"`` / ``data_source="PATTERN_BASED_NO_WEB"``
@@ -232,6 +298,198 @@ class ThumbnailResearchService:
     through it is left as a follow-up; honest status marking is the
     minimum fix for now.
     """
+
+    def __init__(
+        self,
+        youtube_client=None,
+        secret_provider=None,
+        config_path: Path | str = VISUAL_IDENTITY_CONFIG,
+        vision_model: str = "claude-sonnet-4-5",
+    ):
+        self.youtube_client = youtube_client
+        self.secret_provider = secret_provider
+        self.config = load_visual_identity(config_path)
+        self.vision_model = vision_model
+
+    # ------------------------------------------------------------------
+    # Real competitive research (YouTube search + Claude Vision)
+    # ------------------------------------------------------------------
+
+    def _reference_channels_for(self, game: str | None) -> list[str]:
+        channels = []
+        for entry in self.config.get("reference_channels", []) or []:
+            ref_game = str(entry.get("game", "")).lower()
+            if not game or not ref_game or ref_game in game.lower():
+                channels.append(str(entry.get("channel", "")))
+        return [c for c in channels if c]
+
+    def _search_niche_videos(self, query: str, max_results: int = 8) -> list[dict[str, Any]]:
+        research_cfg = self.config.get("research", {}) or {}
+        request = self.youtube_client.service.search().list(
+            part="snippet",
+            q=query,
+            type="video",
+            order=research_cfg.get("search_order", "viewCount"),
+            regionCode=research_cfg.get("region", "BR"),
+            maxResults=max_results,
+        )
+        response = request.execute()
+        results = []
+        for item in response.get("items", []):
+            snippet = item.get("snippet", {})
+            thumbs = snippet.get("thumbnails", {})
+            thumb_url = (thumbs.get("high") or thumbs.get("medium") or thumbs.get("default") or {}).get("url")
+            video_id = item.get("id", {}).get("videoId")
+            if video_id and thumb_url:
+                results.append({
+                    "video_id": video_id,
+                    "title": snippet.get("title"),
+                    "channel": snippet.get("channelTitle"),
+                    "thumbnail_url": thumb_url,
+                })
+        return results
+
+    @staticmethod
+    def _download_thumbnail(url: str, timeout: float = 15.0) -> bytes | None:
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as resp:  # noqa: S310 - i.ytimg.com thumbnail fetch
+                return resp.read()
+        except Exception as exc:
+            logger.warning("thumbnail_download_failed", url=url, error=str(exc)[:200])
+            return None
+
+    async def _extract_patterns_with_vision(
+        self, images: list[tuple[str, bytes]], game: str | None
+    ) -> dict[str, Any]:
+        import anthropic
+
+        api_key = await self.secret_provider.get("anthropic_api_key")
+        client = anthropic.Anthropic(api_key=api_key)
+        content: list[dict[str, Any]] = []
+        for video_id, data in images:
+            content.append({"type": "text", "text": f"Competitor thumbnail (video {video_id}):"})
+            content.append({
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": "image/jpeg",
+                    "data": base64.standard_b64encode(data).decode(),
+                },
+            })
+        content.append({
+            "type": "text",
+            "text": (
+                f"These are top-performing YouTube gaming thumbnails in the {game or 'gaming'} niche. "
+                "Extract the shared winning PATTERNS (never assets) so a designer can mirror the style "
+                "with their own branding. Answer ONLY with JSON: "
+                '{"layout": "...", "text_style": {"case": "...", "max_words": 3, "placement": "...", '
+                '"weight": "..."}, "color_palette": ["#RRGGBB", ...], "framing": "...", '
+                '"composition_notes": ["...", "..."], "dominant_visual_patterns": ["..."], '
+                '"saturated_patterns": ["..."], "emerging_patterns": ["..."]}'
+            ),
+        })
+        message = client.messages.create(
+            model=self.vision_model,
+            max_tokens=800,
+            messages=[{"role": "user", "content": content}],
+        )
+        text = "".join(block.text for block in message.content if hasattr(block, "text"))
+        start = text.find("{")
+        end = text.rfind("}")
+        return json.loads(text[start : end + 1])
+
+    async def build_researched(
+        self,
+        *,
+        run_id: str,
+        video_id: str,
+        title: str,
+        game: str | None,
+        content_type: str | None = None,
+        evidence_ids: list[str],
+        queries_used: list[str],
+    ) -> ThumbnailResearch:
+        """Real competitive research; falls back to synthesized on any failure."""
+        try:
+            if self.youtube_client is None or self.secret_provider is None:
+                raise RuntimeError("youtube_client/secret_provider unavailable")
+
+            research_cfg = self.config.get("research", {}) or {}
+            max_thumbnails = int(research_cfg.get("max_thumbnails", 8))
+
+            queries = [" ".join(part for part in [game, content_type] if part).strip() or (title or "gaming")]
+            queries += [f"{channel} {game or ''}".strip() for channel in self._reference_channels_for(game)]
+
+            results: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            for query in queries:
+                for item in self._search_niche_videos(query, max_results=max_thumbnails):
+                    if item["video_id"] not in seen:
+                        seen.add(item["video_id"])
+                        results.append(item)
+
+            images: list[tuple[str, bytes]] = []
+            for item in results:
+                if len(images) >= max_thumbnails:
+                    break
+                data = self._download_thumbnail(item["thumbnail_url"])
+                if data:
+                    images.append((item["video_id"], data))
+            if not images:
+                raise RuntimeError("no competitor thumbnails could be downloaded")
+
+            patterns = await self._extract_patterns_with_vision(images, game)
+            evidence_video_ids = [vid for vid, _ in images]
+            brief = ThumbnailBrief(
+                layout=str(patterns.get("layout", "")),
+                text_style=dict(patterns.get("text_style") or {}),
+                color_palette=list(patterns.get("color_palette") or []),
+                framing=str(patterns.get("framing", "")),
+                composition_notes=list(patterns.get("composition_notes") or []),
+                evidence_video_ids=evidence_video_ids,
+                data_source="YOUTUBE_API_VISION",
+                identity=dict(self.config.get("identity") or {}),
+            )
+            payload = {
+                "status": "RESEARCHED",
+                "data_source": "YOUTUBE_API_VISION",
+                "niche": game or "gaming",
+                "game": game,
+                "queries_used": queries,
+                "evidence_video_ids": evidence_video_ids,
+                "dominant_visual_patterns": list(patterns.get("dominant_visual_patterns") or []),
+                "saturated_patterns": list(patterns.get("saturated_patterns") or []),
+                "emerging_patterns": list(patterns.get("emerging_patterns") or []),
+                "audience_intent": "DISCOVERY",
+                "primary_keyword": title,
+                "secondary_keywords": [game, "PS5", "gameplay"] if game else ["PS5", "gameplay"],
+                "brief": brief.to_dict(),
+            }
+            return ThumbnailResearch(
+                run_id=run_id,
+                video_id=video_id,
+                source_agent="thumbnail_research_service",
+                payload=payload,
+                evidence_ids=tuple(evidence_ids),
+            )
+        except Exception as exc:
+            logger.warning(
+                "thumbnail_research_fallback_synthesized",
+                error=str(exc)[:200],
+                game=game,
+            )
+            return self.build(
+                run_id=run_id,
+                video_id=video_id,
+                title=title,
+                game=game,
+                evidence_ids=evidence_ids,
+                queries_used=queries_used,
+            )
+
+    # ------------------------------------------------------------------
+    # Synthesized fallback (no HTTP) -- honest local heuristics
+    # ------------------------------------------------------------------
 
     def build(self, *, run_id: str, video_id: str, title: str, game: str | None, evidence_ids: list[str], queries_used: list[str]) -> ThumbnailResearch:
         payload = {

@@ -108,7 +108,7 @@ def test_publish_local_golden_path(tmp_path, monkeypatch):
             "AUTO_PUBLISH": "false",
             "FINAL_PRIVACY": "public",
             "OPTIMIZATION_LEVEL": "MAX",
-            "GAME": "",
+            "GAME": "Arma Reforger",
         },
         catch_exceptions=False,
     )

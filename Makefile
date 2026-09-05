@@ -176,6 +176,8 @@ publish:
 	fi; \
 	docker compose exec -T api python3 -m src.interfaces.cli.main publish "$$VIDEO_ID"
 
+# Defaults use real AI (AI_PROVIDER=claude, ENABLE_WHISPER=true).
+# AI_PROVIDER=local and ENABLE_WHISPER=false remain available as offline/CI fallbacks.
 publish-local:
 ifndef VIDEO_PATH
 	$(error VIDEO_PATH is required)
@@ -185,8 +187,8 @@ endif
 		-e FINAL_PRIVACY="$${FINAL_PRIVACY:-public}" \
 		-e OPTIMIZATION_LEVEL="$${OPTIMIZATION_LEVEL:-MAX}" \
 		-e GAME="$${GAME:-}" \
-		-e AI_PROVIDER="$${AI_PROVIDER:-local}" \
-		-e ENABLE_WHISPER="$${ENABLE_WHISPER:-false}" \
+		-e AI_PROVIDER="$${AI_PROVIDER:-claude}" \
+		-e ENABLE_WHISPER="$${ENABLE_WHISPER:-true}" \
 		-e AUTO_PUBLISH="false" \
 		api python3 -m src.interfaces.cli.main publish-local "$(VIDEO_PATH)" \
 		--final-privacy "$${FINAL_PRIVACY:-public}" \

@@ -69,7 +69,7 @@ def _invoke_publish_local(tmp_path, monkeypatch, fake_client, run_id: str, *, ma
             "AUTO_PUBLISH": "false",
             "FINAL_PRIVACY": "public",
             "OPTIMIZATION_LEVEL": "MAX",
-            "GAME": "",
+            "GAME": "Arma Reforger",
         },
     )
     if result.exit_code == 0:
@@ -158,7 +158,7 @@ def test_vidiq_unavailable_degrades(tmp_path, monkeypatch):
             "AUTO_PUBLISH": "false",
             "FINAL_PRIVACY": "public",
             "OPTIMIZATION_LEVEL": "MAX",
-            "GAME": "",
+            "GAME": "Arma Reforger",
             "SKIP_VIDIQ": "false",
         },
     )
@@ -197,7 +197,7 @@ def test_vidiq_insufficient_credits_degrades(tmp_path, monkeypatch):
             "AUTO_PUBLISH": "false",
             "FINAL_PRIVACY": "public",
             "OPTIMIZATION_LEVEL": "MAX",
-            "GAME": "",
+            "GAME": "Arma Reforger",
             "SKIP_VIDIQ": "false",
         },
     )

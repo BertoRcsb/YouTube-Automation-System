@@ -1,0 +1,30 @@
+# Visual identity + competitive thumbnail-research configuration.
+#
+# The research service MIRRORS patterns (layout, text style, colors, framing)
+# observed in top-performing niche thumbnails -- it NEVER copies source assets.
+# The `identity` block below is merged into every ThumbnailBrief so generated
+# thumbnails always carry the user's own fonts/colors/logo.
+
+identity:
+  fonts:
+    # Absolute paths preferred; fall back to bundled system fonts if missing.
+    primary: "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+    fallback: "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+  brand_colors:
+    text_fill: "#FFFFFF"       # main overlay text color
+    text_stroke: "#000000"     # outline color for readability
+    accent: "#FF4D00"          # brand accent (placeholder)
+  logo_path: "assets/branding/logo.png"  # placeholder; optional
+
+research:
+  max_thumbnails: 8            # images downloaded + sent to Claude Vision
+  region: "BR"
+  search_order: "viewCount"    # top-viewed niche videos
+
+# Niche reference channels whose current thumbnail style should be analyzed
+# (patterns only -- never asset reuse).
+reference_channels:
+  - channel: "PsiSyn"
+    game: "Arma"
+  - channel: "jackfrags"
+    game: "Battlefield"

@@ -21,6 +21,11 @@ from typing import Any
 import click
 import structlog
 
+from src.domain.services.value_signal_mapping import (
+    derive_signal_cut_windows,
+    derive_signal_protect_windows,
+)
+
 logger = structlog.get_logger(__name__)
 
 PREPARE_STEPS = [
@@ -181,12 +186,24 @@ def _ts_seconds(ts: Any) -> float:
     return float(ts)
 
 
-def build_keep_segments(pacing_issues: list[dict[str, Any]], duration: float) -> list[tuple[float, float]]:
-    """Keep everything except high-confidence low-value ranges."""
+def build_keep_segments(
+    pacing_issues: list[dict[str, Any]],
+    duration: float,
+    value_signals: list[dict[str, Any]] | None = None,
+) -> list[tuple[float, float]]:
+    """Keep everything except high-confidence low-value ranges.
+
+    High-confidence negative value signals (DEAD_TIME/REPETITION) add cut
+    windows; positive signals (TENSION/PAYOFF/ACTION/...) protect overlapping
+    windows from those cuts. Empty value_signals keeps legacy behavior.
+    """
     cuts = sorted(
-        (max(float(p["start"]), 0.0), min(float(p["end"]), duration))
-        for p in pacing_issues
-        if float(p.get("severity", 0.0)) >= 0.6 and float(p["end"]) > float(p["start"])
+        [
+            (max(float(p["start"]), 0.0), min(float(p["end"]), duration))
+            for p in pacing_issues
+            if float(p.get("severity", 0.0)) >= 0.6 and float(p["end"]) > float(p["start"])
+        ]
+        + derive_signal_cut_windows(value_signals or [], duration)
     )
     merged_cuts: list[list[float]] = []
     for start, end in cuts:
@@ -210,8 +227,13 @@ def build_highlight_keep_segments(
     key_moments: list[dict[str, Any]],
     duration: float,
     max_segments: int = 12,
+    value_signals: list[dict[str, Any]] | None = None,
 ) -> list[tuple[float, float]]:
-    """Build an edited long-form cut from real high-value moments."""
+    """Build an edited long-form cut from real high-value moments.
+
+    High-confidence positive value signals add protected keep windows on top
+    of the key-moment windows; empty value_signals keeps legacy behavior.
+    """
     moments = sorted(
         [
             item
@@ -221,10 +243,11 @@ def build_highlight_keep_segments(
         key=lambda item: float(item.get("confidence", 0.0)),
         reverse=True,
     )
-    if not moments:
+    protect_windows = derive_signal_protect_windows(value_signals or [], duration)
+    if not moments and not protect_windows:
         return [(0.0, duration)]
 
-    windows = []
+    windows = list(protect_windows)
     for item in moments[:max_segments]:
         center = float(item["seconds"])
         before = 18.0 if center > 45.0 else min(center, 8.0)
@@ -297,6 +320,41 @@ def _edit_decisions(keeps: list[tuple[float, float]], cuts: list[dict[str, Any]]
     return sorted(decisions, key=lambda item: (item["start"], item["decision"] != "CUT"))
 
 
+IDENTITY_CONFIDENCE_THRESHOLD = 0.6
+
+
+def _resolve_effective_game(store: "PipelineRunStore", user_game: str) -> str:
+    """Resolve the game with precedence: user input > confident identity > fail.
+
+    Raises ClickException with an actionable message when the game cannot be
+    determined instead of silently falling back to a placeholder.
+    """
+    if user_game:
+        return user_game
+
+    identity_data = store.get("content_identity") or {}
+    identity_game = str(identity_data.get("game") or "").strip()
+    try:
+        identity_confidence = float(identity_data.get("confidence", 0.0))
+    except (TypeError, ValueError):
+        identity_confidence = 0.0
+    if identity_game and identity_confidence >= IDENTITY_CONFIDENCE_THRESHOLD:
+        return identity_game
+
+    stored_game = str(store.state.get("game") or "").strip()
+    if stored_game and stored_game != "Unknown Game":
+        return stored_game
+
+    guess = f" Best low-confidence guess: {identity_game!r} ({identity_confidence:.2f})." if identity_game else ""
+    store.mark("ANALYZE", "FAILED", reason="content identity could not be determined")
+    raise click.ClickException(
+        "ANALYZE failed: could not identify the game with enough confidence "
+        f"(threshold {IDENTITY_CONFIDENCE_THRESHOLD}).{guess} "
+        "Pass --game (or set the GAME env var), or configure a semantic provider "
+        "(e.g. AI_PROVIDER=claude) so the game can be identified from the footage."
+    )
+
+
 async def _select_ai_provider():
     from src.infrastructure.ai.provider_factory import build_ai_provider
     from src.interfaces.cli.main import get_secret_provider
@@ -319,17 +377,17 @@ async def _run_prepare(
     if not source.exists():
         raise click.ClickException(f"VIDEO_PATH not found: {video_file}")
 
-    # No hardcoded game brand default: if not explicitly provided (--game/GAME env)
-    # or previously stored on the run, use a neutral placeholder rather than
-    # guessing a specific title. Real game identification belongs to analysis,
-    # not a CLI default.
-    game = (game or "").strip() or "Unknown Game"
+    # No hardcoded game brand default. Precedence for the effective game:
+    # explicit --game/GAME env > confident ContentIdentity from analysis
+    # (confidence >= IDENTITY_CONFIDENCE_THRESHOLD) > fail ANALYZE with an
+    # actionable message. Real identification belongs to analysis, not a default.
+    user_game = (game or "").strip()
 
     store.state.update(
         {
             "input": str(source),
             "source_type": "LOCAL",
-            "game": game,
+            "game": user_game or store.state.get("game") or "",
             "final_privacy": final_privacy,
             "optimization_level": optimization_level,
         }
@@ -358,7 +416,7 @@ async def _run_prepare(
             video_id=run_id,
             metadata={
                 "title": base_title,
-                "game": game,
+                "game": user_game or "Unknown Game",
                 "enable_whisper": os.getenv("ENABLE_WHISPER", "false").lower() == "true",
             },
             ai_provider=provider,
@@ -409,10 +467,30 @@ async def _run_prepare(
                 for issue in analysis.pacing_issues
             ],
         )
+        store.put(
+            "value_signals",
+            [
+                {
+                    "seconds": _ts_seconds(signal.timestamp),
+                    "type": signal.signal_type,
+                    "confidence": signal.confidence,
+                    "description": signal.description,
+                    "source": "LOCAL_ASSET",
+                }
+                for signal in getattr(analysis, "value_signals", [])
+            ],
+        )
         store.put("engagement_score", analysis.engagement_score)
         store.put("analysis_capability", analysis.capability)
+        identity = getattr(analysis, "identity", None)
+        if identity is not None:
+            store.put("content_identity", identity.to_dict())
         store.mark("ANALYZE", "DONE")
         click.echo(f"ANALYZE done: {probe.width}x{probe.height}, {probe.duration_seconds:.2f}s")
+
+    game = _resolve_effective_game(store, user_game)
+    store.state["game"] = game
+    store.save()
 
     if not store.done("RESEARCH"):
         store.mark("RESEARCH", "RUNNING")
@@ -437,9 +515,14 @@ async def _run_prepare(
         store.mark("EDIT_PLAN", "RUNNING")
         duration = float(store.get("duration"))
         pacing = store.get("pacing_issues", [])
-        keeps = build_keep_segments(pacing, duration)
+        value_signals = store.get("value_signals", [])
+        keeps = build_keep_segments(pacing, duration, value_signals=value_signals)
         if duration >= 900 and len(keeps) == 1 and keeps[0][0] <= 1.0 and keeps[0][1] >= duration - 1.0:
-            keeps = build_highlight_keep_segments(store.get("key_moments", []), duration)
+            keeps = build_highlight_keep_segments(
+                store.get("key_moments", []),
+                duration,
+                value_signals=value_signals,
+            )
         decisions = _edit_decisions(keeps, pacing, duration)
         store.put("keep_segments", keeps)
         store.put("edit_decisions", decisions)
@@ -493,14 +576,39 @@ async def _run_prepare(
         }
         market_research = store.get("research", {})
         packaging_decision = store.get("seo", {})
-        thumbnail_research = ThumbnailResearchService().build(
+        identity = store.get("content_identity") or {}
+        research_game = str(identity.get("game") or game or "") or None
+        research_content_type = str(identity.get("content_type") or "") or None
+        try:
+            from src.infrastructure.youtube.youtube_client import YouTubeClient
+            from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
+
+            credentials = await YouTubeOAuthClient(get_secret_provider()).get_authenticated_service()
+            research_yt_client = YouTubeClient(credentials)
+        except Exception as exc:
+            click.echo(f"thumbnail research: YouTube client unavailable, synthesized fallback ({str(exc)[:120]})")
+            research_yt_client = None
+        thumbnail_research = await ThumbnailResearchService(
+            youtube_client=research_yt_client,
+            secret_provider=get_secret_provider(),
+        ).build_researched(
             run_id=run_id,
             video_id=run_id,
             title=store.get("final_title"),
-            game=game,
+            game=research_game,
+            content_type=research_content_type,
             evidence_ids=[],
-            queries_used=[base_title, game] if game else [base_title],
+            queries_used=_unique_strings(
+                [
+                    base_title,
+                    game,
+                    str(identity.get("subject") or ""),
+                    str(research_content_type or ""),
+                ]
+            ),
         )
+        thumbnail_brief = thumbnail_research.payload.get("brief")
+        store.put("thumbnail_brief", thumbnail_brief)
         thumbnail_concepts = ThumbnailConceptService().build(
             run_id=run_id,
             video_id=run_id,
@@ -522,6 +630,7 @@ async def _run_prepare(
             title=store.get("final_title"),
             game=game,
             output_dir=str(_storage() / "thumbnails_generated" / run_id),
+            brief=thumbnail_brief,
         )
         winner = await thumbnail_generator.choose_best(candidates, store.get("final_title"), get_secret_provider())
         store.put(
@@ -652,22 +761,25 @@ async def _collect_research(
 
     if not skip_vidiq:
         try:
+            from src.infrastructure.vidiq.lifecycle import open_vidiq_client
             from src.interfaces.cli.vidiq_commands import (
                 _credits_authorized,
                 build_vidiq_client,
                 build_vidiq_provider,
             )
 
-            client = build_vidiq_client(interactive=False)
-            provider = build_vidiq_provider(client, allow_credits=_credits_authorized())
-            seeds = _content_research_terms(
-                base_title=base_title,
-                game=game,
-                transcript=transcript,
-                key_moments=key_moments or [],
-                video_summary=video_summary or {},
-            )
-            result = await provider.run_research([seed for seed in seeds if seed], region="BR")
+            async with open_vidiq_client(build_vidiq_client(interactive=False)) as client:
+                provider = build_vidiq_provider(client, allow_credits=_credits_authorized())
+                seeds = _content_research_terms(
+                    base_title=base_title,
+                    game=game,
+                    transcript=transcript,
+                    key_moments=key_moments or [],
+                    video_summary=video_summary or {},
+                )
+                result = await provider.run_research(
+                    [seed for seed in seeds if seed], region="BR"
+                )
             research["vidiq"] = {"status": "AVAILABLE", "data": result}
         except Exception as exc:
             research["vidiq"] = {"status": "SKIPPED", "reason": str(exc)[:400]}
@@ -705,6 +817,9 @@ def _content_research_terms(
 
 async def _generate_seo(store: PipelineRunStore, base_title: str, game: str) -> dict[str, Any]:
     transcript = store.get("transcript", "")
+    identity = store.get("content_identity") or {}
+    identity_subject = str(identity.get("subject") or "").strip()
+    identity_content_type = str(identity.get("content_type") or "").strip()
     research = store.get("research", {})
     search_titles = [
         item.get("title", "")
@@ -751,7 +866,9 @@ async def _generate_seo(store: PipelineRunStore, base_title: str, game: str) -> 
 
         optimizer = PackagingOptimizer()
         bundle = MarketResearchBundle(
-            queries=[base_title, game] if game else [base_title],
+            queries=_unique_strings(
+                [base_title, game, identity_subject, f"{game} {identity_content_type}".strip()]
+            ),
             sources=[
                 {"status": research.get("youtube_search", {}).get("status", "UNAVAILABLE"), "evidence": research.get("youtube_search", {})},
                 {"status": research.get("youtube_trending", {}).get("status", "UNAVAILABLE"), "evidence": research.get("youtube_trending", {})},
@@ -832,13 +949,19 @@ async def _generate_seo(store: PipelineRunStore, base_title: str, game: str) -> 
         result = await provider.generate_seo(
             title=base_title,
             transcript=f"{context}\n\nTranscript:\n{transcript}",
-            metadata={"game": game, "description": "", "existing_tags": []},
+            metadata={
+                "game": game,
+                "subject": identity_subject,
+                "content_type": identity_content_type,
+                "description": "",
+                "existing_tags": [],
+            },
         )
         title_candidates = [*title_candidates, *list(result.title_candidates or [])]
         title_candidates = _unique_strings([item[:100] for item in title_candidates if item])
         selected = title_candidates[0] if title_candidates else base_title
         tags = []
-        for tag in [*market_words, *result.tags, game, "gameplay", "gaming", "pt br"]:
+        for tag in [*market_words, *result.tags, game, identity_content_type, "gameplay", "gaming", "pt br"]:
             clean = str(tag).strip()
             if clean and clean.lower() not in {item.lower() for item in tags}:
                 tags.append(clean)

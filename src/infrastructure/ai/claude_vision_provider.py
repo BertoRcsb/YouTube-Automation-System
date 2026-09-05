@@ -20,6 +20,7 @@ from src.application.ports.video_understanding_provider import (
     ProviderCapabilityError,
     TransientProviderError,
 )
+from src.domain.value_objects.content_identity import ContentIdentity
 from src.domain.value_objects.timestamp import Timestamp
 from src.infrastructure.video.ffmpeg_processor import FrameSample
 
@@ -109,6 +110,7 @@ class ClaudeVisionProvider:
             all_scenes = []
             raw_key_moments: list[dict[str, Any]] = []
             engagement_scores = []
+            identity_candidates: list[ContentIdentity] = []
 
             for batch_start in range(0, len(frame_samples), self.max_frames_per_batch):
                 batch_end = min(batch_start + self.max_frames_per_batch, len(frame_samples))
@@ -133,6 +135,9 @@ class ClaudeVisionProvider:
                     all_scenes.extend(result.get("scenes", []))
                     raw_key_moments.extend(result.get("key_moments", []))
                     engagement_scores.append(result.get("engagement_score", 0.5))
+                    identity = self._parse_identity(result.get("identity"))
+                    if identity is not None:
+                        identity_candidates.append(identity)
 
             # Aggregate results
             avg_engagement = (
@@ -187,6 +192,11 @@ class ClaudeVisionProvider:
                 capability="AVAILABLE",
                 scenes=all_scenes,
                 value_signals=value_signals,
+                identity=(
+                    max(identity_candidates, key=lambda item: item.confidence)
+                    if identity_candidates
+                    else None
+                ),
             )
 
         except anthropic.RateLimitError as exc:
@@ -362,7 +372,14 @@ Format your response as a valid JSON object with this structure:
     }}
   ],
   "engagement_score": <float 0-1>,
-  "recommendations": [<string>, ...]
+  "recommendations": [<string>, ...],
+  "identity": {{
+    "game": "<string: exact name of the game shown in the frames; identify it yourself from HUD, UI, art style and transcript — do not just repeat the provided metadata if it says Unknown; null if you cannot tell>",
+    "subject": "<string: what this video is about, one short phrase>",
+    "content_type": "<string: gameplay, highlights, tutorial, review, vlog, etc>",
+    "confidence": <float 0-1: how sure you are about the game identification>,
+    "evidence": [<string: short reasons, e.g. 'Arma Reforger HUD visible', 'narrator names the game'>]
+  }}
 }}"""
 
         # Call Claude with vision capability
@@ -415,6 +432,28 @@ Format your response as a valid JSON object with this structure:
         except anthropic.APIError as exc:
             logger.error("claude_batch_error", error=str(exc))
             raise
+
+    @staticmethod
+    def _parse_identity(raw: Any) -> ContentIdentity | None:
+        """Defensively parse the model's identity block; None on missing/invalid data."""
+        if not isinstance(raw, dict):
+            return None
+        game = raw.get("game")
+        if not isinstance(game, str) or not game.strip() or game.strip().lower() in {"null", "none", "unknown", "unknown game"}:
+            return None
+        evidence = raw.get("evidence")
+        if not isinstance(evidence, (list, tuple)):
+            evidence = ()
+        try:
+            return ContentIdentity(
+                game=game,
+                subject=str(raw.get("subject") or ""),
+                content_type=str(raw.get("content_type") or ""),
+                confidence=raw.get("confidence", 0.0),
+                evidence=tuple(str(item) for item in evidence),
+            )
+        except (TypeError, ValueError):
+            return None
 
     @staticmethod
     def _normalize_frame_samples(frames_analysis: dict[str, Any] | None) -> list[FrameSample]:
