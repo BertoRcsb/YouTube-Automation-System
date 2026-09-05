@@ -21,6 +21,7 @@ import os
 
 from src.application.ports.ai_provider import AiProvider
 from src.application.ports.secret_provider import SecretProvider
+from src.application.ports.vision_provider import VisionProvider
 
 
 def build_ai_provider(secret_provider: SecretProvider) -> AiProvider:
@@ -33,3 +34,23 @@ def build_ai_provider(secret_provider: SecretProvider) -> AiProvider:
     from src.infrastructure.ai.local_visual_provider import LocalVisualAiProvider
 
     return LocalVisualAiProvider()
+
+
+def build_vision_provider(secret_provider: SecretProvider) -> VisionProvider:
+    """Select the image VisionProvider (thumbnail selection / pattern research).
+
+    - "anthropic" (alias "claude"): Claude Vision over the Anthropic API.
+    - anything else / "local" (default): deterministic no-network fallback
+      that returns no verdict, so callers use their local heuristics.
+
+    Adding OpenAI/Gemini later is a new implementation class + entry here.
+    """
+    provider_name = os.getenv("AI_PROVIDER", "local").strip().lower()
+    if provider_name in ("anthropic", "claude"):
+        from src.infrastructure.ai.claude_vision_image_provider import ClaudeVisionImageProvider
+
+        return ClaudeVisionImageProvider(secret_provider)
+
+    from src.infrastructure.ai.claude_vision_image_provider import LocalVisionProvider
+
+    return LocalVisionProvider()

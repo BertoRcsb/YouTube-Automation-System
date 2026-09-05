@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import base64
-import json
 import re
 import subprocess
 import urllib.request
@@ -305,11 +303,16 @@ class ThumbnailResearchService:
         secret_provider=None,
         config_path: Path | str = VISUAL_IDENTITY_CONFIG,
         vision_model: str = "claude-sonnet-4-5",
+        vision_provider=None,
     ):
         self.youtube_client = youtube_client
         self.secret_provider = secret_provider
         self.config = load_visual_identity(config_path)
         self.vision_model = vision_model
+        # VisionProvider port (src.application.ports.vision_provider). When
+        # None, one is built lazily from the composition-root factory using
+        # secret_provider (preserves the historical constructor signature).
+        self.vision_provider = vision_provider
 
     # ------------------------------------------------------------------
     # Real competitive research (YouTube search + Claude Vision)
@@ -358,45 +361,32 @@ class ThumbnailResearchService:
             logger.warning("thumbnail_download_failed", url=url, error=str(exc)[:200])
             return None
 
+    def _get_vision_provider(self):
+        if self.vision_provider is None:
+            from src.infrastructure.ai.provider_factory import build_vision_provider
+
+            self.vision_provider = build_vision_provider(self.secret_provider)
+        return self.vision_provider
+
     async def _extract_patterns_with_vision(
         self, images: list[tuple[str, bytes]], game: str | None
     ) -> dict[str, Any]:
-        import anthropic
-
-        api_key = await self.secret_provider.get("anthropic_api_key")
-        client = anthropic.Anthropic(api_key=api_key)
-        content: list[dict[str, Any]] = []
-        for video_id, data in images:
-            content.append({"type": "text", "text": f"Competitor thumbnail (video {video_id}):"})
-            content.append({
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": "image/jpeg",
-                    "data": base64.standard_b64encode(data).decode(),
-                },
-            })
-        content.append({
-            "type": "text",
-            "text": (
-                f"These are top-performing YouTube gaming thumbnails in the {game or 'gaming'} niche. "
-                "Extract the shared winning PATTERNS (never assets) so a designer can mirror the style "
-                "with their own branding. Answer ONLY with JSON: "
-                '{"layout": "...", "text_style": {"case": "...", "max_words": 3, "placement": "...", '
-                '"weight": "..."}, "color_palette": ["#RRGGBB", ...], "framing": "...", '
-                '"composition_notes": ["...", "..."], "dominant_visual_patterns": ["..."], '
-                '"saturated_patterns": ["..."], "emerging_patterns": ["..."]}'
-            ),
-        })
-        message = client.messages.create(
-            model=self.vision_model,
-            max_tokens=800,
-            messages=[{"role": "user", "content": content}],
+        labeled = [(f"Competitor thumbnail (video {video_id}):", data) for video_id, data in images]
+        prompt = (
+            f"These are top-performing YouTube gaming thumbnails in the {game or 'gaming'} niche. "
+            "Extract the shared winning PATTERNS (never assets) so a designer can mirror the style "
+            "with their own branding. Answer ONLY with JSON: "
+            '{"layout": "...", "text_style": {"case": "...", "max_words": 3, "placement": "...", '
+            '"weight": "..."}, "color_palette": ["#RRGGBB", ...], "framing": "...", '
+            '"composition_notes": ["...", "..."], "dominant_visual_patterns": ["..."], '
+            '"saturated_patterns": ["..."], "emerging_patterns": ["..."]}'
         )
-        text = "".join(block.text for block in message.content if hasattr(block, "text"))
-        start = text.find("{")
-        end = text.rfind("}")
-        return json.loads(text[start : end + 1])
+        patterns = await self._get_vision_provider().analyze_images(labeled, prompt, max_tokens=800)
+        if not patterns:
+            # Empty verdict (e.g. local no-network provider): treat as failure
+            # so build_researched degrades to the SYNTHESIZED_LOCAL brief.
+            raise RuntimeError("vision provider returned no patterns")
+        return patterns
 
     async def build_researched(
         self,

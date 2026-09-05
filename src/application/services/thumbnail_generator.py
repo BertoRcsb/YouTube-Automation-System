@@ -1,12 +1,12 @@
 """Generate 3 real thumbnail candidates from video frames and pick the best via Claude Vision."""
 
-import base64
-import json
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import structlog
+
+from src.application.ports.vision_provider import VisionProvider
 
 logger = structlog.get_logger(__name__)
 
@@ -248,39 +248,30 @@ def generate_three(
     return results
 
 
-async def choose_best(candidates: list[ThumbnailCandidate], title: str, secret_provider) -> ThumbnailCandidate:
-    """Pick the winner via Claude Vision; fallback to local metric score."""
-    try:
-        import anthropic
+async def choose_best(
+    candidates: list[ThumbnailCandidate],
+    title: str,
+    vision_provider: VisionProvider | None = None,
+) -> ThumbnailCandidate:
+    """Pick the winner via the vision port; fallback to local metric score.
 
-        api_key = await secret_provider.get("anthropic_api_key")
-        client = anthropic.Anthropic(api_key=api_key)
-        content: list = []
-        for c in candidates:
-            data = base64.standard_b64encode(Path(c.image_path).read_bytes()).decode()
-            content.append({"type": "text", "text": f"Thumbnail {c.concept_id}:"})
-            content.append({
-                "type": "image",
-                "source": {"type": "base64", "media_type": "image/jpeg", "data": data},
-            })
-        content.append({
-            "type": "text",
-            "text": (
-                f'Video title: "{title}". You are judging YouTube gaming thumbnails. '
-                "Criteria: mobile readability at small size, clear single subject, emotion/action, "
-                "high contrast, text (if any) readable and not redundant with the title. "
-                'Answer ONLY with JSON: {"winner": "A"|"B"|"C", "reasons": ["...", "..."]}'
-            ),
-        })
-        message = client.messages.create(
-            model="claude-sonnet-4-5",
-            max_tokens=300,
-            messages=[{"role": "user", "content": content}],
+    vision_provider follows the src.application.ports.vision_provider
+    contract (injected by the composition root via build_vision_provider).
+    None or an empty verdict ({}) means "no verdict" -> metric fallback.
+    """
+    try:
+        if vision_provider is None:
+            raise RuntimeError("no vision provider injected")
+        images = [
+            (f"Thumbnail {c.concept_id}:", Path(c.image_path).read_bytes()) for c in candidates
+        ]
+        prompt = (
+            f'Video title: "{title}". You are judging YouTube gaming thumbnails. '
+            "Criteria: mobile readability at small size, clear single subject, emotion/action, "
+            "high contrast, text (if any) readable and not redundant with the title. "
+            'Answer ONLY with JSON: {"winner": "A"|"B"|"C", "reasons": ["...", "..."]}'
         )
-        text = "".join(block.text for block in message.content if hasattr(block, "text"))
-        start = text.find("{")
-        end = text.rfind("}")
-        verdict = json.loads(text[start : end + 1])
+        verdict = await vision_provider.analyze_images(images, prompt, max_tokens=300)
         winner_id = str(verdict.get("winner", "")).strip().upper()
         for c in candidates:
             if c.concept_id == winner_id:

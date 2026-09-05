@@ -33,6 +33,13 @@ def _approve_test_store(store: PipelineRunStore, tmp_path) -> None:
     thumbnail.write_bytes(b"real-thumbnail-test-fixture")
     store.put("rendered_file", str(rendered))
     store.put("thumbnail_winner", str(thumbnail))
+    # This suite exercises the WAIT_PROCESSING gate; give the run a passing
+    # publication score so the (separately tested) SCORE_GATE lets it through.
+    store.put("publication_score", 95.0)
+    store.put(
+        "publication_score_breakdown",
+        {"score": 95.0, "threshold": 70, "passes": True, "breakdown": {}, "weakest_components": []},
+    )
     manifest = _publication_manifest(store)
     manifest_hash = _manifest_sha256(manifest)
     store.put("publication_manifest", manifest)

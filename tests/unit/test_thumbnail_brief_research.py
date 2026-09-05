@@ -1,10 +1,9 @@
 """Phase 4: real competitive thumbnail research feeding the generator.
 
-All tests are fixture/mocked -- no network, no real YouTube or Anthropic calls.
+All tests are fixture/mocked -- no network, no real YouTube or vision calls.
+Vision is mocked at the VisionProvider port boundary (not anthropic internals).
 """
 
-import json
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -49,8 +48,16 @@ class _FakeSecretProvider:
         return "fake-api-key"
 
 
-def _fake_anthropic_message(payload: dict):
-    return SimpleNamespace(content=[SimpleNamespace(text=json.dumps(payload))])
+class _FakeVisionProvider:
+    """VisionProvider port fake returning a fixed JSON verdict."""
+
+    def __init__(self, payload: dict):
+        self.payload = payload
+        self.calls: list[tuple[int, str]] = []
+
+    async def analyze_images(self, images, prompt, *, max_tokens=800):
+        self.calls.append((len(images), prompt))
+        return self.payload
 
 
 @pytest.fixture
@@ -85,14 +92,10 @@ async def test_researched_brief_built_from_mocked_search_and_vision(config_path)
         youtube_client=_fake_youtube_client(["vidA", "vidB", "vidC"]),
         secret_provider=_FakeSecretProvider(),
         config_path=config_path,
+        vision_provider=_FakeVisionProvider(VISION_PATTERNS),
     )
-    fake_client = MagicMock()
-    fake_client.messages.create.return_value = _fake_anthropic_message(VISION_PATTERNS)
 
-    with (
-        patch("anthropic.Anthropic", return_value=fake_client),
-        patch.object(ThumbnailResearchService, "_download_thumbnail", return_value=b"\xff\xd8jpegbytes"),
-    ):
+    with patch.object(ThumbnailResearchService, "_download_thumbnail", return_value=b"\xff\xd8jpegbytes"):
         research = await service.build_researched(
             run_id="run-1",
             video_id="vid-1",
@@ -123,14 +126,10 @@ async def test_researched_queries_include_reference_channel_for_matching_game(co
         youtube_client=yt,
         secret_provider=_FakeSecretProvider(),
         config_path=config_path,
+        vision_provider=_FakeVisionProvider(VISION_PATTERNS),
     )
-    fake_client = MagicMock()
-    fake_client.messages.create.return_value = _fake_anthropic_message(VISION_PATTERNS)
 
-    with (
-        patch("anthropic.Anthropic", return_value=fake_client),
-        patch.object(ThumbnailResearchService, "_download_thumbnail", return_value=b"img"),
-    ):
+    with patch.object(ThumbnailResearchService, "_download_thumbnail", return_value=b"img"):
         research = await service.build_researched(
             run_id="r",
             video_id="v",
@@ -265,3 +264,98 @@ def test_generate_three_unchanged_with_brief_none(tmp_path):
     overlays = [c.text_overlay for c in results if c.text_overlay]
     # legacy overlay derivation (not truncated to 1 word by any brief)
     assert overlays and all(len(o.split()) >= 1 for o in overlays)
+
+
+# ---------------------------------------------------------------------------
+# VisionProvider port: factory selection, choose_best via port, local fallback
+# ---------------------------------------------------------------------------
+
+
+def test_build_vision_provider_selects_impl_per_ai_provider(monkeypatch):
+    from src.infrastructure.ai.claude_vision_image_provider import (
+        ClaudeVisionImageProvider,
+        LocalVisionProvider,
+    )
+    from src.infrastructure.ai.provider_factory import build_vision_provider
+
+    monkeypatch.setenv("AI_PROVIDER", "anthropic")
+    assert isinstance(build_vision_provider(_FakeSecretProvider()), ClaudeVisionImageProvider)
+    monkeypatch.setenv("AI_PROVIDER", "claude")
+    assert isinstance(build_vision_provider(_FakeSecretProvider()), ClaudeVisionImageProvider)
+    monkeypatch.setenv("AI_PROVIDER", "local")
+    assert isinstance(build_vision_provider(_FakeSecretProvider()), LocalVisionProvider)
+    monkeypatch.delenv("AI_PROVIDER")
+    assert isinstance(build_vision_provider(_FakeSecretProvider()), LocalVisionProvider)
+
+
+def _make_candidates(tmp_path):
+    from PIL import Image
+
+    from src.application.services.thumbnail_generator import ThumbnailCandidate
+
+    candidates = []
+    for i, concept in enumerate(["A", "B", "C"]):
+        path = tmp_path / f"thumb_{concept}.jpg"
+        Image.new("RGB", (64, 36), (i * 40, 80, 120)).save(path)
+        candidates.append(
+            ThumbnailCandidate(
+                concept_id=concept,
+                image_path=str(path),
+                source_timestamp=float(i),
+                text_overlay=None,
+                metrics={"score": 0.1 * (i + 1)},
+            )
+        )
+    return candidates
+
+
+@pytest.mark.asyncio
+async def test_choose_best_uses_vision_port_verdict(tmp_path):
+    from src.application.services.thumbnail_generator import choose_best
+
+    provider = _FakeVisionProvider({"winner": "b", "reasons": ["clearer subject"]})
+    winner = await choose_best(_make_candidates(tmp_path), "Some Title", vision_provider=provider)
+    assert winner.concept_id == "B"
+    assert winner.metrics["ai_reasons"] == ["clearer subject"]
+    assert provider.calls and provider.calls[0][0] == 3
+
+
+@pytest.mark.asyncio
+async def test_choose_best_empty_verdict_falls_back_to_metrics(tmp_path):
+    from src.application.services.thumbnail_generator import choose_best
+    from src.infrastructure.ai.claude_vision_image_provider import LocalVisionProvider
+
+    winner = await choose_best(_make_candidates(tmp_path), "Some Title", vision_provider=LocalVisionProvider())
+    assert winner.concept_id == "C"  # highest local metric score
+
+
+@pytest.mark.asyncio
+async def test_choose_best_no_provider_falls_back_to_metrics(tmp_path):
+    from src.application.services.thumbnail_generator import choose_best
+
+    winner = await choose_best(_make_candidates(tmp_path), "Some Title")
+    assert winner.concept_id == "C"
+
+
+@pytest.mark.asyncio
+async def test_local_vision_provider_degrades_research_to_synthesized(config_path):
+    from src.infrastructure.ai.claude_vision_image_provider import LocalVisionProvider
+
+    service = ThumbnailResearchService(
+        youtube_client=_fake_youtube_client(["vidA"]),
+        secret_provider=_FakeSecretProvider(),
+        config_path=config_path,
+        vision_provider=LocalVisionProvider(),
+    )
+    with patch.object(ThumbnailResearchService, "_download_thumbnail", return_value=b"img"):
+        research = await service.build_researched(
+            run_id="r",
+            video_id="v",
+            title="t",
+            game="Arma Reforger",
+            content_type="gameplay",
+            evidence_ids=[],
+            queries_used=[],
+        )
+    assert research.payload["status"] == "SYNTHESIZED_LOCAL"
+    assert research.payload["data_source"] == "PATTERN_BASED_NO_WEB"

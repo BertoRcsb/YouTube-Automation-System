@@ -588,9 +588,13 @@ async def _run_prepare(
         except Exception as exc:
             click.echo(f"thumbnail research: YouTube client unavailable, synthesized fallback ({str(exc)[:120]})")
             research_yt_client = None
+        from src.infrastructure.ai.provider_factory import build_vision_provider
+
+        vision_provider = build_vision_provider(get_secret_provider())
         thumbnail_research = await ThumbnailResearchService(
             youtube_client=research_yt_client,
             secret_provider=get_secret_provider(),
+            vision_provider=vision_provider,
         ).build_researched(
             run_id=run_id,
             video_id=run_id,
@@ -632,7 +636,9 @@ async def _run_prepare(
             output_dir=str(_storage() / "thumbnails_generated" / run_id),
             brief=thumbnail_brief,
         )
-        winner = await thumbnail_generator.choose_best(candidates, store.get("final_title"), get_secret_provider())
+        winner = await thumbnail_generator.choose_best(
+            candidates, store.get("final_title"), vision_provider=vision_provider
+        )
         store.put(
             "thumbnails",
             [
@@ -653,6 +659,13 @@ async def _run_prepare(
 
     if not store.done("QUALITY_GATE"):
         store.mark("QUALITY_GATE", "RUNNING")
+        quality = _compute_publication_quality(store)
+        store.put("publication_score", quality["score"])
+        store.put("publication_score_breakdown", quality)
+        click.echo(
+            f"PUBLICATION_SCORE: {quality['score']}/100 "
+            f"(threshold {quality['threshold']}, passes={quality['passes']})"
+        )
         problems = _quality_gate(store)
         store.put("quality_gate", {"status": "PASS" if not problems else "FAIL", "problems": problems})
         if problems:
@@ -1142,6 +1155,86 @@ def _moment_label(moments: list[dict[str, Any]]) -> str:
     return moment_type
 
 
+def _compute_publication_quality(store: PipelineRunStore) -> dict[str, Any]:
+    """Assemble available quality signals into the publication score.
+
+    Each component is best-effort: missing/broken signals become None and
+    are scored neutrally by compute_publication_score (never crash the gate).
+    """
+    from src.application.services.publication_score import compute_publication_score
+
+    engagement = store.get("engagement_score")
+    try:
+        engagement = None if engagement is None else float(engagement)
+    except (TypeError, ValueError):
+        engagement = None
+
+    identity = store.get("content_identity") or {}
+    try:
+        identity_confidence = float(identity["confidence"]) if "confidence" in identity else None
+    except (TypeError, ValueError):
+        identity_confidence = None
+
+    title_score: float | None = None
+    final_title = store.get("final_title") or ""
+    seo = store.get("seo") or {}
+    for item in seo.get("title_scoring") or []:
+        if isinstance(item, dict) and item.get("title") == final_title:
+            try:
+                title_score = float(item.get("score"))
+            except (TypeError, ValueError):
+                title_score = None
+            break
+    if title_score is None and final_title:
+        try:
+            from src.application.services.title_scorer import TitleScorer
+
+            title_score = float(
+                TitleScorer().score_title_candidate(final_title)["TITLE_SCORE"]
+            )
+        except Exception:
+            title_score = None
+
+    thumbnail_score: float | None = None
+    try:
+        evaluation = store.get("thumbnail_evaluation")
+        if not evaluation:
+            from src.application.services.thumbnail_pipeline import build_thumbnail_evaluation
+
+            concepts = (store.get("thumbnail_concepts") or {}).get("payload") or {}
+            winner_id = store.get("thumbnail_winner_concept")
+            concept = next(
+                (c for c in concepts.get("concepts", []) if c.get("concept_id") == winner_id),
+                concepts.get("winner"),
+            )
+            overlay = next(
+                (t.get("text_overlay") for t in store.get("thumbnails") or [] if t.get("concept") == winner_id),
+                None,
+            )
+            if concept:
+                evaluation = build_thumbnail_evaluation(
+                    run_id=str(store.run_id),
+                    video_id=str(store.run_id),
+                    evidence_ids=[],
+                    title=final_title,
+                    concept=concept,
+                    thumbnail_text=overlay,
+                    mobile_check=True,
+                ).payload
+                store.put("thumbnail_evaluation", evaluation)
+        gate = (evaluation or {}).get("gate") or {}
+        thumbnail_score = float(gate["score"]) if "score" in gate else None
+    except Exception:
+        thumbnail_score = None
+
+    return compute_publication_score(
+        engagement_score=engagement,
+        identity_confidence=identity_confidence,
+        title_score=title_score,
+        thumbnail_score=thumbnail_score,
+    )
+
+
 def _quality_gate(store: PipelineRunStore) -> list[str]:
     problems = []
     source_probe = store.get("source_probe") or {}
@@ -1165,6 +1258,27 @@ def _quality_gate(store: PipelineRunStore) -> list[str]:
     if not store.get("edit_decisions"):
         problems.append("EDIT_PLAN_MISSING")
     return problems
+
+
+def _publication_score_report_lines(store: PipelineRunStore) -> list[str]:
+    quality = store.get("publication_score_breakdown") or {}
+    if not quality:
+        return ["PUBLICATION_SCORE: NOT_COMPUTED"]
+    lines = [
+        "PUBLICATION_SCORE:",
+        f"score: {quality.get('score')}/100",
+        f"threshold: {quality.get('threshold')}",
+        f"passes: {quality.get('passes')}",
+        f"weakest_components: {', '.join(quality.get('weakest_components') or [])}",
+    ]
+    for name, item in (quality.get("breakdown") or {}).items():
+        lines.append(
+            f"{name}: score={item.get('score')} weight={item.get('weight')} status={item.get('status')}"
+        )
+    lines.append(
+        "public_gate: BLOCKS_PUBLIC_IF_BELOW_THRESHOLD (private/unlisted unaffected)"
+    )
+    return lines
 
 
 def _build_ready_report(store: PipelineRunStore) -> str:
@@ -1228,6 +1342,8 @@ def _build_ready_report(store: PipelineRunStore) -> str:
             "metadata_status: NOT_STARTED_READY_AFTER_QUALITY_GATE",
             "thumbnail_status: NOT_STARTED_READY_AFTER_QUALITY_GATE",
             "remote_verification: NOT_STARTED_READY_AFTER_QUALITY_GATE",
+            "",
+            *_publication_score_report_lines(store),
             "",
             "APPROVAL:",
             "auto_publish: disabled",
@@ -1333,6 +1449,44 @@ async def _run_remote(run_id: str) -> PipelineRunStore:
         click.echo("VERIFY_THUMBNAIL done")
 
     final_privacy = store.state.get("final_privacy", "public")
+
+    # Publication quality score gate: a video only goes PUBLIC if its
+    # composite score reaches the threshold. Mirrors the WAIT_PROCESSING
+    # safe path: the video stays PRIVATE, the step is marked BLOCKED, the
+    # human approve-run flow is unchanged. private/unlisted are unaffected.
+    if final_privacy == "public" and not store.done("SCORE_GATE"):
+        from src.application.services.publication_score import publication_score_threshold
+
+        quality = store.get("publication_score_breakdown")
+        if not quality:
+            quality = _compute_publication_quality(store)
+            store.put("publication_score", quality["score"])
+            store.put("publication_score_breakdown", quality)
+        score = float(quality["score"])
+        threshold = publication_score_threshold()
+        if score < threshold:
+            weakest = ", ".join(quality.get("weakest_components") or [])
+            message = (
+                f"publication_score {score} below threshold {threshold}; "
+                f"weakest components: {weakest}. Video stays PRIVATE."
+            )
+            store.mark(
+                "SCORE_GATE",
+                "BLOCKED",
+                score=score,
+                threshold=threshold,
+                weakest_components=quality.get("weakest_components") or [],
+                requested_privacy=final_privacy,
+            )
+            store.state["final_privacy"] = "private"
+            store.save()
+            final_privacy = "private"
+            click.echo(f"SCORE_GATE blocked: {message}")
+        else:
+            store.mark("SCORE_GATE", "DONE", score=score, threshold=threshold)
+            click.echo(f"SCORE_GATE done: {score} >= {threshold}")
+    elif final_privacy != "public":
+        store.mark("SCORE_GATE", "SKIPPED", reason=f"final_privacy={final_privacy}")
 
     # BLOCKER FIX (ERR-WS07-002): YouTube processing must complete before it is
     # safe to flip privacy away from private. Without this wait, a video whose

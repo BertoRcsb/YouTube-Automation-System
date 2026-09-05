@@ -120,6 +120,9 @@ def test_thumbnail_verify_fail_blocks_public(tmp_path, monkeypatch):
 
 
 def test_public_readback_fail_rolls_back(tmp_path, monkeypatch):
+    # These tests exercise the remote publish/rollback machinery; the
+    # publication SCORE_GATE has its own dedicated tests, so disable it here.
+    monkeypatch.setenv("PUBLICATION_SCORE_THRESHOLD", "0")
     fake_client = FakeYouTubeClient(credentials=SimpleNamespace(token="fake-token"), public_readback_fail=True)
     _, result = _invoke_publish_local(tmp_path, monkeypatch, fake_client, "e2e-readback-fail")
     assert result.exit_code != 0
@@ -128,6 +131,9 @@ def test_public_readback_fail_rolls_back(tmp_path, monkeypatch):
 
 
 def test_rollback_fail_marks_failed(tmp_path, monkeypatch):
+    # These tests exercise the remote publish/rollback machinery; the
+    # publication SCORE_GATE has its own dedicated tests, so disable it here.
+    monkeypatch.setenv("PUBLICATION_SCORE_THRESHOLD", "0")
     fake_client = FakeYouTubeClient(
         credentials=SimpleNamespace(token="fake-token"),
         public_readback_fail=True,
@@ -141,6 +147,9 @@ def test_rollback_fail_marks_failed(tmp_path, monkeypatch):
 
 
 def test_vidiq_unavailable_degrades(tmp_path, monkeypatch):
+    # These tests exercise the remote publish/rollback machinery; the
+    # publication SCORE_GATE has its own dedicated tests, so disable it here.
+    monkeypatch.setenv("PUBLICATION_SCORE_THRESHOLD", "0")
     fake_client = FakeYouTubeClient(credentials=SimpleNamespace(token="fake-token"))
     _wire_common_fakes(monkeypatch, fake_client)
     monkeypatch.setattr(
