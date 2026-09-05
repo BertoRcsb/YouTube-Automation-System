@@ -1,0 +1,9 @@
+title_max_chars: 60
+keyword_position: front
+description_hook_chars: 125
+tags_min: 10
+tags_max: 15
+thumbnail:
+  max_text_words: 4
+  high_contrast: true
+  face_or_action: true

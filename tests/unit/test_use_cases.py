@@ -5,7 +5,6 @@ from uuid import uuid4
 
 import pytest
 
-from src.application.use_cases.analytics.collect_analytics import CollectAnalyticsUseCase
 from src.application.use_cases.publishing.approve_video import ApproveVideoUseCase
 from src.application.use_cases.seo.generate_seo import (
     GenerateSeoUseCase,
@@ -217,77 +216,10 @@ class TestApproveVideoUseCase:
 
 
 # ============================================================================
-# TEST: CollectAnalyticsUseCase
+# NOTE: The old CollectAnalyticsUseCase stub (non-persisting, synthetic
+# engagement_rate) was replaced by the real CollectMetricsUseCase — see
+# tests/unit/test_collect_metrics.py for its coverage.
 # ============================================================================
-
-
-class TestCollectAnalyticsUseCase:
-    """Tests for CollectAnalyticsUseCase."""
-
-    @pytest.mark.asyncio
-    async def test_collect_analytics_success(self, sample_video, mock_video_repo):
-        """Test successful analytics collection."""
-        mock_video_repo.find_by_id.return_value = sample_video
-        use_case = CollectAnalyticsUseCase(mock_video_repo)
-
-        result = await use_case.execute(
-            video_id=sample_video.id.value,
-            views=1000,
-            likes=100,
-            comments=50,
-            shares=10,
-            watch_time_hours=500.0,
-            avg_view_duration_seconds=180.0,
-            ctr=0.05,
-        )
-
-        assert result["video_id"] == str(sample_video.id.value)
-        assert result["views"] == 1000
-        assert result["likes"] == 100
-        assert result["comments"] == 50
-        assert "engagement_rate" in result
-
-    @pytest.mark.asyncio
-    async def test_collect_analytics_video_not_found(self, mock_video_repo):
-        """Test analytics collection fails when video not found."""
-        video_id = uuid4()
-        mock_video_repo.find_by_id.return_value = None
-        use_case = CollectAnalyticsUseCase(mock_video_repo)
-
-        with pytest.raises(ValueError, match="Video .* not found"):
-            await use_case.execute(
-                video_id=video_id,
-                views=100,
-                likes=10,
-                comments=5,
-                shares=1,
-                watch_time_hours=50.0,
-                avg_view_duration_seconds=180.0,
-                ctr=0.01,
-            )
-
-    @pytest.mark.asyncio
-    async def test_collect_analytics_calculates_engagement_rate(
-        self, sample_video, mock_video_repo
-    ):
-        """Test that engagement rate is calculated."""
-        mock_video_repo.find_by_id.return_value = sample_video
-        use_case = CollectAnalyticsUseCase(mock_video_repo)
-
-        result = await use_case.execute(
-            video_id=sample_video.id.value,
-            views=1000,
-            likes=100,
-            comments=50,
-            shares=10,
-            watch_time_hours=500.0,
-            avg_view_duration_seconds=180.0,
-            ctr=0.05,
-        )
-
-        # Engagement rate should be present and calculable
-        assert "engagement_rate" in result
-        assert isinstance(result["engagement_rate"], (int, float))
 
 
 # ============================================================================

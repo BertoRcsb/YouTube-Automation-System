@@ -1,0 +1,28 @@
+tiktok:
+  aspect: "9:16"
+  width: 1080
+  height: 1920
+  min_s: 15
+  max_s: 60
+  sweet_spot_s: [15, 34]
+  caption_max_chars: 2200
+  caption_visible_chars: 100
+  hashtags_min: 3
+  hashtags_max: 5
+  rules:
+    - hook_first_3s
+    - loopable_ending
+reels:
+  aspect: "9:16"
+  width: 1080
+  height: 1920
+  min_s: 7
+  max_s: 60
+  sweet_spot_s: [7, 30]
+  caption_max_chars: 2200
+  caption_visible_chars: 125
+  hashtags_min: 3
+  hashtags_max: 8
+  rules:
+    - cta_in_caption
+    - cover_frame

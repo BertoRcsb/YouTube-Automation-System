@@ -156,6 +156,7 @@ class FakeYouTubeClient:
                 "description": data["snippet"].get("description"),
                 "tags": data["snippet"].get("tags"),
                 "category_id": data["snippet"].get("categoryId"),
+                "published_at": data["snippet"].get("publishedAt"),
                 "privacy_status": data["status"]["privacyStatus"],
                 "thumbnails": data.get("thumbnails", {}),
             }
@@ -165,6 +166,7 @@ class FakeYouTubeClient:
             "description": data["snippet"].get("description"),
             "tags": data["snippet"].get("tags"),
             "category_id": data["snippet"].get("categoryId"),
+            "published_at": data["snippet"].get("publishedAt"),
             "privacy_status": data["status"]["privacyStatus"],
             "thumbnails": data.get("thumbnails", {}),
         }

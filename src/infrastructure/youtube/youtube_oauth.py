@@ -1,3 +1,11 @@
+"""YouTube OAuth authentication and scope configuration.
+
+Environment variables:
+    YOUTUBE_OAUTH_INCLUDE_ANALYTICS: Set to "1" to include analytics scope (read-only).
+                                      Enables access to YouTube Analytics API v2.
+    YOUTUBE_OAUTH_MODE: Set to "write" to include write scope (force-ssl).
+"""
+
 import os
 
 import structlog

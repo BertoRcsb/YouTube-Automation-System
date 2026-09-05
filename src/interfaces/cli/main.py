@@ -12,6 +12,16 @@ import structlog
 from src.infrastructure.secrets.keyring_provider import KeyringSecretProvider
 from src.infrastructure.youtube.youtube_client import YouTubeClient
 from src.infrastructure.youtube.youtube_oauth import WRITE_SCOPE, YouTubeOAuthClient
+from src.application.services.optimization_flow import (
+    fetch_video_details,
+    write_snapshot,
+    build_optimization_proposal,
+    write_changeset,
+    load_latest_changeset,
+    compare_before_to_remote,
+    verify_after_publish,
+    changeset_dir,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -216,7 +226,7 @@ def optimize_max(video_id: str, dry_run: bool):
 
         youtube_data = None
         try:
-            youtube_data = asyncio.run(_fetch_video_details(video_id))
+            youtube_data = asyncio.run(fetch_video_details(video_id))
         except Exception:
             youtube_data = None
 
@@ -318,16 +328,16 @@ async def _list_videos():
 
 
 async def _inspect_video(video_id: str) -> dict:
-    detailed = await _fetch_video_details(video_id)
-    snapshot = _write_snapshot(video_id, detailed)
+    detailed = await fetch_video_details(video_id)
+    snapshot = write_snapshot(video_id, detailed)
     return {"video": detailed, "snapshot": snapshot}
 
 
 async def _optimize_video(video_id: str) -> dict:
-    detailed = await _fetch_video_details(video_id)
-    snapshot = _write_snapshot(video_id, detailed)
-    proposal = await _build_optimization_proposal(detailed)
-    changeset = _write_changeset(video_id, detailed, proposal, snapshot)
+    detailed = await fetch_video_details(video_id)
+    snapshot = write_snapshot(video_id, detailed)
+    proposal = await build_optimization_proposal(detailed)
+    changeset = write_changeset(video_id, detailed, proposal, snapshot)
     return {
         "video": detailed,
         "snapshot": snapshot,
@@ -335,108 +345,6 @@ async def _optimize_video(video_id: str) -> dict:
         "changeset": changeset,
         "real_ai_provider": "BLOCKED",
     }
-
-
-async def _fetch_video_details(video_id: str) -> dict:
-    oauth_client = YouTubeOAuthClient(get_secret_provider())
-    credentials = await oauth_client.get_authenticated_service()
-    youtube_client = YouTubeClient(credentials)
-    return await youtube_client.get_video_details(video_id)
-
-
-async def _build_optimization_proposal(video: dict) -> dict:
-    """Build an SEO optimization proposal derived from the video's real metadata.
-
-    Uses MetadataRecoverySeoProvider (real data: current title/description/tags),
-    never a hardcoded/branded placeholder unrelated to the actual video content.
-    """
-    from src.infrastructure.ai.real_seo_provider import MetadataRecoverySeoProvider
-
-    title = video["title"]
-    description = video.get("description") or ""
-    tags = video.get("tags") or []
-
-    provider = MetadataRecoverySeoProvider()
-    seo = await provider.generate_seo(
-        title=title,
-        transcript="",
-        metadata={
-            "game": video.get("game", "") or "",
-            "description": description,
-            "existing_tags": tags,
-        },
-    )
-
-    title_after = next(
-        (candidate for candidate in seo.title_candidates if candidate != title),
-        seo.title_candidates[0] if seo.title_candidates else title,
-    )
-
-    return {
-        "title_before": title,
-        "title_after": title_after,
-        "description_before": description,
-        "description_after": seo.description or description,
-        "tags_before": tags,
-        "tags_after": seo.tags or tags,
-    }
-
-
-def _write_snapshot(video_id: str, video: dict) -> dict:
-    snapshot = {
-        "video_id": video_id,
-        "title": video.get("title"),
-        "description": video.get("description"),
-        "tags": video.get("tags"),
-        "categoryId": video.get("category_id"),
-        "privacyStatus": video.get("privacy_status"),
-        "publishedAt": video.get("published_at"),
-        "defaultLanguage": video.get("default_language"),
-        "defaultAudioLanguage": video.get("default_audio_language"),
-        "remote_fetched_at": datetime.now(UTC).isoformat(),
-        "metadata": {
-            "duration": video.get("duration_seconds"),
-            "viewCount": video.get("view_count"),
-            "likeCount": video.get("like_count"),
-            "commentCount": video.get("comment_count"),
-            "thumbnails": video.get("thumbnails"),
-        },
-    }
-    payload = json.dumps(snapshot, sort_keys=True, ensure_ascii=True).encode("utf-8")
-    snapshot["checksum_sha256"] = hashlib.sha256(payload).hexdigest()
-    path = _changeset_dir() / f"{video_id}_snapshot.json"
-    path.write_text(json.dumps(snapshot, indent=2, ensure_ascii=False, sort_keys=True))
-    snapshot["path"] = str(path)
-    return snapshot
-
-
-def _write_changeset(video_id: str, video: dict, proposal: dict, snapshot: dict) -> dict:
-    changeset = {
-        "changeset_id": f"{video_id}-{snapshot['checksum_sha256'][:12]}",
-        "video_id": video_id,
-        "state": "READY_FOR_REVIEW",
-        "before": snapshot,
-        "after": {
-            "title": proposal["title_after"],
-            "description": proposal["description_after"],
-            "tags": proposal["tags_after"],
-        },
-        "preserved": {
-            "categoryId": video.get("category_id"),
-            "privacyStatus": video.get("privacy_status"),
-            "publishedAt": video.get("published_at"),
-        },
-    }
-    path = _changeset_dir() / f"{video_id}_changeset.json"
-    path.write_text(json.dumps(changeset, indent=2, ensure_ascii=False, sort_keys=True))
-    changeset["path"] = str(path)
-    return changeset
-
-
-def _changeset_dir() -> Path:
-    path = Path("storage/changesets")
-    path.mkdir(parents=True, exist_ok=True)
-    return path
 
 
 def _format_video_inspection(result: dict) -> str:
@@ -541,7 +449,7 @@ class RemoteStateChangedError(Exception):
 
 
 async def _publish_approved_metadata(video_id: str) -> dict:
-    path, changeset = _load_latest_changeset(video_id, "APPROVED")
+    path, changeset = load_latest_changeset(video_id, "APPROVED")
     oauth_client = YouTubeOAuthClient(get_secret_provider())
     credentials = await oauth_client.get_authenticated_service()
     if not _has_write_scope(credentials):
@@ -549,7 +457,7 @@ async def _publish_approved_metadata(video_id: str) -> dict:
 
     youtube_client = YouTubeClient(credentials)
     before_remote = await youtube_client.get_video_details(video_id)
-    guard_errors = _compare_before_to_remote(changeset, before_remote)
+    guard_errors = compare_before_to_remote(changeset, before_remote)
     if guard_errors:
         raise RemoteStateChangedError("\n".join(guard_errors))
 
@@ -570,7 +478,7 @@ async def _publish_approved_metadata(video_id: str) -> dict:
     _write_changeset_file(path, changeset)
 
     after_remote = await youtube_client.get_video_details(video_id)
-    verification_errors = _verify_after_publish(changeset, before_remote, after_remote)
+    verification_errors = verify_after_publish(changeset, before_remote, after_remote)
     if verification_errors:
         raise RuntimeError("\n".join(verification_errors))
 
@@ -610,27 +518,9 @@ def _has_write_scope(credentials) -> bool:
         return False
 
 
-def _load_latest_changeset(video_id: str, state: str) -> tuple[Path, dict]:
-    candidates: list[tuple[float, Path, dict]] = []
-    for path in _changeset_dir().glob(f"{video_id}*.json"):
-        if path.name.endswith("_snapshot.json"):
-            continue
-        try:
-            data = json.loads(path.read_text())
-        except json.JSONDecodeError:
-            continue
-        if data.get("video_id") == video_id and data.get("state") == state:
-            candidates.append((path.stat().st_mtime, path, data))
-
-    if not candidates:
-        raise FileNotFoundError(f"No {state} changeset found for {video_id}")
-    _, path, data = sorted(candidates, key=lambda item: item[0], reverse=True)[0]
-    return path, data
-
-
 def _mark_latest_changeset_failed(video_id: str, error: str) -> None:
     candidates = []
-    for path in _changeset_dir().glob(f"{video_id}*.json"):
+    for path in changeset_dir().glob(f"{video_id}*.json"):
         if path.name.endswith("_snapshot.json"):
             continue
         try:
@@ -650,51 +540,6 @@ def _mark_latest_changeset_failed(video_id: str, error: str) -> None:
 
 def _write_changeset_file(path: Path, changeset: dict) -> None:
     path.write_text(json.dumps(changeset, indent=2, ensure_ascii=False, sort_keys=True))
-
-
-def _compare_before_to_remote(changeset: dict, remote: dict) -> list[str]:
-    checks = [
-        ("title", "title"),
-        ("description", "description"),
-        ("tags", "tags"),
-        ("category_id", "category_id"),
-        ("default_language", "default_language"),
-        ("default_audio_language", "default_audio_language"),
-        ("privacy_status", "privacy_status"),
-        ("published_at", "published_at"),
-    ]
-    errors = []
-    for before_key, remote_key in checks:
-        before_value = _normalize_for_comparison(_before_value(changeset, before_key), before_key)
-        remote_value = _normalize_for_comparison(remote.get(remote_key), before_key)
-        if before_value != remote_value:
-            errors.append(
-                f"{before_key}: before={before_value!r} remote={remote_value!r}"
-            )
-    return errors
-
-
-def _verify_after_publish(changeset: dict, before_remote: dict, after_remote: dict) -> list[str]:
-    approved = changeset["after"]
-    errors = []
-    if _normalize_text(after_remote.get("title")) != _normalize_text(approved["title"]):
-        errors.append("title did not match approved value")
-    if _normalize_text(after_remote.get("description")) != _normalize_text(approved["description"]):
-        errors.append("description did not match approved value")
-    if _normalize_tags(after_remote.get("tags")) != _normalize_tags(approved["tags"]):
-        errors.append("tags did not match approved value")
-
-    unchanged_fields = [
-        "category_id",
-        "privacy_status",
-        "published_at",
-        "default_language",
-        "default_audio_language",
-    ]
-    for key in unchanged_fields:
-        if _normalize_field(after_remote.get(key), key) != _normalize_field(before_remote.get(key), key):
-            errors.append(f"{key} changed unexpectedly")
-    return errors
 
 
 def _before_value(changeset: dict, key: str):
@@ -821,7 +666,7 @@ def approve(video_id, approved_by):
         except ValueError:
             pass
 
-        path, changeset = _load_latest_changeset(video_id, "READY_FOR_REVIEW")
+        path, changeset = load_latest_changeset(video_id, "READY_FOR_REVIEW")
         click.echo("Approve Changeset")
         click.echo("=" * 50)
         click.echo(f"Changeset: {changeset.get('changeset_id')}")
@@ -1152,7 +997,7 @@ async def _upload_video(
         "seo_recommendations": seo_recommendations,
         "uploaded_at": datetime.now(UTC).isoformat(),
     }
-    path = _changeset_dir() / f"{video_id}_upload.json"
+    path = changeset_dir() / f"{video_id}_upload.json"
     path.write_text(json.dumps(changeset, indent=2, ensure_ascii=False, sort_keys=True))
 
     return {
@@ -1274,10 +1119,12 @@ from src.interfaces.cli.pipeline_commands import (  # noqa: E402
     register as _register_pipeline_commands,
 )
 from src.interfaces.cli.vidiq_commands import register as _register_vidiq_commands  # noqa: E402
+from src.interfaces.cli.growth_commands import register as _register_growth_commands  # noqa: E402
 
 _register_media_commands(cli)
 _register_vidiq_commands(cli)
 _register_pipeline_commands(cli)
+_register_growth_commands(cli)
 
 
 if __name__ == "__main__":

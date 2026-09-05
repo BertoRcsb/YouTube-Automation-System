@@ -1,0 +1,18 @@
+psisyn:
+  game: Arma
+  style:
+    - chaos_humor
+    - squad_moments
+  hashtag_seeds:
+    - arma
+    - armareforger
+    - milsim
+jackfrags:
+  game: Battlefield
+  style:
+    - cinematic
+    - informative
+  hashtag_seeds:
+    - battlefield
+    - bf
+    - fps

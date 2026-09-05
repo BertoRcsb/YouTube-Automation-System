@@ -1,0 +1,46 @@
+"""Tests for KnowledgeBase YAML loading and platform/SEO/niche rule access."""
+
+import pytest
+from src.application.services.knowledge_base import KnowledgeBase
+
+
+class TestKnowledgeBaseLoad:
+    """Test KnowledgeBase.load() with real config/knowledge YAMLs."""
+
+    def test_load_tiktok_platform_spec(self):
+        """TikTok spec: width, sweet_spot_s, hashtags_max."""
+        kb = KnowledgeBase.load(config_dir="config/knowledge")
+        tiktok_spec = kb.platform_spec("tiktok")
+
+        assert tiktok_spec["width"] == 1080
+        assert tiktok_spec["sweet_spot_s"] == [15, 34]
+        assert tiktok_spec["hashtags_max"] == 5
+
+    def test_load_reels_platform_spec(self):
+        """Reels spec: caption_visible_chars."""
+        kb = KnowledgeBase.load(config_dir="config/knowledge")
+        reels_spec = kb.platform_spec("reels")
+
+        assert reels_spec["caption_visible_chars"] == 125
+
+    def test_load_seo_rules(self):
+        """SEO rules: title_max_chars."""
+        kb = KnowledgeBase.load(config_dir="config/knowledge")
+        seo = kb.seo_rules()
+
+        assert seo["title_max_chars"] == 60
+
+    def test_load_niche_hints_arma(self):
+        """Niche hints for Arma: case-insensitive game match, has arma in hashtag_seeds."""
+        kb = KnowledgeBase.load(config_dir="config/knowledge")
+        hints = kb.niche_hints("Arma Reforger")
+
+        assert "hashtag_seeds" in hints
+        assert "arma" in hints["hashtag_seeds"]
+
+    def test_missing_config_dir_returns_empty_platform_spec(self):
+        """Missing config dir: no exception, platform_spec returns empty dict."""
+        kb = KnowledgeBase.load(config_dir="config/knowledge_nao_existe_xyz")
+        tiktok_spec = kb.platform_spec("tiktok")
+
+        assert tiktok_spec == {}

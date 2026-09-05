@@ -407,9 +407,9 @@ async def _resolve_video(video_id: str) -> dict:
         privacy = getattr(video, "privacy_status", None) or ("private" if source == "youtube_private" else None)
         if privacy is None and video.youtube_video_id:
             try:
-                from src.interfaces.cli.main import _fetch_video_details
+                from src.application.services.optimization_flow import fetch_video_details
 
-                details = await _fetch_video_details(video.youtube_video_id)
+                details = await fetch_video_details(video.youtube_video_id)
                 privacy = details.get("privacy_status")
             except Exception:
                 privacy = None
@@ -623,11 +623,11 @@ def process(video_id: str, timeout: float):
                 EvidenceValidationError,
                 YouTubeMaxOptimizer,
             )
-            from src.interfaces.cli.main import _fetch_video_details
+            from src.application.services.optimization_flow import fetch_video_details
 
             youtube_data = None
             try:
-                youtube_data = loop.run_until_complete(_fetch_video_details(info["youtube_video_id"]))
+                youtube_data = loop.run_until_complete(fetch_video_details(info["youtube_video_id"]))
             except Exception:
                 youtube_data = None
             report = YouTubeMaxOptimizer().build_report(info["youtube_video_id"], youtube_data)

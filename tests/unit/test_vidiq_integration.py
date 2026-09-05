@@ -884,7 +884,9 @@ class TestResolveVideo:
 
         monkeypatch.setattr(database_module, "get_db_context", lambda: FakeContext())
         monkeypatch.setattr(repo_module, "VideoRepositoryImpl", FakeRepo)
-        monkeypatch.setattr("src.interfaces.cli.main._fetch_video_details", fake_fetch_video_details)
+        monkeypatch.setattr(
+            "src.application.services.optimization_flow.fetch_video_details", fake_fetch_video_details
+        )
 
         resolved = await vidiq_commands._resolve_video(CANARY)
         assert resolved["source"] == "youtube_private"
