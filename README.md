@@ -24,6 +24,22 @@ Modular, secure, automated system for managing, analyzing, editing, SEO optimizi
 
 ## Quick Start
 
+### Windows (Docker Desktop)
+
+For a fresh Windows computer, see the [Windows setup guide](docs/WINDOWS_SETUP.md).
+It uses Docker Desktop so Python, FFmpeg, PostgreSQL, and Redis run in containers;
+YouTube OAuth must be authorized separately on each computer.
+
+```powershell
+git clone https://github.com/BertoRcsb/YouTube-Automation-System.git
+Set-Location YouTube-Automation-System
+.\scripts\setup_windows.ps1
+```
+
+### Linux/macOS
+
+Use the shell-based setup and `make` commands below.
+
 ### Setup
 
 ```bash
@@ -149,6 +165,7 @@ make clean          # Remove Python cache files
 - [Security Policy](SECURITY.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Development Guide](docs/DEVELOPMENT.md)
+- [Windows setup guide](docs/WINDOWS_SETUP.md)
 - [Operational handoff](docs/AI_HANDOFF.md)
 
 ## Security

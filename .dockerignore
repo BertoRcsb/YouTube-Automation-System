@@ -3,6 +3,7 @@
 .dockerignore
 .env
 .env.*
+.config/youtube-automation
 .venv
 venv
 ENV

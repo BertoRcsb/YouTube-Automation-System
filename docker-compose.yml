@@ -34,6 +34,8 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: youtube_api
+    env_file:
+      - .env
     environment:
       APP_ENV: development
       DATABASE_URL: postgresql://youtube:youtube@postgres:5432/youtube_automation
@@ -67,7 +69,7 @@ services:
     volumes:
       - .:/app
       - /app/__pycache__
-      - ${HOME}/.config/youtube-automation:/root/.config/youtube-automation
+      - ./.config/youtube-automation:/root/.config/youtube-automation
       - youtube_keyring_data:/root/.local/share/python_keyring
     command: python -m uvicorn src.interfaces.api.main:app --host 0.0.0.0 --port 8000 --reload
     healthcheck:
@@ -81,6 +83,8 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: youtube_worker
+    env_file:
+      - .env
     environment:
       APP_ENV: development
       DATABASE_URL: postgresql://youtube:youtube@postgres:5432/youtube_automation
@@ -114,7 +118,7 @@ services:
       - /app/__pycache__
       - ./storage:/app/storage
       - ./storage/models:/home/user/.cache/huggingface
-      - ${HOME}/.config/youtube-automation:/root/.config/youtube-automation
+      - ./.config/youtube-automation:/root/.config/youtube-automation
       - youtube_keyring_data:/root/.local/share/python_keyring
     command: python -m dramatiq src.interfaces.cli.workers --queues default --processes 1 --threads 4
     healthcheck:
