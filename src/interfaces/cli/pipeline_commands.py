@@ -937,35 +937,88 @@ async def _run_prepare(
         store.put("thumbnail_concepts", thumbnail_concepts.model_dump())
         moments = sorted(store.get("key_moments", []), key=lambda item: -float(item.get("confidence", 0)))
         timestamps = [float(item["seconds"]) for item in moments]
-        candidates = thumbnail_generator.generate_three(
-            video_path=str(source),
-            timestamps=timestamps,
-            duration=float(store.get("duration")),
-            title=store.get("final_title"),
-            game=game,
-            output_dir=str(_storage() / "thumbnails_generated" / run_id),
-            brief=thumbnail_brief,
-        )
-        winner = await thumbnail_generator.choose_best(
-            candidates, store.get("final_title"), vision_provider=vision_provider
-        )
-        store.put(
-            "thumbnails",
-            [
+
+        if os.getenv("THUMBNAIL_STUDIO_ENABLED", "true").strip().lower() not in ("0", "false", "no"):
+            from src.application.services.thumbnail_studio import StudioRequest, ThumbnailStudio
+
+            # series_template is populated once config/knowledge/series_templates.yaml + its loader
+            # exist (a later integration step); None is a fully supported input today (BriefBuilder
+            # falls back to generic defaults derived from title/game).
+            series_template = None
+            try:
+                from src.application.services.series_templates import SeriesTemplates
+
+                series_template = SeriesTemplates.load().match(research_game or game)
+            except ImportError:
+                pass
+            studio = ThumbnailStudio.from_env(get_secret_provider(), youtube_client=research_yt_client)
+            studio_result = await studio.run(
+                StudioRequest(
+                    run_id=run_id,
+                    output_dir=str(_storage() / "thumbnails_generated" / run_id),
+                    title=store.get("final_title"),
+                    game=research_game or game,
+                    identity=identity,
+                    key_moments=store.get("key_moments", []),
+                    duration=float(store.get("duration")) if store.get("duration") else None,
+                    video_path=str(source),
+                    rendered_path=store.get("rendered_file"),
+                    source_probe=store.get("source_probe") or {},
+                    brief=thumbnail_brief,
+                    research_payload=thumbnail_research.payload,
+                    concepts=thumbnail_concepts.payload.get("concepts", []),
+                    series_template=series_template,
+                )
+            )
+            store.put("thumbnails", [candidate.to_state_dict() for candidate in studio_result.candidates])
+            store.put("thumbnail_winner", studio_result.selected_path)
+            store.put("thumbnail_winner_concept", studio_result.selected_concept)
+            store.put("thumbnail_evaluation", studio_result.evaluation_payload)
+            store.put("package_pair_audit", studio_result.pair_audit)
+            store.put(
+                "thumbnail_studio",
                 {
-                    "concept": candidate.concept_id,
-                    "path": candidate.image_path,
-                    "source_timestamp": candidate.source_timestamp,
-                    "text_overlay": candidate.text_overlay,
-                    "metrics": candidate.metrics,
-                }
-                for candidate in candidates
-            ],
-        )
-        store.put("thumbnail_winner", winner.image_path)
-        store.put("thumbnail_winner_concept", winner.concept_id)
-        store.mark("THUMBNAILS", "DONE")
-        click.echo(f"THUMBNAILS done: winner {winner.concept_id} -> {winner.image_path}")
+                    "report": studio_result.report_path,
+                    "receipt": studio_result.receipt_path,
+                    "mode": studio_result.generation_mode,
+                    "costs": studio_result.costs,
+                },
+            )
+            store.mark("THUMBNAILS", "DONE", mode=studio_result.generation_mode)
+            click.echo(
+                f"THUMBNAILS done: winner {studio_result.selected_concept} -> {studio_result.selected_path} "
+                f"({studio_result.generation_mode})"
+            )
+        else:
+            candidates = thumbnail_generator.generate_three(
+                video_path=str(source),
+                timestamps=timestamps,
+                duration=float(store.get("duration")),
+                title=store.get("final_title"),
+                game=game,
+                output_dir=str(_storage() / "thumbnails_generated" / run_id),
+                brief=thumbnail_brief,
+            )
+            winner = await thumbnail_generator.choose_best(
+                candidates, store.get("final_title"), vision_provider=vision_provider
+            )
+            store.put(
+                "thumbnails",
+                [
+                    {
+                        "concept": candidate.concept_id,
+                        "path": candidate.image_path,
+                        "source_timestamp": candidate.source_timestamp,
+                        "text_overlay": candidate.text_overlay,
+                        "metrics": candidate.metrics,
+                    }
+                    for candidate in candidates
+                ],
+            )
+            store.put("thumbnail_winner", winner.image_path)
+            store.put("thumbnail_winner_concept", winner.concept_id)
+            store.mark("THUMBNAILS", "DONE")
+            click.echo(f"THUMBNAILS done: winner {winner.concept_id} -> {winner.image_path}")
 
     if not store.done("QUALITY_GATE"):
         store.mark("QUALITY_GATE", "RUNNING")
@@ -1578,6 +1631,9 @@ def _quality_gate(store: PipelineRunStore) -> list[str]:
         "channel_history",
         "publication_score",
         "vidiq quando",
+        "placeholder",
+        "optimized with",
+        "real-time analysis",
     )
     if any(marker in public_metadata for marker in forbidden_internal_markers):
         problems.append("PUBLIC_METADATA_LEAKS_INTERNAL_DIAGNOSTICS")
@@ -1604,7 +1660,8 @@ def _quality_gate(store: PipelineRunStore) -> list[str]:
         if not publication_quality.get("passes"):
             problems.append("PUBLICATION_SCORE_BELOW_90_OR_COMPONENT_MISSING")
         pair_audit = store.get("package_pair_audit") or {}
-        if pair_audit.get("pass") is not True or float(pair_audit.get("score") or 0) < 90:
+        pair_min = float(os.getenv("TITLE_THUMBNAIL_PAIR_MIN", "90"))
+        if pair_audit.get("pass") is not True or float(pair_audit.get("score") or 0) < pair_min:
             problems.append("TITLE_THUMBNAIL_PAIR_BELOW_90")
         transcript_segments = store.get("transcript_segments") or []
         duration_ms = int(float(source_probe.get("duration_seconds") or 0) * 1000)
@@ -1721,6 +1778,12 @@ def _build_ready_report(store: PipelineRunStore) -> str:
             f"candidates_generated: {len(thumbs)}",
             f"selected_asset: {store.get('thumbnail_winner')}",
             f"selected_concept: {store.get('thumbnail_winner_concept')}",
+            f"generation_mode: {(store.get('thumbnail_studio') or {}).get('mode', 'LEGACY')}",
+            f"studio_report: {(store.get('thumbnail_studio') or {}).get('report')}",
+            f"research_receipt: {(store.get('thumbnail_studio') or {}).get('receipt')}",
+            f"winner_score: {(store.get('thumbnail_evaluation') or {}).get('gate', {}).get('score')}",
+            f"pair_score: {(store.get('package_pair_audit') or {}).get('score')}",
+            f"costs: {(store.get('thumbnail_studio') or {}).get('costs')}",
             "upload_status: NOT_UPLOADED_REQUIRES_APPROVAL",
             "",
             "YOUTUBE:",

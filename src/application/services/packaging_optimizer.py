@@ -371,10 +371,6 @@ class PackagingOptimizer:
             lines.append("")
             lines.append("Keywords: " + ", ".join(keywords_list))
 
-        # Add footer
-        lines.append("")
-        lines.append("Video optimized with YouTube SEO MAX.")
-
         return "\n".join(lines)
 
     def _build_tags(
