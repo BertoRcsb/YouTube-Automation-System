@@ -87,6 +87,44 @@ async def test_generate_success(tmp_path):
     assert poll_count["n"] >= 1
 
 
+async def test_generate_parses_real_nested_job_poll_shape(tmp_path):
+    """Regression: the real vidiq_job_poll completion nests the tool's own
+    output one level deeper than a flat {"imageUrl": ...} -- the structured
+    content is {"data": {..., "result": {"imageUrl": ...}}}. Captured from a
+    real vidiq_generate_thumbnail run; a prior version of this parser only
+    checked payload["data"]["imageUrl"] and raised JobFailedError despite
+    the job having completed successfully (after real credits were spent).
+    """
+
+    def poll_response(args):
+        return _result(
+            structured={
+                "mcpJobId": "job-1",
+                "toolName": "vidiq_generate_thumbnail",
+                "status": "completed",
+                "result": {
+                    "videoId": "kpp5maZCiyg",
+                    "imageUrl": "https://example.com/real-shape-hero.png",
+                    "score": 91,
+                },
+            }
+        )
+
+    client = FakeMcpClient(
+        TOOLS,
+        {"vidiq_generate_thumbnail": _result(structured={"mcpJobId": "job-1"}), "vidiq_job_poll": poll_response},
+    )
+    guard = _guard()
+    store = VidIQJobStore(str(tmp_path))
+    tools = VidIQThumbnailTools(client, guard, job_store=store, known_costs={"vidiq_generate_thumbnail": 22.0}, poll_interval=0.001)
+
+    with patch("src.infrastructure.vidiq.thumbnail_tools._download", return_value=b"fakepngbytes") as mock_download:
+        image = await tools.generate(job_key="run1#concept_nested", prompt="a hero")
+
+    mock_download.assert_called_once_with("https://example.com/real-shape-hero.png")
+    assert image.image_bytes == b"fakepngbytes"
+
+
 async def test_generate_idempotent_single_submit(tmp_path):
     def poll_response(args):
         return _result(structured={"status": "completed", "imageUrl": "https://example.com/hero.jpg"})

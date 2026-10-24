@@ -222,11 +222,21 @@ async def _video_id_mode(
                 sections.append((round(start, 2), round(end, 2)))
         out_dir = _storage_root() / "thumbnails_generated" / f"video_{video_id}" / "refs"
         try:
-            frame_paths = downloader.download_sections(video_id, sections, out_dir)
+            section_paths = downloader.download_sections(video_id, sections, out_dir)
         except YtDlpError as exc:
             raise click.ClickException(str(exc)) from exc
-        if not frame_paths:
+        if not section_paths:
             raise click.ClickException("yt-dlp produced no reference frame/section files")
+
+        from src.application.services.thumbnail_generator import _extract_frame
+
+        frame_paths = []
+        for section_path in section_paths:
+            frame_path = section_path.with_suffix(".jpg")
+            if _extract_frame(str(section_path), 1.0, str(frame_path)):
+                frame_paths.append(frame_path)
+        if not frame_paths:
+            raise click.ClickException("could not extract any still frame from the downloaded sections")
         reference_frames = tuple(str(p) for p in frame_paths)
 
     from src.application.services.thumbnail_pipeline import ThumbnailConceptService, ThumbnailResearchService
@@ -307,8 +317,8 @@ async def _video_id_mode(
         vidiq_tools = await _maybe_build_vidiq_tools(options, secret_provider)
         if vidiq_tools is not None and old_bytes is not None:
             try:
-                old_score = await vidiq_tools.score(image=old_bytes, title=details.get("title"))
-                new_score = await vidiq_tools.score(image=Path(result.selected_path).read_bytes(), title=details.get("title"))
+                old_score = await vidiq_tools.score(image=old_bytes, title=details.get("title"), video_id=video_id)
+                new_score = await vidiq_tools.score(image=Path(result.selected_path).read_bytes(), title=details.get("title"), video_id=video_id)
                 click.echo(f"vidIQ score old={old_score.score} new={new_score.score}")
                 if new_score.score < old_score.score:
                     with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
@@ -446,8 +456,8 @@ def thumbnail_apply_cmd(video_id, image_path, keep_best, yes) -> None:
             options = StudioOptions.from_env()
             vidiq_tools = await _maybe_build_vidiq_tools(options, _secret_provider())
             if vidiq_tools is not None:
-                old_score = await vidiq_tools.score(image=old_bytes, title=details.get("title"))
-                new_score = await vidiq_tools.score(image=Path(image_path).read_bytes(), title=details.get("title"))
+                old_score = await vidiq_tools.score(image=old_bytes, title=details.get("title"), video_id=video_id)
+                new_score = await vidiq_tools.score(image=Path(image_path).read_bytes(), title=details.get("title"), video_id=video_id)
                 click.echo(f"vidIQ score old={old_score.score} new={new_score.score}")
                 if new_score.score < old_score.score:
                     with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
@@ -495,7 +505,7 @@ def thumbnail_score_cmd(image_path, video_id, no_vidiq) -> None:
                 if vidiq_tools is None:
                     click.echo("vidIQ not available/configured; skipping.")
                     return
-                score = await vidiq_tools.score(image=Path(image_path).read_bytes(), title=title)
+                score = await vidiq_tools.score(image=Path(image_path).read_bytes(), title=title, video_id=video_id)
                 click.echo(json.dumps(asdict(score) if hasattr(score, "__dataclass_fields__") else vars(score), indent=2, default=str))
 
             try:

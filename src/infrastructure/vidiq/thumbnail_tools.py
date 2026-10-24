@@ -122,10 +122,19 @@ class VidIQThumbnailTools:
         return self._to_generated_image(payload, tool_name=tool_name, prompt=feedback, cost=cost)
 
     def _to_generated_image(self, payload: dict[str, Any], *, tool_name: str, prompt: str, cost: float | None) -> GeneratedImage:
+        # The real vidIQ job-poll shape nests the tool's own output one level
+        # deeper than the MCP envelope: {"data": {"result": {"imageUrl": ...}}}
+        # (verified against a real vidiq_generate_thumbnail completion) --
+        # also tolerate a flatter {"data": {"imageUrl": ...}} or top-level
+        # shape in case the API changes.
         data = payload.get("data") if isinstance(payload, dict) else None
         image_url = None
         if isinstance(data, dict):
-            image_url = data.get("imageUrl") or data.get("image_url")
+            result = data.get("result")
+            if isinstance(result, dict):
+                image_url = result.get("imageUrl") or result.get("image_url")
+            if image_url is None:
+                image_url = data.get("imageUrl") or data.get("image_url")
         if image_url is None and isinstance(payload, dict):
             image_url = payload.get("imageUrl") or payload.get("image_url")
         if not image_url:
