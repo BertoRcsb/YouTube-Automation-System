@@ -481,10 +481,22 @@ async def _publish_approved_metadata(video_id: str) -> dict:
     changeset["applied_at"] = datetime.now(UTC).isoformat()
     _write_changeset_file(path, changeset)
 
-    after_remote = await youtube_client.get_video_details(video_id)
-    verification_errors = verify_after_publish(changeset, before_remote, after_remote)
-    if verification_errors:
-        raise RuntimeError("\n".join(verification_errors))
+    # YouTube's read-after-write is not always immediately consistent for
+    # snippet fields (title/description/tags): a read right after
+    # videos.update can still return the pre-update values for a few
+    # seconds. Retry a handful of times before concluding the write didn't
+    # take, rather than reporting a false publish failure for a write that
+    # actually succeeded.
+    retry_delays = (1.0, 2.0, 3.0, 5.0)
+    for attempt, delay in enumerate((0.0, *retry_delays)):
+        if delay:
+            await asyncio.sleep(delay)
+        after_remote = await youtube_client.get_video_details(video_id)
+        verification_errors = verify_after_publish(changeset, before_remote, after_remote)
+        if not verification_errors:
+            break
+        if attempt == len(retry_delays):
+            raise RuntimeError("\n".join(verification_errors))
 
     changeset["state"] = "VERIFIED"
     changeset["verified_at"] = datetime.now(UTC).isoformat()
