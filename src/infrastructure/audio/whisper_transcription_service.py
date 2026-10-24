@@ -1,5 +1,6 @@
 """Whisper-based audio transcription service using faster-whisper."""
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -7,8 +8,9 @@ import structlog
 
 logger = structlog.get_logger(__name__)
 
-# Lazy-load faster_whisper to avoid import overhead if not used
-_whisper_model = None
+# Lazy-load faster_whisper to avoid import overhead if not used. Cache by
+# model/device/compute tuple so retries cannot silently reuse the wrong model.
+_whisper_models = {}
 
 
 @dataclass
@@ -54,10 +56,14 @@ class WhisperTranscriptionService:
 
     def _get_model(self):
         """Lazily load and cache Whisper model (loaded once per process)."""
-        global _whisper_model
+        global _whisper_models
 
-        if _whisper_model is not None:
-            return _whisper_model
+        configured = Path(os.getenv("WHISPER_MODEL_PATH", "")).expanduser() if os.getenv("WHISPER_MODEL_PATH") else None
+        local_cache = Path.home() / ".cache" / f"faster-whisper-{self.model_size}"
+        model_source = configured if configured and configured.is_dir() else local_cache if local_cache.is_dir() else self.model_size
+        cache_key = (str(model_source), self.device, self.compute_type)
+        if cache_key in _whisper_models:
+            return _whisper_models[cache_key]
 
         try:
             from faster_whisper import WhisperModel
@@ -70,11 +76,11 @@ class WhisperTranscriptionService:
             )
 
             model = WhisperModel(
-                self.model_size,
+                str(model_source),
                 device=self.device,
                 compute_type=self.compute_type,
             )
-            _whisper_model = model
+            _whisper_models[cache_key] = model
             logger.info("whisper_model_loaded", model_size=self.model_size)
             return model
         except ImportError as exc:
@@ -107,7 +113,14 @@ class WhisperTranscriptionService:
             segments, info = model.transcribe(
                 str(audio_file),
                 language=self.language,  # None = auto-detect, or specify ISO-639-1 code (e.g. 'en', 'pt', 'es')
-                temperature=0.0,  # Deterministic (no randomness)
+                temperature=0.0,
+                beam_size=5,
+                vad_filter=True,
+                vad_parameters={"min_silence_duration_ms": 500},
+                condition_on_previous_text=False,
+                compression_ratio_threshold=2.4,
+                log_prob_threshold=-1.0,
+                no_speech_threshold=0.6,
             )
 
             # Collect segments

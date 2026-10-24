@@ -178,6 +178,8 @@ class YouTubeClient(YouTubeGatewayPort):
             thumbnails = snippet.get("thumbnails", {})
             return {
                 "video_id": item.get("id", video_id),
+                "channel_id": snippet.get("channelId"),
+                "channel_title": snippet.get("channelTitle"),
                 "title": snippet.get("title"),
                 "description": snippet.get("description"),
                 "tags": snippet.get("tags"),
@@ -218,6 +220,9 @@ class YouTubeClient(YouTubeGatewayPort):
         title: str,
         description: str,
         tags: list[str],
+        category_id: str | None = None,
+        default_language: str | None = None,
+        default_audio_language: str | None = None,
     ) -> dict[str, Any]:
         """Update only snippet metadata approved by a changeset."""
         try:
@@ -227,11 +232,11 @@ class YouTubeClient(YouTubeGatewayPort):
                 "title": title,
                 "description": description,
                 "tags": tags,
-                "categoryId": current_snippet.get("categoryId"),
+                "categoryId": category_id or current_snippet.get("categoryId"),
             }
-            for optional_key in ("defaultLanguage", "defaultAudioLanguage"):
-                if current_snippet.get(optional_key):
-                    snippet[optional_key] = current_snippet[optional_key]
+            snippet["defaultLanguage"] = default_language or current_snippet.get("defaultLanguage")
+            snippet["defaultAudioLanguage"] = default_audio_language or current_snippet.get("defaultAudioLanguage")
+            snippet = {key: value for key, value in snippet.items() if value is not None}
 
             request = self.service.videos().update(
                 part="snippet",
@@ -295,6 +300,8 @@ class YouTubeClient(YouTubeGatewayPort):
         tags: list[str],
         category_id: str = "20",
         privacy_status: str = "private",
+        default_language: str | None = None,
+        default_audio_language: str | None = None,
     ) -> str:
         """Upload a local video file via resumable upload. Returns the new video_id."""
         try:
@@ -310,6 +317,10 @@ class YouTubeClient(YouTubeGatewayPort):
                     "selfDeclaredMadeForKids": False,
                 },
             }
+            if default_language:
+                body["snippet"]["defaultLanguage"] = default_language
+            if default_audio_language:
+                body["snippet"]["defaultAudioLanguage"] = default_audio_language
             media = MediaFileUpload(file_path, chunksize=8 * 1024 * 1024, resumable=True)
             request = self.service.videos().insert(part="snippet,status", body=body, media_body=media)
 

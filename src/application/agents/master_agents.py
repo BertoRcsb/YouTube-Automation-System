@@ -29,6 +29,12 @@ class AgentOutput:
     result: AgentTaskResult
 
 
+def _subject(video: dict[str, Any]) -> str:
+    """Return a neutral subject; niche-specific defaults are forbidden."""
+    title = str(video.get("title") or "").strip()
+    return title or "the video content"
+
+
 class VideoForensicsAgent:
     def run(self, task: AgentTaskInput, *, video: dict[str, Any], analysis: dict[str, Any] | None = None) -> AgentOutput:
         duration = float(video.get("duration_seconds") or 0.0)
@@ -68,16 +74,17 @@ class VideoForensicsAgent:
 
 class NicheResearchAgent:
     def run(self, task: AgentTaskInput, *, video: dict[str, Any], market: str = "GLOBAL") -> AgentOutput:
-        queries = [video.get("title", ""), video.get("game", ""), f"{video.get('game', '')} {market}"]
+        subject = _subject(video)
+        queries = [subject, market]
         evidence_ids = list(task.previous_artifact_ids)
         payload = {
-            "niche": video.get("game") or "gaming",
+            "niche": subject,
             "market": market,
             "queries_used": [q for q in queries if q],
             "vidiq_status": "NOT_CONNECTED",
             "queries": {
-                "core": [video.get("game", ""), f"{video.get('game', '')} PS5"],
-                "mods": [f"{video.get('game', '')} mods"],
+                "core": [subject, market],
+                "mods": [],
             },
         }
         report = ResearchReport(
@@ -107,12 +114,8 @@ class CompetitorIntelligenceAgent:
             "tier_a_established": [],
             "tier_b_mid": [],
             "tier_c_breakout": [],
-            "market": "GLOBAL" if (video.get("game") or "").lower() != "arma reforger" else "BR",
-            "visual_patterns": [
-                "first-person or strong operator closeup",
-                "high-contrast action focus",
-                "short text or no text",
-            ],
+            "market": "GLOBAL",
+            "visual_patterns": ["subject-focused composition", "clear focal point", "legible mobile contrast"],
         }
         artifact = CompetitorReport(
             run_id=task.run_id,
@@ -137,12 +140,12 @@ class CompetitorIntelligenceAgent:
 class ContentStrategyAgent:
     def run(self, task: AgentTaskInput, *, video: dict[str, Any], research: dict[str, Any]) -> AgentOutput:
         payload = {
-            "audience": research.get("niche") or video.get("game") or "gaming",
-            "content_promise": f"Real gameplay em {video.get('game') or 'gaming'}",
-            "primary_emotion": "tension",
-            "secondary_emotion": "curiosity",
-            "story_angle": "evidence-first gameplay breakdown",
-            "search_angle": "PS5 console search intent",
+            "audience": research.get("niche") or _subject(video),
+            "content_promise": f"Conteúdo baseado no vídeo: {_subject(video)}",
+            "primary_emotion": "curiosity",
+            "secondary_emotion": "clarity",
+            "story_angle": "evidence-first content summary",
+            "search_angle": "subject-led search intent",
             "community_angle": "what the audience wants to see next",
         }
         artifact = ContentStrategy(
@@ -200,17 +203,14 @@ class StoryEditAgent:
 class SEOArchitectAgent:
     def run(self, task: AgentTaskInput, *, video: dict[str, Any], strategy: dict[str, Any]) -> AgentOutput:
         base_title = video.get("title") or "YouTube Video"
-        title_candidates = [
-            base_title,
-            f"{video.get('game') or 'Gaming'} no PS5: real gameplay",
-            f"{video.get('game') or 'Gaming'} em ação real no PS5",
-        ]
+        subject = _subject(video)
+        title_candidates = [base_title, subject, f"{subject} | análise e destaques"]
         payload = {
             "title_candidates": title_candidates,
             "description": strategy.get("content_promise") or base_title,
-            "keywords": [video.get("game"), "PS5", "gameplay"],
-            "tags": [video.get("game"), "PS5", "gameplay"],
-            "hashtags": ["#PS5", "#Gameplay"],
+            "keywords": [subject],
+            "tags": [subject],
+            "hashtags": [],
             "search_intent": "DISCOVERY",
             "score": 85,
             "chapters": [],
@@ -244,11 +244,11 @@ class ThumbnailResearchAgent:
         payload = {
             "queries_used": research.get("queries_used", []),
             "dominant_visual_patterns": [
-                "operator closeup",
-                "action in background",
-                "short text",
+                "clear subject focus",
+                "context in background",
+                "short or no text",
             ],
-            "saturated_patterns": ["generic soldier + explosion"],
+            "saturated_patterns": ["generic stock composition"],
             "emerging_patterns": ["real frame-first", "strong subject isolation"],
             "reference_count": 30,
         }
@@ -279,7 +279,7 @@ class ThumbnailConceptAgent:
                 "concept_id": "A",
                 "intent": "tension",
                 "primary_emotion": "tension",
-                "visual_story": "Close operator under fire with strong subject isolation",
+                "visual_story": "Primary subject with strong visual isolation",
                 "text_strategy": "0-3 words",
                 "expected_click_reason": "clear conflict",
             },
@@ -287,7 +287,7 @@ class ThumbnailConceptAgent:
                 "concept_id": "B",
                 "intent": "scale",
                 "primary_emotion": "spectacle",
-                "visual_story": "Vehicle or helicopter context with battlefield scale",
+                "visual_story": "Contextual scene showing the scale of the subject",
                 "text_strategy": "short label",
                 "expected_click_reason": "big scene",
             },
@@ -445,4 +445,3 @@ class QualityAuditor:
                 recommended_action=WorkflowState.QUALITY_AUDIT_PASSED.value,
             ),
         )
-

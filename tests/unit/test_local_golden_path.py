@@ -72,12 +72,15 @@ def test_quality_gate_requires_review_artifacts(tmp_path, monkeypatch):
     thumb.write_bytes(b"thumb")
     store.put("rendered_file", str(final))
     store.put("render_probe", {"has_audio": True, "height": 1080})
-    store.put("source_probe", {"height": 1080})
+    store.put("source_probe", {"height": 1080, "duration_seconds": 60})
     store.put("final_title", "Arma Reforger: combate intenso")
     store.put("final_description", "Descricao baseada em evidencias reais")
     store.put("final_tags", ["arma reforger"])
     store.put("thumbnail_winner", str(thumb))
     store.put("edit_decisions", [{"decision": "KEEP"}])
+    store.put("publication_score_breakdown", {"passes": True})
+    store.put("package_pair_audit", {"pass": True, "score": 95})
+    store.put("timeline_map", {"mappings": [{"start_ms": 0, "end_ms": 60000}]})
 
     assert _quality_gate(store) == []
 

@@ -85,7 +85,9 @@ class YouTubeOAuthClient:
         credentials = flow.run_local_server(
             host="localhost",
             bind_addr="0.0.0.0",
-            port=8889,
+            # Let the OS choose a free loopback port; fixed ports frequently
+            # remain occupied after an interrupted authorization attempt.
+            port=0,
             access_type="offline",
             prompt="consent",
             open_browser=not in_container,

@@ -444,6 +444,10 @@ class ActionRequiredWorkflowApprovalError(Exception):
     """Raised when a remote write is attempted without workflow approval."""
 
 
+class InvalidReleaseBindingError(ActionRequiredWorkflowApprovalError):
+    """Approval does not bind the exact immutable release being published."""
+
+
 class RemoteStateChangedError(Exception):
     """Raised when remote metadata differs from the approved BEFORE snapshot."""
 
@@ -913,40 +917,41 @@ async def _upload_video(
         raise ActionRequiredWorkflowApprovalError()
 
     from src.interfaces.cli import workflow_commands
+    from src.application.workflow.local_store import LocalRunStore
 
-    approval = await workflow_commands.approval_for_run(workflow_run_id)
+    approval = LocalRunStore().approval(workflow_run_id)
+    if approval is None:
+        approval = await workflow_commands.approval_for_run(workflow_run_id)
     if approval is None:
         raise ActionRequiredWorkflowApprovalError()
+
+    release, release_artifacts = _load_approved_release(workflow_run_id, approval)
+    if any(value is not None for value in (title, description, tags, thumbnail)):
+        raise InvalidReleaseBindingError(
+            "MAX publication accepts metadata only from the approved ReleaseManifest; "
+            "remove manual title/description/tags/thumbnail overrides"
+        )
+    try:
+        metadata = json.loads(Path(release_artifacts["metadata"]).read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        raise InvalidReleaseBindingError("approved metadata artifact is unreadable") from exc
+    final_title = metadata.get("title")
+    final_description = metadata.get("description")
+    final_tags = metadata.get("tags")
+    thumbnail = release_artifacts["thumbnail"]
+    if not isinstance(final_title, str) or not final_title.strip():
+        raise InvalidReleaseBindingError("approved metadata title is missing")
+    if not isinstance(final_description, str) or not final_description.strip():
+        raise InvalidReleaseBindingError("approved metadata description is missing")
+    if not isinstance(final_tags, list) or not final_tags:
+        raise InvalidReleaseBindingError("approved metadata tags are missing")
 
     oauth_client = YouTubeOAuthClient(get_secret_provider())
     credentials = await oauth_client.get_authenticated_service()
     if not _has_write_scope(credentials):
         raise ActionRequiredWriteOAuthError()
 
-    final_title = title
-    final_description = description
-    final_tags = tags
     seo_recommendations: list[str] = []
-
-    if final_title is None or final_description is None or final_tags is None:
-        from src.infrastructure.ai.real_seo_provider import MetadataRecoverySeoProvider
-
-        base_title = title or Path(file_path).stem.replace("_", " ").replace("OTIMIZADO", "").replace("YouTube", "").strip()
-        provider = MetadataRecoverySeoProvider()
-        seo = await provider.generate_seo(
-            title=base_title,
-            transcript="",
-            metadata={"game": game, "description": "", "existing_tags": []},
-        )
-        if final_title is None:
-            final_title = seo.title_candidates[0] if seo.title_candidates else base_title
-        if final_description is None:
-            final_description = seo.description
-            if seo.hashtags:
-                final_description = f"{final_description}\n\n{' '.join(seo.hashtags)}"
-        if final_tags is None:
-            final_tags = seo.tags
-        seo_recommendations = seo.recommendations
 
     youtube_client = YouTubeClient(credentials)
     # BLOCKER FIX (ERR-WS07-002): initial upload must ALWAYS be private, even
@@ -994,6 +999,16 @@ async def _upload_video(
         "description": final_description,
         "tags": final_tags,
         "thumbnail_set": thumbnail_set,
+        "workflow_run_id": workflow_run_id,
+        "release_id": release.release_id,
+        "release_spec_hash": release.spec_hash,
+        "release_hashes": {
+            "video": release.video_hash,
+            "metadata": release.metadata_hash,
+            "thumbnail": release.thumbnail_hash,
+            "timeline": release.timeline_hash,
+            "evidence": release.evidence_hash,
+        },
         "seo_recommendations": seo_recommendations,
         "uploaded_at": datetime.now(UTC).isoformat(),
     }
@@ -1010,6 +1025,48 @@ async def _upload_video(
         "privacy_status": upload_privacy_status,
         "requested_privacy": requested_privacy,
     }
+
+
+def _load_approved_release(run_id: str, approval: dict) -> tuple[object, dict[str, str]]:
+    """Load and verify the exact immutable release approved for this run."""
+    from src.application.workflow.release import ReleaseBuilder
+    from src.application.workflow.universal_contracts import ReleaseManifest
+
+    if approval.get("run_id") not in (None, run_id):
+        raise InvalidReleaseBindingError("approval run_id does not match requested run")
+    manifest_value = approval.get("release_manifest_path")
+    if not manifest_value:
+        raise InvalidReleaseBindingError("approval has no release_manifest_path")
+    manifest_path = Path(manifest_value)
+    if not manifest_path.is_absolute():
+        manifest_path = Path.cwd() / manifest_path
+    if not manifest_path.is_file():
+        raise InvalidReleaseBindingError("approved release manifest is missing")
+    try:
+        release = ReleaseManifest.model_validate(json.loads(manifest_path.read_text()))
+    except Exception as exc:
+        raise InvalidReleaseBindingError("approved release manifest is invalid") from exc
+    if release.release_id != approval.get("release_id"):
+        raise InvalidReleaseBindingError("approval release_id does not match manifest")
+    if release.release_id.startswith("simulation-"):
+        raise InvalidReleaseBindingError("simulation releases cannot authorize remote writes")
+    if approval.get("spec_hash") and approval["spec_hash"] != release.spec_hash:
+        raise InvalidReleaseBindingError("approval spec_hash does not match manifest")
+    artifacts = dict(approval.get("release_artifacts") or release.artifact_paths)
+    required = ("video", "metadata", "thumbnail", "timeline", "evidence")
+    if any(name not in artifacts for name in required):
+        raise InvalidReleaseBindingError("approval does not enumerate every release artifact")
+    normalized: dict[str, str] = {}
+    for name in required:
+        path = Path(artifacts[name])
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        if not path.is_file():
+            raise InvalidReleaseBindingError(f"release artifact missing: {name}")
+        normalized[name] = str(path)
+    if not ReleaseBuilder(release.spec_hash).verify(release, normalized):
+        raise InvalidReleaseBindingError("release artifact bytes do not match approved hashes")
+    return release, normalized
 
 
 def check_python() -> bool:
@@ -1112,6 +1169,93 @@ def check_worker() -> bool:
         return r.ping()
     except Exception:
         return False
+
+
+@cli.command("workflow-simulate")
+@click.option("--duration-ms", type=click.IntRange(min=1), required=True)
+@click.option("--run-id", default=None)
+@click.option("--store-root", default=".youtube-automation/runs", show_default=True)
+def workflow_simulate(duration_ms: int, run_id: str | None, store_root: str) -> None:
+    """Execute the universal MAX graph locally without remote writes."""
+    from src.interfaces.cli.workflow_commands import simulate_max
+
+    result = simulate_max(duration_ms, run_id=run_id, store_root=store_root)
+    click.echo(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+
+
+@cli.command("workflow-validate-spec")
+@click.option("--path", "spec_path", type=click.Path(exists=True, dir_okay=False), default=None)
+def workflow_validate_spec(spec_path: str | None) -> None:
+    """Validate the versioned workflow DAG without starting a run."""
+    from src.application.workflow.spec_compiler import WorkflowSpecCompiler
+
+    path = Path(spec_path) if spec_path else Path(__file__).resolve().parents[3] / "config" / "workflows" / "youtube_max_v1.yaml"
+    spec, spec_hash = WorkflowSpecCompiler().compile(path)
+    click.echo(json.dumps({"spec_id": spec["spec_id"], "version": spec["version"], "spec_hash": spec_hash}, indent=2))
+
+
+@cli.command("workflow-start")
+@click.argument("input_path", type=click.Path(exists=True, dir_okay=False))
+@click.option("--mode", type=click.Choice(["MAX"]), default="MAX", show_default=True)
+@click.option("--dry-run", is_flag=True, help="Run locally and stop at human review.")
+@click.option("--skip-vidiq", is_flag=True, help="Skip optional external research providers.")
+@click.option("--run-id", default=None)
+@click.option("--store-root", default=".youtube-automation/runs", show_default=True)
+def workflow_start(input_path: str, mode: str, dry_run: bool, skip_vidiq: bool, run_id: str | None, store_root: str) -> None:
+    """Start the universal workflow for a local media file."""
+    from src.interfaces.cli.pipeline_commands import _run_prepare
+
+    effective_run_id = run_id or f"workflow-{hashlib.sha256(str(Path(input_path).resolve()).encode()).hexdigest()[:12]}"
+    # workflow-start is a local orchestrator entry point. The --dry-run flag
+    # documents that no remote write is allowed; even without it this command
+    # only prepares and stops at human review. Remote writes require approve-run
+    # plus resume-run and an immutable manifest.
+    store = asyncio.run(
+        _run_prepare(
+            video_file=input_path,
+            final_privacy="private",
+            optimization_level=mode,
+            game="",
+            title=None,
+            run_id=effective_run_id,
+            skip_vidiq=skip_vidiq,
+        )
+    )
+    result = {
+        "status": "READY_FOR_REVIEW" if store.done("READY_FOR_REVIEW") else "BLOCKED",
+        "run_id": effective_run_id,
+        "input": str(Path(input_path).resolve()),
+        "mode": mode,
+        "dry_run": dry_run,
+        "remote_writes": 0,
+        "pipeline_state": store.state,
+    }
+    click.echo(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+
+
+@cli.command("workflow-local-status")
+@click.argument("run_id")
+@click.option("--store-root", default=".youtube-automation/runs", show_default=True)
+def workflow_local_status(run_id: str, store_root: str) -> None:
+    """Read a local run without connecting to external services."""
+    from src.application.workflow.local_store import LocalRunStore
+
+    try:
+        result = LocalRunStore(store_root).load(run_id)
+    except FileNotFoundError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+
+
+@cli.command("workflow-local-approve")
+@click.argument("run_id")
+@click.option("--approved-by", required=True)
+@click.option("--store-root", default=".youtube-automation/runs", show_default=True)
+def workflow_local_approve(run_id: str, approved_by: str, store_root: str) -> None:
+    """Persist explicit human approval for a local release."""
+    from src.application.workflow.local_store import LocalRunStore
+    path = LocalRunStore(store_root).approve(run_id, approved_by)
+    click.echo(json.dumps({"run_id": run_id, "status": "APPROVED", "approval_file": str(path)}))
 
 
 from src.interfaces.cli.media_commands import register as _register_media_commands  # noqa: E402

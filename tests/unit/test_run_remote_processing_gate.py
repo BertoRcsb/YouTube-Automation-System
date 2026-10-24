@@ -20,10 +20,29 @@ import pytest
 
 from src.interfaces.cli.pipeline_commands import (
     PipelineRunStore,
+    _hash_distance,
+    _perceptual_dhash,
     _manifest_sha256,
     _publication_manifest,
+    _release_artifacts,
     _run_remote,
 )
+
+
+def test_thumbnail_perceptual_hash_tolerates_jpeg_recompression(tmp_path):
+    from io import BytesIO
+
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", (1280, 720), "#182331")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((120, 80, 660, 650), fill="#d42d22")
+    draw.ellipse((760, 120, 1160, 520), fill="#f4d35e")
+    first = BytesIO()
+    second = BytesIO()
+    image.save(first, format="JPEG", quality=95)
+    image.resize((480, 270)).save(second, format="JPEG", quality=70)
+    assert _hash_distance(_perceptual_dhash(first.getvalue()), _perceptual_dhash(second.getvalue())) <= 48
 
 
 def _approve_test_store(store: PipelineRunStore, tmp_path) -> None:
@@ -38,8 +57,13 @@ def _approve_test_store(store: PipelineRunStore, tmp_path) -> None:
     store.put("publication_score", 95.0)
     store.put(
         "publication_score_breakdown",
-        {"score": 95.0, "threshold": 70, "passes": True, "breakdown": {}, "weakest_components": []},
+        {"score": 95.0, "threshold": 90, "passes": True, "breakdown": {}, "weakest_components": []},
     )
+    release, artifacts, release_path = _release_artifacts(store)
+    store.put("release_id", release.release_id)
+    store.put("spec_hash", release.spec_hash)
+    store.put("release_manifest_path", str(release_path))
+    store.put("release_artifacts", artifacts)
     manifest = _publication_manifest(store)
     manifest_hash = _manifest_sha256(manifest)
     store.put("publication_manifest", manifest)
@@ -48,6 +72,7 @@ def _approve_test_store(store: PipelineRunStore, tmp_path) -> None:
         "approved": True,
         "approved_by": "test",
         "manifest_sha256": manifest_hash,
+        "release_id": release.release_id,
     }
     store.save()
 
@@ -58,15 +83,32 @@ class _FakeYouTubeClient:
     def __init__(self, video_id: str, title: str):
         self.video_id = video_id
         self.title = title
+        self.description = ""
+        self.tags: list[str] = []
+        self.category_id = "20"
+        self.default_language = None
+        self.default_audio_language = None
         self.privacy_status = "private"
+        self.upload_calls = 0
         self.update_video_privacy_calls: list[str] = []
 
     async def upload_video(self, **kwargs: Any) -> str:
+        self.upload_calls += 1
+        self.description = kwargs.get("description", "")
+        self.tags = list(kwargs.get("tags") or [])
+        self.category_id = kwargs.get("category_id", "20")
+        self.default_language = kwargs.get("default_language")
+        self.default_audio_language = kwargs.get("default_audio_language")
         return self.video_id
 
     async def get_video_details(self, video_id: str) -> dict[str, Any]:
         return {
             "title": self.title,
+            "description": self.description,
+            "tags": self.tags,
+            "category_id": self.category_id,
+            "default_language": self.default_language,
+            "default_audio_language": self.default_audio_language,
             "thumbnails": {"default": {"url": "https://fake/thumb.jpg"}},
             "view_count": 0,
             "like_count": 0,
@@ -92,8 +134,16 @@ class _FakeYouTubeClient:
         title: str,
         description: str,
         tags: list[str],
+        category_id: str | None = None,
+        default_language: str | None = None,
+        default_audio_language: str | None = None,
     ) -> dict[str, Any]:
         self.title = title
+        self.description = description
+        self.tags = list(tags)
+        self.category_id = category_id or self.category_id
+        self.default_language = default_language or self.default_language
+        self.default_audio_language = default_audio_language or self.default_audio_language
         return {
             "video_id": video_id,
             "title": title,
@@ -227,5 +277,40 @@ async def test_run_remote_blocks_artifact_mutation_after_approval(tmp_path, monk
 
     (tmp_path / "final.mp4").write_bytes(b"mutated-after-human-approval")
 
-    with pytest.raises(Exception, match="manifest changed"):
+    with pytest.raises(Exception, match="release artifacts changed"):
         await _run_remote("manifest-mutation")
+
+
+@pytest.mark.asyncio
+async def test_run_remote_updates_approved_existing_video_without_duplicate_upload(tmp_path, monkeypatch):
+    monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
+    run_id = "update-existing"
+    store = PipelineRunStore(run_id)
+    store.state.update({"final_privacy": "private", "approval": {"approved": False}})
+    store.put("final_title", "Approved replacement title")
+    store.put("final_description", "Approved replacement description")
+    store.put("final_tags", ["approved", "existing"])
+    store.put(
+        "publication_target",
+        {"mode": "UPDATE_EXISTING", "video_id": "yt_existing_123", "channel_id": "UCfake"},
+    )
+    store.put("youtube_video_id", "yt_existing_123")
+    _approve_test_store(store, tmp_path)
+    store.mark("READY_FOR_REVIEW", "DONE")
+    store.mark("APPROVED", "DONE", approved_by="test")
+    fake_client = _FakeYouTubeClient(video_id="yt_existing_123", title="Old title")
+
+    with (
+        patch("src.infrastructure.youtube.youtube_oauth.YouTubeOAuthClient") as mock_oauth_cls,
+        patch("src.infrastructure.youtube.youtube_client.YouTubeClient") as mock_yt_cls,
+        patch("src.interfaces.cli.main._has_write_scope", return_value=True),
+        patch("src.interfaces.cli.main.get_secret_provider", return_value=object()),
+    ):
+        mock_oauth_cls.return_value.get_authenticated_service = AsyncMock(return_value=object())
+        mock_yt_cls.return_value = fake_client
+        result_store = await _run_remote(run_id)
+
+    assert fake_client.upload_calls == 0
+    assert fake_client.title == "Approved replacement title"
+    assert result_store.get("youtube_video_id") == "yt_existing_123"
+    assert result_store.step_status("VERIFY_METADATA") == "DONE"

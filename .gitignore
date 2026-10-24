@@ -12,7 +12,7 @@ client_secret*.json
 token.json
 tokens.json
 
-secrets/
+/secrets/
 .secret/
 credentials/
 oauth/

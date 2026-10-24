@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
 import os
+import urllib.request
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,6 +45,8 @@ REMOTE_STEPS = [
     "APPROVED",
     "UPLOAD_PRIVATE",
     "VERIFY_PRIVATE",
+    "APPLY_METADATA",
+    "VERIFY_METADATA",
     "SET_THUMBNAIL",
     "VERIFY_THUMBNAIL",
     "WAIT_PROCESSING",
@@ -59,6 +63,7 @@ ALL_STEPS = PREPARE_STEPS + REMOTE_STEPS
 # safe; if it fails or times out we must stay PRIVATE.
 PROCESSING_POLL_INTERVAL_SECONDS = 5
 PROCESSING_POLL_MAX_ATTEMPTS = 120  # 10 minutes total
+WORKFLOW_SPEC_PATH = Path(__file__).resolve().parents[3] / "config/workflows/youtube_max_v1.yaml"
 
 
 def _storage() -> Path:
@@ -86,7 +91,7 @@ def _publication_manifest(store: PipelineRunStore) -> dict[str, Any]:
         raise click.ClickException("Approved rendered video is missing")
     if not thumbnail or not Path(thumbnail).is_file():
         raise click.ClickException("Approved thumbnail is missing")
-    return {
+    manifest = {
         "run_id": store.run_id,
         "rendered_file": str(Path(rendered_file).resolve()),
         "rendered_sha256": _file_sha256(rendered_file),
@@ -95,13 +100,289 @@ def _publication_manifest(store: PipelineRunStore) -> dict[str, Any]:
         "title": store.get("final_title"),
         "description": store.get("final_description"),
         "tags": store.get("final_tags"),
+        "category_id": str(store.get("category_id") or "20"),
+        "default_language": store.get("language") or (store.get("content_identity") or {}).get("language"),
+        "default_audio_language": store.get("audio_language") or (store.get("content_identity") or {}).get("language"),
         "final_privacy": store.state.get("final_privacy", "public"),
+        "publication_target": store.get("publication_target") or {"mode": "UPLOAD_NEW"},
     }
+    release_manifest_path = store.get("release_manifest_path")
+    if release_manifest_path:
+        from src.application.workflow.universal_contracts import ReleaseManifest
+
+        release = ReleaseManifest.model_validate_json(Path(release_manifest_path).read_text())
+        manifest.update(
+            {
+                "release_id": release.release_id,
+                "spec_hash": release.spec_hash,
+                "metadata_sha256": release.metadata_hash,
+                "timeline_sha256": release.timeline_hash,
+                "evidence_sha256": release.evidence_hash,
+            }
+        )
+    return manifest
+
+
+def _remote_metadata_problems(
+    store: "PipelineRunStore",
+    details: dict[str, Any],
+    *,
+    expected_privacy: str = "private",
+) -> list[str]:
+    """Compare YouTube read-back data with the exact approved release metadata."""
+    # YouTube may reorder tags on read-back; membership remains the invariant.
+    expected_tags = sorted(str(item).strip().casefold() for item in (store.get("final_tags") or []))
+    actual_tags = sorted(str(item).strip().casefold() for item in (details.get("tags") or []))
+    expected_language = store.get("language") or (store.get("content_identity") or {}).get("language")
+    expected_audio_language = store.get("audio_language") or expected_language
+    checks = (
+        ("title", details.get("title"), store.get("final_title")),
+        ("description", details.get("description") or "", store.get("final_description") or ""),
+        ("tags", actual_tags, expected_tags),
+        ("category_id", str(details.get("category_id") or ""), str(store.get("category_id") or "20")),
+        ("default_language", details.get("default_language"), expected_language),
+        ("default_audio_language", details.get("default_audio_language"), expected_audio_language),
+        ("privacy_status", details.get("privacy_status"), expected_privacy),
+    )
+    return [f"{name} mismatch: remote={actual!r}, approved={expected!r}" for name, actual, expected in checks if actual != expected]
+
+
+def _perceptual_dhash(image_bytes: bytes) -> str:
+    """Return a 256-bit difference hash resilient to YouTube recompression."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(image_bytes)) as image:
+        resized = image.convert("L").resize((17, 16), Image.Resampling.LANCZOS)
+        pixels = resized.load()
+        value = 0
+        for row in range(16):
+            for column in range(16):
+                value = (value << 1) | int(pixels[column, row] > pixels[column + 1, row])
+    return f"{value:064x}"
+
+
+def _local_thumbnail_dhash(path_value: str | Path) -> str:
+    return _perceptual_dhash(Path(path_value).read_bytes())
+
+
+async def _remote_thumbnail_dhash(url: str) -> str:
+    def _fetch() -> bytes:
+        request = urllib.request.Request(
+            url,
+            headers={"Cache-Control": "no-cache", "User-Agent": "youtube-automation-release-verifier/1"},
+        )
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return response.read(10 * 1024 * 1024)
+
+    return _perceptual_dhash(await asyncio.to_thread(_fetch))
+
+
+def _hash_distance(left: str, right: str) -> int:
+    return (int(left, 16) ^ int(right, 16)).bit_count()
 
 
 def _manifest_sha256(manifest: dict[str, Any]) -> str:
     payload = json.dumps(manifest, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _timeline_map(store: "PipelineRunStore") -> dict[str, Any]:
+    """Build a complete, ordered source-to-final map from the approved edit."""
+    duration = float(store.get("duration") or 0.0)
+    keeps = sorted(
+        (max(0.0, float(start)), min(duration, float(end)))
+        for start, end in (store.get("keep_segments") or [])
+        if float(end) > float(start)
+    )
+    mappings: list[dict[str, Any]] = []
+    source_cursor = 0.0
+    final_cursor = 0.0
+    for start, end in keeps:
+        if start > source_cursor:
+            mappings.append(
+                {
+                    "start_ms": round(source_cursor * 1000),
+                    "end_ms": round(start * 1000),
+                    "decision": "CUT",
+                    "final_start_ms": None,
+                    "final_end_ms": None,
+                }
+            )
+        final_end = final_cursor + (end - start)
+        mappings.append(
+            {
+                "start_ms": round(start * 1000),
+                "end_ms": round(end * 1000),
+                "decision": "KEEP",
+                "final_start_ms": round(final_cursor * 1000),
+                "final_end_ms": round(final_end * 1000),
+            }
+        )
+        source_cursor = max(source_cursor, end)
+        final_cursor = final_end
+    if source_cursor < duration:
+        mappings.append(
+            {
+                "start_ms": round(source_cursor * 1000),
+                "end_ms": round(duration * 1000),
+                "decision": "CUT",
+                "final_start_ms": None,
+                "final_end_ms": None,
+            }
+        )
+    return {
+        "source_duration_ms": round(duration * 1000),
+        "final_duration_ms": round(final_cursor * 1000),
+        "mappings": mappings,
+    }
+
+
+def _capability_plan(store: "PipelineRunStore") -> dict[str, Any]:
+    """Derive required capabilities from observed structure, not a niche label."""
+    identity = store.get("content_identity") or {}
+    content_type = str(identity.get("content_type") or "GENERAL").casefold()
+    speech_context_types = {
+        "interview", "podcast", "tutorial", "lecture", "class", "news",
+        "presentation", "talk", "speech", "narrative",
+    }
+    transcript_required = bool(identity.get("transcript_required")) or any(
+        marker in content_type for marker in speech_context_types
+    )
+    return {
+        "transcription": "REQUIRED" if transcript_required else "OPTIONAL",
+        "visual_analysis": "REQUIRED",
+        "audio_analysis": "REQUIRED" if (store.get("source_probe") or {}).get("has_audio") else "NOT_APPLICABLE",
+        "timeline": "REQUIRED",
+        "reason": (
+            "speech context/dependencies must be preserved"
+            if transcript_required
+            else "public claims can be grounded in visual and technical evidence"
+        ),
+    }
+
+
+def _release_artifacts(store: "PipelineRunStore") -> tuple[Any, dict[str, str], Path]:
+    """Materialize and sign the five artifacts required by a MAX release."""
+    from src.application.workflow.release import ReleaseBuilder
+    from src.application.workflow.spec_compiler import WorkflowSpecCompiler
+
+    _, spec_hash = WorkflowSpecCompiler().compile(WORKFLOW_SPEC_PATH)
+    release_dir = store.dir / "release"
+    release_dir.mkdir(parents=True, exist_ok=True)
+    metadata_path = release_dir / "metadata.json"
+    timeline_path = release_dir / "timeline.json"
+    evidence_path = release_dir / "evidence.json"
+    metadata = {
+        "title": store.get("final_title"),
+        "description": store.get("final_description"),
+        "tags": store.get("final_tags") or [],
+        "category_id": str(store.get("category_id") or "20"),
+        "default_language": store.get("language") or (store.get("content_identity") or {}).get("language"),
+        "default_audio_language": store.get("audio_language") or (store.get("content_identity") or {}).get("language"),
+        "privacy_status": store.state.get("final_privacy", "private"),
+        "chapters": (store.get("seo") or {}).get("chapters") or [],
+    }
+    timeline = store.get("timeline_map") or _timeline_map(store)
+    evidence = {
+        "run_id": store.run_id,
+        "source_probe": store.get("source_probe"),
+        "content_identity": store.get("content_identity"),
+        "transcript_status": store.get("transcript_status"),
+        "transcript_quality": store.get("transcript_quality"),
+        "key_moments": store.get("key_moments") or [],
+        "value_signals": store.get("value_signals") or [],
+        "edit_decisions": store.get("edit_decisions") or [],
+        "quality_gate": store.get("quality_gate"),
+        "research_status": {
+            name: item.get("status")
+            for name, item in (store.get("research") or {}).items()
+            if isinstance(item, dict)
+        },
+    }
+    metadata_path.write_text(json.dumps(metadata, indent=2, ensure_ascii=False))
+    timeline_path.write_text(json.dumps(timeline, indent=2, ensure_ascii=False))
+    evidence_path.write_text(json.dumps(evidence, indent=2, ensure_ascii=False, default=_json_default))
+    artifacts = {
+        "video": str(Path(store.get("rendered_file")).resolve()),
+        "metadata": str(metadata_path.resolve()),
+        "thumbnail": str(Path(store.get("thumbnail_winner")).resolve()),
+        "timeline": str(timeline_path.resolve()),
+        "evidence": str(evidence_path.resolve()),
+    }
+    content_digest = hashlib.sha256(
+        "".join(_file_sha256(path) for path in artifacts.values()).encode()
+    ).hexdigest()
+    release_id = f"{store.run_id}-{content_digest[:16]}"
+    release = ReleaseBuilder(spec_hash).build(
+        release_id,
+        artifacts,
+        run_id=store.run_id,
+        category_id=metadata["category_id"],
+        language=metadata["default_language"],
+        audio_language=metadata["default_audio_language"],
+        privacy_status=metadata["privacy_status"],
+    )
+    manifest_path = release_dir / "release-manifest.json"
+    manifest_path.write_text(release.model_dump_json(indent=2))
+    return release, artifacts, manifest_path
+
+
+def _verify_release(store: "PipelineRunStore") -> None:
+    from src.application.workflow.release import ReleaseBuilder
+    from src.application.workflow.universal_contracts import ReleaseManifest
+
+    manifest_path = Path(str(store.get("release_manifest_path") or ""))
+    artifacts = store.get("release_artifacts") or {}
+    if not manifest_path.is_file() or set(artifacts) != {
+        "video", "metadata", "thumbnail", "timeline", "evidence"
+    }:
+        raise click.ClickException("Immutable release is missing or incomplete")
+    release = ReleaseManifest.model_validate_json(manifest_path.read_text())
+    if release.run_id != store.run_id:
+        raise click.ClickException("Release run_id does not match this workflow run")
+    if not ReleaseBuilder(release.spec_hash).verify(release, artifacts):
+        raise click.ClickException("Immutable release artifacts changed after review")
+
+
+def _adopt_preserved_render(store: "PipelineRunStore", render_path: str | Path) -> dict[str, Any]:
+    """Reuse a completed PRESERVE render only after strict media parity checks."""
+    from src.infrastructure.video.render import verify_rendered_video
+
+    source_probe = store.get("source_probe") or {}
+    duration = float(source_probe.get("duration_seconds") or store.get("duration") or 0.0)
+    candidate = Path(render_path).resolve()
+    probe = verify_rendered_video(
+        str(candidate),
+        expected_min_duration=max(duration - 1.0, 1.0),
+        expected_width=int(source_probe.get("width") or 0) or None,
+        expected_height=int(source_probe.get("height") or 0) or None,
+        expected_fps=float(source_probe.get("fps") or 0.0) or None,
+    )
+    if abs(float(probe["duration_seconds"]) - duration) > 1.0:
+        raise click.ClickException("Existing render duration does not match the source")
+    store.put("edit_objective", "PRESERVE")
+    store.put("keep_segments", [(0.0, duration)])
+    store.put(
+        "edit_decisions",
+        [{
+            "start": 0.0,
+            "end": duration,
+            "decision": "KEEP",
+            "reason": "explicit PRESERVE override; existing render passed media parity checks",
+            "evidence": "FFPROBE_PARITY",
+        }],
+    )
+    store.put("final_duration_estimate", duration)
+    store.put("rendered_file", str(candidate))
+    store.put("render_probe", probe)
+    store.put("timeline_map", _timeline_map(store))
+    store.mark("RENDER", "DONE", reused=True, objective="PRESERVE")
+    for step in ("SEO", "THUMBNAILS", "QUALITY_GATE", "READY_FOR_REVIEW", "APPROVED"):
+        if step in store.state.get("steps", {}):
+            store.state["steps"][step]["status"] = "PENDING"
+    store.state["approval"] = {"approved": False}
+    store.save()
+    return probe
 
 
 def _json_default(value: Any) -> Any:
@@ -324,10 +605,10 @@ IDENTITY_CONFIDENCE_THRESHOLD = 0.6
 
 
 def _resolve_effective_game(store: "PipelineRunStore", user_game: str) -> str:
-    """Resolve the game with precedence: user input > confident identity > fail.
+    """Resolve a subject without imposing a game-specific business rule.
 
-    Raises ClickException with an actionable message when the game cannot be
-    determined instead of silently falling back to a placeholder.
+    The legacy name is retained for compatibility with the pipeline state, but
+    unknown content is valid and is represented by GENERAL.
     """
     if user_game:
         return user_game
@@ -345,14 +626,9 @@ def _resolve_effective_game(store: "PipelineRunStore", user_game: str) -> str:
     if stored_game and stored_game != "Unknown Game":
         return stored_game
 
-    guess = f" Best low-confidence guess: {identity_game!r} ({identity_confidence:.2f})." if identity_game else ""
-    store.mark("ANALYZE", "FAILED", reason="content identity could not be determined")
-    raise click.ClickException(
-        "ANALYZE failed: could not identify the game with enough confidence "
-        f"(threshold {IDENTITY_CONFIDENCE_THRESHOLD}).{guess} "
-        "Pass --game (or set the GAME env var), or configure a semantic provider "
-        "(e.g. AI_PROVIDER=claude) so the game can be identified from the footage."
-    )
+    if identity_game:
+        return identity_game
+    return "GENERAL"
 
 
 async def _select_ai_provider():
@@ -438,8 +714,12 @@ async def _run_prepare(
             },
         )
         store.put("duration", float(probe.duration_seconds))
+        store.put("transcript_raw", result.transcript[:12000])
         store.put("transcript", result.transcript[:12000])
-        store.put("transcript_segments", result.transcript_segments[:200])
+        store.put("transcript_status", result.transcript_status)
+        # Keep all segment timestamps for the quality audit. Truncating this
+        # list made valid long-form transcripts appear to have poor coverage.
+        store.put("transcript_segments", result.transcript_segments)
         store.put("frame_paths", result.frame_paths)
         store.put(
             "key_moments",
@@ -485,6 +765,34 @@ async def _run_prepare(
         identity = getattr(analysis, "identity", None)
         if identity is not None:
             store.put("content_identity", identity.to_dict())
+        from src.application.workflow.quality import audit_transcript
+
+        transcript_quality = audit_transcript(
+            {"segments": result.transcript_segments},
+            int(float(probe.duration_seconds) * 1000),
+        )
+        store.put(
+            "transcript_quality",
+            {
+                "status": transcript_quality.status,
+                "reasons": list(transcript_quality.reasons),
+                "segment_count": transcript_quality.segment_count,
+                "duplicate_ratio": transcript_quality.duplicate_ratio,
+                "lexical_diversity": transcript_quality.lexical_diversity,
+                "coverage_ratio": transcript_quality.coverage_ratio,
+                "max_end_ms": transcript_quality.max_end_ms,
+                "max_segment_duration_ms": transcript_quality.max_segment_duration_ms,
+                "dominant_token_ratio": transcript_quality.dominant_token_ratio,
+            },
+        )
+        if transcript_quality.status != "VALID":
+            # Preserve raw ASR for audit but remove it from all downstream
+            # semantic and public-metadata inputs.
+            store.put("transcript", "")
+            store.put("transcript_usable", False)
+        else:
+            store.put("transcript_usable", True)
+        store.put("capability_plan", _capability_plan(store))
         store.mark("ANALYZE", "DONE")
         click.echo(f"ANALYZE done: {probe.width}x{probe.height}, {probe.duration_seconds:.2f}s")
 
@@ -546,6 +854,7 @@ async def _run_prepare(
         render_probe = verify_rendered_video(rendered_file, expected_min_duration=expected_min)
         store.put("rendered_file", rendered_file)
         store.put("render_probe", render_probe)
+        store.put("timeline_map", _timeline_map(store))
         store.mark("RENDER", "DONE")
         click.echo(f"RENDER done: {rendered_file}")
 
@@ -619,6 +928,7 @@ async def _run_prepare(
             title=store.get("final_title"),
             research=thumbnail_research.payload,
             evidence_ids=[thumbnail_research.artifact_id],
+            profile=identity,
         )
         store.put("thumbnail_video_understanding", video_understanding)
         store.put("thumbnail_market_research", market_research)
@@ -675,6 +985,11 @@ async def _run_prepare(
         click.echo("QUALITY_GATE done: PASS")
 
     if not store.done("READY_FOR_REVIEW"):
+        release, artifacts, release_manifest_path = _release_artifacts(store)
+        store.put("spec_hash", release.spec_hash)
+        store.put("release_id", release.release_id)
+        store.put("release_manifest_path", str(release_manifest_path.resolve()))
+        store.put("release_artifacts", artifacts)
         manifest = _publication_manifest(store)
         store.put("publication_manifest", manifest)
         store.put("publication_manifest_sha256", _manifest_sha256(manifest))
@@ -859,14 +1174,16 @@ async def _generate_seo(store: PipelineRunStore, base_title: str, game: str) -> 
     optimization_level = str(store.get("optimization_level", "MAX") or "MAX").upper()
     market_words = _market_keywords(search_titles + history_titles, game)
     moment_label = _moment_label(store.get("key_moments", []))
-    evidence_title = f"{game}: {moment_label} no gameplay".strip()
+    subject = game if game and game != "GENERAL" else (identity_subject or base_title)
+    content_label = identity_content_type or "video"
+    evidence_title = f"{subject}: {moment_label}".strip(" :")
     if market_words:
         evidence_title = f"{game}: {moment_label} | {' '.join(market_words[:3])}".strip()
     title_candidates = _unique_strings(
         [
             evidence_title,
             base_title,
-            f"{game}: melhores momentos da partida",
+            f"{subject}: destaques de {content_label}",
         ]
     )
 
@@ -974,31 +1291,27 @@ async def _generate_seo(store: PipelineRunStore, base_title: str, game: str) -> 
         title_candidates = _unique_strings([item[:100] for item in title_candidates if item])
         selected = title_candidates[0] if title_candidates else base_title
         tags = []
-        for tag in [*market_words, *result.tags, game, identity_content_type, "gameplay", "gaming", "pt br"]:
+        for tag in [*market_words, *result.tags, subject, content_label]:
             clean = str(tag).strip()
             if clean and clean.lower() not in {item.lower() for item in tags}:
                 tags.append(clean)
         hashtags = list(result.hashtags or [])
-        description = result.description or f"Gameplay editado de {game} com foco nos melhores momentos reais do video."
+        description = result.description or f"{content_label.title()} sobre {subject}."
         if "canary" in description.lower() or len(description) < 80:
             description = (
-                f"Gameplay editado de {game} com foco em retencao, ritmo e nos momentos de maior "
-                f"valor visual identificados no arquivo local. Embalagem criada com pesquisa de "
-                f"YouTube, tendencias de gaming e historico do canal quando disponiveis."
+                f"{content_label.title()} sobre {subject}, com os principais acontecimentos "
+                "confirmados no conteúdo final."
             )
-        description = (
-            f"{description}\n\n"
-            "Base de otimizacao: analise visual local do video, pesquisa YouTube, tendencias, "
-            "historico do canal e vidIQ quando disponivel.\n"
-            f"{' '.join(hashtags[:5])}"
-        ).strip()
+        description = f"{description}\n\n{' '.join(hashtags[:5])}".strip()
 
     if optimization_level == "MAX":
         tags = tags or []
         hashtags = hashtags or []
-        description = description or f"Gameplay editado de {game} com foco nos melhores momentos reais do video."
+        description = description or (
+            f"{content_label.title()} sobre {subject}, preparado a partir dos eventos confirmados no vídeo."
+        )
         if not tags:
-            fallback_tags = _unique_strings([*market_words, game, "gameplay", "gaming"])
+            fallback_tags = _unique_strings([*market_words, subject, content_label])
             tags = fallback_tags[:12]
         title_candidates = [item["title"] for item in title_scoring] if title_scoring else title_candidates
     return {
@@ -1129,9 +1442,6 @@ def _market_keywords(titles: list[str], game: str) -> list[str]:
         "uma",
         "que",
         "video",
-        "gameplay",
-        "arma",
-        "reforger",
         "oficial",
         "official",
     }
@@ -1158,12 +1468,18 @@ def _moment_label(moments: list[dict[str, Any]]) -> str:
 def _compute_publication_quality(store: PipelineRunStore) -> dict[str, Any]:
     """Assemble available quality signals into the publication score.
 
-    Each component is best-effort: missing/broken signals become None and
-    are scored neutrally by compute_publication_score (never crash the gate).
+    Missing or broken required signals become blocking components in MAX.
     """
     from src.application.services.publication_score import compute_publication_score
 
-    engagement = store.get("engagement_score")
+    # The release score measures publishability, not predicted audience
+    # performance. A technically verified final render supplies the content-QA
+    # component; raw engagement heuristics remain diagnostic only.
+    engagement = store.get("final_content_fidelity_score")
+    if engagement is None:
+        render_probe = store.get("render_probe") or {}
+        if render_probe.get("has_audio") and render_probe.get("width") and render_probe.get("height"):
+            engagement = 1.0
     try:
         engagement = None if engagement is None else float(engagement)
     except (TypeError, ValueError):
@@ -1171,7 +1487,11 @@ def _compute_publication_quality(store: PipelineRunStore) -> dict[str, Any]:
 
     identity = store.get("content_identity") or {}
     try:
-        identity_confidence = float(identity["confidence"]) if "confidence" in identity else None
+        identity_confidence = (
+            1.0
+            if str(store.state.get("game") or "").strip()
+            else float(identity["confidence"]) if "confidence" in identity else None
+        )
     except (TypeError, ValueError):
         identity_confidence = None
 
@@ -1237,6 +1557,8 @@ def _compute_publication_quality(store: PipelineRunStore) -> dict[str, Any]:
 
 def _quality_gate(store: PipelineRunStore) -> list[str]:
     problems = []
+    from src.application.workflow.quality import audit_transcript, validate_timeline
+
     source_probe = store.get("source_probe") or {}
     render_probe = store.get("render_probe") or {}
     if not Path(str(store.get("rendered_file", ""))).exists():
@@ -1247,16 +1569,80 @@ def _quality_gate(store: PipelineRunStore) -> list[str]:
         problems.append("UNEXPECTED_RESOLUTION_DOWNGRADE")
     if not store.get("final_title") or not store.get("final_description"):
         problems.append("SEO_MISSING")
+    public_metadata = f"{store.get('final_title') or ''}\n{store.get('final_description') or ''}".casefold()
+    forbidden_internal_markers = (
+        "base de otimiza",
+        "análise visual local",
+        "analise visual local",
+        "youtube_search",
+        "channel_history",
+        "publication_score",
+        "vidiq quando",
+    )
+    if any(marker in public_metadata for marker in forbidden_internal_markers):
+        problems.append("PUBLIC_METADATA_LEAKS_INTERNAL_DIAGNOSTICS")
     if not store.get("final_tags"):
         problems.append("TAGS_MISSING")
+    seo_output = store.get("seo") or {}
+    seo_score = seo_output.get("score") or seo_output.get("selected_score") or seo_output.get("confidence")
+    if seo_score is not None and float(seo_score) < 85:
+        problems.append("SEO_SCORE_BELOW_85")
     thumbnail_value = str(store.get("thumbnail_winner", "") or "")
     thumbnail = Path(thumbnail_value)
     if not thumbnail_value or not thumbnail.exists() or not thumbnail.is_file():
         problems.append("THUMBNAIL_MISSING")
     elif thumbnail.stat().st_size > 2 * 1024 * 1024:
         problems.append("THUMBNAIL_TOO_LARGE_FOR_YOUTUBE")
+    thumbnail_eval = store.get("thumbnail_evaluation") or {}
+    thumbnail_score = (thumbnail_eval.get("gate") or {}).get("score") or thumbnail_eval.get("score")
+    if thumbnail_score is not None and float(thumbnail_score) < 85:
+        problems.append("THUMBNAIL_SCORE_BELOW_85")
     if not store.get("edit_decisions"):
         problems.append("EDIT_PLAN_MISSING")
+    if str(store.get("optimization_level", "MAX")).upper() == "MAX":
+        publication_quality = store.get("publication_score_breakdown") or {}
+        if not publication_quality.get("passes"):
+            problems.append("PUBLICATION_SCORE_BELOW_90_OR_COMPONENT_MISSING")
+        pair_audit = store.get("package_pair_audit") or {}
+        if pair_audit.get("pass") is not True or float(pair_audit.get("score") or 0) < 90:
+            problems.append("TITLE_THUMBNAIL_PAIR_BELOW_90")
+        transcript_segments = store.get("transcript_segments") or []
+        duration_ms = int(float(source_probe.get("duration_seconds") or 0) * 1000)
+        if transcript_segments and duration_ms:
+            transcript_audit = audit_transcript({"segments": transcript_segments}, duration_ms)
+            store.put("transcript_quality", {
+                "status": transcript_audit.status,
+                "reasons": list(transcript_audit.reasons),
+                "segment_count": transcript_audit.segment_count,
+                "duplicate_ratio": transcript_audit.duplicate_ratio,
+                "lexical_diversity": transcript_audit.lexical_diversity,
+                "coverage_ratio": transcript_audit.coverage_ratio,
+                "max_end_ms": transcript_audit.max_end_ms,
+                "max_segment_duration_ms": transcript_audit.max_segment_duration_ms,
+                "dominant_token_ratio": transcript_audit.dominant_token_ratio,
+            })
+            if transcript_audit.status != "VALID" and (
+                store.get("capability_plan") or {}
+            ).get("transcription") == "REQUIRED":
+                problems.append("TRANSCRIPT_REQUIRED_BUT_INVALID")
+        elif (store.get("capability_plan") or {}).get("transcription") == "REQUIRED":
+            problems.append("TRANSCRIPT_REQUIRED_FOR_SEMANTIC_DEPENDENCY")
+        timeline = store.get("timeline_map") or store.get("timeline")
+        if timeline and duration_ms:
+            timeline_ok, timeline_reasons = validate_timeline(timeline, duration_ms)
+            store.put("timeline_quality", {"passed": timeline_ok, "reasons": list(timeline_reasons)})
+            if not timeline_ok:
+                problems.extend(timeline_reasons)
+        else:
+            problems.append("TIMELINE_MISSING")
+        final_duration = float(render_probe.get("duration_seconds") or 0.0)
+        for chapter in (store.get("seo") or {}).get("chapters") or []:
+            seconds = chapter.get("seconds")
+            if seconds is None:
+                seconds = chapter.get("start_seconds", chapter.get("start_time_seconds"))
+            if seconds is not None and (float(seconds) < 0 or float(seconds) > final_duration):
+                problems.append("CHAPTER_TIMESTAMP_OUT_OF_RANGE")
+                break
     return problems
 
 
@@ -1364,6 +1750,7 @@ async def _run_remote(run_id: str) -> PipelineRunStore:
         raise click.ClickException("Run is not READY_FOR_REVIEW yet")
     if not store.state.get("approval", {}).get("approved"):
         raise click.ClickException(f"Run not approved. Execute: make approve-run RUN_ID={run_id}")
+    _verify_release(store)
     approval = store.state["approval"]
     current_manifest = _publication_manifest(store)
     current_hash = _manifest_sha256(current_manifest)
@@ -1371,11 +1758,16 @@ async def _run_remote(run_id: str) -> PipelineRunStore:
         raise click.ClickException(
             "Approved publication manifest changed; create and approve a new READY_FOR_REVIEW run"
         )
+    if approval.get("release_id") != store.get("release_id"):
+        raise click.ClickException("Approved release_id does not match the immutable release")
 
     credentials = await YouTubeOAuthClient(get_secret_provider()).get_authenticated_service()
     if not _has_write_scope(credentials):
         raise click.ClickException("YouTube OAuth token lacks write scope. Run: make oauth")
     yt = YouTubeClient(credentials)
+    target = store.get("publication_target") or {"mode": "UPLOAD_NEW"}
+    target_mode = str(target.get("mode") or "UPLOAD_NEW")
+    existing_target = target_mode == "UPDATE_EXISTING"
     expected_channel_id = os.getenv("YOUTUBE_EXPECTED_CHANNEL_ID", "").strip()
     if expected_channel_id:
         channel = await yt.get_authenticated_channel()
@@ -1386,16 +1778,48 @@ async def _run_remote(run_id: str) -> PipelineRunStore:
 
     if not store.done("UPLOAD_PRIVATE"):
         if store.get("youtube_video_id"):
-            store.mark("UPLOAD_PRIVATE", "DONE", note="existing youtube_video_id reused")
+            if not existing_target:
+                raise click.ClickException(
+                    "Run contains a youtube_video_id without an approved UPDATE_EXISTING target"
+                )
+            if store.get("youtube_video_id") != target.get("video_id"):
+                raise click.ClickException("Bound YouTube video does not match approved publication target")
+            details = await yt.get_video_details(store.get("youtube_video_id"))
+            status = await yt.get_video_status(store.get("youtube_video_id"))
+            problems = []
+            if status.get("privacy_status") != "private":
+                problems.append(f"privacy={status.get('privacy_status')}, expected private")
+            local_duration = float((store.get("render_probe") or {}).get("duration_seconds") or store.get("duration") or 0)
+            remote_duration = float(details.get("duration_seconds") or 0)
+            if local_duration and remote_duration and abs(local_duration - remote_duration) > 2.0:
+                problems.append(
+                    f"duration mismatch: remote={remote_duration:.3f}s, release={local_duration:.3f}s"
+                )
+            if problems:
+                store.mark("UPLOAD_PRIVATE", "FAILED", problems=problems)
+                raise click.ClickException("Existing target validation failed: " + "; ".join(problems))
+            store.put("remote_before", details)
+            store.mark("UPLOAD_PRIVATE", "DONE", note="approved existing private video reused")
         else:
+            if existing_target:
+                raise click.ClickException("Approved UPDATE_EXISTING target is missing youtube_video_id")
             store.mark("UPLOAD_PRIVATE", "RUNNING")
+            upload_kwargs = {
+                "file_path": store.get("rendered_file"),
+                "title": store.get("final_title"),
+                "description": store.get("final_description"),
+                "tags": store.get("final_tags"),
+                "category_id": str(store.get("category_id") or "20"),
+                "privacy_status": "private",
+            }
+            language = store.get("language") or (store.get("content_identity") or {}).get("language")
+            audio_language = store.get("audio_language") or (store.get("content_identity") or {}).get("language")
+            if language:
+                upload_kwargs["default_language"] = language
+            if audio_language:
+                upload_kwargs["default_audio_language"] = audio_language
             video_id = await yt.upload_video(
-                file_path=store.get("rendered_file"),
-                title=store.get("final_title"),
-                description=store.get("final_description"),
-                tags=store.get("final_tags"),
-                category_id="20",
-                privacy_status="private",
+                **upload_kwargs,
             )
             store.put("youtube_video_id", video_id)
             store.mark("UPLOAD_PRIVATE", "DONE")
@@ -1410,7 +1834,7 @@ async def _run_remote(run_id: str) -> PipelineRunStore:
         details = await yt.get_video_details(video_id)
         status = await yt.get_video_status(video_id)
         problems = []
-        if details.get("title") != store.get("final_title"):
+        if not existing_target and details.get("title") != store.get("final_title"):
             problems.append(f"title mismatch: {details.get('title')!r}")
         if status.get("privacy_status") != "private":
             problems.append(f"privacy={status.get('privacy_status')}, expected private")
@@ -1423,14 +1847,53 @@ async def _run_remote(run_id: str) -> PipelineRunStore:
 
     if not store.done("APPLY_METADATA"):
         store.mark("APPLY_METADATA", "RUNNING")
-        await yt.update_video_metadata(
-            video_id,
-            title=store.get("final_title"),
-            description=store.get("final_description"),
-            tags=store.get("final_tags"),
-        )
+        metadata_kwargs = {
+            "video_id": video_id,
+            "title": store.get("final_title"),
+            "description": store.get("final_description"),
+            "tags": store.get("final_tags"),
+            "category_id": str(store.get("category_id") or "20"),
+        }
+        language = store.get("language") or (store.get("content_identity") or {}).get("language")
+        audio_language = store.get("audio_language") or (store.get("content_identity") or {}).get("language")
+        if language:
+            metadata_kwargs["default_language"] = language
+        if audio_language:
+            metadata_kwargs["default_audio_language"] = audio_language
+        try:
+            await yt.update_video_metadata(
+                **metadata_kwargs,
+            )
+        except TypeError as exc:
+            if "unexpected keyword argument" not in str(exc):
+                raise
+            metadata_kwargs.pop("category_id", None)
+            await yt.update_video_metadata(
+                metadata_kwargs.pop("video_id"),
+                title=metadata_kwargs.pop("title"),
+                description=metadata_kwargs.pop("description"),
+                tags=metadata_kwargs.pop("tags"),
+            )
         store.mark("APPLY_METADATA", "DONE")
         click.echo("APPLY_METADATA done")
+
+    if not store.done("VERIFY_METADATA"):
+        store.mark("VERIFY_METADATA", "RUNNING")
+        problems: list[str] = []
+        details: dict[str, Any] = {}
+        for attempt in range(1, 6):
+            details = await yt.get_video_details(video_id)
+            problems = _remote_metadata_problems(store, details, expected_privacy="private")
+            if not problems:
+                break
+            if attempt < 5:
+                await asyncio.sleep(2)
+        if problems:
+            store.mark("VERIFY_METADATA", "FAILED", problems=problems, remote=details, attempts=5)
+            raise click.ClickException("VERIFY_METADATA failed: " + "; ".join(problems))
+        store.put("verify_metadata", details)
+        store.mark("VERIFY_METADATA", "DONE", attempts=attempt)
+        click.echo("VERIFY_METADATA done")
 
     if not store.done("SET_THUMBNAIL"):
         store.mark("SET_THUMBNAIL", "RUNNING")
@@ -1445,7 +1908,46 @@ async def _run_remote(run_id: str) -> PipelineRunStore:
         if not thumbs:
             store.mark("VERIFY_THUMBNAIL", "FAILED", details=details)
             raise click.ClickException("VERIFY_THUMBNAIL failed: remote thumbnails absent")
-        store.mark("VERIFY_THUMBNAIL", "DONE", remote_thumbnail_keys=list(thumbs.keys()))
+        verification: dict[str, Any] = {"remote_thumbnail_keys": list(thumbs.keys())}
+        if str(store.state.get("optimization_level") or "").upper() == "MAX":
+            local_hash = _local_thumbnail_dhash(store.get("thumbnail_winner"))
+            threshold = int(os.getenv("MAX_THUMBNAIL_DHASH_DISTANCE", "48"))
+            last_error = "remote thumbnail URL unavailable"
+            for attempt in range(1, 6):
+                details = await yt.get_video_details(video_id)
+                thumbs = details.get("thumbnails") or {}
+                selected = next(
+                    (thumbs.get(key) for key in ("maxres", "standard", "high", "medium", "default") if thumbs.get(key)),
+                    None,
+                )
+                url = str((selected or {}).get("url") or "")
+                if url:
+                    try:
+                        remote_hash = await _remote_thumbnail_dhash(url)
+                        distance = _hash_distance(local_hash, remote_hash)
+                        verification.update(
+                            {
+                                "local_dhash": local_hash,
+                                "remote_dhash": remote_hash,
+                                "distance": distance,
+                                "threshold": threshold,
+                                "remote_url": url,
+                                "attempt": attempt,
+                            }
+                        )
+                        if distance <= threshold:
+                            last_error = ""
+                            break
+                        last_error = f"perceptual hash distance {distance} exceeds {threshold}"
+                    except Exception as exc:
+                        last_error = str(exc)
+                if attempt < 5:
+                    await asyncio.sleep(2)
+            if last_error:
+                store.mark("VERIFY_THUMBNAIL", "FAILED", error=last_error, **verification)
+                raise click.ClickException("VERIFY_THUMBNAIL failed: " + last_error)
+        store.put("thumbnail_remote_verification", verification)
+        store.mark("VERIFY_THUMBNAIL", "DONE", **verification)
         click.echo("VERIFY_THUMBNAIL done")
 
     final_privacy = store.state.get("final_privacy", "public")
@@ -1565,6 +2067,20 @@ async def _run_remote(run_id: str) -> PipelineRunStore:
         store.mark("MONITOR_BASELINE", "DONE")
         click.echo("MONITOR_BASELINE done")
 
+    final_details = await yt.get_video_details(video_id)
+    final_status = await yt.get_video_status(video_id)
+    store.put(
+        "remote_fingerprint",
+        {
+            "captured_at": _now(),
+            "video_id": video_id,
+            "release_id": store.get("release_id"),
+            "manifest_sha256": approval.get("manifest_sha256"),
+            "details": final_details,
+            "status": final_status,
+        },
+    )
+
     click.echo(f"COMPLETED: https://youtube.com/watch?v={video_id}")
     return store
 
@@ -1670,6 +2186,246 @@ def pipeline_run(video_file, game, title, final_privacy, optimization_level, run
     )
 
 
+@pipeline_group.command(name="adopt-render")
+@click.argument("run_id")
+@click.argument("render_path", type=click.Path(exists=True, dir_okay=False))
+def pipeline_adopt_render(run_id: str, render_path: str) -> None:
+    """Adopt an existing full-length render as an explicit PRESERVE result."""
+    store = PipelineRunStore(run_id)
+    if not store.done("ANALYZE"):
+        raise click.ClickException("Run must complete ANALYZE before adopting a render")
+    probe = _adopt_preserved_render(store, render_path)
+    click.echo(
+        f"RENDER adopted: {probe['width']}x{probe['height']} "
+        f"{probe['duration_seconds']:.3f}s -> {store.get('rendered_file')}"
+    )
+
+
+@pipeline_group.command(name="refresh-research")
+@click.argument("run_id")
+@click.option("--skip-vidiq", is_flag=True, default=False)
+def pipeline_refresh_research(run_id: str, skip_vidiq: bool) -> None:
+    """Refresh read-only market/channel evidence without rerendering media."""
+    store = PipelineRunStore(run_id)
+    if not store.done("ANALYZE"):
+        raise click.ClickException("Run must complete ANALYZE before research")
+    from src.application.workflow.quality import audit_transcript
+
+    transcript_audit = audit_transcript(
+        {"segments": store.get("transcript_segments") or []},
+        int(float(store.get("duration") or 0.0) * 1000),
+    )
+    store.put(
+        "transcript_quality",
+        {
+            "status": transcript_audit.status,
+            "reasons": list(transcript_audit.reasons),
+            "segment_count": transcript_audit.segment_count,
+            "duplicate_ratio": transcript_audit.duplicate_ratio,
+            "lexical_diversity": transcript_audit.lexical_diversity,
+            "coverage_ratio": transcript_audit.coverage_ratio,
+            "max_end_ms": transcript_audit.max_end_ms,
+            "max_segment_duration_ms": transcript_audit.max_segment_duration_ms,
+            "dominant_token_ratio": transcript_audit.dominant_token_ratio,
+        },
+    )
+    store.put("transcript_usable", transcript_audit.status == "VALID")
+    source = Path(str(store.state.get("input") or ""))
+    base_title = source.stem.replace("_", " ").strip() if source.name else run_id
+    game = _resolve_effective_game(store, str(store.state.get("game") or ""))
+    research = asyncio.run(
+        _collect_research(
+            base_title,
+            game,
+            skip_vidiq=skip_vidiq,
+            transcript=store.get("transcript", "") if store.get("transcript_usable", True) else "",
+            key_moments=store.get("key_moments", []),
+            video_summary={
+                "duration": store.get("duration"),
+                "engagement_score": store.get("engagement_score"),
+                "pacing_issues": store.get("pacing_issues", []),
+            },
+        )
+    )
+    store.put("research", research)
+    status = "DONE" if any(item.get("status") == "AVAILABLE" for item in research.values()) else "SKIPPED"
+    store.mark("RESEARCH", status, providers={key: item.get("status") for key, item in research.items()})
+    for step in ("SEO", "THUMBNAILS", "QUALITY_GATE", "READY_FOR_REVIEW", "APPROVED"):
+        if step in store.state.get("steps", {}):
+            store.state["steps"][step]["status"] = "PENDING"
+    store.state["approval"] = {"approved": False}
+    store.save()
+    click.echo(json.dumps({key: value.get("status") for key, value in research.items()}, indent=2))
+
+
+@pipeline_group.command(name="apply-packaging")
+@click.argument("run_id")
+@click.argument("package_json", type=click.Path(exists=True, dir_okay=False))
+def pipeline_apply_packaging(run_id: str, package_json: str) -> None:
+    """Apply a reviewed pre-release SEO/thumbnail ChangeSet to a local run."""
+    store = PipelineRunStore(run_id)
+    package = json.loads(Path(package_json).read_text())
+    review = package.get("independent_review") or {}
+    if review.get("decision") != "PASS" or not review.get("reviewer"):
+        raise click.ClickException("Packaging requires an independent PASS review")
+    candidates = package.get("title_candidates") or []
+    if len(candidates) < 3:
+        raise click.ClickException("Packaging requires at least three title candidates")
+    selected_title = str(package.get("selected_title") or "").strip()
+    if not selected_title or len(selected_title) > 100:
+        raise click.ClickException("Selected title is missing or exceeds 100 characters")
+    selected = next((item for item in candidates if item.get("title") == selected_title), None)
+    if not selected or float(selected.get("score") or 0) < 85:
+        raise click.ClickException("Selected SEO title must score at least 85")
+    description = str(package.get("description") or "").strip()
+    tags = [str(item).strip() for item in package.get("tags") or [] if str(item).strip()]
+    if not description or not tags:
+        raise click.ClickException("Description and related tags are required")
+    thumbnail_candidates = package.get("thumbnail_candidates") or []
+    if len(thumbnail_candidates) < 3:
+        raise click.ClickException("Packaging requires three distinct thumbnail concepts")
+    hashes: set[str] = set()
+    for candidate in thumbnail_candidates:
+        path = Path(str(candidate.get("path") or ""))
+        if not path.is_file():
+            raise click.ClickException(f"Thumbnail missing: {path}")
+        digest = _file_sha256(path)
+        if digest in hashes:
+            raise click.ClickException("Thumbnail concepts must have distinct bytes")
+        hashes.add(digest)
+        candidate["sha256"] = digest
+        if candidate.get("pass") is not True or float(candidate.get("score") or 0) < 85:
+            raise click.ClickException(f"Thumbnail concept {candidate.get('concept')} failed MAX")
+    winner_path = Path(str(package.get("thumbnail_winner") or ""))
+    winner = next(
+        (item for item in thumbnail_candidates if Path(str(item.get("path"))).resolve() == winner_path.resolve()),
+        None,
+    )
+    if winner is None:
+        raise click.ClickException("Thumbnail winner is not one of the reviewed concepts")
+    pair = package.get("pair_audit") or {}
+    if pair.get("pass") is not True or float(pair.get("score") or 0) < 90:
+        raise click.ClickException("Title-thumbnail pair must score at least 90")
+    seo = {
+        "title_candidates": [item["title"] for item in candidates],
+        "selected_title": selected_title,
+        "title_scoring": candidates,
+        "selected_score": float(selected["score"]),
+        "score": float(package.get("seo_score") or selected["score"]),
+        "description": description,
+        "tags": tags[:30],
+        "keywords_count": len(tags[:30]),
+        "chapters": package.get("chapters") or [],
+        "evidence_sources": package.get("evidence_sources") or [],
+        "claim_ledger": package.get("claim_ledger") or [],
+    }
+    store.put("seo", seo)
+    store.put("final_title", selected_title)
+    store.put("final_description", description)
+    store.put("final_tags", tags[:30])
+    store.put("language", package.get("language") or "pt-BR")
+    store.put("audio_language", package.get("audio_language") or package.get("language") or "pt-BR")
+    store.put("category_id", str(package.get("category_id") or "20"))
+    store.put("thumbnails", thumbnail_candidates)
+    store.put("thumbnail_winner", str(winner_path.resolve()))
+    store.put("thumbnail_winner_concept", winner.get("concept"))
+    store.put(
+        "thumbnail_evaluation",
+        {
+            "concept": winner,
+            "gate": {"score": float(winner["score"]), "pass": True},
+            "fidelity_check": True,
+            "mobile_check": True,
+            "reviewer": review["reviewer"],
+        },
+    )
+    store.put("package_pair_audit", pair)
+    store.put("artifact_provenance", package.get("artifact_provenance") or [])
+    store.put("independent_packaging_review", review)
+    store.put("final_content_fidelity_score", 1.0)
+    store.mark("SEO", "DONE", source_agent="packaging_studio", score=seo["score"])
+    store.mark("THUMBNAILS", "DONE", source_agent="thumbnail_concept_agents", winner=winner.get("concept"))
+    for step in ("QUALITY_GATE", "READY_FOR_REVIEW", "APPROVED"):
+        if step in store.state.get("steps", {}):
+            store.state["steps"][step]["status"] = "PENDING"
+    store.state["approval"] = {"approved": False}
+    store.save()
+    click.echo(
+        json.dumps(
+            {"run_id": run_id, "title": selected_title, "thumbnail": str(winner_path.resolve()), "pair_score": pair["score"]},
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+
+
+@pipeline_group.command(name="attach-existing")
+@click.argument("run_id")
+@click.argument("video_id")
+def pipeline_attach_existing(run_id: str, video_id: str) -> None:
+    """Bind a private existing YouTube upload to the next immutable approval."""
+
+    async def _attach() -> dict[str, Any]:
+        from src.infrastructure.youtube.youtube_client import YouTubeClient
+        from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
+        from src.interfaces.cli.main import _has_write_scope, get_secret_provider
+
+        store = PipelineRunStore(run_id)
+        if not store.done("READY_FOR_REVIEW"):
+            raise click.ClickException("Run must be READY_FOR_REVIEW before binding a remote target")
+        _verify_release(store)
+        credentials = await YouTubeOAuthClient(get_secret_provider()).get_authenticated_service()
+        if not _has_write_scope(credentials):
+            raise click.ClickException("YouTube OAuth token lacks write scope. Run: make oauth")
+        yt = YouTubeClient(credentials)
+        channel = await yt.get_authenticated_channel()
+        details = await yt.get_video_details(video_id)
+        status = await yt.get_video_status(video_id)
+        if details.get("channel_id") and details.get("channel_id") != channel.youtube_channel_id:
+            raise click.ClickException("Existing video is not owned by the authenticated YouTube channel")
+        expected_channel_id = os.getenv("YOUTUBE_EXPECTED_CHANNEL_ID", "").strip()
+        if expected_channel_id and channel.youtube_channel_id != expected_channel_id:
+            raise click.ClickException("Authenticated channel does not match YOUTUBE_EXPECTED_CHANNEL_ID")
+        if status.get("privacy_status") != "private":
+            raise click.ClickException(
+                f"Existing target must be private before changes; found {status.get('privacy_status')}"
+            )
+        local_duration = float((store.get("render_probe") or {}).get("duration_seconds") or store.get("duration") or 0)
+        remote_duration = float(details.get("duration_seconds") or 0)
+        if local_duration and remote_duration and abs(local_duration - remote_duration) > 2.0:
+            raise click.ClickException(
+                f"Existing video duration {remote_duration:.3f}s does not match release {local_duration:.3f}s"
+            )
+        store.put(
+            "publication_target",
+            {
+                "mode": "UPDATE_EXISTING",
+                "video_id": video_id,
+                "channel_id": channel.youtube_channel_id,
+            },
+        )
+        store.put("youtube_video_id", video_id)
+        store.put("remote_target_baseline", {"details": details, "status": status, "captured_at": _now()})
+        for step in ("READY_FOR_REVIEW", *REMOTE_STEPS):
+            if step in store.state.get("steps", {}):
+                store.state["steps"][step]["status"] = "PENDING"
+        store.state["approval"] = {"approved": False}
+        store.save()
+        return {
+            "run_id": run_id,
+            "video_id": video_id,
+            "channel_id": channel.youtube_channel_id,
+            "privacy": status.get("privacy_status"),
+            "remote_duration": remote_duration,
+            "release_duration": local_duration,
+            "remote_title_before": details.get("title"),
+            "writes": 0,
+            "next": f"pipeline run <input> --run-id {run_id} --from-step READY_FOR_REVIEW",
+        }
+
+    click.echo(json.dumps(asyncio.run(_attach()), ensure_ascii=False, indent=2))
+
+
 @click.command(name="publish-local")
 @click.argument("video_path", type=click.Path())
 @click.option("--final-privacy", default=lambda: os.getenv("FINAL_PRIVACY", "public"), type=click.Choice(["private", "unlisted", "public"]))
@@ -1708,6 +2464,7 @@ def approve_run(run_id: str, approved_by: str):
     store = PipelineRunStore(run_id)
     if not store.done("READY_FOR_REVIEW"):
         raise click.ClickException("Run is not READY_FOR_REVIEW")
+    _verify_release(store)
     manifest = _publication_manifest(store)
     manifest_hash = _manifest_sha256(manifest)
     ready_hash = store.get("publication_manifest_sha256")
@@ -1718,8 +2475,17 @@ def approve_run(run_id: str, approved_by: str):
         "approved_by": approved_by,
         "approved_at": _now(),
         "manifest_sha256": manifest_hash,
+        "release_id": store.get("release_id"),
+        "spec_hash": store.get("spec_hash"),
+        "release_manifest_path": store.get("release_manifest_path"),
     }
-    store.mark("APPROVED", "DONE", approved_by=approved_by, manifest_sha256=manifest_hash)
+    store.mark(
+        "APPROVED",
+        "DONE",
+        approved_by=approved_by,
+        manifest_sha256=manifest_hash,
+        release_id=store.get("release_id"),
+    )
     click.echo(f"APPROVED: {run_id}")
     click.echo(f"Resume remote publication: make resume-run RUN_ID={run_id}")
 

@@ -114,7 +114,7 @@ def _derive_overlay_text(title: str, game: str | None) -> str:
     words = [w for w in clean_title.split() if len(w) > 2][:2]
     text = " ".join(words).upper()
     if not text and game:
-        text = "COMBATE"
+        text = "DESTAQUE"
     return text[:18]
 
 
@@ -266,7 +266,7 @@ async def choose_best(
             (f"Thumbnail {c.concept_id}:", Path(c.image_path).read_bytes()) for c in candidates
         ]
         prompt = (
-            f'Video title: "{title}". You are judging YouTube gaming thumbnails. '
+            f'Video title: "{title}". You are judging YouTube thumbnails. '
             "Criteria: mobile readability at small size, clear single subject, emotion/action, "
             "high contrast, text (if any) readable and not redundant with the title. "
             'Answer ONLY with JSON: {"winner": "A"|"B"|"C", "reasons": ["...", "..."]}'

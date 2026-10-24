@@ -29,7 +29,7 @@ capabilities that were not verified locally.
 
 Location:
 
-- [`src/domain/entities/evidence.py`](/home/ronan/YouTube-Automation-System/src/domain/entities/evidence.py)
+- [`src/domain/entities/evidence.py`](~/YouTube-Automation-System/src/domain/entities/evidence.py)
 
 ### Evidence Aggregation
 
@@ -40,7 +40,7 @@ Location:
 
 Location:
 
-- [`src/application/services/evidence_aggregator.py`](/home/ronan/YouTube-Automation-System/src/application/services/evidence_aggregator.py)
+- [`src/application/services/evidence_aggregator.py`](~/YouTube-Automation-System/src/application/services/evidence_aggregator.py)
 
 ### Auto Approval
 
@@ -50,7 +50,7 @@ Location:
 
 Location:
 
-- [`src/application/services/approval_policy.py`](/home/ronan/YouTube-Automation-System/src/application/services/approval_policy.py)
+- [`src/application/services/approval_policy.py`](~/YouTube-Automation-System/src/application/services/approval_policy.py)
 
 ### Local Golden Path
 
@@ -60,7 +60,7 @@ Location:
 
 Location:
 
-- [`src/interfaces/cli/pipeline_commands.py`](/home/ronan/YouTube-Automation-System/src/interfaces/cli/pipeline_commands.py)
+- [`src/interfaces/cli/pipeline_commands.py`](~/YouTube-Automation-System/src/interfaces/cli/pipeline_commands.py)
 
 ### CLI and Makefile
 
@@ -69,8 +69,8 @@ Location:
 
 Locations:
 
-- [`src/interfaces/cli/main.py`](/home/ronan/YouTube-Automation-System/src/interfaces/cli/main.py)
-- [`Makefile`](/home/ronan/YouTube-Automation-System/Makefile)
+- [`src/interfaces/cli/main.py`](~/YouTube-Automation-System/src/interfaces/cli/main.py)
+- [`Makefile`](~/YouTube-Automation-System/Makefile)
 
 ### Documentation
 
@@ -78,7 +78,7 @@ Locations:
 
 Location:
 
-- [`docs/AUTONOMOUS_MULTISOURCE_PIPELINE_V3.md`](/home/ronan/YouTube-Automation-System/docs/AUTONOMOUS_MULTISOURCE_PIPELINE_V3.md)
+- [`docs/AUTONOMOUS_MULTISOURCE_PIPELINE_V3.md`](~/YouTube-Automation-System/docs/AUTONOMOUS_MULTISOURCE_PIPELINE_V3.md)
 
 ## Verified Local Test Results
 

@@ -1,3 +1,4 @@
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,23 @@ class FFMpegError(Exception):
 
 class FFMpegProcessor:
     """Wrapper around FFmpeg for video processing."""
+
+    @staticmethod
+    def _valid_analysis_proxy(path: Path, source_duration: float) -> bool:
+        """Only reuse a complete, probeable proxy covering the source duration."""
+        if not path.is_file() or path.stat().st_size <= 0:
+            return False
+        try:
+            from src.infrastructure.video.ffprobe import FFProbeWrapper
+
+            probe = FFProbeWrapper.probe_video(str(path))
+        except Exception:
+            return False
+        return (
+            0 < probe.width <= 1280
+            and 0 < probe.height <= 720
+            and abs(float(probe.duration_seconds) - float(source_duration)) <= 2.0
+        )
 
     @staticmethod
     def extract_frames(
@@ -69,33 +87,40 @@ class FFMpegProcessor:
             is_4k = probe_result.width >= 3840 or probe_result.height >= 2160
 
             if is_4k:
-                # Create 4K proxy at ≤1280x720 for analysis
-                # Store proxy in parent directory (sibling of frames/)
+                # Create an analysis-only proxy. Write to a temporary file and
+                # rename only after ffprobe validates it, so an interrupted run
+                # can never leave a corrupt proxy that a retry mistakes as valid.
                 proxy_path = Path(output_dir).parent / "proxy_video.mp4"
+                temporary_proxy = proxy_path.with_name("proxy_video.partial.mp4")
                 proxy_path.parent.mkdir(parents=True, exist_ok=True)
-                logger.info("creating_4k_proxy", source_resolution=f"{probe_result.width}x{probe_result.height}", target="1280x720")
-
-                # Create proxy video scaled to 1280x720
-                proxy_cmd = [
-                    "ffmpeg",
-                    "-i",
-                    input_file,
-                    "-vf",
-                    "scale=1280:720:force_original_aspect_ratio=decrease",
-                    "-c:v",
-                    "libx264",
-                    "-crf",
-                    "23",
-                    "-c:a",
-                    "aac",
-                    str(proxy_path),
-                ]
-                result = subprocess.run(proxy_cmd, capture_output=True, text=True, timeout=600)
-                if result.returncode != 0:
-                    logger.warning("proxy_creation_failed_using_original", error=result.stderr)
-                else:
+                if FFMpegProcessor._valid_analysis_proxy(proxy_path, video_duration):
                     analysis_source = str(proxy_path)
-                    logger.info("4k_proxy_created", path=proxy_path)
+                    logger.info("4k_proxy_reused", path=proxy_path)
+                else:
+                    logger.info(
+                        "creating_4k_proxy",
+                        source_resolution=f"{probe_result.width}x{probe_result.height}",
+                        target="1280x720@2fps",
+                    )
+                    proxy_cmd = [
+                        "ffmpeg", "-y", "-i", input_file,
+                        "-vf", "fps=2,scale=1280:720:force_original_aspect_ratio=decrease",
+                        "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+                        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                        str(temporary_proxy),
+                    ]
+                    result = subprocess.run(proxy_cmd, capture_output=True, text=True, timeout=3600)
+                    if result.returncode != 0 or not FFMpegProcessor._valid_analysis_proxy(
+                        temporary_proxy, video_duration
+                    ):
+                        logger.warning(
+                            "proxy_creation_failed_using_original",
+                            error=result.stderr[-1200:],
+                        )
+                    else:
+                        os.replace(temporary_proxy, proxy_path)
+                        analysis_source = str(proxy_path)
+                        logger.info("4k_proxy_created", path=proxy_path)
 
             # Calculate interval to ensure ≥95% coverage
             if interval_seconds is None:
@@ -125,7 +150,7 @@ class FFMpegProcessor:
                 cmd,
                 capture_output=True,
                 text=True,
-                timeout=300,
+                timeout=3600,
             )
 
             if result.returncode != 0:
@@ -198,7 +223,7 @@ class FFMpegProcessor:
                 cmd,
                 capture_output=True,
                 text=True,
-                timeout=300,
+                timeout=3600,
             )
 
             if result.returncode != 0:

@@ -33,7 +33,7 @@ A complete, production-ready **end-to-end video automation platform** for managi
 
 ```bash
 # 1. Setup
-cd /home/ronan/YouTube-Automation-System
+cd ~/YouTube-Automation-System
 make setup          # Install dependencies
 make dev            # Start services (PostgreSQL, Redis, API, Worker)
 make oauth          # Authenticate with YouTube
@@ -457,7 +457,7 @@ Ready to deploy. Ready to extend. Ready to use.
 
 ---
 
-**Project Location**: `/home/ronan/YouTube-Automation-System`  
+**Project Location**: `~/YouTube-Automation-System`  
 **Repository**: Git initialized (4 commits)  
 **Status**: ✅ Production-Ready  
 **All Phases**: 0-15 Implemented

@@ -7,7 +7,7 @@
 ## BASELINE STATE
 
 ```
-pwd: /home/ronan/YouTube-Automation-System
+pwd: ~/YouTube-Automation-System
 branch: master
 last_commit: 6654e11 feat: implement FIX13-14 for Verifier (remote verify, privacy, rollback)
 patch_saved: /tmp/youtube-automation-before-final-fix.patch (143KB)
