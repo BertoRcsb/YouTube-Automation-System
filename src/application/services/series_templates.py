@@ -1,0 +1,76 @@
+"""Loads per-game/series title and description templates from
+config/knowledge/series_templates.yaml, used by the Thumbnail Studio / MAX
+packaging path to render channel-consistent titles and descriptions.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+DEFAULT_PATH = Path("config/knowledge/series_templates.yaml")
+
+
+@dataclass(slots=True)
+class SeriesTemplates:
+    games: dict = field(default_factory=dict)
+    defaults: dict = field(default_factory=dict)
+
+    @classmethod
+    def load(cls, path: str | Path = DEFAULT_PATH) -> SeriesTemplates:
+        """Load and parse the YAML file. Never raises: a missing/invalid file
+        yields an empty-but-valid SeriesTemplates (games={}, defaults={}),
+        matching callers' expectation that `.match(...)` may return None.
+        """
+        file_path = Path(path)
+        if not file_path.exists():
+            return cls(games={}, defaults={})
+        try:
+            with file_path.open("r", encoding="utf-8") as fh:
+                data = yaml.safe_load(fh)
+        except Exception:
+            return cls(games={}, defaults={})
+        if not isinstance(data, dict):
+            return cls(games={}, defaults={})
+        games = data.get("games") or {}
+        defaults = data.get("defaults") or {}
+        return cls(
+            games=games if isinstance(games, dict) else {},
+            defaults=defaults if isinstance(defaults, dict) else {},
+        )
+
+    def match(self, game_or_title: str | None) -> dict | None:
+        """Case-insensitive substring match against each game's aliases
+        (plus its own key as an implicit alias). Returns the matched entry
+        merged over defaults (game-specific values win), or None.
+        """
+        if not game_or_title:
+            return None
+        needle = game_or_title.lower()
+        for key, entry in self.games.items():
+            if not isinstance(entry, dict):
+                continue
+            aliases = list(entry.get("aliases") or [])
+            aliases.append(key.replace("_", " "))
+            for alias in aliases:
+                if str(alias).lower() in needle:
+                    merged = dict(self.defaults)
+                    merged.update(entry)
+                    return merged
+        return None
+
+    def render_title(self, entry: dict, *, hook: str, context: str = "", server: str = "") -> str:
+        """Render the first title pattern, safely ignoring missing slots."""
+        patterns = entry.get("title_patterns") or self.defaults.get("title_patterns") or ["{game}: {hook}"]
+        pattern = patterns[0]
+        slots = defaultdict(str, hook=hook, context=context, server=server, game=entry.get("display_name", ""))
+        return pattern.format_map(slots)
+
+    def render_description(self, entry: dict, **slots) -> str:
+        """Render the description_template, safely ignoring missing slots."""
+        template = entry.get("description_template", "")
+        safe_slots = defaultdict(str, **slots)
+        return template.format_map(safe_slots)

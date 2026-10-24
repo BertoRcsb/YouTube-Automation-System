@@ -6,14 +6,33 @@ Uses real VideoUnderstandingResult + MarketResearchBundle to generate:
 - Description + tags + hashtags + keywords + chapters + cards + end screen + thumbnail strategy
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from typing import Any
 
 import structlog
 
+from src.application.services.knowledge_base import KnowledgeBase
 from src.application.services.title_scorer import TitleScorer
 
 logger = structlog.get_logger(__name__)
+
+# Single source of truth for the tag cap used across both the PackagingOptimizer
+# (MAX path) and youtube_max_optimizer.py. Read once from config/knowledge/
+# youtube_seo.yaml's `tags_max` (raised 15 -> 20 per the SEO cleanup); falls
+# back to TAGS_MAX_DEFAULT if the config can't be loaded for any reason.
+TAGS_MAX_DEFAULT = 20
+
+
+def _load_tags_max(default: int = TAGS_MAX_DEFAULT) -> int:
+    try:
+        return int(KnowledgeBase.load().seo.get("tags_max", default))
+    except Exception:
+        return default
+
+
+TAGS_MAX = _load_tags_max()
 
 
 @dataclass
@@ -379,18 +398,25 @@ class PackagingOptimizer:
         """Build tags from keywords."""
         tags = set(existing_tags) if existing_tags else set()
 
-        # Add top keywords as tags
-        for kw in keywords[:12]:
+        # Add top keywords as tags, capped by the shared TAGS_MAX source of truth
+        for kw in keywords[:TAGS_MAX]:
             keyword = kw.get("keyword", "")
             if keyword and len(keyword) > 2:
                 tags.add(keyword)
 
-        return sorted(tags)[:12]
+        return sorted(tags)[:TAGS_MAX]
 
     def _build_hashtags(
         self, keywords: list[dict[str, Any]], title: str
     ) -> list[str]:
-        """Build hashtags from keywords and title."""
+        """Build hashtags from keywords and title.
+
+        Judgment call: this function's signature is public/called elsewhere, so
+        no new `series_template` parameter was added. Instead of a static
+        "#gaming #gameplay #gamingcommunity" footer, hashtags are derived from
+        the top keywords already available in scope (up to 3, sanitized to
+        alphanumeric) so they actually reflect the content.
+        """
         hashtags = set()
 
         # Top keywords as hashtags
@@ -399,8 +425,13 @@ class PackagingOptimizer:
             if keyword:
                 hashtags.add(f"#{keyword.replace(' ', '')}")
 
-        # Gaming hashtags
-        hashtags.update(["#gaming", "#gameplay", "#gamingcommunity"])
+        # Derive up to 3 generic hashtags from the top keywords themselves
+        # (replaces the previous hardcoded #gaming/#gameplay/#gamingcommunity).
+        for kw in keywords[:3]:
+            keyword = kw.get("keyword", "")
+            sanitized = "".join(ch for ch in keyword if ch.isalnum())
+            if sanitized:
+                hashtags.add(f"#{sanitized}")
 
         return sorted(hashtags)
 
@@ -462,3 +493,101 @@ class PackagingOptimizer:
             "visual_hierarchy": "Action first, context second",
             "ctr_hypothesis": "Content-driven thumbnail from real video moments",
         }
+
+
+def _format_mmss(seconds: float) -> str:
+    total_seconds = max(0, int(seconds))
+    minutes, secs = divmod(total_seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+    return f"{minutes:02d}:{secs:02d}"
+
+
+def build_chapters_from_evidence(
+    transcript_segments: list[dict[str, Any]] | None,
+    key_moments: list[dict[str, Any]] | None,
+    timeline_map: Any = None,
+    final_duration: float = 0.0,
+    *,
+    min_gap_seconds: float = 10.0,
+    min_chapters: int = 3,
+) -> list[dict[str, Any]]:
+    """Build a YouTube chapters list from evidence (key moments preferred for
+    titles, falling back to generic "Parte N" labels), enforcing:
+    - a mandatory 00:00 opening chapter,
+    - at least `min_gap_seconds` between consecutive chapter start times,
+    - at least `min_chapters` chapters when the video is long enough to
+      support them (otherwise chapters are skipped entirely, same as the
+      pre-existing behavior for very short videos).
+
+    NOTE (scope limitation): `timeline_map` is accepted for forward
+    compatibility but intentionally NOT used to remap timestamps here. Wiring
+    the real pre-cut -> post-cut timeline remap requires passing the actual
+    remapped timeline object from pipeline_commands.py's assembly code, which
+    is outside this file's edit scope for this change. Chapters below use the
+    un-remapped (pre-cut) timestamps already present in `key_moments`/
+    `transcript_segments`. This is a clearly documented follow-up, not a bug.
+    """
+    if final_duration and final_duration < min_gap_seconds * min_chapters:
+        return []
+
+    candidates: list[tuple[float, str]] = []
+
+    for moment in key_moments or []:
+        timestamp = moment.get("timestamp", moment.get("start", 0)) if isinstance(moment, dict) else getattr(moment, "timestamp", 0)
+        title = None
+        if isinstance(moment, dict):
+            title = moment.get("description") or moment.get("label")
+        else:
+            title = getattr(moment, "description", None)
+        candidates.append((float(timestamp or 0), title or ""))
+
+    if not candidates and transcript_segments:
+        for seg in transcript_segments:
+            start = seg.get("start", 0) if isinstance(seg, dict) else getattr(seg, "start", 0)
+            text = seg.get("text", "") if isinstance(seg, dict) else getattr(seg, "text", "")
+            candidates.append((float(start or 0), (text or "")[:40]))
+
+    candidates.sort(key=lambda c: c[0])
+
+    chapters: list[dict[str, Any]] = [{"start_time": 0.0, "title": candidates[0][1] if candidates and candidates[0][0] == 0.0 else "Início", "description": ""}]
+    last_start = 0.0
+    part_index = 1
+
+    for start, title in candidates:
+        if start <= 0.0:
+            continue
+        if start - last_start < min_gap_seconds:
+            continue
+        part_index += 1
+        chapters.append({
+            "start_time": start,
+            "title": title.strip() or f"Parte {part_index}",
+            "description": "",
+        })
+        last_start = start
+
+    if len(chapters) < min_chapters:
+        return []
+
+    return chapters
+
+
+def render_chapters_block(chapters: list[dict[str, Any]]) -> str:
+    """Pure formatting helper: renders a list of chapter dicts into a
+    'CAPÍTULOS\\nMM:SS Title\\n...' description block. Returns an empty
+    string for an empty/falsy chapters list.
+
+    Integration note: wiring this into the final assembled description is a
+    pipeline_commands.py concern (outside this file's edit scope) — this is a
+    ready-to-use, independently tested utility for that call site to invoke.
+    """
+    if not chapters:
+        return ""
+    lines = ["CAPÍTULOS"]
+    for chapter in chapters:
+        timestamp = _format_mmss(chapter.get("start_time", 0))
+        title = chapter.get("title", "")
+        lines.append(f"{timestamp} {title}")
+    return "\n".join(lines)

@@ -416,6 +416,167 @@ class YouTubeClient(YouTubeGatewayPort):
             logger.error("youtube_api_error", error=str(e))
             raise YouTubeApiError(f"Failed to get video duration: {e}") from e
 
+    async def list_live_broadcasts(
+        self, *, broadcast_status: str = "active", max_results: int = 10
+    ) -> list[dict[str, Any]]:
+        """List the authenticated user's live broadcasts matching a status."""
+        try:
+            request = self.service.liveBroadcasts().list(
+                part="id,snippet,status,contentDetails",
+                broadcastStatus=broadcast_status,
+                mine=True,
+                maxResults=max_results,
+            )
+            response = request.execute()
+            broadcasts = []
+            for item in response.get("items", []):
+                snippet = item.get("snippet", {})
+                status = item.get("status", {})
+                broadcasts.append(
+                    {
+                        "broadcast_id": item["id"],
+                        "title": snippet.get("title"),
+                        "description": snippet.get("description", ""),
+                        "life_cycle_status": status.get("lifeCycleStatus"),
+                        "privacy_status": status.get("privacyStatus"),
+                        "scheduled_start": snippet.get("scheduledStartTime"),
+                        "actual_start": snippet.get("actualStartTime"),
+                    }
+                )
+            return broadcasts
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e))
+            raise YouTubeApiError(f"Failed to list live broadcasts: {e}") from e
+
+    async def list_playlists(self) -> list[dict[str, Any]]:
+        """List all playlists owned by the authenticated user, paginated."""
+        try:
+            playlists: list[dict[str, Any]] = []
+            next_page_token = None
+
+            while True:
+                request = self.service.playlists().list(
+                    part="snippet",
+                    mine=True,
+                    maxResults=50,
+                    pageToken=next_page_token,
+                )
+                response = request.execute()
+                for item in response.get("items", []):
+                    playlists.append(
+                        {
+                            "playlist_id": item["id"],
+                            "title": item.get("snippet", {}).get("title"),
+                        }
+                    )
+                next_page_token = response.get("nextPageToken")
+                if not next_page_token:
+                    break
+
+            return playlists
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e))
+            raise YouTubeApiError(f"Failed to list playlists: {e}") from e
+
+    async def add_to_playlist(self, playlist_id: str, video_id: str) -> dict[str, Any]:
+        """Add a video to a playlist, idempotently.
+
+        Implementation note: the Data API's playlistItems.list does not expose a
+        reliable `videoId` query filter across all client library versions, so we
+        paginate the playlist's items (same pattern as list_playlists) and check
+        client-side whether any item's contentDetails.videoId already matches.
+        """
+        try:
+            next_page_token = None
+            while True:
+                request = self.service.playlistItems().list(
+                    part="contentDetails",
+                    playlistId=playlist_id,
+                    maxResults=50,
+                    pageToken=next_page_token,
+                )
+                response = request.execute()
+                for item in response.get("items", []):
+                    existing_video_id = item.get("contentDetails", {}).get("videoId")
+                    if existing_video_id == video_id:
+                        return {
+                            "status": "ALREADY_PRESENT",
+                            "playlist_id": playlist_id,
+                            "video_id": video_id,
+                        }
+                next_page_token = response.get("nextPageToken")
+                if not next_page_token:
+                    break
+
+            insert_request = self.service.playlistItems().insert(
+                part="snippet",
+                body={
+                    "snippet": {
+                        "playlistId": playlist_id,
+                        "resourceId": {"kind": "youtube#video", "videoId": video_id},
+                    }
+                },
+            )
+            result = insert_request.execute()
+            return {
+                "status": "ADDED",
+                "playlist_id": playlist_id,
+                "video_id": video_id,
+                "item_id": result["id"],
+            }
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e))
+            raise YouTubeApiError(f"Failed to add video to playlist: {e}") from e
+
+    async def insert_comment(self, video_id: str, text: str) -> str:
+        """Insert a top-level comment on a video; returns the comment thread id."""
+        try:
+            request = self.service.commentThreads().insert(
+                part="snippet",
+                body={
+                    "snippet": {
+                        "videoId": video_id,
+                        "topLevelComment": {"snippet": {"textOriginal": text}},
+                    }
+                },
+            )
+            result = request.execute()
+            return result["id"]
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e))
+            raise YouTubeApiError(f"Failed to insert comment: {e}") from e
+
+    async def insert_caption(
+        self, video_id: str, srt_path: str, *, language: str = "pt-BR", name: str = ""
+    ) -> dict[str, Any]:
+        """Upload an SRT caption track for a video, skipping if one already matches."""
+        try:
+            list_request = self.service.captions().list(part="snippet", videoId=video_id)
+            list_response = list_request.execute()
+            for item in list_response.get("items", []):
+                snippet = item.get("snippet", {})
+                if snippet.get("language") == language and snippet.get("name") == name:
+                    return {"status": "ALREADY_EXISTS", "caption_id": item["id"]}
+
+            media = MediaFileUpload(srt_path, mimetype="application/octet-stream")
+            insert_request = self.service.captions().insert(
+                part="snippet",
+                body={
+                    "snippet": {
+                        "videoId": video_id,
+                        "language": language,
+                        "name": name,
+                        "isDraft": False,
+                    }
+                },
+                media_body=media,
+            )
+            result = insert_request.execute()
+            return {"status": "INSERTED", "caption_id": result["id"]}
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e))
+            raise YouTubeApiError(f"Failed to insert caption: {e}") from e
+
     @staticmethod
     def _parse_duration(duration_str: str) -> float:
         """Parse ISO 8601 duration string to seconds."""

@@ -51,6 +51,30 @@ class YouTubeSyncBatch:
 class YouTubeGatewayPort(ABC):
     """Port for YouTube API interactions."""
 
+    async def list_live_broadcasts(
+        self, *, broadcast_status: str = "active", max_results: int = 10
+    ) -> list[dict]:
+        """Optional: list the authenticated user's live broadcasts."""
+        raise NotImplementedError
+
+    async def list_playlists(self) -> list[dict]:
+        """Optional: list the authenticated user's playlists."""
+        raise NotImplementedError
+
+    async def add_to_playlist(self, playlist_id: str, video_id: str) -> dict:
+        """Optional: idempotently add a video to a playlist."""
+        raise NotImplementedError
+
+    async def insert_comment(self, video_id: str, text: str) -> str:
+        """Optional: insert a top-level comment on a video."""
+        raise NotImplementedError
+
+    async def insert_caption(
+        self, video_id: str, srt_path: str, *, language: str = "pt-BR", name: str = ""
+    ) -> dict:
+        """Optional: upload an SRT caption track for a video."""
+        raise NotImplementedError
+
     @abstractmethod
     async def get_authenticated_channel(self) -> YouTubeChannelData:
         """Get authenticated channel information."""

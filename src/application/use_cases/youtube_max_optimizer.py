@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from src.application.services.packaging_optimizer import TAGS_MAX
 from src.application.services.title_scorer import TitleScorer
 
 
@@ -602,7 +603,7 @@ class YouTubeMaxOptimizer:
             # Try to extract game name from first keyword
             game_name = top_keywords[0]
             hook_label = hook.get("label", "gameplay")[:30]
-            title_candidate_4 = f"{game_name}: {hook_label} [2026]"
+            title_candidate_4 = f"{game_name}: {hook_label}"
             title_candidates.append({"title": title_candidate_4})
 
         # Use TitleScorer to rank candidates based on multisource evidence (FIX09)
@@ -632,17 +633,13 @@ class YouTubeMaxOptimizer:
         title_after = ranked_candidates[0]["title"] if ranked_candidates else video.get("title", "Video")
 
         # Build description from narrative
-        description_after = "\n".join([
-            narrative or video.get("description", ""),
-            "",
-            "Video edited and optimized with real-time analysis.",
-            "",
-            "Subscribe for more content like this.",
-        ])
+        description_after = narrative or video.get("description", "")
 
-        # Build tags from keywords
+        # Build tags from keywords, capped by the shared TAGS_MAX source of
+        # truth (config/knowledge/youtube_seo.yaml's tags_max), unifying this
+        # cap with packaging_optimizer.py's _build_tags.
         tags_after = top_keywords + [k.get("keyword", "") for k in keywords[3:5] if k.get("keyword")]
-        tags_after = list(set(tags_after))[:12]  # Dedupe, cap at 12
+        tags_after = list(set(tags_after))[:TAGS_MAX]
 
         # Extract thumbnail candidates from timeline
         thumbnail_candidates = self._extract_thumbnail_candidates(evidence, timeline)
@@ -657,7 +654,7 @@ class YouTubeMaxOptimizer:
             "thumbnail": {
                 "concept": f"High-tension moment from {narrative_snippet}. Viewer should understand the action or stakes immediately.",
                 "frame_candidates": thumbnail_candidates,
-                "text": "Placeholder",
+                "text": "",
                 "visual_hierarchy": "Action first, context second",
                 "ctr_hypothesis": "Content-driven thumbnail from real video moments",
             },

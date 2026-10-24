@@ -1,0 +1,77 @@
+games:
+  arma_reforger:
+    aliases: ["arma reforger", "reforger", "arma"]
+    display_name: "Arma Reforger"
+    platform: "PS5"
+    language: "pt-BR"
+    title_patterns:
+      - "Arma Reforger PS5: {hook} ({context})"
+      - "Arma Reforger PS5: {hook} no servidor {server}"
+    live_title_patterns:
+      - "ARMA REFORGER PS5 AO VIVO | {hook} 🇧🇷"
+    description_template: |
+      {payoff}
+      {context}
+      Gameplay no PS5, servidor {server}. {cta}
+      {chapters}
+      {hashtags}
+    live_description_template: |
+      {payoff}
+      Servidor: {server}
+      {cta}
+      {hashtags}
+    tags_base: ["arma reforger ps5", "arma reforger", "milsim", "ps5 gameplay", "servidor brasileiro", "arma reforger gameplay"]
+    hashtags: ["#ArmaReforger", "#PS5", "#MilSim"]
+    playlist_title: "Arma Reforger PS5"
+    comment_cta: "Qual foi o melhor momento? Capítulos no vídeo."
+    thumbnail:
+      header: {text: "ARMA REFORGER", accent_word: "REFORGER", accent_rgb: [46, 123, 255]}
+      badge: "no_ps5"
+      grading: "teal_orange"
+      hero_seed: "photoreal cinematic military operator, helmet, goggles and face mask, three-quarter body on the right third, dramatic fire and explosions, helicopter silhouette, sparks and rain, volumetric light"
+      hero_negative: "text, letters, captions, watermark, logo, cartoon, low detail, deformed hands, extra limbs"
+      pov_variants: ["third_person", "first_person_holosight"]
+  gran_turismo_7:
+    aliases: ["gran turismo 7", "gran turismo", "gt7"]
+    display_name: "Gran Turismo 7"
+    platform: "PS5"
+    language: "pt-BR"
+    title_patterns:
+      - "Gran Turismo 7 PS5: {hook} ({context})"
+    tags_base: ["gran turismo 7", "gt7", "ps5 racing", "gran turismo gameplay"]
+    hashtags: ["#GranTurismo7", "#PS5", "#GT7"]
+    playlist_title: "Gran Turismo 7"
+    comment_cta: "Qual pista você quer ver na próxima?"
+    thumbnail:
+      grading: "desaturated_blue"
+      hero_seed: "photoreal cinematic racing driver in a GT race suit, dramatic motion blur, race car headlights, rain on track, dynamic low angle"
+      hero_negative: "text, letters, captions, watermark, logo, cartoon, low detail"
+      pov_variants: ["third_person"]
+  ghost_recon:
+    aliases: ["ghost recon", "ghost recon breakpoint", "ghost recon wildlands"]
+    display_name: "Ghost Recon"
+    platform: "PS5"
+    language: "pt-BR"
+    title_patterns:
+      - "Ghost Recon PS5: {hook} ({context})"
+    tags_base: ["ghost recon", "ghost recon breakpoint", "ps5 tactical shooter", "ghost recon gameplay"]
+    hashtags: ["#GhostRecon", "#PS5", "#TacticalShooter"]
+    playlist_title: "Ghost Recon"
+    comment_cta: "Deixa o like se curtiu a missão!"
+    thumbnail:
+      grading: "teal_orange"
+      hero_seed: "photoreal cinematic tactical operator in woodland camo, night vision goggles, dense forest, dramatic rim light"
+      hero_negative: "text, letters, captions, watermark, logo, cartoon, low detail"
+      pov_variants: ["third_person", "first_person_holosight"]
+defaults:
+  platform: "PS5"
+  language: "pt-BR"
+  title_patterns: ["{game}: {hook} ({context})"]
+  tags_base: []
+  hashtags: ["#Gameplay", "#PS5"]
+  comment_cta: "Deixa o like se curtiu!"
+  thumbnail:
+    grading: "teal_orange"
+    hero_seed: "photoreal cinematic gaming action scene"
+    hero_negative: "text, letters, captions, watermark, logo, cartoon, low detail"
+    pov_variants: ["third_person"]
