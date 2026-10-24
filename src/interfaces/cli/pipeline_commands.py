@@ -796,6 +796,13 @@ async def _run_prepare(
         store.mark("ANALYZE", "DONE")
         click.echo(f"ANALYZE done: {probe.width}x{probe.height}, {probe.duration_seconds:.2f}s")
 
+        try:
+            from src.application.services.storage_cleanup import cleanup_after_analyze
+
+            cleanup_after_analyze(store, _storage() / "working" / run_id)
+        except Exception as exc:
+            logger.warning("cleanup_after_analyze_skipped", error=str(exc)[:200])
+
     game = _resolve_effective_game(store, user_game)
     store.state["game"] = game
     store.save()
@@ -857,6 +864,13 @@ async def _run_prepare(
         store.put("timeline_map", _timeline_map(store))
         store.mark("RENDER", "DONE")
         click.echo(f"RENDER done: {rendered_file}")
+
+        try:
+            from src.application.services.storage_cleanup import cleanup_after_render
+
+            cleanup_after_render(store, output_dir / "work")
+        except Exception as exc:
+            logger.warning("cleanup_after_render_skipped", error=str(exc)[:200])
 
     if not store.done("SEO"):
         store.mark("SEO", "RUNNING")
@@ -2143,6 +2157,18 @@ async def _run_remote(run_id: str) -> PipelineRunStore:
             "status": final_status,
         },
     )
+
+    try:
+        from src.application.services.storage_cleanup import maybe_cleanup_after_publish
+
+        cleanup_report = await maybe_cleanup_after_publish(store, yt)
+        if cleanup_report is not None:
+            if cleanup_report.dry_run:
+                click.echo(f"CLEANUP: not yet eligible or deferred ({cleanup_report.verification})")
+            else:
+                click.echo(f"CLEANUP done: freed {cleanup_report.freed_bytes} bytes")
+    except Exception as exc:
+        logger.warning("cleanup_after_publish_skipped", error=str(exc)[:200])
 
     click.echo(f"COMPLETED: https://youtube.com/watch?v={video_id}")
     return store

@@ -527,6 +527,20 @@ async def _publish_approved_metadata(video_id: str) -> dict:
             changeset["state"] = "VERIFIED_PARTIAL_DISTRIBUTION"
 
     _write_changeset_file(path, changeset)
+
+    if changeset.get("kind") == "vod" and changeset["state"] in ("VERIFIED", "VERIFIED_PARTIAL_DISTRIBUTION"):
+        try:
+            import shutil
+
+            vod_dir = Path("storage/incoming/vod") / video_id
+            if vod_dir.is_dir():
+                freed = sum(f.stat().st_size for f in vod_dir.rglob("*") if f.is_file())
+                shutil.rmtree(vod_dir)
+                changeset["cleanup"] = {"vod_source_deleted": True, "freed_bytes": freed}
+                _write_changeset_file(path, changeset)
+        except Exception as exc:
+            logger.warning("vod_cleanup_skipped", video_id=video_id, error=str(exc)[:200])
+
     return {"changeset_id": changeset["changeset_id"], "state": changeset["state"]}
 
 
