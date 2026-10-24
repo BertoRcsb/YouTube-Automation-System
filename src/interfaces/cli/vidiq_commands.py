@@ -10,6 +10,7 @@ import asyncio
 import os
 import sys
 import time
+from pathlib import Path
 
 import click
 import structlog
@@ -316,6 +317,45 @@ def doctor():
 
     oauth_ok = cli_main.check_youtube_oauth()
     click.echo(_line("YOUTUBE OAUTH", "PASS" if oauth_ok else "WARN"))
+
+    click.echo("")
+    click.echo("AI / IMAGE PROVIDERS")
+    click.echo("-" * 50)
+    try:
+        from src.infrastructure.ai.registry import ProviderRegistry
+
+        registry = ProviderRegistry(cli_main.get_secret_provider())
+        descriptions = asyncio.run(registry.describe())
+        for d in descriptions:
+            status = "ENABLED" if d["enabled"] else ("NO_KEY" if not d["key_present"] else "NO_SDK")
+            model = f" model={d['model']}" if d["model"] else ""
+            click.echo(_line(f"{d['name']}/{d['kind']}", f"{status}{model}"))
+    except Exception as exc:
+        click.echo(_line("AI PROVIDERS", f"FAIL ({exc})"))
+
+    click.echo("")
+    click.echo("THUMBNAIL STUDIO")
+    click.echo("-" * 50)
+    import shutil as _shutil
+
+    fonts_dir = Path("assets/fonts")
+    fonts_ok = fonts_dir.is_dir() and any(fonts_dir.glob("*.ttf"))
+    click.echo(_line("DISPLAY FONTS", "PASS" if fonts_ok else "FALLBACK (DejaVu)"))
+    badges_ok = Path("assets/branding/badge_no_ps5.png").exists()
+    click.echo(_line("BADGE ASSETS", "PASS" if badges_ok else "MISSING (run scripts/make_badges.py)"))
+    ytdlp_ok = _shutil.which(os.getenv("YTDLP_BIN", "yt-dlp")) is not None
+    node_ok = _shutil.which("node") is not None
+    click.echo(_line("YT-DLP", "PASS" if ytdlp_ok else "MISSING"))
+    click.echo(_line("NODE (yt-dlp JS runtime)", "PASS" if node_ok else "MISSING"))
+    try:
+        import rembg  # noqa: F401
+
+        rembg_ok = True
+    except ImportError:
+        rembg_ok = False
+    click.echo(_line("REMBG (cutout)", "PASS" if rembg_ok else "NOT INSTALLED (optional)"))
+    cleanup_on = os.getenv("STORAGE_CLEANUP_AFTER_PUBLISH", "true").strip().lower() not in ("0", "false", "no")
+    click.echo(_line("STORAGE CLEANUP", "ENABLED" if cleanup_on else "DISABLED"))
 
     click.echo("")
     loop = asyncio.new_event_loop()

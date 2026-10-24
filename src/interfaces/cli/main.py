@@ -1368,4 +1368,13 @@ _register_vod_commands(cli)
 
 
 if __name__ == "__main__":
+    # Load .env only for real CLI invocations, not when this module is
+    # imported (e.g. by the test suite, where a real .env must never leak
+    # env vars like YOUTUBE_EXPECTED_CHANNEL_ID into fixtures). Only
+    # docker-compose's env_file wired these up before; running
+    # `python -m src.interfaces.cli.main ...` directly on the host never
+    # saw them.
+    from dotenv import load_dotenv
+
+    load_dotenv(override=False)
     cli()
