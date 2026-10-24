@@ -10,11 +10,25 @@ identity:
     # Absolute paths preferred; fall back to bundled system fonts if missing.
     primary: "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
     fallback: "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+    display: "assets/fonts/Anton-Regular.ttf"   # large layered titles (thumbnail toolkit)
+    header: "assets/fonts/Oswald-Bold.ttf"       # small game-name header band
   brand_colors:
     text_fill: "#FFFFFF"       # main overlay text color
     text_stroke: "#000000"     # outline color for readability
     accent: "#FF4D00"          # brand accent (placeholder)
   logo_path: "assets/branding/logo.png"  # placeholder; optional
+
+badges:
+  color_hex: "#0070D1"
+  no_ps5_path: "assets/branding/badge_no_ps5.png"
+  k4_ps5_path: "assets/branding/badge_4k_ps5.png"
+
+grading_default: "teal_orange"
+
+header:
+  text: "ARMA REFORGER"
+  accent_word: "REFORGER"
+  accent_rgb: [46, 123, 255]
 
 research:
   max_thumbnails: 8            # images downloaded + sent to Claude Vision
