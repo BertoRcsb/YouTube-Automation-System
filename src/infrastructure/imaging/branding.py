@@ -58,6 +58,36 @@ def draw_header(
     return out
 
 
+def header_box(
+    canvas_size: tuple[int, int],
+    text: str,
+    *,
+    pos: Literal["top-left", "top-right"] = "top-left",
+    size: int = 44,
+    stroke: int = 6,
+    margin: int = 24,
+) -> Box:
+    """Compute the bounding box `draw_header` will occupy, without drawing anything.
+
+    Lets other elements (like the corner badge) avoid overlapping the header
+    instead of only avoiding the title text and subject.
+    """
+    font = _FONT_REGISTRY.load_font("header", size)
+    tmp = Image.new("L", (10, 10), 0)
+    draw = ImageDraw.Draw(tmp)
+    words = text.split()
+    spacer = " "
+    widths = [draw.textbbox((0, 0), word, font=font, stroke_width=stroke)[2] for word in words]
+    space_bbox = draw.textbbox((0, 0), spacer, font=font, stroke_width=stroke)
+    space_w = space_bbox[2] - space_bbox[0] or int(size * 0.3)
+    total_w = sum(widths) + space_w * max(0, len(words) - 1)
+
+    canvas_w, _canvas_h = canvas_size
+    x = margin if pos == "top-left" else canvas_w - margin - total_w
+    y = margin
+    return Box(left=x, top=y, right=x + total_w, bottom=y + size + stroke * 2)
+
+
 def load_badge(name: Literal["no_ps5", "4k_ps5"]) -> Image.Image:
     """Load assets/branding/badge_{name}.png, raising a clear error if missing."""
     path = _REPO_ROOT / "assets" / "branding" / f"badge_{name}.png"

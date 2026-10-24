@@ -11,7 +11,7 @@ from src.infrastructure.imaging.fonts import FontRegistry
 from src.infrastructure.imaging.grading import GRADE_PRESETS, enhance_pipeline, split_tone
 from src.infrastructure.imaging.layout import Box, assert_rules, place_text
 from src.infrastructure.imaging.subject import estimate_subject_box
-from src.infrastructure.imaging.typography import GOLD, WHITE, WordSpec, layered_title
+from src.infrastructure.imaging.typography import GOLD, WHITE, WordSpec, fit_size, layered_title
 
 if TYPE_CHECKING:
     from src.application.ports.background_remover import BackgroundRemover
@@ -58,6 +58,26 @@ class Compositor:
 
         subject_box = estimate_subject_box(canvas, hint=spec.hero.subject_hint, cutout=cutout)
 
+        # Draw the small brand header first so its vertical footprint is known
+        # and the (much larger) main title can be placed below it instead of
+        # overlapping it.
+        header_bottom = 0
+        header_rect: Box | None = None
+        if spec.header:
+            try:
+                header_text = spec.header.get("text", "")
+                hbox = branding.header_box(canvas.size, header_text)
+                header_rect = Box(hbox.left, hbox.top, hbox.right, hbox.bottom)
+                canvas = branding.draw_header(
+                    canvas,
+                    header_text,
+                    accent_word=spec.header.get("accent_word"),
+                    accent_rgb=tuple(spec.header.get("accent_rgb", (46, 123, 255))),
+                )
+                header_bottom = hbox.bottom + 16  # breathing room below the header
+            except Exception as exc:
+                logger.warning("thumbnail_studio_compositor_header_failed", error=str(exc)[:200])
+
         words = [
             WordSpec(text=w, gradient=GOLD if spec.accent_word_index == i else WHITE)
             for i, w in enumerate(spec.overlay_words)
@@ -65,23 +85,22 @@ class Compositor:
         text_box = Box(0, 0, 0, 0)
         overlay_text = " ".join(spec.overlay_words)
         if words:
-            font = self.font_registry.load_font("display", 168)
+            margin = 40
+            max_width = canvas.size[0] - 2 * margin
+            title_font_size = fit_size(
+                words,
+                lambda s: self.font_registry.load_font("display", s),
+                max_width,
+                260,
+                start=168,
+                floor=72,
+            )
+            font = self.font_registry.load_font("display", title_font_size)
             try:
-                canvas, box = layered_title(canvas, words, font=font)
+                canvas, box = layered_title(canvas, words, font=font, y0=header_bottom + 20)
                 text_box = Box(box.left, box.top, box.right, box.bottom)
             except Exception as exc:
                 logger.warning("thumbnail_studio_compositor_title_failed", error=str(exc)[:200])
-
-        if spec.header:
-            try:
-                canvas = branding.draw_header(
-                    canvas,
-                    spec.header.get("text", ""),
-                    accent_word=spec.header.get("accent_word"),
-                    accent_rgb=tuple(spec.header.get("accent_rgb", (46, 123, 255))),
-                )
-            except Exception as exc:
-                logger.warning("thumbnail_studio_compositor_header_failed", error=str(exc)[:200])
 
         badge_box = None
         if spec.badge:
@@ -91,6 +110,8 @@ class Compositor:
                     (text_box.left, text_box.top, text_box.right, text_box.bottom),
                     (subject_box.left, subject_box.top, subject_box.right, subject_box.bottom),
                 ]
+                if header_rect is not None:
+                    avoid.append((header_rect.left, header_rect.top, header_rect.right, header_rect.bottom))
                 canvas = branding.paste_badge(canvas, spec.badge, avoid=avoid).convert("RGB")
             except Exception as exc:
                 logger.warning("thumbnail_studio_compositor_badge_failed", error=str(exc)[:200])
