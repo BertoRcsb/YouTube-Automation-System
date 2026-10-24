@@ -1,5 +1,10 @@
 # Implementation Progress
 
+> Historical snapshot covering only the early foundation phases (0-7). It
+> predates the Thumbnail Studio, live/VOD CLIs, and storage cleanup work and
+> is retained as audit history, not a current status statement. See
+> `docs/SYSTEM_STATUS_REAL.md` and `AI_HANDOFF.md` for later state.
+
 ## Phases Completed: 0 → 7 (Foundation & Setup)
 
 ### PHASE 0 ✅ BOOTSTRAP

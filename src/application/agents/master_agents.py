@@ -241,23 +241,15 @@ class SEOArchitectAgent:
 
 class ThumbnailResearchAgent:
     def run(self, task: AgentTaskInput, *, video: dict[str, Any], research: dict[str, Any]) -> AgentOutput:
-        payload = {
-            "queries_used": research.get("queries_used", []),
-            "dominant_visual_patterns": [
-                "clear subject focus",
-                "context in background",
-                "short or no text",
-            ],
-            "saturated_patterns": ["generic stock composition"],
-            "emerging_patterns": ["real frame-first", "strong subject isolation"],
-            "reference_count": 30,
-        }
-        artifact = ThumbnailResearch(
+        from src.application.services.thumbnail_pipeline import ThumbnailResearchService
+
+        artifact = ThumbnailResearchService().build(
             run_id=task.run_id,
             video_id=task.video_id,
-            source_agent=task.agent_name,
-            payload=payload,
-            evidence_ids=tuple(task.previous_artifact_ids),
+            title=video.get("title") or "",
+            game=video.get("game"),
+            evidence_ids=list(task.previous_artifact_ids),
+            queries_used=research.get("queries_used", []),
         )
         return AgentOutput(
             artifact=artifact,
@@ -274,39 +266,16 @@ class ThumbnailResearchAgent:
 
 class ThumbnailConceptAgent:
     def run(self, task: AgentTaskInput, *, video: dict[str, Any], research: dict[str, Any]) -> AgentOutput:
-        concepts = [
-            {
-                "concept_id": "A",
-                "intent": "tension",
-                "primary_emotion": "tension",
-                "visual_story": "Primary subject with strong visual isolation",
-                "text_strategy": "0-3 words",
-                "expected_click_reason": "clear conflict",
-            },
-            {
-                "concept_id": "B",
-                "intent": "scale",
-                "primary_emotion": "spectacle",
-                "visual_story": "Contextual scene showing the scale of the subject",
-                "text_strategy": "short label",
-                "expected_click_reason": "big scene",
-            },
-            {
-                "concept_id": "C",
-                "intent": "curiosity",
-                "primary_emotion": "surprise",
-                "visual_story": "Unexpected but faithful frame from the video",
-                "text_strategy": "minimal text",
-                "expected_click_reason": "oddity",
-            },
-        ]
-        artifact = ThumbnailConceptSet(
+        from src.application.services.thumbnail_pipeline import ThumbnailConceptService
+
+        artifact = ThumbnailConceptService().build(
             run_id=task.run_id,
             video_id=task.video_id,
-            source_agent=task.agent_name,
-            payload={"concepts": concepts, "winner": concepts[0], "concept_score": 88},
-            evidence_ids=tuple(task.previous_artifact_ids),
+            title=video.get("title") or "",
+            research=research,
+            evidence_ids=list(task.previous_artifact_ids),
         )
+        concept_score = artifact.payload["concept_score"]
         return AgentOutput(
             artifact=artifact,
             result=AgentTaskResult(
@@ -315,7 +284,7 @@ class ThumbnailConceptAgent:
                 artifact_type=artifact.artifact_type,
                 artifact_id=artifact.artifact_id,
                 evidence_ids=list(task.previous_artifact_ids),
-                metrics={"concept_score": 88},
+                metrics={"concept_score": concept_score},
                 recommended_action=WorkflowState.THUMBNAIL_CONCEPTS_READY.value,
             ),
         )
@@ -323,17 +292,23 @@ class ThumbnailConceptAgent:
 
 class ThumbnailCandidateAgent:
     def run(self, task: AgentTaskInput, *, concepts: dict[str, Any]) -> AgentOutput:
+        from src.application.services.thumbnail_pipeline import derive_text_overlay
+
+        title = concepts.get("title") or ""
+        winner = concepts.get("winner") or {}
+        text_overlay = derive_text_overlay(title, winner)
+        score = winner.get("score", concepts.get("concept_score", 0))
         payload = {
             "candidates": [
                 {
                     "candidate_id": "WINNER",
-                    "score": 90,
-                    "reason": "best evidence fit",
+                    "score": score,
+                    "reason": winner.get("expected_click_reason") or "best evidence fit",
                 }
             ],
             "title_thumbnail_pairing": {
-                "title": concepts.get("title") or "context title",
-                "thumbnail": concepts.get("winner"),
+                "title": title,
+                "thumbnail": text_overlay,
             },
         }
         artifact = ThumbnailCandidateSet(
@@ -351,7 +326,7 @@ class ThumbnailCandidateAgent:
                 artifact_type=artifact.artifact_type,
                 artifact_id=artifact.artifact_id,
                 evidence_ids=list(task.previous_artifact_ids),
-                metrics={"score": 90},
+                metrics={"score": score},
                 recommended_action=WorkflowState.THUMBNAIL_READY.value,
             ),
         )
@@ -359,8 +334,22 @@ class ThumbnailCandidateAgent:
 
 class ThumbnailEvaluationAgent:
     def run(self, task: AgentTaskInput, *, candidate: dict[str, Any], title: str) -> AgentOutput:
+        from src.application.services.thumbnail_pipeline import ThumbnailQualityGate, ThumbnailTitlePairService
+
+        pairing = candidate.get("title_thumbnail_pairing") or {}
+        thumbnail_text = pairing.get("thumbnail")
+        winner_candidate = (candidate.get("candidates") or [{}])[0]
+        title_pair_score = ThumbnailTitlePairService().score(
+            title=title, thumbnail_text=thumbnail_text, concept=None
+        )
+        gate_result = ThumbnailQualityGate().evaluate(
+            concept_score=int(winner_candidate.get("score", 0)),
+            title_pair_score=title_pair_score,
+            fidelity_check=True,
+            mobile_check=True,
+        )
         payload = {
-            "score": 91,
+            "score": gate_result["score"],
             "fidelity": True,
             "mobile_readability": True,
             "title_pairing": title,
@@ -381,7 +370,7 @@ class ThumbnailEvaluationAgent:
                 artifact_type=artifact.artifact_type,
                 artifact_id=artifact.artifact_id,
                 evidence_ids=list(task.previous_artifact_ids),
-                metrics={"score": 91},
+                metrics={"score": gate_result["score"]},
                 recommended_action=WorkflowState.THUMBNAIL_READY.value,
             ),
         )

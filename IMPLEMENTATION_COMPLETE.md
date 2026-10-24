@@ -1,5 +1,11 @@
 # YouTube Automation System — Implementation Complete ✅
 
+> Historical snapshot from 2026-08-08, covering the initial scaffolding
+> phases only. It predates the Thumbnail Studio, live/VOD CLIs, and storage
+> cleanup work and is retained as audit history, not a current status
+> statement. See `docs/SYSTEM_STATUS_REAL.md` and `AI_HANDOFF.md` for later
+> state.
+
 **Status**: Production-Ready  
 **Phases**: 0-15 (All Implemented)  
 **Lines of Code**: 7000+  
