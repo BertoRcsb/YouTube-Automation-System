@@ -497,8 +497,66 @@ async def _publish_approved_metadata(video_id: str) -> dict:
         "privacyStatus": _before_value(changeset, "privacy_status"),
         "publishedAt": _before_value(changeset, "published_at"),
     }
+
+    thumbnail_path = (changeset.get("after") or {}).get("thumbnail_path")
+    if thumbnail_path and Path(thumbnail_path).is_file():
+        try:
+            await youtube_client.set_thumbnail(video_id, thumbnail_path)
+            distance = await _verify_remote_thumbnail(youtube_client, video_id, thumbnail_path)
+            changeset["thumbnail_applied_at"] = datetime.now(UTC).isoformat()
+            changeset["thumbnail_dhash_distance"] = distance
+            max_distance = int(os.getenv("MAX_THUMBNAIL_DHASH_DISTANCE", "48"))
+            if distance is not None and distance > max_distance:
+                changeset["state"] = "THUMBNAIL_FAILED"
+        except Exception as exc:
+            changeset["thumbnail_error"] = str(exc)[:300]
+            changeset["state"] = "THUMBNAIL_FAILED"
+
+    distribution = changeset.get("distribution")
+    if distribution:
+        from src.application.services.distribution import apply_distribution
+
+        dist_result = await apply_distribution(youtube_client, video_id, distribution)
+        changeset["distribution_result"] = {
+            "playlist": dist_result.playlist,
+            "comment": dist_result.comment,
+            "caption": dist_result.caption,
+            "overall_status": dist_result.overall_status,
+        }
+        if dist_result.overall_status == "PARTIAL" and changeset["state"] == "VERIFIED":
+            changeset["state"] = "VERIFIED_PARTIAL_DISTRIBUTION"
+
     _write_changeset_file(path, changeset)
-    return {"changeset_id": changeset["changeset_id"]}
+    return {"changeset_id": changeset["changeset_id"], "state": changeset["state"]}
+
+
+async def _verify_remote_thumbnail(youtube_client, video_id: str, local_path: str) -> int | None:
+    """Best-effort dHash comparison between the just-applied local thumbnail and the
+    remote one YouTube now serves. Returns None (never raises) if the remote thumbnail
+    can't be fetched for any reason -- this is a diagnostic signal, not a hard gate,
+    since YouTube's CDN can lag briefly after `thumbnails.set`.
+    """
+    try:
+        import urllib.request
+
+        from src.infrastructure.imaging.io import load_rgb
+        from src.infrastructure.imaging.metrics import dhash, hash_distance
+
+        details = await youtube_client.get_video_details(video_id)
+        thumb_url = (
+            (details.get("thumbnails") or {}).get("maxres")
+            or (details.get("thumbnails") or {}).get("high")
+            or {}
+        ).get("url")
+        if not thumb_url:
+            return None
+        with urllib.request.urlopen(thumb_url, timeout=15) as response:  # noqa: S310
+            remote_bytes = response.read()
+        remote_hash = dhash(load_rgb(remote_bytes))
+        local_hash = dhash(load_rgb(local_path))
+        return hash_distance(local_hash, remote_hash)
+    except Exception:
+        return None
 
 
 def _has_write_scope(credentials) -> bool:
@@ -1269,6 +1327,8 @@ from src.interfaces.cli.growth_commands import register as _register_growth_comm
 from src.interfaces.cli.secrets_commands import register as _register_secrets_commands  # noqa: E402
 from src.interfaces.cli.storage_commands import register as _register_storage_commands  # noqa: E402
 from src.interfaces.cli.thumbnail_commands import register as _register_thumbnail_commands  # noqa: E402
+from src.interfaces.cli.live_commands import register as _register_live_commands  # noqa: E402
+from src.interfaces.cli.vod_commands import register as _register_vod_commands  # noqa: E402
 
 _register_media_commands(cli)
 _register_vidiq_commands(cli)
@@ -1277,6 +1337,8 @@ _register_growth_commands(cli)
 _register_secrets_commands(cli)
 _register_storage_commands(cli)
 _register_thumbnail_commands(cli)
+_register_live_commands(cli)
+_register_vod_commands(cli)
 
 
 if __name__ == "__main__":
