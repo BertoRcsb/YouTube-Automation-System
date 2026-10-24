@@ -113,24 +113,99 @@ async def _collect_metrics(
                 throttle_qps=throttle_qps,
             )
 
-            # If learn flag is set and analyzer exists, try to use it
-            if learn:
-                try:
-                    from src.application.services.niche_pattern_analyzer import (
-                        analyze,
-                    )
-
-                    # analyzer would be called here if needed
-                    # For now, we just accept the flag silently
-                except ImportError:
-                    pass
-
-            # Commit transaction
+            # Commit transaction before best-effort learning so the primary job
+            # (collecting metrics) is never at risk from the --learn path.
             await session.commit()
+
+        if learn:
+            # Scoping decision: we only have the snapshots just collected in THIS run
+            # (channel_id-scoped historical snapshots/videos would require repository
+            # read methods beyond this file's scope — see Phase 7 notes). We fetch the
+            # video metadata (title/tags/duration) for the videos touched in this run
+            # via video_repo, outside the now-closed session, using a fresh session.
+            try:
+                await _learn_from_run(result, video_ids)
+            except Exception as exc:
+                click.echo(f"Warning: --learn pattern analysis skipped: {exc}", err=True)
 
         return result
     finally:
         await engine.dispose()
+
+
+async def _fetch_videos_metadata(video_ids: list[str]) -> list[dict]:
+    """Fetch minimal video metadata (video_id, title, tags, duration_seconds) needed by
+    niche_pattern_analyzer.analyze() for the given YouTube video IDs, via a fresh DB
+    session. Returns [] on any failure (best-effort, never raises)."""
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+    db_url = os.getenv(
+        "DATABASE_URL", "postgresql+asyncpg://youtube:youtube@localhost:5432/youtube_automation"
+    )
+    engine = create_async_engine(_async_database_url(db_url))
+    try:
+        async with AsyncSession(engine) as session:
+            video_repo = VideoRepositoryImpl(session)
+            videos = []
+            for vid in video_ids:
+                video = await video_repo.find_by_youtube_id(vid)
+                if video is None:
+                    continue
+                videos.append(
+                    {
+                        "video_id": vid,
+                        "title": getattr(video, "title", "") or "",
+                        "tags": getattr(video, "tags", None) or [],
+                        "duration_seconds": getattr(video, "duration_seconds", None),
+                    }
+                )
+            return videos
+    finally:
+        await engine.dispose()
+
+
+def build_learn_snapshots(result: dict, video_ids: list[str]) -> list[dict]:
+    """Build the minimal snapshot list consumable by niche_pattern_analyzer.analyze()
+    from this run's collect-metrics result.
+
+    Scoping decision: we intentionally use only the snapshots collected in THIS run
+    (not full channel history), since assembling full history would require adding
+    read methods to repository files outside this phase's file ownership. The
+    `result` dict from CollectMetricsUseCase.execute() does not currently expose the
+    raw per-video snapshot values (only counts/failures), so when no video_ids were
+    explicitly requested we cannot reconstruct per-video ctr/avg_view_pct here without
+    re-querying; this helper is therefore a seam for callers that already have
+    snapshot-shaped dicts (e.g. tests, or a future enrichment of `result`). For now it
+    returns [] when `result` carries no usable per-video snapshot data, which keeps
+    --learn a safe no-op rather than a crash when this scoped data isn't available.
+    """
+    snapshots = result.get("snapshots_detail") if isinstance(result, dict) else None
+    if not snapshots:
+        return []
+    return list(snapshots)
+
+
+async def _learn_from_run(result: dict, video_ids: list[str]) -> None:
+    """Best-effort: analyze this run's data and persist learned patterns.
+
+    Scoping decision (documented per Phase 7 instructions): uses only the data
+    naturally available from this collect-metrics run (the snapshots just collected
+    and the subset of videos processed), not full channel history, since reconstructing
+    full history cleanly requires repository changes outside this file's ownership.
+    """
+    from src.application.services.niche_pattern_analyzer import analyze, save_learned_patterns
+
+    snapshots = build_learn_snapshots(result, video_ids)
+    if not snapshots:
+        return
+
+    videos = await _fetch_videos_metadata(video_ids)
+    if not videos:
+        return
+
+    analysis_result = analyze(snapshots, videos)
+    storage_path = os.getenv("STORAGE_PATH", "./storage")
+    save_learned_patterns(analysis_result, storage_path=storage_path)
 
 
 async def _metrics_report(worst_n: int | None, video_id: str | None) -> None:

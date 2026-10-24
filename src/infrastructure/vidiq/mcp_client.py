@@ -74,13 +74,17 @@ CAPABILITY_HINTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "trending_videos": (("vidiq_trending_videos",), ("trending", "trend")),
     "outliers": (("vidiq_outliers",), ("outlier",)),
     "similar_videos": (("vidiq_similar_videos",), ("similar_video",)),
-    "similar_thumbnails": (("vidiq_similar_thumbnails",), ("similar_thumbnail", "thumbnail")),
+    "similar_thumbnails": (("vidiq_similar_thumbnails",), ("similar_thumbnail",)),
     "analytics": (("vidiq_channel_analytics",), ("analytic",)),
     "youtube_authorization": (
         ("vidiq_authorize_with_youtube",),
         ("authorize_with_youtube", "youtube_authorization"),
     ),
     "job_poll": (("vidiq_job_poll",), ("job_poll", "poll_job", "job_status", "job")),
+    "generate_thumbnail": (("vidiq_generate_thumbnail",), ("generate_thumbnail",)),
+    "refine_thumbnail": (("vidiq_refine_thumbnail",), ("refine_thumbnail",)),
+    "score_thumbnail": (("vidiq_score_thumbnail",), ("score_thumbnail",)),
+    "score_title": (("vidiq_score_title",), ("score_title",)),
 }
 
 

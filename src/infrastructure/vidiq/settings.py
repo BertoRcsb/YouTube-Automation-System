@@ -33,6 +33,36 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+DEFAULT_KNOWN_COSTS: dict[str, float] = {
+    "vidiq_generate_thumbnail": 22.0,
+    "vidiq_refine_thumbnail": 22.0,
+    "vidiq_score_thumbnail": 5.0,
+    "vidiq_similar_thumbnails": 5.0,
+    "vidiq_score_title": 5.0,
+}
+
+
+def _parse_known_costs(raw: str | None) -> dict[str, float]:
+    """Parse ``"tool=cost,tool2=cost2"`` into a dict, skipping malformed entries."""
+    if raw is None or not raw.strip():
+        return dict(DEFAULT_KNOWN_COSTS)
+    parsed: dict[str, float] = {}
+    for entry in raw.split(","):
+        entry = entry.strip()
+        if not entry or "=" not in entry:
+            continue
+        key, _, value = entry.partition("=")
+        key = key.strip()
+        value = value.strip()
+        if not key or not value:
+            continue
+        try:
+            parsed[key] = float(value)
+        except ValueError:
+            continue
+    return parsed or dict(DEFAULT_KNOWN_COSTS)
+
+
 @dataclass(slots=True)
 class VidIQSettings:
     """Runtime configuration for the vidIQ MCP integration.
@@ -74,6 +104,10 @@ class VidIQSettings:
     request_timeout_seconds: float = field(default_factory=lambda: _env_float("VIDIQ_REQUEST_TIMEOUT", 60.0))
     job_poll_interval_seconds: float = field(default_factory=lambda: _env_float("VIDIQ_JOB_POLL_INTERVAL", 10.0))
     job_poll_timeout_seconds: float = field(default_factory=lambda: _env_float("VIDIQ_JOB_POLL_TIMEOUT", 900.0))
+    known_costs: dict[str, float] = field(
+        default_factory=lambda: _parse_known_costs(os.getenv("VIDIQ_KNOWN_COSTS"))
+    )
+    daily_credit_cap: float = field(default_factory=lambda: _env_float("VIDIQ_DAILY_CREDIT_CAP", 150.0))
 
     @property
     def oauth_redirect_uri(self) -> str:

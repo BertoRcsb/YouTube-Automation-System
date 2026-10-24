@@ -62,6 +62,130 @@ class YouTubeAnalyticsClient(AnalyticsPort):
 
         return result
 
+    async def get_search_terms(
+        self, start: date, end: date, *, max_results: int = 25
+    ) -> list[dict]:
+        """
+        Fetch top search terms (channel-wide) that drove YouTube search traffic.
+
+        Args:
+            start: Start date (inclusive)
+            end: End date (inclusive)
+            max_results: Max number of rows to return
+
+        Returns:
+            List of dicts mapping column names to values
+
+        Raises:
+            Exception: If API call fails (exceptions propagate)
+        """
+        response = self._service.reports().query(
+            ids="channel==MINE",
+            startDate=start.isoformat(),
+            endDate=end.isoformat(),
+            dimensions="insightTrafficSourceDetail",
+            filters="insightTrafficSourceType==YT_SEARCH",
+            metrics="views",
+            sort="-views",
+            maxResults=max_results,
+        ).execute()
+
+        column_headers = [col["name"] for col in response.get("columnHeaders", [])]
+        rows = response.get("rows", [])
+
+        result = []
+        for row in rows:
+            row_dict = dict(zip(column_headers, row))
+            result.append(row_dict)
+
+        return result
+
+    async def get_channel_traffic_sources(self, start: date, end: date) -> list[dict]:
+        """
+        Fetch channel-wide traffic source breakdown (not scoped to a single video).
+
+        Args:
+            start: Start date (inclusive)
+            end: End date (inclusive)
+
+        Returns:
+            List of dicts mapping column names to values
+
+        Raises:
+            Exception: If API call fails (exceptions propagate)
+        """
+        response = self._service.reports().query(
+            ids="channel==MINE",
+            startDate=start.isoformat(),
+            endDate=end.isoformat(),
+            dimensions="insightTrafficSourceType",
+            metrics="views,estimatedMinutesWatched",
+            sort="-views",
+        ).execute()
+
+        column_headers = [col["name"] for col in response.get("columnHeaders", [])]
+        rows = response.get("rows", [])
+
+        result = []
+        for row in rows:
+            row_dict = dict(zip(column_headers, row))
+            result.append(row_dict)
+
+        return result
+
+    async def get_device_types(self, start: date, end: date) -> list[dict]:
+        """
+        Fetch channel-wide device type breakdown.
+
+        Args:
+            start: Start date (inclusive)
+            end: End date (inclusive)
+
+        Returns:
+            List of dicts mapping column names to values
+
+        Raises:
+            Exception: If API call fails (exceptions propagate)
+        """
+        response = self._service.reports().query(
+            ids="channel==MINE",
+            startDate=start.isoformat(),
+            endDate=end.isoformat(),
+            dimensions="deviceType",
+            metrics="views",
+            sort="-views",
+        ).execute()
+
+        column_headers = [col["name"] for col in response.get("columnHeaders", [])]
+        rows = response.get("rows", [])
+
+        result = []
+        for row in rows:
+            row_dict = dict(zip(column_headers, row))
+            result.append(row_dict)
+
+        return result
+
+    async def get_recent_video_performance(
+        self, video_ids: list[str], start: date, end: date
+    ) -> list[dict]:
+        """
+        Named entry point for fetching recent per-video performance, used by evidence
+        providers. Thin wrapper around get_video_metrics (same underlying query).
+
+        Args:
+            video_ids: List of video IDs
+            start: Start date (inclusive)
+            end: End date (inclusive)
+
+        Returns:
+            List of dicts mapping column names to values for each video
+
+        Raises:
+            Exception: If API call fails (exceptions propagate)
+        """
+        return await self.get_video_metrics(video_ids, start, end)
+
     async def get_traffic_sources(
         self, video_id: str, start: date, end: date
     ) -> dict:
