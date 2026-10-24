@@ -1,0 +1,91 @@
+"""`secrets` CLI group: manage API keys/tokens in the configured SecretProvider.
+
+Values are never printed, logged, or echoed back — only presence/absence.
+Writing uses a hidden prompt (or --from-stdin for scripted/CI use) so the
+secret never appears in shell history or process listing.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+
+import click
+
+KNOWN_SECRET_NAMES = (
+    "anthropic_api_key",
+    "gemini_api_key",
+    "openai_api_key",
+    "YT_CLIENT_ID",
+    "YT_CLIENT_SECRET",
+    "YT_REFRESH_TOKEN",
+    "vidiq_mcp_oauth_tokens",
+    "vidiq_mcp_client_info",
+)
+
+
+def _secret_provider():
+    from src.interfaces.cli.main import get_secret_provider
+
+    return get_secret_provider()
+
+
+@click.group(name="secrets")
+def secrets_group() -> None:
+    """Manage API keys and tokens without ever printing their values."""
+
+
+@secrets_group.command(name="set")
+@click.argument("name")
+@click.option("--from-stdin", is_flag=True, default=False, help="Read the secret value from stdin instead of a hidden prompt.")
+def secrets_set(name: str, from_stdin: bool) -> None:
+    """Store a secret value under NAME (hidden prompt unless --from-stdin)."""
+    if from_stdin:
+        value = sys.stdin.readline().rstrip("\n")
+    else:
+        value = click.prompt(f"Value for {name}", hide_input=True)
+    if not value:
+        click.echo("✗ Empty value refused", err=True)
+        sys.exit(1)
+    try:
+        asyncio.run(_secret_provider().set(name, value))
+    except Exception as exc:
+        click.echo(f"✗ Failed to store secret: {exc}", err=True)
+        sys.exit(1)
+    click.echo(f"✓ Stored '{name}' in the secret provider.")
+
+
+@secrets_group.command(name="exists")
+@click.argument("name")
+def secrets_exists(name: str) -> None:
+    """Print PRESENT or MISSING for NAME without revealing the value."""
+    try:
+        present = asyncio.run(_secret_provider().exists(name))
+    except Exception as exc:
+        click.echo(f"✗ Failed to check secret: {exc}", err=True)
+        sys.exit(1)
+    click.echo(f"{name}: {'PRESENT' if present else 'MISSING'}")
+    if not present:
+        sys.exit(1)
+
+
+@secrets_group.command(name="list")
+def secrets_list() -> None:
+    """Print PRESENT/MISSING for every known secret name (values never shown)."""
+    provider = _secret_provider()
+
+    async def _check_all() -> list[tuple[str, bool]]:
+        return [(name, await provider.exists(name)) for name in KNOWN_SECRET_NAMES]
+
+    try:
+        results = asyncio.run(_check_all())
+    except Exception as exc:
+        click.echo(f"✗ Failed to list secrets: {exc}", err=True)
+        sys.exit(1)
+    width = max(len(name) for name, _ in results)
+    for name, present in results:
+        click.echo(f"{name.ljust(width)}  {'PRESENT' if present else 'MISSING'}")
+
+
+def register(cli: click.Group) -> None:
+    cli.add_command(secrets_group)

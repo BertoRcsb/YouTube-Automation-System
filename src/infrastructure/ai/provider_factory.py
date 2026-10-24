@@ -26,7 +26,7 @@ from src.application.ports.vision_provider import VisionProvider
 
 def build_ai_provider(secret_provider: SecretProvider) -> AiProvider:
     provider_name = os.getenv("AI_PROVIDER", "local").strip().lower()
-    if provider_name == "anthropic":
+    if provider_name in ("anthropic", "claude"):
         from src.infrastructure.ai.claude_vision_provider import ClaudeVisionProvider
 
         return ClaudeVisionProvider(secret_provider)

@@ -783,16 +783,18 @@ def analysis_status(video_id: str):
 
 @cli.command(name="status")
 @click.argument("video_id")
-def status(video_id: str):
+@click.pass_context
+def status(ctx: click.Context, video_id: str):
     """Alias for workflow status."""
-    analysis_status(video_id)
+    ctx.invoke(analysis_status, video_id=video_id)
 
 
 @cli.command(name="process")
 @click.argument("video_id")
-def process(video_id: str):
+@click.pass_context
+def process(ctx: click.Context, video_id: str):
     """Alias for the deterministic workflow execution."""
-    analyze_wait(video_id)
+    ctx.invoke(analyze_wait, video_id=video_id)
 
 
 @cli.command(name="retry")
@@ -1264,11 +1266,13 @@ from src.interfaces.cli.pipeline_commands import (  # noqa: E402
 )
 from src.interfaces.cli.vidiq_commands import register as _register_vidiq_commands  # noqa: E402
 from src.interfaces.cli.growth_commands import register as _register_growth_commands  # noqa: E402
+from src.interfaces.cli.secrets_commands import register as _register_secrets_commands  # noqa: E402
 
 _register_media_commands(cli)
 _register_vidiq_commands(cli)
 _register_pipeline_commands(cli)
 _register_growth_commands(cli)
+_register_secrets_commands(cli)
 
 
 if __name__ == "__main__":

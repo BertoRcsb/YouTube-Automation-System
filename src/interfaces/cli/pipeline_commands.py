@@ -1171,7 +1171,7 @@ async def _generate_seo(store: PipelineRunStore, base_title: str, game: str) -> 
             *[f"{_timecode(item['seconds'])} {item['type']} {item['description']}" for item in key_moments],
         ]
     )
-    optimization_level = str(store.get("optimization_level", "MAX") or "MAX").upper()
+    optimization_level = str(store.state.get("optimization_level", "MAX") or "MAX").upper()
     market_words = _market_keywords(search_titles + history_titles, game)
     moment_label = _moment_label(store.get("key_moments", []))
     subject = game if game and game != "GENERAL" else (identity_subject or base_title)
@@ -1599,7 +1599,7 @@ def _quality_gate(store: PipelineRunStore) -> list[str]:
         problems.append("THUMBNAIL_SCORE_BELOW_85")
     if not store.get("edit_decisions"):
         problems.append("EDIT_PLAN_MISSING")
-    if str(store.get("optimization_level", "MAX")).upper() == "MAX":
+    if str(store.state.get("optimization_level", "MAX")).upper() == "MAX":
         publication_quality = store.get("publication_score_breakdown") or {}
         if not publication_quality.get("passes"):
             problems.append("PUBLICATION_SCORE_BELOW_90_OR_COMPONENT_MISSING")
