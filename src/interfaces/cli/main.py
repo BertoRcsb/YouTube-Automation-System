@@ -1267,12 +1267,16 @@ from src.interfaces.cli.pipeline_commands import (  # noqa: E402
 from src.interfaces.cli.vidiq_commands import register as _register_vidiq_commands  # noqa: E402
 from src.interfaces.cli.growth_commands import register as _register_growth_commands  # noqa: E402
 from src.interfaces.cli.secrets_commands import register as _register_secrets_commands  # noqa: E402
+from src.interfaces.cli.storage_commands import register as _register_storage_commands  # noqa: E402
+from src.interfaces.cli.thumbnail_commands import register as _register_thumbnail_commands  # noqa: E402
 
 _register_media_commands(cli)
 _register_vidiq_commands(cli)
 _register_pipeline_commands(cli)
 _register_growth_commands(cli)
 _register_secrets_commands(cli)
+_register_storage_commands(cli)
+_register_thumbnail_commands(cli)
 
 
 if __name__ == "__main__":
