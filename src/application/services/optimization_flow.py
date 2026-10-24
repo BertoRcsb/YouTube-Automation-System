@@ -82,7 +82,16 @@ def write_snapshot(video_id: str, video: dict) -> dict:
     return snapshot
 
 
-def write_changeset(video_id: str, video: dict, proposal: dict, snapshot: dict) -> dict:
+def write_changeset(
+    video_id: str,
+    video: dict,
+    proposal: dict,
+    snapshot: dict,
+    *,
+    kind: str = "metadata",
+    thumbnail_path: str | None = None,
+    distribution: dict | None = None,
+) -> dict:
     changeset = {
         "changeset_id": f"{video_id}-{snapshot['checksum_sha256'][:12]}",
         "video_id": video_id,
@@ -99,9 +108,28 @@ def write_changeset(video_id: str, video: dict, proposal: dict, snapshot: dict) 
             "publishedAt": video.get("published_at"),
         },
     }
+    if kind != "metadata":
+        changeset["kind"] = kind
+    if thumbnail_path:
+        payload = Path(thumbnail_path).read_bytes()
+        changeset["after"]["thumbnail_path"] = thumbnail_path
+        changeset["after"]["thumbnail_sha256"] = hashlib.sha256(payload).hexdigest()
+    if distribution:
+        changeset["distribution"] = distribution
     path = changeset_dir() / f"{video_id}_changeset.json"
     path.write_text(json.dumps(changeset, indent=2, ensure_ascii=False, sort_keys=True))
     changeset["path"] = str(path)
+    return changeset
+
+
+def mark_changeset_state(path: Path, changeset: dict, new_state: str, **extra) -> dict:
+    """Mutate changeset's state (and any extra fields) and persist it using the
+    same serialization pattern as main.py's private `_write_changeset_file`, so
+    changeset files stay interchangeable without importing from main.py.
+    """
+    changeset["state"] = new_state
+    changeset.update(extra)
+    path.write_text(json.dumps(changeset, indent=2, ensure_ascii=False, sort_keys=True))
     return changeset
 
 
