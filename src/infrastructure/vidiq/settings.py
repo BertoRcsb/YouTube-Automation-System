@@ -16,6 +16,13 @@ def _env_bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _env_bool_alias(primary: str, alias: str, default: bool) -> bool:
+    """Read the canonical setting while accepting the legacy env name."""
+    if os.getenv(primary) is not None:
+        return _env_bool(primary, default)
+    return _env_bool(alias, default)
+
+
 def _env_float(name: str, default: float) -> float:
     raw = os.getenv(name)
     if raw is None or not raw.strip():
@@ -31,11 +38,16 @@ class VidIQSettings:
     """Runtime configuration for the vidIQ MCP integration.
 
     All values come from the environment with safe defaults: credit
-    usage is disabled unless explicitly authorized via VIDIQ_CREDITS=1.
+    usage is disabled unless explicitly authorized via VIDIQ_CREDITS=1
+    (or the older VIDIQ_ALLOW_CREDIT_USAGE=1 name).
     """
 
     mcp_url: str = field(default_factory=lambda: os.getenv("VIDIQ_MCP_URL", DEFAULT_VIDIQ_MCP_URL))
-    allow_credit_usage: bool = field(default_factory=lambda: _env_bool("VIDIQ_CREDITS", False))
+    allow_credit_usage: bool = field(
+        default_factory=lambda: _env_bool_alias(
+            "VIDIQ_CREDITS", "VIDIQ_ALLOW_CREDIT_USAGE", False
+        )
+    )
     max_credits_per_video: float = field(default_factory=lambda: _env_float("VIDIQ_MAX_CREDITS_PER_VIDEO", 50.0))
     min_credit_reserve: float = field(default_factory=lambda: _env_float("VIDIQ_MIN_CREDIT_RESERVE", 0.0))
     default_credit_cost: float = field(

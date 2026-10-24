@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import structlog
 from pathlib import Path
 from typing import Any
@@ -233,7 +234,10 @@ class GeneratePlatformShortsUseCase:
                 rendered_clips = []
                 for i, clip in enumerate(platform_result["clips"]):
                     try:
-                        output_path = f"/tmp/short_{platform}_{i}.mp4"
+                        video_key = str(analysis.get("video_id") or Path(source_video_path).stem)
+                        output_dir = Path(os.getenv("STORAGE_PATH", "./storage")) / "shorts" / video_key / platform
+                        output_dir.mkdir(parents=True, exist_ok=True)
+                        output_path = str(output_dir / f"clip_{i:02d}.mp4")
                         self.renderer.render(
                             source_video_path,
                             output_path,

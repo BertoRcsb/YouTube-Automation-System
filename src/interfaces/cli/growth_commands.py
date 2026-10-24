@@ -309,6 +309,7 @@ async def _generate_shorts(video_id: str, platforms: str, max_clips: int, execut
 
     # Prepare analysis dict
     analysis = {
+        "video_id": video_id,
         "value_signals": state.get("value_signals", []),
         "key_moments": state.get("key_moments", []),
     }

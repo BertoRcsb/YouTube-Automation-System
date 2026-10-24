@@ -20,26 +20,26 @@ logs-worker:
 	docker compose logs -f worker
 
 test:
-	. venv/bin/activate && pytest tests/ -v --cov=src --cov-report=term-missing
+	python3 -m pytest tests/ -v --cov=src --cov-report=term-missing
 
 test-unit:
-	. venv/bin/activate && pytest tests/unit -v -m unit --cov=src --cov-report=term-missing
+	python3 -m pytest tests/unit -v -m unit --cov=src --cov-report=term-missing
 
 test-integration:
-	. venv/bin/activate && pytest tests/integration -v -m integration --cov=src --cov-report=term-missing
+	python3 -m pytest tests/integration -v -m integration --cov=src --cov-report=term-missing
 
 test-api:
-	. venv/bin/activate && pytest tests/api -v -m api --cov=src --cov-report=term-missing
+	python3 -m pytest tests/api -v -m api --cov=src --cov-report=term-missing
 
 lint:
-	. venv/bin/activate && ruff check .
+	ruff check .
 
 format:
-	. venv/bin/activate && ruff format .
-	. venv/bin/activate && ruff check . --fix
+	ruff format .
+	ruff check . --fix
 
 typecheck:
-	. venv/bin/activate && mypy src/
+	mypy src/
 
 migrate:
 	docker compose exec api alembic upgrade head
