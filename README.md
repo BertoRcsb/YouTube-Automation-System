@@ -53,21 +53,49 @@ make sync         # Sync existing YouTube videos
 
 ```
 youtube-automation/
-├── apps/
-│   ├── api/          # API entry point
-│   ├── cli/          # CLI entry point
-│   └── dashboard/    # Dashboard (future)
 ├── src/
-│   ├── domain/       # Business logic (pure)
-│   ├── application/  # Use cases and ports
-│   ├── infrastructure/ # External adapters
-│   └── interfaces/   # API and CLI handlers
-├── workers/         # Async job workers
-├── storage/         # Video files and assets
-├── config/          # Game and prompt configs
-├── tests/           # Unit, integration, E2E tests
-├── scripts/         # Utility scripts
-└── docs/            # Documentation
+│   ├── domain/                    # Business logic (pure)
+│   │   ├── entities/              # Channel, Video, EditPlan, Publication
+│   │   ├── value_objects/         # VideoId, Title, Tags, SeoScore
+│   │   ├── repositories/          # Abstract interfaces
+│   │   ├── services/              # Business rules
+│   │   └── enums/                 # Status, states
+│   ├── application/               # Use cases and ports
+│   │   ├── use_cases/             # Coordinate domain logic
+│   │   ├── ports/                 # Abstract interfaces
+│   │   ├── dto/                   # Data transfer objects
+│   │   ├── services/              # Application services
+│   │   ├── agents/                # AI agents
+│   │   ├── orchestrators/         # Workflow orchestrators
+│   │   └── workflow/              # Release and approval gates
+│   ├── infrastructure/            # External integrations
+│   │   ├── youtube/               # YouTube Data API v3, OAuth
+│   │   ├── vidiq/                 # vidIQ API integration
+│   │   ├── ai/                    # Gemini, Claude API
+│   │   ├── video/                 # FFmpeg, video processing
+│   │   ├── audio/                 # Audio processing
+│   │   ├── imaging/               # Image processing, thumbnails
+│   │   ├── persistence/           # PostgreSQL, SQLAlchemy
+│   │   ├── secrets/               # Keyring, GCP Secret Manager
+│   │   ├── trends/                # Trend analysis
+│   │   ├── analysis/              # Analysis services
+│   │   └── logging/               # Structured logging
+│   └── interfaces/                # API and CLI handlers
+│       ├── api/                   # FastAPI routes
+│       └── cli/                   # Click commands
+├── storage/                       # Video files and assets
+│   ├── incoming/                  # Raw source files
+│   ├── working/                   # Processing state
+│   ├── rendered/                  # Final videos
+│   ├── shorts/                    # Short-form content
+│   ├── thumbnails/                # Generated thumbnails
+│   └── transcripts/               # Transcriptions
+├── config/                        # Game and prompt configs
+│   ├── games/                     # Per-game configuration
+│   └── prompts/                   # AI prompts
+├── tests/                         # Unit, integration, E2E tests
+├── scripts/                       # Utility scripts
+└── docs/                          # Documentation
 ```
 
 ## Commands

@@ -1,17 +1,19 @@
 # Agent Instructions
 
-## Leia primeiro: sessão de auditoria do canal (2026-10-30)
+## Leia primeiro: contexto operacional do canal (2026-10-30)
 
-Antes de qualquer ação no canal BertoRCSBPlays, leia
-`storage/working/channel_audit/SESSION_2026-10-30_HANDOFF.md`. Ele documenta: 4 credenciais
-OAuth do YouTube criadas para multiplicar a cota diária (`YOUTUBE_CREDENTIAL_SET=2/3/4`, cada
-uma com 10.000 unidades/dia próprias — teste qual tem cota antes de operações em massa), um bug
-real já corrigido (`defaultAudioLanguage` sendo apagado por `videos.update` incompleto — 227/227
-vídeos corrigidos), e o estado final da auditoria completa do canal: metadados (223/227 títulos
-aplicados, 4 pendentes de o Ronan encerrar um "Teste e Comparação" no Studio), playlists,
-comentários, **14/14 thumbnails novas aplicadas e verificadas**, e 3 Shorts renderizados
-aguardando publicação. Lista de próximos passos pendentes no final do documento. Não repita
-trabalho já feito nem reaplique metadados sem checar `apply_progress.json` primeiro.
+**OBRIGATÓRIO antes de qualquer ação no canal BertoRCSBPlays:**
+
+Leia [`docs/AGENTS_NOTES.md`](docs/AGENTS_NOTES.md) para entender:
+- **Gestão de cota YouTube**: 4 credenciais OAuth separadas, 40k unidades/dia total
+- **Bugs corrigidos**: `defaultAudioLanguage` silenciosamente zerado (227/227 vídeos corrigidos)
+- **Estado do canal**: 223/227 títulos aplicados, 14/14 thumbnails verificadas, 3 Shorts renderizados
+- **Tarefas pendentes**: 4 testes de estúdio aguardando Ronan, 52 comentários pra fixar, Shorts aguardando "vídeo relacionado"
+- **Checklist manual**: Ronan tem 7 tarefas no Studio (`studio_checklist.md`)
+
+**NÃO repita trabalho já feito** — consulte `apply_progress.json` antes de re-rodar scripts de aplicação de metadados.
+
+**Referência técnica completa**: [`storage/working/channel_audit/SESSION_2026-10-30_HANDOFF.md`](../storage/working/channel_audit/SESSION_2026-10-30_HANDOFF.md) (não versionado, mas essencial para contexto de operações futuras)
 
 ## YouTubeMaxOptimizer
 
