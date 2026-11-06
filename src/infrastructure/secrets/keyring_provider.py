@@ -10,10 +10,43 @@ class SecretNotFoundError(Exception):
     pass
 
 
+class KeyringBackendError(Exception):
+    """Raised when keyring backend is insecure (e.g., plaintext fallback)."""
+
+    pass
+
+
 class KeyringSecretProvider:
     """Secret provider using OS Keyring."""
 
     SERVICE_NAME = "youtube-automation"
+
+    def __init__(self) -> None:
+        """Initialize provider and assert that keyring backend is secure."""
+        self._assert_secure_backend()
+
+    def _assert_secure_backend(self) -> None:
+        """Assert that keyring is using a secure backend, not plaintext fallback."""
+        backend = keyring.get_keyring()
+        backend_name = type(backend).__name__
+        # List of unsafe fallback backends from keyrings.alt
+        unsafe_backends = {
+            "PlaintextKeyring",
+            "SimpleKeyring",
+            "EnvironKeyring",
+        }
+        if backend_name in unsafe_backends:
+            logger.error(
+                "keyring_insecure_backend",
+                backend=backend_name,
+                error="Keyring is using plaintext fallback; secrets would be stored unencrypted",
+            )
+            raise KeyringBackendError(
+                f"Keyring backend '{backend_name}' is insecure (plaintext storage). "
+                "This typically occurs in headless environments. "
+                "Set SECRET_PROVIDER=gcp or configure a secure keyring backend."
+            )
+        logger.info("keyring_backend_ok", backend=backend_name)
 
     async def get(self, key: str) -> str:
         """Retrieve a secret from keyring."""

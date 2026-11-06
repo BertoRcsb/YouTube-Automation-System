@@ -327,7 +327,7 @@ class YouTubeClient(YouTubeGatewayPort):
 
             response = None
             while response is None:
-                status, response = request.next_chunk()
+                status, response = request.next_chunk(num_retries=5)
                 if status:
                     logger.info(
                         "youtube_upload_progress",

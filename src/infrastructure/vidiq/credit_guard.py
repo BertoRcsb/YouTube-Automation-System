@@ -30,7 +30,8 @@ class CreditPolicy:
     min_credit_reserve: float = 0.0
     # When True, calls whose cost the server did not disclose are refused
     # unless usage was explicitly authorized for this run.
-    require_known_cost: bool = False
+    # Default True to prevent budget leaks: unknown-cost calls must be explicitly approved.
+    require_known_cost: bool = True
 
 
 @dataclass(slots=True)
