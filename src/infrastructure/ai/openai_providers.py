@@ -35,7 +35,7 @@ class OpenAILLMProvider:
 
         metadata = metadata or {}
         api_key = await self.secret_provider.get("openai_api_key")
-        client = openai.OpenAI(api_key=api_key)
+        client = openai.AsyncOpenAI(api_key=api_key)
 
         messages: list[dict[str, Any]] = []
         if metadata.get("system"):
@@ -45,12 +45,19 @@ class OpenAILLMProvider:
         kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
-            "max_tokens": metadata.get("max_tokens", 1024),
         }
+
+        # Use max_completion_tokens for reasoning models, max_tokens for others
+        max_token_value = metadata.get("max_tokens", 1024)
+        if self.model.startswith(("o1", "o3", "gpt-5")):
+            kwargs["max_completion_tokens"] = max_token_value
+        else:
+            kwargs["max_tokens"] = max_token_value
+
         if metadata.get("temperature") is not None:
             kwargs["temperature"] = metadata["temperature"]
 
-        completion = client.chat.completions.create(**kwargs)
+        completion = await client.chat.completions.create(**kwargs)
         text = completion.choices[0].message.content or ""
 
         json_payload: dict[str, Any] | None = None
@@ -104,7 +111,7 @@ class OpenAIVisionProvider:
         import openai
 
         api_key = await self.secret_provider.get("openai_api_key")
-        client = openai.OpenAI(api_key=api_key)
+        client = openai.AsyncOpenAI(api_key=api_key)
 
         content: list[dict[str, Any]] = []
         for label, data in images:
@@ -113,7 +120,7 @@ class OpenAIVisionProvider:
             content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
         content.append({"type": "text", "text": prompt})
 
-        completion = client.chat.completions.create(
+        completion = await client.chat.completions.create(
             model=self.model,
             messages=[{"role": "user", "content": content}],
             max_tokens=max_tokens,
@@ -163,13 +170,13 @@ class OpenAIImageProvider:
         from PIL import Image
 
         api_key = await self.secret_provider.get("openai_api_key")
-        client = openai.OpenAI(api_key=api_key)
+        client = openai.AsyncOpenAI(api_key=api_key)
 
         full_prompt = prompt
         if negative_prompt:
             full_prompt = f"{prompt}\nAvoid: {negative_prompt}"
 
-        response = client.images.generate(
+        response = await client.images.generate(
             model=self.model,
             prompt=full_prompt,
             size=DEFAULT_IMAGE_SIZE,
@@ -200,7 +207,10 @@ class OpenAIImageProvider:
         return results
 
     async def edit(self, image: bytes, prompt: str, *, mask: bytes | None = None) -> GeneratedImage:
-        raise NotImplementedError("OpenAI image edit not implemented")
+        raise NotImplementedError(
+            "OpenAI Images API does not expose image editing via the client library; "
+            "consider using image generation with reference_images instead"
+        )
 
     def estimate_cost_usd(self, n: int = 1) -> float:
         return n * float(os.getenv("OPENAI_IMAGE_COST_USD", "0.04"))

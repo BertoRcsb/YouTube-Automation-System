@@ -19,10 +19,6 @@ class LLMProvider(Protocol):
         ...
 
 
-class ResearchProvider(Protocol):
-    async def research(self, query: str, *, market: str | None = None, language: str | None = None) -> list[dict[str, Any]]: ...
-
-
 @dataclass(slots=True)
 class GeneratedImage:
     """A single AI-generated (or edited) image plus its provenance."""
@@ -68,25 +64,3 @@ class ImageGenerationProvider(Protocol):
         ...
 
     def estimate_cost_usd(self, n: int = 1) -> float: ...
-
-
-class AnalyticsProvider(Protocol):
-    async def collect(self, video_id: str, *, periods: tuple[str, ...]) -> dict[str, Any]: ...
-
-
-class VideoProcessingProvider(Protocol):
-    async def analyze(self, video_id: str) -> dict[str, Any]: ...
-
-    async def extract_frames(self, video_path: str, *, output_dir: str) -> list[str]: ...
-
-
-class PublishingProvider(Protocol):
-    async def publish(
-        self,
-        *,
-        title: str,
-        description: str,
-        thumbnail: str | None,
-        visibility: str,
-        playlist: str | None = None,
-    ) -> dict[str, Any]: ...

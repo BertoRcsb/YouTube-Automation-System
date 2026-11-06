@@ -29,7 +29,7 @@ class AnthropicLLMProvider:
 
         metadata = metadata or {}
         api_key = await self.secret_provider.get("anthropic_api_key")
-        client = anthropic.Anthropic(api_key=api_key)
+        client = anthropic.AsyncAnthropic(api_key=api_key)
         kwargs: dict[str, Any] = {
             "model": self.model,
             "max_tokens": metadata.get("max_tokens", 1024),
@@ -40,7 +40,7 @@ class AnthropicLLMProvider:
         if metadata.get("temperature") is not None:
             kwargs["temperature"] = metadata["temperature"]
 
-        message = client.messages.create(**kwargs)
+        message = await client.messages.create(**kwargs)
         text = "".join(block.text for block in message.content if hasattr(block, "text"))
 
         json_payload: dict[str, Any] | None = None

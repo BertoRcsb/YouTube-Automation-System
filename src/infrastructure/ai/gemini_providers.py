@@ -40,7 +40,7 @@ class GeminiLLMProvider:
         if metadata.get("system"):
             full_prompt = f"{metadata['system']}\n\n{prompt}"
 
-        response = client.models.generate_content(model=self.model, contents=full_prompt)
+        response = await client.aio.models.generate_content(model=self.model, contents=full_prompt)
         text = response.text or ""
 
         json_payload: dict[str, Any] | None = None
@@ -104,7 +104,7 @@ class GeminiVisionProvider:
             parts.append(types.Part.from_bytes(data=data, mime_type="image/jpeg"))
         parts.append(prompt)
 
-        response = client.models.generate_content(
+        response = await client.aio.models.generate_content(
             model=self.model,
             contents=parts,
             config=types.GenerateContentConfig(max_output_tokens=max_tokens),
@@ -162,7 +162,7 @@ class GeminiImageProvider:
         for ref in reference_images or []:
             parts.append(types.Part.from_bytes(data=ref, mime_type="image/png"))
 
-        response = client.models.generate_content(
+        response = await client.aio.models.generate_content(
             model=self.model,
             contents=parts,
             config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
@@ -193,16 +193,10 @@ class GeminiImageProvider:
         return results
 
     async def edit(self, image: bytes, prompt: str, *, mask: bytes | None = None) -> GeneratedImage:
-        """Edit via a generate() call with the source image as a style reference.
-
-        Gemini's current API doesn't expose a dedicated inpainting/edit endpoint
-        here, so this is a simple approximation: the source image is passed as a
-        reference image alongside the edit prompt. Mask is currently ignored.
-        """
-        results = await self.generate(prompt, reference_images=[image], n=1)
-        if not results:
-            raise RuntimeError("gemini image edit produced no output")
-        return results[0]
+        raise NotImplementedError(
+            "Gemini API does not support masked image editing (inpainting) in this version; "
+            "mask parameter is ignored. Use generate() with reference_images as an alternative."
+        )
 
     def estimate_cost_usd(self, n: int = 1) -> float:
         return n * float(os.getenv("GEMINI_IMAGE_COST_USD", "0.134"))

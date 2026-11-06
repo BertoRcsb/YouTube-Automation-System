@@ -892,3 +892,50 @@ class TestResolveVideo:
         assert resolved["source"] == "youtube_private"
         assert resolved["private"] is True
         assert resolved["youtube_video_id"] == CANARY
+
+
+@pytest.mark.unit
+class TestUnknownCostNeverBypassesCap:
+    """Custo nao divulgado pelo servidor nao pode driblar max_credits_per_video.
+
+    Regressao: authorize() retornava cedo quando cost=None, e record() somava
+    zero. O resultado era que uma sequencia de chamadas de custo desconhecido
+    gastava sem limite, porque `spent` nunca saia de zero.
+    """
+
+    def _guard(self, **policy_kwargs):
+        policy = CreditPolicy(
+            allow_credit_usage=True,
+            max_credits_per_video=5.0,
+            assumed_unknown_cost=2.0,
+            **policy_kwargs,
+        )
+        guard = CreditBudgetGuard(policy=policy)
+        guard.initialize_run(balance=100.0)
+        return guard
+
+    def test_unknown_cost_accumulates_and_eventually_blocks(self):
+        guard = self._guard()
+        for _ in range(2):
+            guard.authorize("vidiq_video_watch", None)
+            guard.record("vidiq_video_watch", None)
+        assert guard.spent == pytest.approx(4.0)
+        with pytest.raises(InsufficientCreditsError):
+            guard.authorize("vidiq_video_watch", None)
+
+    def test_assumed_unknown_cost_is_never_zero(self):
+        assert CreditPolicy().assumed_unknown_cost > 0.0
+
+    def test_refund_releases_the_assumed_amount(self):
+        guard = self._guard()
+        guard.authorize("vidiq_video_watch", None)
+        guard.record("vidiq_video_watch", None)
+        assert guard.spent == pytest.approx(2.0)
+        guard.refund("vidiq_video_watch", None)
+        assert guard.spent == pytest.approx(0.0)
+
+    def test_known_cost_path_is_unaffected(self):
+        guard = self._guard()
+        guard.authorize("vidiq_keywords", 1.5)
+        guard.record("vidiq_keywords", 1.5)
+        assert guard.spent == pytest.approx(1.5)

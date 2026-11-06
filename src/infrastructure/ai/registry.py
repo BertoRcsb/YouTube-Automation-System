@@ -44,9 +44,9 @@ _TEXT_PROVIDER_CLASSES: dict[str, type] = {
 }
 
 _VISION_PROVIDER_CLASSES: dict[str, type] = {
-    "anthropic": None,  # resolved lazily below (ClaudeVisionImageProvider)
     "gemini": GeminiVisionProvider,
     "openai": OpenAIVisionProvider,
+    # "anthropic" is resolved lazily in vision_providers() to avoid import cost
 }
 
 _IMAGE_PROVIDER_CLASSES: dict[str, type] = {
@@ -56,7 +56,9 @@ _IMAGE_PROVIDER_CLASSES: dict[str, type] = {
 
 DEFAULT_TEXT_PROVIDERS = "anthropic,gemini,openai"
 DEFAULT_VISION_PROVIDERS = "anthropic,gemini,openai"
-DEFAULT_IMAGE_PROVIDERS = "gemini,openai,vidiq"
+# vidIQ is handled out-of-band by ThumbnailStudio._maybe_build_vidiq_tools()
+# and does not participate in the registry composition
+DEFAULT_IMAGE_PROVIDERS = "gemini,openai"
 
 
 def _parse_provider_names(raw: str) -> list[str]:

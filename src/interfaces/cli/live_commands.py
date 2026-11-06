@@ -68,16 +68,20 @@ def live_detect_cmd(broadcast_status: str) -> None:
 
 
 def _live_template_entry(entry: dict) -> dict:
-    """Return a copy of `entry` with `title_patterns` swapped for its
-    live-specific variant (if present), so `SeriesTemplates.render_title`
-    (which always reads `entry['title_patterns'][0]`) renders the LIVE title
-    without needing to change that function's signature.
+    """Return a copy of `entry` with `title_patterns` and `description_template`
+    swapped for their live-specific variants (if present), so `SeriesTemplates`
+    functions render the LIVE title and description without needing to change
+    their signatures.
     """
     live_patterns = entry.get("live_title_patterns")
-    if not live_patterns:
+    live_description = entry.get("live_description_template")
+    if not live_patterns and not live_description:
         return entry
     copy = dict(entry)
-    copy["title_patterns"] = live_patterns
+    if live_patterns:
+        copy["title_patterns"] = live_patterns
+    if live_description:
+        copy["description_template"] = live_description
     return copy
 
 
@@ -230,6 +234,8 @@ async def _maybe_build_live_thumbnail(
 
     import os
 
+    from src.infrastructure.secrets import get_secret_provider
+
     output_dir = str(Path(os.getenv("STORAGE_PATH", "./storage")) / "thumbnails_generated" / f"live_{video_id}")
     request = StudioRequest(
         run_id=f"live_{video_id}",
@@ -251,7 +257,7 @@ async def _maybe_build_live_thumbnail(
     )
 
     try:
-        studio = ThumbnailStudio.from_env(_secret_provider())
+        studio = ThumbnailStudio.from_env(get_secret_provider())
         result = await studio.run(request)
         return result.selected_path
     except RuntimeError as exc:

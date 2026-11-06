@@ -1,7 +1,7 @@
-"""Optional LLM-backed title/description/tags generator for the MAX packaging
-path. This is an ADDITIONAL option used only when a text LLMProvider is
-configured (via ProviderRegistry.primary_text()) — the deterministic
-MetadataRecoverySeoProvider remains the always-available default.
+"""Optional LLM-backed title/description/tags generator. Currently only
+exercised by tests (tests/unit/test_llm_seo_provider.py); not wired into any
+production code path. The deterministic MetadataRecoverySeoProvider remains the
+production-only default.
 """
 
 from __future__ import annotations

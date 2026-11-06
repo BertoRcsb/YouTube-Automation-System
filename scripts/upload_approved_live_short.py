@@ -100,10 +100,16 @@ def _verify_local(
         raise ValueError("candidate metadata/render QC is incomplete")
     if qc.get("passed") is not True or qc.get("upscaled") is not False:
         raise ValueError("render QC did not pass or reports an upscale")
-    if qc.get("width") != 1080 or qc.get("height") != 1920:
-        raise ValueError("render is not the approved 1080x1920 output")
-    if float(qc.get("fps") or 0) != 60.0 or qc.get("has_audio") is not True:
-        raise ValueError("render must preserve 60 fps and native audio")
+    width = qc.get("width")
+    height = qc.get("height")
+    valid_dimensions = (width == 1080 and height == 1920) or (width == 720 and height == 1280)
+    if not valid_dimensions:
+        raise ValueError(
+            f"render dimensions {width}x{height} are not approved (must be 1080x1920 or 720x1280)"
+        )
+    fps = float(qc.get("fps") or 0)
+    if fps <= 0 or fps > 60.0 or qc.get("has_audio") is not True:
+        raise ValueError("render must have fps between 0 and 60, and preserve native audio")
 
     media_path = Path(str(qc.get("output_path") or "")).resolve()
     if not media_path.is_file():

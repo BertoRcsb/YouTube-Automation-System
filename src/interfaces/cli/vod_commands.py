@@ -161,6 +161,7 @@ async def _maybe_build_vod_thumbnail(
     video_id: str, source_path: Path, title: str, game: str | None, series_entry: dict | None
 ) -> str | None:
     from src.application.services.thumbnail_studio import StudioOptions, StudioRequest, ThumbnailStudio
+    from src.infrastructure.secrets import get_secret_provider
 
     output_dir = str(_storage_root() / "thumbnails_generated" / f"vod_{video_id}")
     request = StudioRequest(
@@ -181,7 +182,7 @@ async def _maybe_build_vod_thumbnail(
         options=StudioOptions.from_env(),
     )
     try:
-        studio = ThumbnailStudio.from_env(_secret_provider())
+        studio = ThumbnailStudio.from_env(get_secret_provider())
         result = await studio.run(request)
         return result.selected_path
     except Exception as exc:

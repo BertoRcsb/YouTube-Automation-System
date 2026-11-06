@@ -26,17 +26,6 @@ class ThumbnailCandidate:
     metrics: dict = field(default_factory=dict)
 
 
-# Legacy helper name mapping for backwards compatibility with tests
-def _extract_frame(video_path: str, timestamp: float, out_path: str) -> bool:
-    """Deprecated: use src.application.services.frames.extract_frame instead."""
-    return extract_frame(video_path, timestamp, out_path)
-
-
-def _score_image(path: str) -> dict:
-    """Deprecated: use src.application.services.scoring.score_image instead."""
-    return score_image(path)
-
-
 def _load_font(size: int, preferred_paths: list[str] | None = None):
     from PIL import ImageFont
 

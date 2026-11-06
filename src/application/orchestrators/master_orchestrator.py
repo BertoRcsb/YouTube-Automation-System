@@ -579,21 +579,28 @@ class YouTubeMasterOrchestrator:
 
     @staticmethod
     def _next_state(state: WorkflowState) -> WorkflowState:
-        order = {
+        """Derive next state from TASK_REGISTRY to ensure single source of truth.
+
+        Two states are not in TASK_REGISTRY and use explicit fallback:
+        - INGESTED -> MEDIA_VALIDATED (handled as special case in advance())
+        - VIDEO_ANALYZED -> RESEARCH_COMPLETE (handled in advance() parallel execution)
+        """
+        # Fallback transitions not in TASK_REGISTRY (determined by manual inspection
+        # of advance() implementation)
+        _fallback_transitions = {
             WorkflowState.INGESTED: WorkflowState.MEDIA_VALIDATED,
-            WorkflowState.MEDIA_VALIDATED: WorkflowState.VIDEO_ANALYZED,
             WorkflowState.VIDEO_ANALYZED: WorkflowState.RESEARCH_COMPLETE,
-            WorkflowState.RESEARCH_COMPLETE: WorkflowState.CONTENT_STRATEGY_READY,
-            WorkflowState.CONTENT_STRATEGY_READY: WorkflowState.EDIT_PLAN_READY,
-            WorkflowState.EDIT_PLAN_READY: WorkflowState.SEO_READY,
-            WorkflowState.SEO_READY: WorkflowState.THUMBNAIL_RESEARCH_READY,
-            WorkflowState.THUMBNAIL_RESEARCH_READY: WorkflowState.THUMBNAIL_CONCEPTS_READY,
-            WorkflowState.THUMBNAIL_CONCEPTS_READY: WorkflowState.THUMBNAIL_READY,
-            WorkflowState.THUMBNAIL_READY: WorkflowState.SHORTS_READY,
-            WorkflowState.SHORTS_READY: WorkflowState.QUALITY_AUDIT_PASSED,
-            WorkflowState.QUALITY_AUDIT_PASSED: WorkflowState.AWAITING_HUMAN_APPROVAL,
         }
-        return order.get(state, state)
+
+        # Primary: derive from TASK_REGISTRY if state exists
+        if state in _fallback_transitions:
+            return _fallback_transitions[state]
+
+        try:
+            return task_spec_for(state).next_state
+        except ValueError:
+            # Unknown state (e.g., terminal states like BLOCKED, FAILED, LEARNED)
+            return state
 
     @staticmethod
     def _select_artifact_payload(artifacts: list[WorkflowArtifact], artifact_type: str) -> dict[str, Any]:

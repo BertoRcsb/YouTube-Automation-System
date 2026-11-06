@@ -70,7 +70,26 @@ class SeriesTemplates:
         return pattern.format_map(slots)
 
     def render_description(self, entry: dict, **slots) -> str:
-        """Render the description_template, safely ignoring missing slots."""
+        """Render the description_template, validating that all provided slots
+        are consumed by the template. Raises ValueError if a provided slot is
+        not referenced in the template (discipline of evidence: given data must
+        not be silently discarded).
+        """
+        import string
+
         template = entry.get("description_template", "")
+
+        # Extract all field names from the template by parsing format strings
+        formatter = string.Formatter()
+        template_fields = {field_name for _, field_name, _, _ in formatter.parse(template) if field_name}
+
+        # Check if any provided slots are not in the template
+        provided_fields = set(slots.keys())
+        unused_fields = provided_fields - template_fields
+        if unused_fields:
+            raise ValueError(
+                f"Template does not consume provided slots: {', '.join(sorted(unused_fields))}"
+            )
+
         safe_slots = defaultdict(str, **slots)
         return template.format_map(safe_slots)
