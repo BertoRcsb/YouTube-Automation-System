@@ -1,9 +1,11 @@
+import asyncio
 import re
 from datetime import UTC, datetime
 from typing import Any
 
 import structlog
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 
 from src.application.ports.youtube_gateway import (
@@ -11,6 +13,7 @@ from src.application.ports.youtube_gateway import (
     YouTubeGatewayPort,
     YouTubeVideoData,
 )
+from src.application.services.retry_policy import RetryCategory, RetryPolicy
 
 logger = structlog.get_logger(__name__)
 
@@ -21,12 +24,55 @@ class YouTubeApiError(Exception):
     pass
 
 
+class QuotaExceededError(YouTubeApiError):
+    """Raised when YouTube API quota is exceeded (HTTP 403 with quotaExceeded reason)."""
+
+    pass
+
+
+class TransientYouTubeError(YouTubeApiError):
+    """Raised when YouTube API encounters a transient error (429, 5xx) that can be retried."""
+
+    pass
+
+
 class YouTubeClient(YouTubeGatewayPort):
     """YouTube Data API v3 client."""
 
     def __init__(self, credentials):
         self.credentials = credentials
         self.service = build("youtube", "v3", credentials=credentials)
+        self.retry_policy = RetryPolicy(max_attempts=3)
+
+    def _classify_http_error(self, error: HttpError) -> tuple[YouTubeApiError, RetryCategory]:
+        """
+        Classify an HttpError and return the appropriate exception type and retry category.
+
+        Returns:
+            Tuple of (exception_instance, retry_category)
+        """
+        status = error.resp.status
+        error_content = error.resp.get_json() if hasattr(error.resp, "get_json") else {}
+        reason = error_content.get("error", {}).get("errors", [{}])[0].get("reason", "")
+
+        # 403 with quotaExceeded
+        if status == 403 and "quotaExceeded" in reason:
+            exc = QuotaExceededError(f"YouTube API quota exceeded: {reason}")
+            return exc, RetryCategory.RATE_LIMIT
+
+        # 429 Too Many Requests
+        if status == 429:
+            exc = TransientYouTubeError(f"YouTube API rate limited: {error}")
+            return exc, RetryCategory.RATE_LIMIT
+
+        # 5xx server errors
+        if 500 <= status < 600:
+            exc = TransientYouTubeError(f"YouTube API server error (HTTP {status}): {error}")
+            return exc, RetryCategory.TRANSIENT
+
+        # Other errors
+        exc = YouTubeApiError(f"YouTube API error (HTTP {status}): {error}")
+        return exc, RetryCategory.PROVIDER_ERROR
 
     async def get_authenticated_channel(self) -> YouTubeChannelData:
         """Get authenticated channel information with statistics."""
@@ -35,7 +81,7 @@ class YouTubeClient(YouTubeGatewayPort):
                 part="snippet,contentDetails,statistics",
                 mine=True,
             )
-            response = request.execute()
+            response = await asyncio.to_thread(request.execute)
 
             if not response.get("items"):
                 raise YouTubeApiError("No authenticated channel found")
@@ -57,8 +103,14 @@ class YouTubeClient(YouTubeGatewayPort):
                 view_count=int(stats.get("viewCount", 0)) if stats.get("viewCount") else None,
                 uploads_playlist_id=uploads_playlist_id,
             )
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to get channel: {e}") from e
 
     async def list_channel_videos(self, uploads_playlist_id: str) -> tuple[list[YouTubeVideoData], int]:
@@ -80,7 +132,7 @@ class YouTubeClient(YouTubeGatewayPort):
                     maxResults=50,
                     pageToken=next_page_token,
                 )
-                response = request.execute()
+                response = await asyncio.to_thread(request.execute)
                 pages_fetched += 1
 
                 for item in response.get("items", []):
@@ -101,8 +153,14 @@ class YouTubeClient(YouTubeGatewayPort):
 
             logger.info("playlist_fetch_complete", videos_found=len(videos), pages=pages_fetched)
             return videos, pages_fetched
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to list videos from playlist: {e}") from e
 
     async def enrich_video_metadata(
@@ -127,7 +185,7 @@ class YouTubeClient(YouTubeGatewayPort):
                     part="snippet,contentDetails,statistics,status",
                     id=",".join(batch),
                 )
-                response = request.execute()
+                response = await asyncio.to_thread(request.execute)
 
                 for item in response.get("items", []):
                     video_id = item["id"]
@@ -155,8 +213,14 @@ class YouTubeClient(YouTubeGatewayPort):
 
             logger.info("metadata_enrichment_complete", videos_enriched=len(enriched))
             return enriched
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to enrich video metadata: {e}") from e
 
     async def get_video_details(self, video_id: str) -> dict[str, Any]:
@@ -166,7 +230,7 @@ class YouTubeClient(YouTubeGatewayPort):
                 part="snippet,contentDetails,statistics,status",
                 id=video_id,
             )
-            response = request.execute()
+            response = await asyncio.to_thread(request.execute)
             items = response.get("items", [])
             if not items:
                 raise YouTubeApiError("Video not found")
@@ -195,8 +259,14 @@ class YouTubeClient(YouTubeGatewayPort):
                 "comment_count": int(stats.get("commentCount", 0)) if stats.get("commentCount") else None,
                 "thumbnails": thumbnails,
             }
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to get video details: {e}") from e
 
     async def get_video_resource(self, video_id: str) -> dict[str, Any]:
@@ -206,13 +276,19 @@ class YouTubeClient(YouTubeGatewayPort):
                 part="snippet,status",
                 id=video_id,
             )
-            response = request.execute()
+            response = await asyncio.to_thread(request.execute)
             items = response.get("items", [])
             if not items:
                 raise YouTubeApiError("Video not found")
             return dict(items[0])
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to get video resource: {e}") from e
 
     async def update_video_metadata(
@@ -246,9 +322,16 @@ class YouTubeClient(YouTubeGatewayPort):
                     "snippet": snippet,
                 },
             )
-            return dict(request.execute())
+            response = await asyncio.to_thread(request.execute)
+            return dict(response)
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to update video metadata: {e}") from e
 
     async def list_videos(self, channel_id: str, max_results: int = 50) -> list[dict[str, Any]]:
@@ -266,7 +349,7 @@ class YouTubeClient(YouTubeGatewayPort):
                     type="video",
                     pageToken=page_token,
                 )
-                response = request.execute()
+                response = await asyncio.to_thread(request.execute)
 
                 for item in response.get("items", []):
                     if len(videos) >= max_results:
@@ -289,8 +372,14 @@ class YouTubeClient(YouTubeGatewayPort):
                     break
 
             return videos
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to list videos: {e}") from e
 
     async def upload_video(
@@ -338,8 +427,14 @@ class YouTubeClient(YouTubeGatewayPort):
             video_id = str(response["id"])
             logger.info("youtube_upload_complete", video_id=video_id, file=file_path)
             return video_id
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to upload video: {e}") from e
 
     async def set_thumbnail(self, video_id: str, image_path: str) -> dict[str, Any]:
@@ -347,9 +442,16 @@ class YouTubeClient(YouTubeGatewayPort):
         try:
             media = MediaFileUpload(image_path)
             request = self.service.thumbnails().set(videoId=video_id, media_body=media)
-            return dict(request.execute())
+            response = await asyncio.to_thread(request.execute)
+            return dict(response)
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to set thumbnail: {e}") from e
 
     async def update_video_privacy(self, video_id: str, privacy_status: str) -> dict[str, Any]:
@@ -357,7 +459,7 @@ class YouTubeClient(YouTubeGatewayPort):
         if privacy_status not in {"private", "unlisted", "public"}:
             raise YouTubeApiError(f"Invalid privacy status: {privacy_status}")
         try:
-            current = self.service.videos().list(part="status", id=video_id).execute()
+            current = await asyncio.to_thread(self.service.videos().list(part="status", id=video_id).execute)
             items = current.get("items", [])
             if not items:
                 raise YouTubeApiError("Video not found")
@@ -367,13 +469,17 @@ class YouTubeClient(YouTubeGatewayPort):
                 part="status",
                 body={"id": video_id, "status": status},
             )
-            response = request.execute()
+            response = await asyncio.to_thread(request.execute)
             logger.info("youtube_privacy_updated", video_id=video_id, privacy=privacy_status)
             return dict(response)
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
         except YouTubeApiError:
             raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to update privacy: {e}") from e
 
     async def schedule_video(self, video_id: str, publish_at: str) -> dict[str, Any]:
@@ -387,7 +493,7 @@ class YouTubeClient(YouTubeGatewayPort):
         if scheduled.astimezone(UTC) <= datetime.now(UTC):
             raise YouTubeApiError("publish_at must be in the future")
         try:
-            current = self.service.videos().list(part="status,snippet", id=video_id).execute()
+            current = await asyncio.to_thread(self.service.videos().list(part="status,snippet", id=video_id).execute)
             items = current.get("items", [])
             if not items:
                 raise YouTubeApiError("Video not found")
@@ -399,21 +505,27 @@ class YouTubeClient(YouTubeGatewayPort):
                 raise YouTubeApiError("Video has already been published")
             status["privacyStatus"] = "private"
             status["publishAt"] = scheduled.astimezone(UTC).isoformat().replace("+00:00", "Z")
-            response = self.service.videos().update(
-                part="status", body={"id": video_id, "status": status}
-            ).execute()
+            response = await asyncio.to_thread(
+                self.service.videos().update(
+                    part="status", body={"id": video_id, "status": status}
+                ).execute
+            )
             return dict(response)
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
         except YouTubeApiError:
             raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to schedule video: {e}") from e
 
     async def get_video_status(self, video_id: str) -> dict[str, Any]:
         """Fetch privacy/upload/processing status for verification steps."""
         try:
             request = self.service.videos().list(part="status,processingDetails", id=video_id)
-            response = request.execute()
+            response = await asyncio.to_thread(request.execute)
             items = response.get("items", [])
             if not items:
                 raise YouTubeApiError("Video not found")
@@ -425,10 +537,14 @@ class YouTubeClient(YouTubeGatewayPort):
                 "processing_status": processing.get("processingStatus"),
                 "failure_reason": status.get("failureReason"),
             }
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
         except YouTubeApiError:
             raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to get video status: {e}") from e
 
     async def get_video_duration(self, video_id: str) -> float:
@@ -438,16 +554,20 @@ class YouTubeClient(YouTubeGatewayPort):
                 part="contentDetails",
                 id=video_id,
             )
-            response = request.execute()
+            response = await asyncio.to_thread(request.execute)
             items = response.get("items", [])
             if not items:
                 raise YouTubeApiError("Video not found")
             content = items[0].get("contentDetails", {})
             return self._parse_duration(content.get("duration", ""))
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
         except YouTubeApiError:
             raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to get video duration: {e}") from e
 
     async def list_live_broadcasts(
@@ -460,7 +580,7 @@ class YouTubeClient(YouTubeGatewayPort):
                 broadcastStatus=broadcast_status,
                 maxResults=max_results,
             )
-            response = request.execute()
+            response = await asyncio.to_thread(request.execute)
             broadcasts = []
             for item in response.get("items", []):
                 snippet = item.get("snippet", {})
@@ -477,8 +597,14 @@ class YouTubeClient(YouTubeGatewayPort):
                     }
                 )
             return broadcasts
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to list live broadcasts: {e}") from e
 
     async def list_playlists(self) -> list[dict[str, Any]]:
@@ -494,7 +620,7 @@ class YouTubeClient(YouTubeGatewayPort):
                     maxResults=50,
                     pageToken=next_page_token,
                 )
-                response = request.execute()
+                response = await asyncio.to_thread(request.execute)
                 for item in response.get("items", []):
                     playlists.append(
                         {
@@ -507,8 +633,14 @@ class YouTubeClient(YouTubeGatewayPort):
                     break
 
             return playlists
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to list playlists: {e}") from e
 
     async def add_to_playlist(self, playlist_id: str, video_id: str) -> dict[str, Any]:
@@ -528,7 +660,7 @@ class YouTubeClient(YouTubeGatewayPort):
                     maxResults=50,
                     pageToken=next_page_token,
                 )
-                response = request.execute()
+                response = await asyncio.to_thread(request.execute)
                 for item in response.get("items", []):
                     existing_video_id = item.get("contentDetails", {}).get("videoId")
                     if existing_video_id == video_id:
@@ -550,15 +682,21 @@ class YouTubeClient(YouTubeGatewayPort):
                     }
                 },
             )
-            result = insert_request.execute()
+            result = await asyncio.to_thread(insert_request.execute)
             return {
                 "status": "ADDED",
                 "playlist_id": playlist_id,
                 "video_id": video_id,
                 "item_id": result["id"],
             }
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to add video to playlist: {e}") from e
 
     async def insert_comment(self, video_id: str, text: str) -> str:
@@ -573,10 +711,16 @@ class YouTubeClient(YouTubeGatewayPort):
                     }
                 },
             )
-            result = request.execute()
+            result = await asyncio.to_thread(request.execute)
             return result["id"]
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to insert comment: {e}") from e
 
     async def insert_caption(
@@ -585,7 +729,7 @@ class YouTubeClient(YouTubeGatewayPort):
         """Upload an SRT caption track for a video, skipping if one already matches."""
         try:
             list_request = self.service.captions().list(part="snippet", videoId=video_id)
-            list_response = list_request.execute()
+            list_response = await asyncio.to_thread(list_request.execute)
             for item in list_response.get("items", []):
                 snippet = item.get("snippet", {})
                 if snippet.get("language") == language and snippet.get("name") == name:
@@ -604,10 +748,16 @@ class YouTubeClient(YouTubeGatewayPort):
                 },
                 media_body=media,
             )
-            result = insert_request.execute()
+            result = await asyncio.to_thread(insert_request.execute)
             return {"status": "INSERTED", "caption_id": result["id"]}
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
         except Exception as e:
-            logger.error("youtube_api_error", error=str(e))
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to insert caption: {e}") from e
 
     @staticmethod
