@@ -190,8 +190,15 @@ def verify_after_publish(changeset: dict, before_remote: dict, after_remote: dic
         errors.append("title did not match approved value")
     if _normalize_text(after_remote.get("description")) != _normalize_text(approved["description"]):
         errors.append("description did not match approved value")
-    if _normalize_tags(after_remote.get("tags")) != _normalize_tags(approved["tags"]):
-        errors.append("tags did not match approved value")
+    remote_tags = _normalize_tags(after_remote.get("tags"))
+    approved_tags = _normalize_tags(approved["tags"])
+    if remote_tags != approved_tags:
+        missing = [t for t in approved_tags if t not in remote_tags]
+        extra = [t for t in remote_tags if t not in approved_tags]
+        errors.append(
+            f"tags did not match approved value (remote={len(remote_tags)} "
+            f"approved={len(approved_tags)} missing={missing!r} extra={extra!r})"
+        )
 
     unchanged_fields = [
         "category_id",

@@ -41,6 +41,9 @@ class ReleaseBuilder:
         language: str | None = None,
         audio_language: str | None = None,
         privacy_status: str = "private",
+        publish_at: str | None = None,
+        source_video_id: str | None = None,
+        content_type: str = "video",
     ) -> ReleaseManifest:
         required = ("video", "metadata", "thumbnail", "timeline", "evidence")
         missing = [name for name in required if name not in artifacts]
@@ -65,6 +68,9 @@ class ReleaseBuilder:
             language=language,
             audio_language=audio_language,
             privacy_status=privacy_status,
+            publish_at=publish_at,
+            source_video_id=source_video_id,
+            content_type=content_type,
         )
 
     def verify(self, release: ReleaseManifest, artifacts: dict[str, Any]) -> bool:
@@ -78,6 +84,9 @@ class ReleaseBuilder:
             language=release.language,
             audio_language=release.audio_language,
             privacy_status=release.privacy_status,
+            publish_at=release.publish_at,
+            source_video_id=release.source_video_id,
+            content_type=release.content_type,
         ) == release
 
 

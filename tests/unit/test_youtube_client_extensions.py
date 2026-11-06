@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from src.infrastructure.youtube.youtube_client import YouTubeClient
+from src.infrastructure.youtube.youtube_client import YouTubeApiError, YouTubeClient
 
 
 @pytest.mark.unit
@@ -121,3 +121,26 @@ class TestYouTubeClientExtensions:
 
         assert result == {"status": "INSERTED", "caption_id": "cap2"}
         mock_media.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_schedule_video_preserves_status(self, client, mock_service):
+        mock_service.videos.return_value.list.return_value.execute.return_value = {
+            "items": [{"snippet": {}, "status": {"privacyStatus": "private", "embeddable": True}}]
+        }
+        mock_service.videos.return_value.update.return_value.execute.return_value = {"id": "vid1"}
+        result = await client.schedule_video("vid1", "2099-01-02T12:00:00-03:00")
+        assert result == {"id": "vid1"}
+        body = mock_service.videos.return_value.update.call_args.kwargs["body"]
+        assert body["status"]["embeddable"] is True
+        assert body["status"]["publishAt"] == "2099-01-02T15:00:00Z"
+
+    @pytest.mark.asyncio
+    async def test_schedule_video_rejects_published_video(self, client, mock_service):
+        mock_service.videos.return_value.list.return_value.execute.return_value = {
+            "items": [{
+                "snippet": {"publishedAt": "2026-01-01T00:00:00Z"},
+                "status": {"privacyStatus": "private"},
+            }]
+        }
+        with pytest.raises(YouTubeApiError, match="already been published"):
+            await client.schedule_video("vid1", "2099-01-02T12:00:00-03:00")

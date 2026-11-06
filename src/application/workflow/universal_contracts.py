@@ -186,3 +186,46 @@ class ReleaseManifest(BaseModel):
     language: str | None = None
     audio_language: str | None = None
     privacy_status: str = "private"
+    publish_at: str | None = None
+    source_video_id: str | None = None
+    content_type: str = "video"
+
+
+class ShortBatchItem(BaseModel):
+    """Immutable editorial and release binding for one approved Short."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    short_id: str
+    run_id: str
+    file_path: str
+    file_sha256: str
+    source_video_id: str
+    source_start_ms: int = Field(ge=0)
+    source_end_ms: int = Field(gt=0)
+    score: float = Field(ge=0, le=100)
+    title_candidates: tuple[str, ...] = Field(min_length=3)
+    selected_title: str
+    description: str
+    tags: tuple[str, ...]
+    hashtags: tuple[str, ...] = Field(min_length=3, max_length=5)
+    claim_ledger: tuple[dict[str, Any], ...]
+    thumbnail_paths: tuple[str, ...] = Field(min_length=3)
+    thumbnail_hashes: tuple[str, ...] = Field(min_length=3)
+    pair_score: float = Field(ge=90, le=100)
+    layout_mode: str
+    publish_at: str
+    status: str = "READY_FOR_REVIEW"
+
+
+class ShortBatchManifest(BaseModel):
+    """A single-review batch; it never represents permission to write remotely."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    schema_version: int = 1
+    batch_id: str
+    timezone: str = "America/Sao_Paulo"
+    items: tuple[ShortBatchItem, ...]
+    reserves: tuple[ShortBatchItem, ...] = ()
+    rejected_paths: tuple[str, ...] = ()
+    status: str = "READY_FOR_REVIEW"
+    remote_writes_authorized: bool = False

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Arma Reforger Shorts Max"
+  short_description: "Shorts de Arma Reforger com evidência visual v2"
+  default_prompt: "Use $arma-reforger-shorts-max para preparar Shorts de Arma Reforger até READY_FOR_REVIEW, sem publicar."

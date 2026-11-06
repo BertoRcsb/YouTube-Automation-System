@@ -75,6 +75,10 @@ class YouTubeGatewayPort(ABC):
         """Optional: upload an SRT caption track for a video."""
         raise NotImplementedError
 
+    async def schedule_video(self, video_id: str, publish_at: str) -> dict:
+        """Schedule a never-published private video while preserving status fields."""
+        raise NotImplementedError
+
     @abstractmethod
     async def get_authenticated_channel(self) -> YouTubeChannelData:
         """Get authenticated channel information."""

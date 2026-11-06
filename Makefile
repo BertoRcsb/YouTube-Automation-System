@@ -1,4 +1,4 @@
-.PHONY: setup dev down test test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze analyze-async analysis-status process status retry audit seo approve publish publish-local approve-run resume-run run-status publication-status monitor-video autonomous-publish autonomous-publish-help security quality architecture vidiq-auth vidiq-private-auth vidiq-doctor doctor
+.PHONY: setup dev down test test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze analyze-async analysis-status process status retry audit seo approve publish publish-local approve-run resume-run run-status publication-status monitor-video autonomous-publish autonomous-publish-help security quality architecture vidiq-auth vidiq-private-auth vidiq-doctor doctor live-shorts-prepare live-shorts-evidence live-shorts-analyze live-shorts-review live-shorts-render live-shorts-audit-render live-shorts-recording-brief live-shorts-finalize live-shorts-status live-shorts-catalog live-shorts-compose live-shorts-copy-plan live-shorts-build live-shorts-status-v3
 
 setup:
 	pip install -e ".[dev]"
@@ -263,6 +263,106 @@ autonomous-publish-help:
 	@echo "Approve:     make approve-run RUN_ID=<run>"
 	@echo "Resume:      make resume-run RUN_ID=<run>"
 	@echo "Existing YouTube video dry-run remains: make autonomous-publish VIDEO_ID=<id> FINAL_PRIVACY=public"
+
+# Local-only live -> Shorts workflow. These targets never publish to YouTube.
+# Pass SHORTS_RESEARCH explicitly for each live; the final gate rejects evidence
+# older than seven days, and an empty value cannot silently reuse an old snapshot.
+SHORTS_RESEARCH ?=
+
+live-shorts-prepare:
+ifndef LIVE_ID
+	$(error LIVE_ID is required)
+endif
+ifndef SOURCE
+	$(error SOURCE is required)
+endif
+	python3 -m src.interfaces.cli.main live-shorts prepare "$(LIVE_ID)" "$(SOURCE)" $(if $(SHORTS_RESEARCH),--research "$(SHORTS_RESEARCH)",)
+
+live-shorts-analyze:
+ifndef LIVE_ID
+	$(error LIVE_ID is required)
+endif
+ifndef MARKERS
+	$(error MARKERS is required)
+endif
+	python3 -m src.interfaces.cli.main live-shorts analyze "$(LIVE_ID)" --markers "$(MARKERS)" $(if $(SHORTS_RESEARCH),--research "$(SHORTS_RESEARCH)",)
+
+live-shorts-review:
+	@test -n "$(LIVE_ID)" -a -n "$(DECISIONS)" || (echo "LIVE_ID and DECISIONS are required"; exit 2)
+	python3 -m src.interfaces.cli.main live-shorts review "$(LIVE_ID)" --decisions "$(DECISIONS)"
+
+live-shorts-evidence:
+ifndef LIVE_ID
+	$(error LIVE_ID is required)
+endif
+ifndef MARKERS
+	$(error MARKERS is required)
+endif
+	python3 -m src.interfaces.cli.main live-shorts evidence "$(LIVE_ID)" --markers "$(MARKERS)"
+
+live-shorts-render:
+ifndef LIVE_ID
+	$(error LIVE_ID is required)
+endif
+ifndef PACKAGE
+	$(error PACKAGE is required)
+endif
+	python3 -m src.interfaces.cli.main live-shorts render "$(LIVE_ID)" --package "$(PACKAGE)" $(if $(filter true,$(EXECUTE)),--execute,)
+
+live-shorts-finalize:
+ifndef LIVE_ID
+	$(error LIVE_ID is required)
+endif
+ifndef PACKAGE
+	$(error PACKAGE is required)
+endif
+ifndef RENDER_QC
+	$(error RENDER_QC is required)
+endif
+	python3 -m src.interfaces.cli.main live-shorts finalize "$(LIVE_ID)" --package "$(PACKAGE)" --render-qc "$(RENDER_QC)" $(if $(SHORTS_RESEARCH),--research "$(SHORTS_RESEARCH)",) $(if $(MUSIC_LICENSES),--music-licenses "$(MUSIC_LICENSES)",)
+
+live-shorts-audit-render:
+ifndef LIVE_ID
+	$(error LIVE_ID is required)
+endif
+ifndef PACKAGE
+	$(error PACKAGE is required)
+endif
+ifndef RENDER_QC
+	$(error RENDER_QC is required)
+endif
+	python3 -m src.interfaces.cli.main live-shorts audit-render "$(LIVE_ID)" --package "$(PACKAGE)" --render-qc "$(RENDER_QC)"
+
+live-shorts-recording-brief:
+ifndef LIVE_ID
+	$(error LIVE_ID is required)
+endif
+	python3 -m src.interfaces.cli.main live-shorts recording-brief "$(LIVE_ID)" $(if $(OBJECTIVE),--objective "$(OBJECTIVE)",) $(if $(CATEGORY),--category "$(CATEGORY)",)
+
+live-shorts-status:
+ifndef LIVE_ID
+	$(error LIVE_ID is required)
+endif
+	python3 -m src.interfaces.cli.main live-shorts status "$(LIVE_ID)"
+
+live-shorts-catalog:
+	python3 -m src.interfaces.cli.main live-shorts data-catalog
+
+live-shorts-compose:
+	@test -n "$(LIVE_ID)" || (echo "LIVE_ID is required"; exit 2)
+	python3 -m src.interfaces.cli.main live-shorts compose "$(LIVE_ID)" --scope "$(or $(SCOPE),auto)" --max-outputs "$(or $(MAX_OUTPUTS),3)" $(if $(CATALOG),--catalog "$(CATALOG)",)
+
+live-shorts-copy-plan:
+	@test -n "$(LIVE_ID)" -a -n "$(COMPOSITION)" || (echo "LIVE_ID and COMPOSITION are required"; exit 2)
+	python3 -m src.interfaces.cli.main live-shorts copy-plan "$(LIVE_ID)" --composition "$(COMPOSITION)" $(if $(TRANSCRIPT),--transcript "$(TRANSCRIPT)",)
+
+live-shorts-build:
+	@test -n "$(LIVE_ID)" || (echo "LIVE_ID is required"; exit 2)
+	python3 -m src.interfaces.cli.main live-shorts build "$(LIVE_ID)" --scope "$(or $(SCOPE),auto)" --max-outputs "$(or $(MAX_OUTPUTS),3)" $(if $(CATALOG),--catalog "$(CATALOG)",) $(if $(TRANSCRIPT),--transcript "$(TRANSCRIPT)",) $(if $(filter true,$(EXECUTE)),--execute,)
+
+live-shorts-status-v3:
+	@test -n "$(LIVE_ID)" || (echo "LIVE_ID is required"; exit 2)
+	python3 -m src.interfaces.cli.main live-shorts status-v3 "$(LIVE_ID)"
 
 shell:
 	docker compose exec api python3

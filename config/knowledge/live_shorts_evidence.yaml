@@ -1,0 +1,389 @@
+version: 2
+channel:
+  name: BertoRCSBPlays
+  id: UC6nfEaEIdeBvJzt_jTfE0Dw
+  handle: "@bertorcsb"
+timezone: America/Sao_Paulo
+
+# This catalog is the query contract for every live-to-Shorts run. A field is
+# never silently replaced with a guess: unavailable data must be persisted as
+# UNAVAILABLE together with the reason and collection time.
+evidence_contract:
+  required_envelope_fields:
+    - source_id
+    - collected_at
+    - freshness
+    - availability
+    - provenance
+    - raw_artifact
+    - fields_returned
+    - limitations
+  availability_values:
+    - AVAILABLE
+    - UNAVAILABLE
+    - NOT_APPLICABLE
+    - STALE
+    - FAILED
+  evidence_levels:
+    PLATFORM_PRIMARY: official YouTube documentation or owner-only YouTube data
+    CONTENT_DIRECT: direct visual/audio observation of the current source
+    CHANNEL_MEASURED: comparable measurement from this channel
+    PEER_REVIEWED: peer-reviewed evidence with scope recorded
+    PUBLIC_OBSERVATION: public competitor/search observation without causal claim
+    HYPOTHESIS: testable idea that must not be described as proven
+
+sources:
+  source_media:
+    collector: ffprobe
+    cadence: every_run
+    level: CONTENT_DIRECT
+    required: true
+    fields:
+      - absolute_path
+      - sha256
+      - duration_seconds
+      - width
+      - height
+      - display_aspect_ratio
+      - fps
+      - video_codec
+      - pixel_format
+      - color_space
+      - bitrate_kbps
+      - audio_present
+      - audio_codec
+      - audio_sample_rate_hz
+      - audio_channels
+    gates:
+      minimum_real_height: 720
+      preferred_height: 1080
+      preferred_fps: 60
+      reject_declared_hd_from_low_resolution_source: true
+      upscale_does_not_count_as_source_quality: true
+
+  current_content_watch:
+    collector: verified_full_visual_review
+    cadence: every_run
+    level: CONTENT_DIRECT
+    required: true
+    fields:
+      - reviewer
+      - reviewed_at
+      - full_source_reviewed
+      - start_seconds
+      - end_seconds
+      - hook_event
+      - enemy_visible
+      - threat_present
+      - combat_intensity
+      - decision_or_reaction
+      - progression
+      - payoff
+      - humor_setup
+      - humor_payoff
+      - dialogue_context
+      - critical_hud_regions
+      - gore_or_graphic_focus
+      - weak_or_slow_reason
+      - factual_summary
+      - visual_beats.hook
+      - visual_beats.escalation
+      - visual_beats.climax
+      - visual_beats.payoff
+      - visual_beats.frame_path
+      - visual_beats.frame_sha256
+      - event_rubric.scores
+      - event_rubric.total
+      - event_rubric.hard_gates
+    rule: transcript_or_audio_peaks_may_find_candidates_but_never_replace_visual_review
+
+  transcript_and_audio:
+    collector: faster_whisper_and_audio_analysis
+    cadence: every_run_when_audio_exists
+    level: CONTENT_DIRECT
+    required: true
+    fields:
+      - language
+      - segment_start_seconds
+      - segment_end_seconds
+      - text
+      - confidence
+      - speaker_if_known
+      - radio_callout
+      - profanity
+      - audio_peak
+      - loudness_lufs
+      - clipping
+      - silence_or_dead_air
+    limitations:
+      - transcription_errors_are_not_content_facts_without_review
+      - loud_audio_is_not_automatically_intense_combat
+
+  youtube_data_api:
+    collector: youtube_data_api_v3
+    cadence: run_start_and_pre_publication_readback
+    level: PLATFORM_PRIMARY
+    required_when_video_id_exists: true
+    fields:
+      - snippet.title
+      - snippet.description
+      - snippet.tags
+      - snippet.categoryId
+      - snippet.defaultLanguage
+      - snippet.defaultAudioLanguage
+      - snippet.publishedAt
+      - contentDetails.duration
+      - contentDetails.definition
+      - contentDetails.dimension
+      - contentDetails.caption
+      - status.privacyStatus
+      - status.uploadStatus
+      - status.embeddable
+      - statistics.viewCount
+      - statistics.likeCount
+      - statistics.commentCount
+      - liveStreamingDetails.actualStartTime
+      - liveStreamingDetails.actualEndTime
+      - liveStreamingDetails.concurrentViewers
+    limitations:
+      - public_counts_do_not_explain_retention
+      - Shorts_raw_views_changed_definition_on_2025-03-31
+
+  youtube_analytics_owner:
+    collector: youtube_analytics_api_and_studio_export
+    cadence: baseline_then_24h_7d_28d
+    level: CHANNEL_MEASURED
+    required_for_learning: true
+    fields:
+      - engaged_views
+      - stayed_to_watch_or_viewed_vs_swiped
+      - average_view_duration
+      - average_percentage_viewed
+      - audience_retention_curve
+      - likes
+      - comments
+      - shares
+      - subscribers_gained
+      - traffic_sources
+      - youtube_search_terms
+      - geography
+      - device_type
+      - returning_and_new_viewers_when_available
+    derived_metrics:
+      - likes_per_1000_engaged_views
+      - comments_per_1000_engaged_views
+      - shares_per_1000_engaged_views
+      - subscribers_per_1000_engaged_views
+    limitations:
+      - some_Shorts_metrics_may_require_Studio_export_instead_of_API
+      - compare_same_age_duration_and_content_cohorts
+      - never_mix_lifetime_numerators_with_windowed_denominators
+
+  vidiq_current_market:
+    collector: vidiq_mcp
+    cadence: per_candidate_before_packaging
+    level: PUBLIC_OBSERVATION
+    required_for_claim_of_vidiq_research: true
+    fields:
+      - keyword_query
+      - keyword_score
+      - search_volume
+      - competition
+      - related_keywords
+      - trending_videos
+      - outlier_videos
+      - similar_videos
+      - comparable_video_watch_notes
+      - research_timestamp
+      - credits_used
+    limitations:
+      - no_value_may_be_invented_when_credits_or_tools_are_unavailable
+      - scores_do_not_guarantee_distribution
+
+  youtube_public_search:
+    collector: youtube_search_or_yt_dlp_flat_search
+    cadence: per_candidate_when_vidiq_is_unavailable_or_as_cross_check
+    level: PUBLIC_OBSERVATION
+    fields:
+      - query
+      - result_video_id
+      - result_url
+      - title
+      - channel_id
+      - channel_name
+      - upload_date
+      - duration_seconds
+      - public_views
+      - public_likes_when_available
+      - public_comments_when_available
+      - observed_at
+      - mechanism
+      - visual_observation
+      - limitations
+    limitations:
+      - public_results_do_not_provide_search_volume
+      - views_are_not_proof_that_title_or_editing_caused_success
+      - copy_patterns_not_scripts_titles_or_sequences
+
+  channel_history:
+    collector: channel_audit_and_youtube_analytics
+    cadence: refresh_before_learning_or_when_older_than_7_days
+    level: CHANNEL_MEASURED
+    paths:
+      - storage/working/channel_audit/videos.json
+      - storage/working/channel_audit/comments_audit.json
+      - storage/working/channel_audit/raw
+    fields:
+      - video_id
+      - creator_content_type
+      - game_or_topic
+      - duration_seconds
+      - publish_time
+      - views_by_window
+      - engaged_views_when_available
+      - average_percentage_viewed
+      - watch_time
+      - subscribers_gained
+      - title
+      - description
+      - organic_comment_themes
+    limitations:
+      - comments_contain_owner_seed_comments_and_must_be_identity_filtered
+      - missing_metrics_are_unknown_not_zero
+      - one_success_is_an_observation_not_a_global_rule
+
+  official_platform_research:
+    collector: curated_official_sources
+    cadence: verify_quarterly_or_when_platform_changes
+    level: PLATFORM_PRIMARY
+    artifact: storage/working/shorts_research/2026-11-02/evidence_snapshot.json
+
+  peer_reviewed_research:
+    collector: DOI_catalog
+    cadence: verify_annually_or_for_new_decisions
+    level: PEER_REVIEWED
+    artifact: storage/working/shorts_research/2026-11-02/evidence_snapshot.json
+    limitations:
+      - record_platform_sample_year_and_method
+      - association_must_not_be_described_as_causation
+
+per_candidate_required_facts:
+  identity:
+    - candidate_id
+    - live_id
+    - source_sha256
+    - start_seconds
+    - end_seconds
+  direct_observation:
+    - factual_summary
+    - visual_review_completed
+    - enemy_visible
+    - threat_present
+    - combat_intensity
+    - progression
+    - payoff
+    - humor_setup_and_payoff
+    - native_audio_value
+    - hook_escalation_climax_payoff_frames_and_hashes
+    - event_rubric_0_to_30
+  editorial:
+    - keep_or_reject
+    - rejection_reason
+    - hook_start_seconds
+    - cta_single
+    - cta_context
+    - music_decision
+    - music_license_evidence
+  research:
+    - primary_search_term
+    - factual_modifier
+    - query_evidence
+    - comparable_videos
+    - channel_prior_used
+    - unavailable_sources
+  packaging:
+    - unique_title
+    - unique_description
+    - relevant_hashtags
+    - misspelling_tags_only
+    - related_video_id
+  quality_control:
+    - output_sha256
+    - output_width
+    - output_height
+    - output_fps
+    - output_audio_present
+    - output_duration_seconds
+    - first_frame_contains_hook
+    - captions_do_not_cover_enemy_crosshair_or_critical_hud
+    - native_audio_remains_clear
+    - layout_mode_blurred_full
+    - retained_fov_percent_100
+    - gameplay_rect
+    - no_crop_or_upscale
+    - hook_climax_payoff_source_render_comparisons
+    - apparent_zoom_absent
+    - text_clear_of_enemy_crosshair_kill_feed_and_critical_hud
+
+decision_policy:
+  content_priority:
+    - intense_enemy_firefight
+    - visible_enemy_engagement
+    - ambush_near_death_explosion_or_kill
+    - tactical_combat_with_clear_payoff
+    - tension_that_leads_immediately_to_action
+    - understandable_friend_humor_with_setup_and_payoff
+  reject:
+    - weak_or_slow
+    - no_clear_payoff
+    - unclear_enemy_or_action
+    - menu_loading_respawn
+    - traversal_without_immediate_danger
+    - generic_dialogue
+    - music_needed_to_rescue_content
+  duration:
+    universal_fixed_target: false
+    channel_prior_preferred_seconds: [15, 25]
+    review_warning_after_seconds: 35
+    rule: shortest_complete_version_of_hook_progression_and_payoff
+  cta:
+    count_per_short: 1
+    contextual: true
+    rotate:
+      - server_J4CKASS_link_no_perfil
+      - subscribe
+      - like
+      - community
+      - specific_question_about_the_event
+  music:
+    default: none
+    use_only_if_congruent_and_rights_cleared: true
+    preserve_radio_dialogue_gunshots_and_reactions: true
+  metadata:
+    title_must_describe_real_event: true
+    important_words_first: true
+    main_terms_in_title_and_first_description_lines: [1, 2]
+    tags_role: misspellings_and_variants_only
+    hashtags: few_and_relevant
+    raw_links_in_shorts_description_are_not_clickable: true
+    related_video_required_for_live_or_vod_funnel: true
+
+release_gate:
+  state: READY_FOR_REVIEW
+  require:
+    - current_source_quality_passed
+    - current_content_visually_reviewed
+    - current_candidate_has_clear_payoff
+    - metadata_claims_backed_by_candidate_facts
+    - current_market_or_documented_fallback_research
+    - one_contextual_cta
+    - music_rights_evidence_if_music_used
+    - local_render_verified
+    - related_video_selected
+    - immutable_changeset_persisted
+    - rubric_total_at_least_24
+    - clarity_payoff_and_final_legibility_at_least_4
+    - event_starts_by_1_5_seconds
+    - no_purposeless_wait_over_2_seconds
+    - full_storyboard_approved
+  remote_write_before_explicit_approval: forbidden

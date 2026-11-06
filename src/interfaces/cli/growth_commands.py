@@ -378,6 +378,7 @@ async def _generate_shorts(video_id: str, platforms: str, max_clips: int, execut
 
     # Load state from pipeline run
     state = json.loads(state_file.read_text(encoding="utf-8"))
+    outputs = state.get("outputs", {})
 
     # Parse platforms
     platforms_list = [p.strip() for p in platforms.split(",")]
@@ -385,8 +386,8 @@ async def _generate_shorts(video_id: str, platforms: str, max_clips: int, execut
     # Prepare analysis dict
     analysis = {
         "video_id": video_id,
-        "value_signals": state.get("value_signals", []),
-        "key_moments": state.get("key_moments", []),
+        "value_signals": outputs.get("value_signals", state.get("value_signals", [])),
+        "key_moments": outputs.get("key_moments", state.get("key_moments", [])),
     }
 
     # Call use case to generate shorts
@@ -396,7 +397,7 @@ async def _generate_shorts(video_id: str, platforms: str, max_clips: int, execut
         platforms=platforms_list,
         max_clips=max_clips,
         execute=execute,
-        source_video_path=state.get("rendered_file"),
+        source_video_path=outputs.get("rendered_file", state.get("rendered_file")),
     )
 
     # Package shorts for each platform
@@ -413,7 +414,7 @@ async def _generate_shorts(video_id: str, platforms: str, max_clips: int, execut
                 run_id=video_id,
                 platform=platform,
                 clips=clips,
-                content_identity=state.get("content_identity", {}),
+                content_identity=outputs.get("content_identity", state.get("content_identity", {})),
                 storage_path=storage_path,
             )
             manifests[platform] = manifest

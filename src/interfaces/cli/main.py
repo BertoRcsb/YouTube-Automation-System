@@ -487,7 +487,11 @@ async def _publish_approved_metadata(video_id: str) -> dict:
     # seconds. Retry a handful of times before concluding the write didn't
     # take, rather than reporting a false publish failure for a write that
     # actually succeeded.
-    retry_delays = (1.0, 2.0, 3.0, 5.0)
+    #
+    # Live broadcasts lag the longest: an active live needed well over the
+    # ~11 s the short backoff allowed before `videos.list` returned the new
+    # tags, so the ladder runs to ~53 s.
+    retry_delays = (1.0, 2.0, 3.0, 5.0, 8.0, 13.0, 21.0)
     for attempt, delay in enumerate((0.0, *retry_delays)):
         if delay:
             await asyncio.sleep(delay)
@@ -751,7 +755,8 @@ def approve(video_id, approved_by):
             click.echo(f"manifest_hash: {result['manifest_hash']}")
             click.echo("Status: APPROVED")
             return
-        except ValueError:
+        except (ValueError, OSError):
+            # No DB-backed workflow run (or DB unreachable): fall back to the file changeset.
             pass
 
         path, changeset = load_latest_changeset(video_id, "READY_FOR_REVIEW")
@@ -1355,6 +1360,8 @@ from src.interfaces.cli.storage_commands import register as _register_storage_co
 from src.interfaces.cli.thumbnail_commands import register as _register_thumbnail_commands  # noqa: E402
 from src.interfaces.cli.live_commands import register as _register_live_commands  # noqa: E402
 from src.interfaces.cli.vod_commands import register as _register_vod_commands  # noqa: E402
+from src.interfaces.cli.short_batch_commands import register as _register_short_batch_commands  # noqa: E402
+from src.interfaces.cli.live_shorts_commands import register as _register_live_shorts_commands  # noqa: E402
 
 _register_media_commands(cli)
 _register_vidiq_commands(cli)
@@ -1365,6 +1372,8 @@ _register_storage_commands(cli)
 _register_thumbnail_commands(cli)
 _register_live_commands(cli)
 _register_vod_commands(cli)
+_register_short_batch_commands(cli)
+_register_live_shorts_commands(cli)
 
 
 if __name__ == "__main__":

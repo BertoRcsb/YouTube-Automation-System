@@ -1,4 +1,5 @@
 import re
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -375,6 +376,39 @@ class YouTubeClient(YouTubeGatewayPort):
             logger.error("youtube_api_error", error=str(e))
             raise YouTubeApiError(f"Failed to update privacy: {e}") from e
 
+    async def schedule_video(self, video_id: str, publish_at: str) -> dict[str, Any]:
+        """Schedule a private, never-published upload without dropping status fields."""
+        try:
+            scheduled = datetime.fromisoformat(publish_at.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise YouTubeApiError(f"Invalid publish_at: {publish_at}") from exc
+        if scheduled.tzinfo is None:
+            raise YouTubeApiError("publish_at must include a timezone")
+        if scheduled.astimezone(UTC) <= datetime.now(UTC):
+            raise YouTubeApiError("publish_at must be in the future")
+        try:
+            current = self.service.videos().list(part="status,snippet", id=video_id).execute()
+            items = current.get("items", [])
+            if not items:
+                raise YouTubeApiError("Video not found")
+            item = items[0]
+            status = dict(item.get("status", {}))
+            if status.get("privacyStatus") != "private":
+                raise YouTubeApiError("Only private videos can be scheduled")
+            if item.get("snippet", {}).get("publishedAt"):
+                raise YouTubeApiError("Video has already been published")
+            status["privacyStatus"] = "private"
+            status["publishAt"] = scheduled.astimezone(UTC).isoformat().replace("+00:00", "Z")
+            response = self.service.videos().update(
+                part="status", body={"id": video_id, "status": status}
+            ).execute()
+            return dict(response)
+        except YouTubeApiError:
+            raise
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e))
+            raise YouTubeApiError(f"Failed to schedule video: {e}") from e
+
     async def get_video_status(self, video_id: str) -> dict[str, Any]:
         """Fetch privacy/upload/processing status for verification steps."""
         try:
@@ -424,7 +458,6 @@ class YouTubeClient(YouTubeGatewayPort):
             request = self.service.liveBroadcasts().list(
                 part="id,snippet,status,contentDetails",
                 broadcastStatus=broadcast_status,
-                mine=True,
                 maxResults=max_results,
             )
             response = request.execute()

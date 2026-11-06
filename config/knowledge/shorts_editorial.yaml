@@ -1,0 +1,190 @@
+version: 3
+channel: BertoRCSBPlays
+game_focus: Arma Reforger
+
+quality:
+  preferred_source:
+    height: 1080
+    fps: 60
+  minimum_real_source_height: 720
+  reject_upscaled_low_resolution: true
+  output:
+    preferred_width: 1080
+    preferred_height: 1920
+    native_720p_fallback_width: 720
+    native_720p_fallback_height: 1280
+    aspect_ratio: "9:16"
+    never_upscale_above_native_short_edge: true
+    preserve_source_fps_up_to: 60
+    video_codec: h264
+    max_crf: 17
+    audio_codec: aac
+    audio_bitrate_kbps: 192
+  youtube_gate:
+    require_processing_succeeded: true
+    require_definition_hd: true
+
+selection:
+  visual_beats_required: [hook, escalation, climax, payoff]
+  visual_beat_frame_and_sha256_required: true
+  event_rubric:
+    score_range_each: [0, 5]
+    dimensions: [clarity, hook_strength, risk, progression, payoff, final_legibility]
+    minimum_total: 24
+    minimum_clarity: 4
+    minimum_payoff: 4
+    minimum_final_legibility: 4
+    event_by_seconds: 1.5
+    maximum_purposeless_wait_seconds: 2
+  minimum_signal_confidence: 0.75
+  candidate_signal_types:
+    - ACTION
+    - TENSION
+    - SURPRISE
+    - PAYOFF
+    - FUNNY
+    - SOCIAL_INTERACTION
+  allow_unclassified_key_moments: false
+  priority_order:
+    - intense_enemy_firefight
+    - visible_enemy_engagement
+    - ambush_near_death_explosion_or_kill
+    - tactical_team_combat_with_clear_payoff
+    - high_tension_contact_that_immediately_leads_to_action
+    - genuinely_funny_friend_moment_with_clear_setup_and_payoff
+  hook_must_start_immediately: true
+  require_visual_review: true
+  require_clear_payoff: true
+  reject_if_weak_or_slow: true
+  hard_reject:
+    - low_resolution_source
+    - menus_loading_or_respawn
+    - walking_or_travel_without_immediate_danger
+    - waiting_or_dead_air
+    - unclear_action_or_enemy
+    - generic_dialogue_without_payoff
+    - repetitive_or_context_dependent_moment
+    - music_used_to_mask_weak_content
+  humor_exception:
+    enabled: true
+    rule: genuinely_funny_friend_interaction_with_clear_setup_and_payoff
+
+editing:
+  channel_layout_mode: blurred_full
+  preserve_full_16_9_frame: true
+  center_crop_forbidden_for_channel: true
+  duration_rule: keep_only_the_time_needed_for_hook_progression_and_payoff
+  fixed_universal_duration: false
+  channel_history_prior:
+    preferred_for_single_event_seconds: [15, 25]
+    pacing_review_after_seconds: 35
+    evidence_snapshot: storage/working/shorts_research/2026-11-02/evidence_snapshot.json
+    limitation: observational_prior_not_a_hard_rule
+  no_intro_or_logo_before_hook: true
+  preserve_native_combat_audio: true
+  captions_when_they_improve_clarity: true
+  avoid_covering_enemy_crosshair_or_critical_hud: true
+
+music:
+  allowed_at_editorial_discretion: true
+  only_rights_cleared_or_licensed: true
+  never_required: true
+  never_rescue_a_weak_clip: true
+  keep_dialogue_gunshots_and_callouts_clear: true
+  prefer_instrumental_without_distracting_vocals: true
+
+cta:
+  required_per_short: true
+  primary_actions_per_short: 1
+  placement: final_seconds_or_natural_low_obstruction_moment
+  rotate_to_avoid_repetition: true
+  options:
+    - Entre no servidor J4CKASS
+    - Inscreva-se no canal
+    - Deixe seu like
+    - Venha participar da nossa comunidade
+    - Comente o que você achou
+  bank:
+    - {group: scene_decision, text: "Você avançaria ou esperaria reforço?"}
+    - {group: scene_decision, text: "Você entraria ou chamaria reforço?"}
+    - {group: scene_decision, text: "Você avançaria por essa entrada?"}
+    - {group: scene_decision, text: "Você esperaria ou atacaria agora?"}
+    - {group: scene_decision, text: "Você chamaria reforço nessa hora?"}
+    - {group: comments, text: "Comente como você reagiria."}
+    - {group: comments, text: "Comente sua decisão para essa cena."}
+    - {group: comments, text: "Comente o que você faria aqui."}
+    - {group: comments, text: "Comente se o plano fazia sentido."}
+    - {group: j4ckass, text: "Vem pro J4CKASS jogar com a gente!"}
+    - {group: j4ckass, text: "Entre no J4CKASS para a próxima operação."}
+    - {group: j4ckass, text: "Chega junto no J4CKASS."}
+    - {group: j4ckass, text: "Venha para a comunidade J4CKASS."}
+    - {group: subscription, text: "Inscreva-se para mais operações assim."}
+    - {group: subscription, text: "Inscreva-se para acompanhar a tropa."}
+    - {group: subscription, text: "Inscreva-se para a próxima missão."}
+    - {group: subscription, text: "Inscreva-se para mais Arma Reforger."}
+    - {group: like, text: "Deixe seu like se curtiu o confronto."}
+    - {group: like, text: "Deixe seu like para apoiar a operação."}
+    - {group: like, text: "Deixe seu like se o susto valeu."}
+    - {group: like, text: "Deixe seu like para fortalecer a tropa."}
+    - {group: frequent_lives, text: "Venha acompanhar as lives frequentes."}
+    - {group: frequent_lives, text: "Chega junto nas próximas lives."}
+    - {group: frequent_lives, text: "Venha para a próxima live de operação."}
+    - {group: gamers_30_plus, text: "Gamer 30+? Chega junto no J4CKASS."}
+    - {group: gamers_30_plus, text: "Gamer 30+? Vem pro J4CKASS."}
+    - {group: gamers_30_plus, text: "Gamer 30+? Venha jogar com a tropa."}
+    - {group: related_video, text: "Veja a operação completa no canal."}
+    - {group: related_video, text: "Assista à missão completa no canal."}
+    - {group: related_video, text: "Confira o confronto completo no canal."}
+    - {group: related_video, text: "Veja a live completa no canal."}
+    - {group: related_video, text: "Assista ao vídeo relacionado no canal."}
+
+stickers:
+  license: CC0-1.0
+  external_assets_allowed: false
+  safe_zone_policy: never_cover_crosshair_enemy_killfeed_or_critical_hud
+  items:
+    - {text: "POW!", animation: pop_in_hold_out}
+    - {text: "RATATÁ!", animation: pop_in_hold_out}
+    - {text: "KABOOM!", animation: pop_in_hold_out}
+    - {text: "?!", animation: pop_in_hold_out}
+    - {text: "#@%!", animation: pop_in_hold_out}
+  description_requirements:
+    - server_invite_when_relevant
+    - related_video_for_live_or_vod_funnel
+
+seo:
+  research_fresh_per_candidate: true
+  use_one_or_two_natural_primary_terms: true
+  event_claims_must_be_observed_in_current_clip: true
+  unique_title_and_description: true
+  important_title_words_first: true
+  tags_are_mainly_for_spelling_variants: true
+  hashtag_stuffing_forbidden: true
+  never_invent_vidiq_volume_competition_or_score: true
+  related_video_required: true
+  title_starts_with_event: true
+  arma_reforger_is_context_not_prefix_template: true
+
+fallback_recording:
+  enabled_when_no_candidate_reaches_24: true
+  platform: PS5
+  outside_live: true
+  duration_seconds: [15, 30]
+  require: [objective, preparation, shots, on_screen_text, payoff, checklist]
+
+learning:
+  checkpoints_hours: [24, 168, 672]
+  primary_metrics:
+    - engaged_views
+    - stayed_to_watch
+    - average_view_duration
+    - average_percentage_viewed
+    - retention_curve
+    - shares_per_1000_engaged_views
+    - subscribers_per_1000_engaged_views
+  compare_same_age_duration_and_content_cohorts: true
+  change_one_test_variable_at_a_time: true
+
+approval:
+  ready_for_review_required: true
+  explicit_human_approval_before_remote_write: true

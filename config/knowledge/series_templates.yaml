@@ -18,6 +18,7 @@ games:
     live_description_template: |
       {payoff}
       Servidor: {server}
+      Lives todo dia às 21h no J4CKASS!
       {cta}
       {hashtags}
     tags_base: ["arma reforger ps5", "arma reforger", "milsim", "ps5 gameplay", "servidor brasileiro", "arma reforger gameplay"]

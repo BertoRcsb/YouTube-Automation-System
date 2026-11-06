@@ -316,10 +316,13 @@ class YouTubeMaxOptimizer:
                 "start": start_sec,
                 "end": end_sec,
                 "event": label,
-                "action": f"Action level: {action_score:.1f}",
-                "tension": f"Tension: {tension_score:.1f}",
-                "information": f"Info score: {information_score:.1f}",
-                "visual": f"Visual: {visual_score:.1f}",
+                # Keep these values numeric: _score_timeline combines them
+                # arithmetically. The labels belong in the human report, not
+                # in the normalized evidence model.
+                "action": float(action_score),
+                "tension": float(tension_score),
+                "information": float(information_score),
+                "visual": float(visual_score),
                 "retention_risk": retention_risk,
                 "decision": "KEEP" if avg_score >= 0.3 else "CUT",
                 "source": "LOCAL_CONTENT_ANALYSIS",
@@ -1056,5 +1059,7 @@ class YouTubeMaxOptimizer:
         return "\n".join(lines)
 
     @staticmethod
-    def _bullets(items: list[str]) -> str:
+    def _bullets(items: list[str] | str) -> str:
+        if isinstance(items, str):
+            items = [items]
         return "\n".join(f"- {item}" for item in items)

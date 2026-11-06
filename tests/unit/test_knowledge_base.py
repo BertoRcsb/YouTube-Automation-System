@@ -30,6 +30,23 @@ class TestKnowledgeBaseLoad:
 
         assert seo["title_max_chars"] == 60
 
+    def test_load_strict_shorts_editorial_rules(self):
+        kb = KnowledgeBase.load(config_dir="config/knowledge")
+        rules = kb.shorts_editorial_rules()
+
+        assert rules["quality"]["minimum_real_source_height"] == 720
+        assert rules["selection"]["minimum_signal_confidence"] == 0.75
+        assert rules["selection"]["allow_unclassified_key_moments"] is False
+        assert rules["cta"]["required_per_short"] is True
+
+    def test_load_live_shorts_evidence_catalog(self):
+        kb = KnowledgeBase.load(config_dir="config/knowledge")
+        catalog = kb.live_shorts_evidence_catalog()
+
+        assert catalog["sources"]["source_media"]["collector"] == "ffprobe"
+        assert catalog["sources"]["current_content_watch"]["required"] is True
+        assert catalog["release_gate"]["remote_write_before_explicit_approval"] == "forbidden"
+
     def test_load_niche_hints_arma(self):
         """Niche hints for Arma: case-insensitive game match, has arma in hashtag_seeds."""
         kb = KnowledgeBase.load(config_dir="config/knowledge")

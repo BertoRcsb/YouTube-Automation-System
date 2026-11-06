@@ -239,6 +239,29 @@ class TestGeneratePlatformShortsUseCase:
         assert result["clips"][0]["start"] == 18.0  # 20.0 - 2.0
         assert result["clips"][0]["end"] == 25.0    # 18.0 + 7
 
+    def test_strict_editorial_rules_reject_generic_and_weak_signals(self, use_case):
+        use_case.knowledge_base.shorts_editorial_rules.return_value = {
+            "selection": {
+                "minimum_signal_confidence": 0.75,
+                "candidate_signal_types": ["ACTION", "FUNNY"],
+                "allow_unclassified_key_moments": False,
+            }
+        }
+        result = use_case.select_moments(
+            [
+                {"seconds": 10, "type": "INFORMATION", "confidence": 0.99},
+                {"seconds": 30, "type": "ACTION", "confidence": 0.70},
+                {"seconds": 50, "type": "ACTION", "confidence": 0.95},
+            ],
+            [{"seconds": 70, "type": "scene_change", "confidence": 0.99}],
+            "tiktok",
+            max_clips=3,
+        )
+
+        assert len(result["clips"]) == 1
+        assert result["clips"][0]["signal_type"] == "ACTION"
+        assert result["clips"][0]["confidence"] == 0.95
+
     def test_select_moments_start_clamp_to_zero(self, use_case):
         """Test that start time is clamped to 0.0 when peak is close to beginning."""
         value_signals = [

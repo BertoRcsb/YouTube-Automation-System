@@ -90,3 +90,74 @@ def test_short_rejects_overlong_candidate(tmp_path: Path) -> None:
         ShortsRenderer(probe=lambda _: _probe()).render(
             source, tmp_path / "short.mp4", start_seconds=0, end_seconds=61
         )
+
+
+def test_short_rejects_upscaled_low_resolution_source(tmp_path: Path) -> None:
+    source = tmp_path / "144p.mp4"
+    source.write_bytes(b"video")
+    with pytest.raises(ShortsRenderError, match="below required 720"):
+        ShortsRenderer(probe=lambda _: _probe(256, 144)).render(
+            source, tmp_path / "short.mp4", start_seconds=0, end_seconds=20
+        )
+
+
+def test_short_uses_honest_720x1280_canvas_for_native_720p_source(tmp_path: Path) -> None:
+    source = tmp_path / "source-720p.mp4"
+    source.write_bytes(b"video")
+
+    result = ShortsRenderer(probe=lambda _: _probe(1280, 720)).render(
+        source, tmp_path / "short.mp4", start_seconds=0, end_seconds=20
+    )
+
+    manifest = json.loads(Path(result.manifest_path).read_text(encoding="utf-8"))
+    assert manifest["format"]["width"] == 720
+    assert manifest["format"]["height"] == 1280
+    assert manifest["format"]["upscaled"] is False
+    assert "crop=720:1280" in " ".join(result.command)
+
+
+def test_blurred_full_preserves_complete_horizontal_gameplay_rect(tmp_path: Path) -> None:
+    source = tmp_path / "source-1080p.mp4"
+    source.write_bytes(b"video")
+
+    result = ShortsRenderer(probe=lambda _: _probe(1920, 1080)).render(
+        source, tmp_path / "short.mp4", start_seconds=0, end_seconds=20
+    )
+    manifest = json.loads(Path(result.manifest_path).read_text(encoding="utf-8"))
+
+    assert manifest["layout_mode"] == "blurred_full"
+    assert manifest["retained_fov_percent"] == 100.0
+    assert manifest["no_crop"] is True
+    assert manifest["gameplay_rect"] == {"x": 0, "y": 656, "width": 1080, "height": 608}
+    assert "[fg]scale=1080:-2" in " ".join(result.command)
+
+
+def test_center_crop_remains_available_to_generic_renderer(tmp_path: Path) -> None:
+    source = tmp_path / "generic.mp4"
+    source.write_bytes(b"video")
+
+    result = ShortsRenderer(probe=lambda _: _probe(1920, 1080)).render(
+        source,
+        tmp_path / "generic-short.mp4",
+        start_seconds=0,
+        end_seconds=20,
+        layout_mode="center_crop",
+    )
+
+    assert "crop=1080:1920" in " ".join(result.command)
+
+
+def test_short_command_has_subtitles_hook_cta_and_loudness(tmp_path: Path) -> None:
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"video")
+    subtitles = tmp_path / "captions.srt"
+    subtitles.write_text("1\n00:00:00,000 --> 00:00:01,000\nContato!\n")
+    result = ShortsRenderer(probe=lambda _: _probe()).render(
+        source, tmp_path / "short.mp4", start_seconds=0, end_seconds=20,
+        subtitles_path=subtitles, hook_text="CONTATO!", cta_text="Inscreva-se",
+    )
+    command = " ".join(result.command)
+    assert "subtitles=" in command
+    assert "between(t,0,1.5)" in command
+    assert "Inscreva-se" in command
+    assert "loudnorm=I=-14:TP=-1" in command

@@ -23,6 +23,10 @@ logger = structlog.get_logger(__name__)
 _DOWNLOAD_TIMEOUT = 30.0
 
 
+def _image_mime(image_bytes: bytes) -> str:
+    return "image/png" if image_bytes[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+
+
 @dataclass(slots=True)
 class VidIQThumbnailScore:
     score: int
@@ -115,7 +119,7 @@ class VidIQThumbnailTools:
 
     async def refine(self, *, job_key: str, image: bytes, feedback: str) -> GeneratedImage:
         tool_name = "vidiq_refine_thumbnail"
-        source = f"data:image/jpeg;base64,{base64.b64encode(image).decode()}"
+        source = f"data:{_image_mime(image)};base64,{base64.b64encode(image).decode()}"
         desired: dict[str, Any] = {"instructions": feedback, "sourceThumbnail": source}
         payload = await self._submit_and_wait(job_key=job_key, tool_name=tool_name, desired_args=desired)
         cost = self.known_costs.get(tool_name)
@@ -140,9 +144,10 @@ class VidIQThumbnailTools:
         if not image_url:
             raise JobFailedError(f"{tool_name} completed without an imageUrl")
         image_bytes = _download(image_url)
+        mime = "image/png" if image_bytes[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
         return GeneratedImage(
             image_bytes=image_bytes,
-            mime="image/jpeg",
+            mime=mime,
             provider="vidiq",
             model=tool_name,
             prompt=prompt,
@@ -172,7 +177,7 @@ class VidIQThumbnailTools:
         tools = await self._tools()
         desired: dict[str, Any] = {"videoId": video_id, "title": title}
         if image is not None:
-            desired["image"] = f"data:image/jpeg;base64,{base64.b64encode(image).decode()}"
+            desired["image"] = f"data:{_image_mime(image)};base64,{base64.b64encode(image).decode()}"
         elif image_url is not None:
             desired["image"] = image_url
         args = schema_arguments(tools, tool_name, desired)

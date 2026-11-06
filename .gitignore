@@ -18,21 +18,7 @@ credentials/
 oauth/
 .auth/
 
-storage/incoming/*
-storage/working/*
-storage/rendered/*
-storage/shorts/*
-storage/thumbnails/*
-storage/transcripts/*
-storage/exports/*
-storage/changesets/*
-storage/analysis_runs/*
-storage/vidiq_jobs/*
-storage/cache/*
-storage/frames/*
-storage/tmp/*
-storage/models/*
-
+storage/*
 !storage/**/.gitkeep
 
 __pycache__/
@@ -80,7 +66,8 @@ work/
 *.mp4
 *.mkv
 *.mov
-storage/pipeline_runs/
-storage/rendered/
-storage/analytics/
-storage/thumbnails_generated/
+
+# Session artifacts (not versioned)
+:memory:.ses
+.coverage
+youtube_automation.egg-info/

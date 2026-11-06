@@ -4,6 +4,11 @@ Environment variables:
     YOUTUBE_OAUTH_INCLUDE_ANALYTICS: Set to "1" to include analytics scope (read-only).
                                       Enables access to YouTube Analytics API v2.
     YOUTUBE_OAUTH_MODE: Set to "write" to include write scope (force-ssl).
+    YOUTUBE_CREDENTIAL_SET: Set to "2", "3", or "4" to use an alternate Google Cloud
+                             project's credentials (YT_REFRESH_TOKEN_<N>/YT_CLIENT_ID_<N>/
+                             YT_CLIENT_SECRET_<N>), each with its own independent 10,000
+                             units/day quota. Use this to keep working once the primary
+                             project's daily quota is exhausted.
 """
 
 import os
@@ -34,6 +39,16 @@ def get_scopes() -> list[str]:
 SCOPES = get_scopes()
 
 
+def get_credential_suffix() -> str:
+    """Keyring key suffix for the credential set selected by the environment.
+
+    Both reading and writing the stored tokens must agree on this, otherwise
+    authorizing set 4 silently overwrites set 1's tokens.
+    """
+    credential_set = os.getenv("YOUTUBE_CREDENTIAL_SET")
+    return f"_{credential_set}" if credential_set in ("2", "3", "4") else ""
+
+
 class YouTubeOAuthClient:
     """Handle YouTube OAuth authentication."""
 
@@ -43,9 +58,10 @@ class YouTubeOAuthClient:
     async def get_authenticated_service(self):
         """Get authenticated YouTube service."""
         try:
-            refresh_token = await self.secret_provider.get("YT_REFRESH_TOKEN")
-            client_id = await self.secret_provider.get("YT_CLIENT_ID")
-            client_secret = await self.secret_provider.get("YT_CLIENT_SECRET")
+            suffix = get_credential_suffix()
+            refresh_token = await self.secret_provider.get(f"YT_REFRESH_TOKEN{suffix}")
+            client_id = await self.secret_provider.get(f"YT_CLIENT_ID{suffix}")
+            client_secret = await self.secret_provider.get(f"YT_CLIENT_SECRET{suffix}")
 
             credentials = Credentials(
                 token=None,
@@ -70,13 +86,39 @@ class YouTubeOAuthClient:
         Args:
             client_secrets_json: Path to downloaded client_secret.json from Google Cloud Console
         """
-        if not os.path.exists(client_secrets_json):
-            raise FileNotFoundError(f"Client secrets file not found: {client_secrets_json}")
+        suffix = get_credential_suffix()
 
-        flow = InstalledAppFlow.from_client_secrets_file(
-            client_secrets_json,
-            scopes=get_scopes(),
-        )
+        if suffix:
+            # Alternate credential sets live in their own Google Cloud projects,
+            # so the client_secret.json on disk (the primary project's) is the
+            # wrong client for them. Reuse the client already stored for the set.
+            client_id = await self.secret_provider.get(f"YT_CLIENT_ID{suffix}")
+            client_secret = await self.secret_provider.get(f"YT_CLIENT_SECRET{suffix}")
+            if not client_id or not client_secret:
+                raise RuntimeError(
+                    f"No client_id/client_secret stored for credential set "
+                    f"{os.getenv('YOUTUBE_CREDENTIAL_SET')}; store YT_CLIENT_ID{suffix} "
+                    f"and YT_CLIENT_SECRET{suffix} before authorizing it."
+                )
+            flow = InstalledAppFlow.from_client_config(
+                {
+                    "installed": {
+                        "client_id": client_id,
+                        "client_secret": client_secret,
+                        "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+                        "token_uri": "https://oauth2.googleapis.com/token",
+                    }
+                },
+                scopes=get_scopes(),
+            )
+        else:
+            if not os.path.exists(client_secrets_json):
+                raise FileNotFoundError(f"Client secrets file not found: {client_secrets_json}")
+
+            flow = InstalledAppFlow.from_client_secrets_file(
+                client_secrets_json,
+                scopes=get_scopes(),
+            )
 
         # In containers, disable browser opening; in host, use default behavior
         in_container = os.path.exists("/.dockerenv")
@@ -93,8 +135,8 @@ class YouTubeOAuthClient:
             open_browser=not in_container,
         )
 
-        await self.secret_provider.set("YT_REFRESH_TOKEN", credentials.refresh_token)
-        await self.secret_provider.set("YT_CLIENT_ID", credentials.client_id)
-        await self.secret_provider.set("YT_CLIENT_SECRET", credentials.client_secret)
+        await self.secret_provider.set(f"YT_REFRESH_TOKEN{suffix}", credentials.refresh_token)
+        await self.secret_provider.set(f"YT_CLIENT_ID{suffix}", credentials.client_id)
+        await self.secret_provider.set(f"YT_CLIENT_SECRET{suffix}", credentials.client_secret)
 
-        logger.info("oauth_success", user="authenticated")
+        logger.info("oauth_success", user="authenticated", credential_set=suffix or "1")

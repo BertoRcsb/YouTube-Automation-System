@@ -34,12 +34,18 @@ def ingest_command(source: str, source_kind: str, settle_seconds: float) -> None
 @click.option("--start", "start_seconds", type=click.FloatRange(min=0), required=True)
 @click.option("--end", "end_seconds", type=click.FloatRange(min=0), required=True)
 @click.option("--execute", is_flag=True, help="Run FFmpeg locally. Default is dry-run.")
+@click.option("--layout-mode", type=click.Choice(["blurred_full", "center_crop"]), default="blurred_full")
+@click.option("--subtitles", "subtitles_path", type=click.Path(exists=True, dir_okay=False))
+@click.option("--hook", "hook_text", default=None)
+@click.option("--cta", "cta_text", default=None)
 def render_short_command(
-    source: str, output: str, start_seconds: float, end_seconds: float, execute: bool
+    source: str, output: str, start_seconds: float, end_seconds: float, execute: bool,
+    layout_mode: str, subtitles_path: str | None, hook_text: str | None, cta_text: str | None,
 ) -> None:
     """Create a 9:16 render manifest, optionally executing FFmpeg locally."""
     result = ShortsRenderer().render(
-        source, output, start_seconds=start_seconds, end_seconds=end_seconds, dry_run=not execute
+        source, output, start_seconds=start_seconds, end_seconds=end_seconds, dry_run=not execute,
+        layout_mode=layout_mode, subtitles_path=subtitles_path, hook_text=hook_text, cta_text=cta_text,
     )
     click.echo(json.dumps(asdict(result), indent=2, default=str))
 
