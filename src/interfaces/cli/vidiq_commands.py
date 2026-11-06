@@ -33,12 +33,6 @@ from src.infrastructure.vidiq.vidiq_video_understanding_provider import (
 logger = structlog.get_logger(__name__)
 
 
-def _secret_provider():
-    from src.interfaces.cli.main import get_secret_provider
-
-    return get_secret_provider()
-
-
 def build_vidiq_client(
     *,
     interactive: bool = False,
@@ -47,9 +41,11 @@ def build_vidiq_client(
     settings: VidIQSettings | None = None,
 ) -> VidIQMcpClient:
     """Composition root for the vidIQ MCP client (always the real client)."""
+    from src.infrastructure.secrets import get_secret_provider
+
     return VidIQMcpClient(
         settings or VidIQSettings(),
-        _secret_provider(),
+        get_secret_provider(),
         interactive=interactive,
         callback_server=callback_server,
         on_authorization_url=on_authorization_url,
@@ -109,11 +105,13 @@ def vidiq_auth():
 
 
 async def _vidiq_auth() -> bool:
+    from src.infrastructure.secrets import get_secret_provider
+
     settings = VidIQSettings()
 
     # 1. If stored tokens already work (or refresh), just validate.
     client = build_vidiq_client(settings=settings)
-    storage = SecretProviderMcpTokenStorage(_secret_provider())
+    storage = SecretProviderMcpTokenStorage(get_secret_provider())
     if await storage.has_tokens():
         try:
             await client.connect()

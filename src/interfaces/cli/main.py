@@ -9,7 +9,7 @@ from pathlib import Path
 import click
 import structlog
 
-from src.infrastructure.secrets.keyring_provider import KeyringSecretProvider
+from src.infrastructure.secrets import get_secret_provider
 from src.infrastructure.youtube.youtube_client import YouTubeClient
 from src.infrastructure.youtube.youtube_oauth import WRITE_SCOPE, YouTubeOAuthClient
 from src.application.services.optimization_flow import (
@@ -24,14 +24,6 @@ from src.application.services.optimization_flow import (
 )
 
 logger = structlog.get_logger(__name__)
-
-
-def get_secret_provider():
-    """Get configured secret provider."""
-    provider_type = os.getenv("SECRET_PROVIDER", "keyring")
-    if provider_type == "keyring":
-        return KeyringSecretProvider()
-    raise ValueError(f"Unknown secret provider: {provider_type}")
 
 
 @click.group()

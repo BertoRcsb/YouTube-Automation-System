@@ -24,12 +24,6 @@ KNOWN_SECRET_NAMES = (
 )
 
 
-def _secret_provider():
-    from src.interfaces.cli.main import get_secret_provider
-
-    return get_secret_provider()
-
-
 @click.group(name="secrets")
 def secrets_group() -> None:
     """Manage API keys and tokens without ever printing their values."""
@@ -40,6 +34,8 @@ def secrets_group() -> None:
 @click.option("--from-stdin", is_flag=True, default=False, help="Read the secret value from stdin instead of a hidden prompt.")
 def secrets_set(name: str, from_stdin: bool) -> None:
     """Store a secret value under NAME (hidden prompt unless --from-stdin)."""
+    from src.infrastructure.secrets import get_secret_provider
+
     if from_stdin:
         value = sys.stdin.readline().rstrip("\n")
     else:
@@ -48,7 +44,7 @@ def secrets_set(name: str, from_stdin: bool) -> None:
         click.echo("✗ Empty value refused", err=True)
         sys.exit(1)
     try:
-        asyncio.run(_secret_provider().set(name, value))
+        asyncio.run(get_secret_provider().set(name, value))
     except Exception as exc:
         click.echo(f"✗ Failed to store secret: {exc}", err=True)
         sys.exit(1)
@@ -59,8 +55,10 @@ def secrets_set(name: str, from_stdin: bool) -> None:
 @click.argument("name")
 def secrets_exists(name: str) -> None:
     """Print PRESENT or MISSING for NAME without revealing the value."""
+    from src.infrastructure.secrets import get_secret_provider
+
     try:
-        present = asyncio.run(_secret_provider().exists(name))
+        present = asyncio.run(get_secret_provider().exists(name))
     except Exception as exc:
         click.echo(f"✗ Failed to check secret: {exc}", err=True)
         sys.exit(1)
@@ -72,7 +70,9 @@ def secrets_exists(name: str) -> None:
 @secrets_group.command(name="list")
 def secrets_list() -> None:
     """Print PRESENT/MISSING for every known secret name (values never shown)."""
-    provider = _secret_provider()
+    from src.infrastructure.secrets import get_secret_provider
+
+    provider = get_secret_provider()
 
     async def _check_all() -> list[tuple[str, bool]]:
         return [(name, await provider.exists(name)) for name in KNOWN_SECRET_NAMES]

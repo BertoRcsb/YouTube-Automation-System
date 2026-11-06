@@ -14,7 +14,7 @@ from uuid import UUID
 
 import click
 
-from src.infrastructure.secrets.keyring_provider import KeyringSecretProvider
+from src.infrastructure.secrets import get_secret_provider
 from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
 from src.infrastructure.youtube.youtube_analytics_client import YouTubeAnalyticsClient
 from src.infrastructure.persistence.repositories.video_repository_impl import (
@@ -24,14 +24,6 @@ from src.infrastructure.persistence.repositories.metrics_repository_impl import 
     MetricsRepositoryImpl,
 )
 from src.application.use_cases.analytics.collect_analytics import CollectMetricsUseCase
-
-
-def get_secret_provider():
-    """Get configured secret provider."""
-    provider_type = os.getenv("SECRET_PROVIDER", "keyring")
-    if provider_type == "keyring":
-        return KeyringSecretProvider()
-    raise ValueError(f"Unknown secret provider: {provider_type}")
 
 
 def _async_database_url(db_url: str) -> str:

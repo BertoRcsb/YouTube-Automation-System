@@ -26,17 +26,12 @@ import structlog
 logger = structlog.get_logger(__name__)
 
 
-def _secret_provider():
-    from src.infrastructure.secrets.keyring_provider import KeyringSecretProvider
-
-    return KeyringSecretProvider()
-
-
 async def _build_youtube_client_async():
     from src.infrastructure.youtube.youtube_client import YouTubeClient
     from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
+    from src.infrastructure.secrets import get_secret_provider
 
-    credentials = await YouTubeOAuthClient(_secret_provider()).get_authenticated_service()
+    credentials = await YouTubeOAuthClient(get_secret_provider()).get_authenticated_service()
     return YouTubeClient(credentials)
 
 
