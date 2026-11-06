@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from PIL import Image
 
-from src.application.services.thumbnail_generator import _extract_frame, _score_image
+from src.application.services.frames import extract_frame
+from src.application.services.scoring import score_image
 from src.infrastructure.imaging.background import build_background, cover_resize, hud_safe_crop
 from src.infrastructure.imaging.grading import GRADE_PRESETS
 
@@ -59,7 +60,7 @@ class FrameHeroSource:
             timestamps = _pick_timestamps(duration, request.key_moments)
             for ts in timestamps:
                 out_path = tmp_dir / f"frame_{spec.concept_id}_{int(ts * 100)}.jpg"
-                if _extract_frame(request.video_path, ts, str(out_path)):
+                if extract_frame(request.video_path, ts, str(out_path)):
                     candidates.append((ts, str(out_path)))
         elif request.reference_frames:
             for i, path in enumerate(request.reference_frames):
@@ -71,7 +72,7 @@ class FrameHeroSource:
         scored = []
         for ts, path in candidates:
             try:
-                metrics = _score_image(path)
+                metrics = score_image(path)
                 score = float(metrics.get("score", 0.0))
             except Exception:
                 score = 0.0

@@ -28,12 +28,6 @@ from src.infrastructure.video.ytdlp_downloader import YtDlpDownloader, YtDlpErro
 logger = structlog.get_logger(__name__)
 
 
-def _secret_provider():
-    from src.infrastructure.secrets.keyring_provider import KeyringSecretProvider
-
-    return KeyringSecretProvider()
-
-
 def _storage_root() -> Path:
     return Path(os.getenv("STORAGE_PATH", "./storage"))
 
@@ -74,8 +68,9 @@ def _print_candidates_table(candidates: list) -> None:
 async def _build_youtube_client_async():
     from src.infrastructure.youtube.youtube_client import YouTubeClient
     from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
+    from src.infrastructure.secrets import get_secret_provider
 
-    credentials = await YouTubeOAuthClient(_secret_provider()).get_authenticated_service()
+    credentials = await YouTubeOAuthClient(get_secret_provider()).get_authenticated_service()
     return YouTubeClient(credentials)
 
 
@@ -137,6 +132,8 @@ def _apply_cli_overrides(options: StudioOptions, *, providers, max_images, max_c
 
 
 async def _run_id_mode(run_id: str, options: StudioOptions, adopt: bool) -> None:
+    from src.infrastructure.secrets import get_secret_provider
+
     state_path, state = _load_state(run_id)
     outputs = state.get("outputs", {})
 
@@ -162,7 +159,7 @@ async def _run_id_mode(run_id: str, options: StudioOptions, adopt: bool) -> None
         options=options,
     )
 
-    studio = ThumbnailStudio.from_env(_secret_provider())
+    studio = ThumbnailStudio.from_env(get_secret_provider())
     result = await studio.run(request)
     _print_candidates_table(result.candidates)
     click.echo(f"\nSelected: {result.selected_concept} -> {result.selected_path} ({result.generation_mode})")
@@ -228,20 +225,21 @@ async def _video_id_mode(
         if not section_paths:
             raise click.ClickException("yt-dlp produced no reference frame/section files")
 
-        from src.application.services.thumbnail_generator import _extract_frame
+        from src.application.services.frames import extract_frame
 
         frame_paths = []
         for section_path in section_paths:
             frame_path = section_path.with_suffix(".jpg")
-            if _extract_frame(str(section_path), 1.0, str(frame_path)):
+            if extract_frame(str(section_path), 1.0, str(frame_path)):
                 frame_paths.append(frame_path)
         if not frame_paths:
             raise click.ClickException("could not extract any still frame from the downloaded sections")
         reference_frames = tuple(str(p) for p in frame_paths)
 
     from src.application.services.thumbnail_pipeline import ThumbnailConceptService, ThumbnailResearchService
+    from src.infrastructure.secrets import get_secret_provider
 
-    secret_provider = _secret_provider()
+    secret_provider = get_secret_provider()
     research_service = ThumbnailResearchService(youtube_client=yt, secret_provider=secret_provider)
     research = await research_service.build_researched(
         run_id=f"video_{video_id}",
@@ -453,8 +451,10 @@ def thumbnail_apply_cmd(video_id, image_path, keep_best, yes) -> None:
             click.echo(f"dHash distance: {distance} (threshold {threshold}) -> {verdict}")
 
         if keep_best and old_bytes is not None:
+            from src.infrastructure.secrets import get_secret_provider
+
             options = StudioOptions.from_env()
-            vidiq_tools = await _maybe_build_vidiq_tools(options, _secret_provider())
+            vidiq_tools = await _maybe_build_vidiq_tools(options, get_secret_provider())
             if vidiq_tools is not None:
                 old_score = await vidiq_tools.score(image=old_bytes, title=details.get("title"), video_id=video_id)
                 new_score = await vidiq_tools.score(image=Path(image_path).read_bytes(), title=details.get("title"), video_id=video_id)
@@ -501,7 +501,9 @@ def thumbnail_score_cmd(image_path, video_id, no_vidiq) -> None:
         options = StudioOptions.from_env()
         if "vidiq" in options.image_providers:
             async def _score_vidiq():
-                vidiq_tools = await _maybe_build_vidiq_tools(options, _secret_provider())
+                from src.infrastructure.secrets import get_secret_provider
+
+                vidiq_tools = await _maybe_build_vidiq_tools(options, get_secret_provider())
                 if vidiq_tools is None:
                     click.echo("vidIQ not available/configured; skipping.")
                     return

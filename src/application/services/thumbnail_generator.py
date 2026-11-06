@@ -1,12 +1,13 @@
 """Generate 3 real thumbnail candidates from video frames and pick the best via Claude Vision."""
 
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import structlog
 
 from src.application.ports.vision_provider import VisionProvider
+from src.application.services.frames import extract_frame
+from src.application.services.scoring import score_image
 
 logger = structlog.get_logger(__name__)
 
@@ -25,38 +26,15 @@ class ThumbnailCandidate:
     metrics: dict = field(default_factory=dict)
 
 
+# Legacy helper name mapping for backwards compatibility with tests
 def _extract_frame(video_path: str, timestamp: float, out_path: str) -> bool:
-    cmd = [
-        "ffmpeg", "-y",
-        "-ss", f"{timestamp:.2f}",
-        "-i", video_path,
-        "-frames:v", "1",
-        "-vf", "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720",
-        "-q:v", "2",
-        out_path,
-    ]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
-    return result.returncode == 0 and Path(out_path).exists()
+    """Deprecated: use src.application.services.frames.extract_frame instead."""
+    return extract_frame(video_path, timestamp, out_path)
 
 
 def _score_image(path: str) -> dict:
-    from PIL import Image, ImageFilter, ImageStat
-
-    img = Image.open(path).convert("L")
-    edges = img.filter(ImageFilter.FIND_EDGES)
-    sharpness = ImageStat.Stat(edges).var[0]
-    contrast = ImageStat.Stat(img).stddev[0]
-    brightness = ImageStat.Stat(img).mean[0]
-    entropy = img.entropy()
-    score = (min(sharpness, 3000.0) / 3000.0) * 0.35 + (min(contrast, 80.0) / 80.0) * 0.35 + (min(entropy, 8.0) / 8.0) * 0.3
-    penalty = 0.5 if brightness < 30 or brightness > 225 else 0.0
-    return {
-        "sharpness": round(sharpness, 1),
-        "contrast": round(contrast, 1),
-        "brightness": round(brightness, 1),
-        "entropy": round(entropy, 2),
-        "score": round(max(score - penalty, 0.0), 4),
-    }
+    """Deprecated: use src.application.services.scoring.score_image instead."""
+    return score_image(path)
 
 
 def _load_font(size: int, preferred_paths: list[str] | None = None):
@@ -186,9 +164,9 @@ def generate_three(
     scored: list[tuple[float, float, str]] = []
     for i, ts in enumerate(candidates_ts):
         frame_path = str(out / f"raw_{i:02d}.jpg")
-        if not _extract_frame(video_path, ts, frame_path):
+        if not extract_frame(video_path, ts, frame_path):
             continue
-        metrics = _score_image(frame_path)
+        metrics = score_image(frame_path)
         scored.append((metrics["score"], ts, frame_path))
 
     if not scored:
@@ -242,7 +220,7 @@ def generate_three(
                 image_path=final_path,
                 source_timestamp=ts,
                 text_overlay=overlay,
-                metrics=_score_image(final_path),
+                metrics=score_image(final_path),
             )
         )
     return results
