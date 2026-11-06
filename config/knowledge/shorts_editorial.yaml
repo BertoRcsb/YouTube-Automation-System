@@ -105,38 +105,38 @@ cta:
     - Venha participar da nossa comunidade
     - Comente o que você achou
   bank:
-    - {group: scene_decision, text: "Você avançaria ou esperaria reforço?"}
-    - {group: scene_decision, text: "Você entraria ou chamaria reforço?"}
-    - {group: scene_decision, text: "Você avançaria por essa entrada?"}
-    - {group: scene_decision, text: "Você esperaria ou atacaria agora?"}
-    - {group: scene_decision, text: "Você chamaria reforço nessa hora?"}
-    - {group: comments, text: "Comente como você reagiria."}
-    - {group: comments, text: "Comente sua decisão para essa cena."}
-    - {group: comments, text: "Comente o que você faria aqui."}
-    - {group: comments, text: "Comente se o plano fazia sentido."}
-    - {group: j4ckass, text: "Vem pro J4CKASS jogar com a gente!"}
-    - {group: j4ckass, text: "Entre no J4CKASS para a próxima operação."}
-    - {group: j4ckass, text: "Chega junto no J4CKASS."}
-    - {group: j4ckass, text: "Venha para a comunidade J4CKASS."}
-    - {group: subscription, text: "Inscreva-se para mais operações assim."}
-    - {group: subscription, text: "Inscreva-se para acompanhar a tropa."}
-    - {group: subscription, text: "Inscreva-se para a próxima missão."}
-    - {group: subscription, text: "Inscreva-se para mais Arma Reforger."}
-    - {group: like, text: "Deixe seu like se curtiu o confronto."}
-    - {group: like, text: "Deixe seu like para apoiar a operação."}
-    - {group: like, text: "Deixe seu like se o susto valeu."}
-    - {group: like, text: "Deixe seu like para fortalecer a tropa."}
-    - {group: frequent_lives, text: "Venha acompanhar as lives frequentes."}
-    - {group: frequent_lives, text: "Chega junto nas próximas lives."}
-    - {group: frequent_lives, text: "Venha para a próxima live de operação."}
-    - {group: gamers_30_plus, text: "Gamer 30+? Chega junto no J4CKASS."}
-    - {group: gamers_30_plus, text: "Gamer 30+? Vem pro J4CKASS."}
-    - {group: gamers_30_plus, text: "Gamer 30+? Venha jogar com a tropa."}
-    - {group: related_video, text: "Veja a operação completa no canal."}
-    - {group: related_video, text: "Assista à missão completa no canal."}
-    - {group: related_video, text: "Confira o confronto completo no canal."}
-    - {group: related_video, text: "Veja a live completa no canal."}
-    - {group: related_video, text: "Assista ao vídeo relacionado no canal."}
+    - {group: scene_decision, text: "{topic}: avançaria ou esperaria?"}
+    - {group: scene_decision, text: "{topic}: entraria ou chamaria apoio?"}
+    - {group: scene_decision, text: "{topic}: avançaria por essa entrada?"}
+    - {group: scene_decision, text: "{topic}: esperaria ou atacaria?"}
+    - {group: scene_decision, text: "{topic}: chamaria reforço agora?"}
+    - {group: comments, text: "Comente como reagiria a {topic}."}
+    - {group: comments, text: "Comente sua decisão para {topic}."}
+    - {group: comments, text: "Comente o que faria vendo {topic}."}
+    - {group: comments, text: "Comente se o plano valia {topic}."}
+    - {group: j4ckass, text: "{topic}: vem pro J4CKASS!"}
+    - {group: j4ckass, text: "{topic}: entre no J4CKASS."}
+    - {group: j4ckass, text: "{topic}: chega junto no J4CKASS."}
+    - {group: j4ckass, text: "{topic}: venha pro J4CKASS."}
+    - {group: subscription, text: "{topic}: inscreva-se por mais."}
+    - {group: subscription, text: "{topic}: inscreva-se na tropa."}
+    - {group: subscription, text: "{topic}: inscreva-se pra próxima."}
+    - {group: subscription, text: "{topic}: inscreva-se no canal."}
+    - {group: like, text: "Deixe seu like se curtiu {topic}."}
+    - {group: like, text: "{topic}: deixe seu like."}
+    - {group: like, text: "Deixe seu like se {topic} valeu."}
+    - {group: like, text: "Deixe seu like pra fortalecer {topic}."}
+    - {group: frequent_lives, text: "{topic}: venha às lives."}
+    - {group: frequent_lives, text: "{topic}: chega junto nas lives."}
+    - {group: frequent_lives, text: "{topic}: venha na próxima live."}
+    - {group: gamers_30_plus, text: "{topic}: gamer 30+ chega no J4CKASS."}
+    - {group: gamers_30_plus, text: "{topic}: gamer 30+ vem pro J4CKASS."}
+    - {group: gamers_30_plus, text: "{topic}: gamer 30+ entre na tropa."}
+    - {group: related_video, text: "Viu {topic}? Veja a operação."}
+    - {group: related_video, text: "Viu {topic}? Assista à missão."}
+    - {group: related_video, text: "Viu {topic}? Confira o confronto."}
+    - {group: related_video, text: "Viu {topic}? Veja a live."}
+    - {group: related_video, text: "Viu {topic}? Veja o relacionado."}
 
 stickers:
   license: CC0-1.0

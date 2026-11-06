@@ -295,6 +295,214 @@ def validate_cta_bank(items: Sequence[Mapping[str, Any]]) -> None:
             raise CompositionGateError(f"CTA must have exactly one primary action: {text}")
 
 
+# Stop words for contextuality filtering (replicated from live_shorts_pipeline)
+_CONTEXT_STOP_WORDS = {
+    "ainda",
+    "aquela",
+    "aquele",
+    "como",
+    "contra",
+    "depois",
+    "durante",
+    "entre",
+    "esse",
+    "esta",
+    "este",
+    "isso",
+    "mais",
+    "neste",
+    "nessa",
+    "para",
+    "pela",
+    "pelo",
+    "quando",
+    "sobre",
+    "with",
+}
+
+
+def _normalized_text_cta(value: str) -> str:
+    """Normalize text for CTA contextuality checking (replicated from live_shorts_pipeline)."""
+    decomposed = unicodedata.normalize("NFKD", value)
+    ascii_value = "".join(char for char in decomposed if not unicodedata.combining(char))
+    return re.sub(r"[^a-z0-9:_]+", " ", ascii_value.lower()).strip()
+
+
+def _cta_action_categories(action_segment: str) -> set[str]:
+    """Categorias de acao primaria numa CTA. FONTE UNICA.
+
+    `live_shorts_pipeline` importa esta funcao; antes existiam duas copias
+    divergentes (a daqui conhecia 'decision', a de la nao), entao o banco de
+    frases era validado por um criterio e publicado por outro.
+
+    O vocabulario cobre os verbos que o canal realmente usa. Isso NAO afrouxa
+    o gate: ele continua exigindo exatamente uma acao primaria -- apenas
+    reconhece 'vem/chega' como chamada de servidor, 'veja/assista/confira'
+    como chamada de video, e os condicionais como decisao de cena.
+    """
+    categories: set[str] = set()
+    if re.search(r"\b(comente|comentar)\b|\bdeixe (?:seu |um )?comentario\b", action_segment):
+        categories.add("comment")
+    if re.search(r"\b(curta|curtir)\b|\bdeixe (?:seu |o |um )?like\b", action_segment):
+        categories.add("like")
+    if re.search(r"\b(inscreva|inscrever)\b|\bse inscreva\b", action_segment):
+        categories.add("subscribe")
+    call_verbs = r"\b(acesse|entre|jogue|jogar|participe|participar|venha|vem|chega)\b"
+    has_call = bool(re.search(call_verbs, action_segment))
+    names_server = bool(re.search(r"\b(servidor|j4ckass)\b", action_segment))
+    names_group = bool(re.search(r"\b(comunidade|tropa)\b", action_segment))
+    names_live = bool(re.search(r"\b(live|lives)\b", action_segment))
+    if has_call and (names_server or names_group):
+        # "Venha para a comunidade J4CKASS" cita os dois, mas e UMA acao:
+        # entrar no J4CKASS. Contar duas categorias reprovaria a frase.
+        categories.add("server")
+    if has_call and names_live and not (names_server or names_group):
+        categories.add("live_attend")
+    # Decisao de cena: condicionais ("voce avancaria ou esperaria?").
+    # Varios condicionais formam UMA pergunta binaria, nao duas acoes.
+    if re.search(r"\b(avancaria|entraria|atacaria|esperaria|chamaria)\b", action_segment):
+        categories.add("decision")
+    # Chamada para outro video do canal.
+    if re.search(r"\b(veja|assista|confira)\b", action_segment):
+        categories.add("watch")
+    return categories
+
+
+def _candidate_context_tokens(candidate: Mapping[str, Any]) -> set[str]:
+    """Extract context tokens from a candidate (replicated from live_shorts_pipeline)."""
+    tokens = {"acao"}
+    event_type = str(candidate.get("event_type", ""))
+    if candidate.get("humor") is True:
+        tokens.update({"resenha", "brincadeira", "humor"})
+    if "sniper" in event_type:
+        tokens.update({"sniper", "tiro"})
+    if candidate.get("enemy_visible") is True:
+        tokens.update({"inimigo", "combate"})
+    if "combat" in event_type:
+        tokens.add("combate")
+    if candidate.get("threat") is True:
+        tokens.update({"tensao", "risco", "combate"})
+    if candidate.get("payoff") is True:
+        tokens.update({"desfecho", "acao"})
+    return tokens
+
+
+def _passes_single_action_requirement(cta: str) -> bool:
+    """Check if a CTA has exactly one primary action category (no contextuality required).
+
+    Used for universally applicable CTAs (subscription, like, comments, etc.) that
+    are valid for any short without requiring word overlap with candidate context.
+    """
+    normalized = _normalized_text_cta(cta)
+    action_segment = normalized.rsplit(":", maxsplit=1)[-1]
+    return len(_cta_action_categories(action_segment)) == 1
+
+
+def _is_contextual_cta(cta: str, candidate: Mapping[str, Any]) -> bool:
+    """Check if a CTA is contextual to a candidate (replicated from live_shorts_pipeline).
+
+    A CTA is contextual if:
+    - It contains exactly one primary action category, AND
+    - It shares meaningful words with the candidate's event context, OR
+    - The candidate's timestamp appears in the CTA
+    """
+    if not _passes_single_action_requirement(cta):
+        return False
+    normalized = _normalized_text_cta(cta)
+    words = set(normalized.replace(":", " ").split())
+    event_words = set(_normalized_text_cta(str(candidate["event_type"])).replace("_", " ").split())
+    summary_words = {
+        word
+        for word in _normalized_text_cta(str(candidate["factual_summary"])).split()
+        if len(word) >= 4 and word not in _CONTEXT_STOP_WORDS
+    }
+    observed_context = _candidate_context_tokens(candidate)
+    # Timestamp check would require formatting, but if CTA doesn't have shared context, fail
+    return bool(words & (event_words | summary_words | observed_context))
+
+
+DEFAULT_CTA_TOPIC = "essa ação"
+
+
+def select_cta(
+    *,
+    candidate: Mapping[str, Any],
+    bank: Sequence[Mapping[str, Any]],
+    used: set[str],
+    preferred_groups: tuple[str, ...] = (),
+    topic: str | None = None,
+) -> str | None:
+    """Select a CTA from the bank deterministically. None if none suitable.
+
+    Toda CTA passa pelo MESMO criterio do gate de publicacao
+    (live_shorts_pipeline._is_contextual_cta, usado por _validate_metadata):
+    acao primaria unica E sobreposicao de palavra com o contexto do candidato.
+
+    Isentar grupos "universais" (subscription/like/comments/...) foi tentado e
+    reprovado: o gate nao conhece a isencao, entao 12/12 das CTAs escolhidas
+    eram aceitas aqui e rejeitadas depois, no finalize. Falhar na selecao com
+    UNAVAILABLE e honesto e visivel; falhar no gate e tarde e confuso.
+
+    Com o banco atual, a taxa de UNAVAILABLE e alta (~67%) porque as frases de
+    canal nao referenciam a cena. Resolver isso e decisao editorial do dono do
+    canal, nao do codigo -- ver docs/decisions/cta-contextuality.md.
+
+    - Never repeats a normalized CTA in the used set (uniqueness per live).
+    - Rotates among groups, respecting preferred_groups preference.
+    - Returns None if no suitable CTA found (caller should mark UNAVAILABLE).
+    """
+    # O banco guarda modelos com {topic}; o slot e preenchido com a cena antes
+    # de qualquer verificacao, porque o literal "{topic}" nao sobrepoe com nada
+    # e reprovaria no gate.
+    resolved_topic = topic or DEFAULT_CTA_TOPIC
+
+    available_by_group: dict[str, list[tuple[dict[str, Any], str]]] = {}
+    for item in bank:
+        template = str(item.get("text", "")).strip()
+        if not template:
+            continue
+        try:
+            cta_text = template.format(topic=resolved_topic)
+        except (KeyError, IndexError):
+            # Modelo com slot desconhecido: ignora em vez de publicar texto cru.
+            continue
+        group = str(item.get("group", "")).strip() or "default"
+
+        # Mesmo criterio do gate. Nao relaxar aqui sem relaxar la.
+        if not _is_contextual_cta(cta_text, candidate):
+            continue
+
+        if _normalize(cta_text) in used:
+            continue
+
+        available_by_group.setdefault(group, []).append((item, cta_text))
+
+    if not available_by_group:
+        return None
+
+    # Prefer preferred_groups if they have candidates, otherwise use all
+    candidate_groups = list(available_by_group.keys())
+    priority_groups = [g for g in preferred_groups if g in available_by_group]
+    if priority_groups:
+        candidate_groups = priority_groups + [g for g in candidate_groups if g not in priority_groups]
+
+    # Deterministic rotation: hash the candidate ID to get a stable offset
+    # This ensures the same candidate always gets the same rotation offset
+    candidate_id = str(candidate.get("candidate_id", ""))
+    if not candidate_id:
+        candidate_id = str(candidate.get("event_type", "")) + str(candidate.get("start", ""))
+    hash_value = hashlib.sha256(candidate_id.encode()).digest()
+    offset = int.from_bytes(hash_value[:4], "big") % len(candidate_groups)
+    selected_group = candidate_groups[offset]
+
+    # Within the selected group, use the first available (deterministic ordering)
+    candidates_in_group = available_by_group[selected_group]
+    if not candidates_in_group:
+        return None
+
+    return candidates_in_group[0][1]
+
+
 def build_sticker_manifest(config: Mapping[str, Any]) -> dict[str, Any]:
     """Create hashes for local, text-rendered stickers; external assets stay blocked."""
     license_id = str(config.get("license", "")).strip()

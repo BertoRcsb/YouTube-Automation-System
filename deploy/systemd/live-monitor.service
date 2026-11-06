@@ -1,0 +1,21 @@
+[Unit]
+Description=YouTube Live Channel Monitor with Auto-Restart
+Documentation=file://%h/Projects/YouTube-Automation-System/docs/operations/live-monitor.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=%u
+WorkingDirectory=%h/Projects/YouTube-Automation-System
+Environment="LIVE_CHANNEL_URL=https://www.youtube.com/@bertorcsb/live"
+ExecStart=%h/Projects/YouTube-Automation-System/scripts/live_monitor_supervisor.sh
+Restart=always
+RestartSec=30
+StartLimitIntervalSec=0
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=live-monitor
+
+[Install]
+WantedBy=default.target

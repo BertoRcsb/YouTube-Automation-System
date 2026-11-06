@@ -18,6 +18,12 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+import yaml
+
+from src.application.services.short_composition import (
+    _cta_action_categories,
+    select_cta,
+)
 from src.infrastructure.video.ffprobe import FFProbeWrapper, VideoProbeResult
 
 
@@ -331,7 +337,7 @@ class LiveShortsPipeline:
                 "music_default": "none",
                 "remote_write_allowed": False,
             },
-            "candidates": [self._review_item(candidate) for candidate in candidates],
+            "candidates": self._review_items(candidates),
         }
         self._write_json(self.workspace / "review_template.json", review_template)
         self._transition(PipelineState.REVIEW_REQUIRED)
@@ -765,17 +771,53 @@ class LiveShortsPipeline:
             )
         return beats, rejections
 
-    def _review_item(self, candidate: Mapping[str, Any]) -> dict[str, Any]:
-        rank = int(candidate["rank"])
-        topic = _cta_topic(candidate)
-        cta_templates = (
-            f"{topic.capitalize()}: o que você faria? Comente.",
-            f"Curtiu {topic}? Deixe seu like.",
-            f"Quer mais {topic}? Inscreva-se.",
-            f"Mais {topic}? Entre no servidor J4CKASS.",
-            f"{topic.capitalize()} MILSIM? Participe da comunidade.",
+    def _review_items(self, candidates: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        """Monta a lista de review items com CTA rotacionando dentro do batch.
+
+        Um `used_ctas` compartilhado entre as chamadas evita que o mesmo
+        candidato de rank 1 e o de rank 4 recebam a identica sugestao de CTA
+        so porque tem a mesma cena generica (ex: dois momentos de "team_humor"
+        na mesma live).
+        """
+        used_ctas: set[str] = set()
+        return [self._review_item(candidate, used_ctas=used_ctas) for candidate in candidates]
+
+    def _review_item(
+        self, candidate: Mapping[str, Any], *, used_ctas: set[str] | None = None
+    ) -> dict[str, Any]:
+        # Ancorado na raiz do repo, nao no CWD: um caminho relativo quebraria
+        # quando o pipeline roda de outro diretorio (cron, systemd, worker).
+        config_path = (
+            Path(__file__).resolve().parents[3] / "config" / "knowledge" / "shorts_editorial.yaml"
         )
-        cta = cta_templates[(rank - 1) % len(cta_templates)]
+        config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        cta_bank = config["cta"]["bank"]
+
+        # O banco guarda modelos com {topic}; o slot recebe a cena deste
+        # candidato ("esse combate", "essa tensao", ...) para a CTA falar do
+        # que o espectador acabou de ver -- exigencia de _validate_metadata.
+        # `used_ctas` e compartilhado entre as chamadas do mesmo analyze() (veja
+        # o loop em analyze()), para as sugestoes rotacionarem dentro do batch
+        # em vez de repetir a mesma frase pra todo candidato. A unicidade FINAL
+        # por live ainda e imposta depois, de forma independente, em
+        # build_ready_for_review.
+        from src.application.services.short_composition import _normalize
+
+        local_used = used_ctas if used_ctas is not None else set()
+        selected_cta = select_cta(
+            candidate=candidate,
+            bank=cta_bank,
+            used=local_used,
+            topic=_cta_topic(candidate),
+        )
+
+        if selected_cta:
+            cta_suggestion = selected_cta
+            local_used.add(_normalize(selected_cta))
+        else:
+            # No suitable CTA found; mark UNAVAILABLE for human to address
+            cta_suggestion = "UNAVAILABLE: No contextual CTA matched this candidate"
+
         research = self._read_json(self.workspace / "research_evidence.json", required=False)
         verified_keywords = [] if research is None else research.get("verified_keywords", [])
         return {
@@ -787,7 +829,7 @@ class LiveShortsPipeline:
                 "approved": False,
                 "visual_notes": "",
             },
-            "cta_suggestion": cta,
+            "cta_suggestion": cta_suggestion,
             "related_video_id": "",
             "music": {"mode": "none", "track_id": None},
             "seo_template": {
@@ -1617,23 +1659,6 @@ def _candidate_context_tokens(candidate: Mapping[str, Any]) -> set[str]:
     return tokens
 
 
-def _cta_action_categories(action_segment: str) -> set[str]:
-    categories: set[str] = set()
-    if re.search(r"\b(comente|comentar)\b|\bdeixe (?:seu |um )?comentario\b", action_segment):
-        categories.add("comment")
-    if re.search(r"\b(curta|curtir)\b|\bdeixe (?:seu |o |um )?like\b", action_segment):
-        categories.add("like")
-    if re.search(r"\b(inscreva|inscrever)\b|\bse inscreva\b", action_segment):
-        categories.add("subscribe")
-
-    call_verbs = r"\b(acesse|entre|jogue|jogar|participe|participar|venha)\b"
-    if re.search(call_verbs, action_segment) and re.search(
-        r"\b(servidor|j4ckass)\b", action_segment
-    ):
-        categories.add("server")
-    if re.search(call_verbs, action_segment) and re.search(r"\bcomunidade\b", action_segment):
-        categories.add("community")
-    return categories
 
 
 def _string_list(value: Any) -> list[str]:

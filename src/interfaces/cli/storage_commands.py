@@ -21,6 +21,9 @@ from src.application.services.storage_cleanup import (
     StorageCleanup,
     load_run_state,
     verify_remote_publication,
+    reconcile_live_capture_publication,
+    resume_deferred_cleanups,
+    expire_archive_entries,
 )
 
 
@@ -66,38 +69,53 @@ def _plan_for_run(cleanup: StorageCleanup, view: Any) -> tuple[bool, list[str], 
 
 @storage_group.command(name="cleanup")
 @click.option("--run-id", default=None)
+@click.option("--live-capture", default=None, help="Cleanup a live capture directory by its ID")
+@click.option("--all-published", is_flag=True, default=False, help="Cleanup all live capture directories with PUBLICATION.json")
 @click.option("--all-completed", is_flag=True, default=False)
 @click.option("--sweep-abandoned", is_flag=True, default=False)
 @click.option("--older-than-days", default=None, type=int)
 @click.option("--tmp", is_flag=True, default=False)
+@click.option("--resume-deferred", is_flag=True, default=False, help="Resume cleanups deferred by grace period")
+@click.option("--expire-archive", is_flag=True, default=False, help="Expire archived files exceeding TTL")
 @click.option("--dry-run", is_flag=True, default=None)
 @click.option("--archive", is_flag=True, default=False)
 @click.option("--force", is_flag=True, default=False)
+@click.option("--execute", is_flag=True, default=False, help="Execute deletion for live-capture targets (safety flag)")
 @click.option("--json", "as_json", is_flag=True, default=False)
 def storage_cleanup_cmd(
     run_id: str | None,
+    live_capture: str | None,
+    all_published: bool,
     all_completed: bool,
     sweep_abandoned: bool,
     older_than_days: int | None,
     tmp: bool,
+    resume_deferred: bool,
+    expire_archive: bool,
     dry_run: bool | None,
     archive: bool,
     force: bool,
+    execute: bool,
     as_json: bool,
 ) -> None:
     """Plan and optionally execute local storage cleanup.
 
     Dry-run default logic (documented here for auditability): if the caller
     passes --dry-run explicitly, that value is respected. Otherwise, if no
-    --run-id was given, default to dry-run=True for safety (broad sweeps are
-    conservative by default). If no --dry-run was passed but --run-id WAS
-    given, default to dry-run=False, since a specific run target is a
-    deliberate, narrow action.
+    explicit target (--run-id, --live-capture) was given, default to dry-run=True
+    for safety (broad sweeps are conservative by default). If no --dry-run was
+    passed but an explicit target WAS given, default to dry-run=False for
+    --run-id (existing behavior), but NEW targets (--live-capture, --all-published)
+    require explicit --execute flag for safety.
 
     --force only skips the grace-period deferral; it never overrides the
     verify_remote_publication eligibility check itself.
     """
+    # Determine effective dry_run for existing targets (run_id)
     dry_run_effective = True if (dry_run is None and run_id is None) else bool(dry_run)
+
+    # For new live-capture targets: require explicit --execute unless --dry-run passed
+    live_capture_dry_run = dry_run if dry_run is not None else (not execute)
 
     policy = CleanupPolicy.from_env()
     if archive:
@@ -109,6 +127,56 @@ def storage_cleanup_cmd(
     cleanup = StorageCleanup(storage_root=storage_root, policy=policy)
 
     did_something = False
+
+    if live_capture:
+        did_something = True
+        capture_dir = storage_root / "live_capture" / live_capture
+        if not capture_dir.exists():
+            click.echo(f"Live capture directory not found: {capture_dir}", err=True)
+            raise SystemExit(1)
+        items = cleanup.plan_live_capture(capture_dir)
+        if not items:
+            click.echo(f"No items eligible for cleanup in {live_capture}")
+            raise SystemExit(1)
+        report = cleanup.execute(items, dry_run=live_capture_dry_run, store=None)
+        if as_json:
+            click.echo(json.dumps(report.to_dict(), indent=2))
+        else:
+            _print_items(report.items)
+            click.echo(f"freed_bytes={report.freed_bytes} dry_run={live_capture_dry_run} errors={report.errors}")
+
+    if all_published:
+        did_something = True
+        capture_base = storage_root / "live_capture"
+        if not capture_base.exists():
+            click.echo("No live_capture directory found")
+            raise SystemExit(1)
+        for capture_dir in sorted(capture_base.iterdir()):
+            if not capture_dir.is_dir():
+                continue
+            pub_file = capture_dir / "PUBLICATION.json"
+            if not pub_file.exists():
+                continue
+            items = cleanup.plan_live_capture(capture_dir)
+            if not items:
+                continue
+            click.echo(f"--- live capture {capture_dir.name} ---")
+            report = cleanup.execute(items, dry_run=live_capture_dry_run, store=None)
+            if as_json:
+                click.echo(json.dumps(report.to_dict(), indent=2))
+            else:
+                _print_items(report.items)
+                click.echo(f"freed_bytes={report.freed_bytes}")
+
+    if resume_deferred:
+        did_something = True
+        stats = resume_deferred_cleanups(storage_root, policy)
+        click.echo(json.dumps(stats, indent=2))
+
+    if expire_archive:
+        did_something = True
+        stats = expire_archive_entries(storage_root, policy)
+        click.echo(json.dumps(stats, indent=2))
 
     if run_id:
         did_something = True

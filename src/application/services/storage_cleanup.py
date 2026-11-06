@@ -181,7 +181,12 @@ def verify_remote_publication(
     store: Any, details: dict, status: dict, *, max_dhash_distance: int = 48
 ) -> tuple[bool, list[str]]:
     """Pure logic over an already-fetched remote snapshot plus local store
-    state. Makes no network calls. Collects ALL failing reasons."""
+    state. Makes no network calls. Collects ALL failing reasons.
+
+    Note: The store.state dict may use either "state" (preferred, from changesets)
+    or "status" (legacy) to track publication status. This function accepts both,
+    preferring "state" when available.
+    """
     reasons: list[str] = []
 
     fingerprint = store.get("remote_fingerprint")
@@ -195,7 +200,9 @@ def verify_remote_publication(
         # These state names mirror the changeset state machine defined in
         # src/application/services/optimization_flow.py (not imported here
         # to avoid a cross-module dependency on a hot file).
-        if store.state.get("status") not in {"VERIFIED", "VERIFIED_PARTIAL_DISTRIBUTION"}:
+        # Accept both "state" (preferred, from changesets) and "status" (legacy).
+        current_state = store.state.get("state") or store.state.get("status")
+        if current_state not in {"VERIFIED", "VERIFIED_PARTIAL_DISTRIBUTION"}:
             reasons.append("REMOTE_STEPS_INCOMPLETE")
     else:
         approved = bool((store.state.get("approval") or {}).get("approved"))
@@ -225,11 +232,127 @@ def verify_remote_publication(
     return (not reasons, reasons)
 
 
+def write_publication_json(capture_dir: Path, status: str, video_ids: list[str],
+                           verified_at: str, processing_status: str | None = None,
+                           privacy_status: str | None = None, publish_at: str | None = None,
+                           payload_sha256: str | None = None, source_sha256: str | None = None) -> Path:
+    """Writes PUBLICATION.json to a capture directory to mark a publication as verified.
+
+    This file serves as the source of truth for whether a capture directory's contents
+    can be safely deleted. Only directories with PUBLICATION.json containing
+    status="PUBLISHED_AND_VERIFIED" are eligible for cleanup.
+
+    Args:
+        capture_dir: Path to the capture directory (e.g., storage/live_capture/<ID>)
+        status: Publication status (typically "PUBLISHED_AND_VERIFIED")
+        video_ids: List of YouTube video IDs that were published
+        verified_at: ISO timestamp when verification was completed
+        processing_status: Optional processing status from YouTube (e.g., "succeeded")
+        privacy_status: Optional privacy status (e.g., "public", "private")
+        publish_at: Optional scheduled publish time for shorts
+        payload_sha256: Optional SHA256 of the publication payload
+        source_sha256: Optional SHA256 of the source media
+
+    Returns:
+        Path to the written PUBLICATION.json file
+    """
+    capture_dir = Path(capture_dir)
+    publication_data = {
+        "status": status,
+        "video_ids": video_ids,
+        "verified_at": verified_at,
+    }
+    if processing_status is not None:
+        publication_data["processing_status"] = processing_status
+    if privacy_status is not None:
+        publication_data["privacy_status"] = privacy_status
+    if publish_at is not None:
+        publication_data["publish_at"] = publish_at
+    if payload_sha256 is not None:
+        publication_data["payload_sha256"] = payload_sha256
+    if source_sha256 is not None:
+        publication_data["source_sha256"] = source_sha256
+
+    publication_path = capture_dir / "PUBLICATION.json"
+    capture_dir.mkdir(parents=True, exist_ok=True)
+    publication_path.write_text(json.dumps(publication_data, indent=2, ensure_ascii=False, default=str))
+    logger.info("publication_json_written", path=str(publication_path), status=status)
+    return publication_path
+
+
 class StorageCleanup:
     def __init__(self, storage_root: Path, policy: CleanupPolicy, *, now: Any = time.time):
         self.storage_root = Path(storage_root).resolve()
         self.policy = policy
         self._now = now
+
+    # Blacklist: paths that must never be deleted under any circumstances
+    # Patterns are matched against paths relative to storage_root
+    _BLACKLIST_PATTERNS = {
+        "cookies.txt",
+        "changesets/*",
+        "changesets/**/*",
+        "analytics/*",
+        "analytics/**/*",
+        "**/private_upload_state.*.json",
+        "**/evidence_manifest.json",
+        "**/ready_for_review.json",
+        "**/publication_receipt.json",
+        "**/PUBLICATION.json",
+        "**/*.info.json",
+    }
+
+    def _is_blacklisted(self, path: Path) -> tuple[bool, str]:
+        """Check if a path matches any blacklist pattern.
+
+        Blacklist patterns protect critical files that must never be deleted,
+        even if a planner mistakenly includes them. This is the last line of
+        defense against accidental deletion of credentials or metadata.
+
+        Returns:
+            (is_blacklisted, matching_pattern)
+        """
+        from fnmatch import fnmatch
+
+        # Resolve ambos os lados antes de comparar. Se o chamador passar um
+        # caminho relativo e storage_root for absoluto (ou vice-versa),
+        # relative_to levanta ValueError e o fallback antigo mantinha o prefixo
+        # "storage/", que nenhum padrao casa -- desarmando silenciosamente a
+        # ultima linha de defesa justamente para cookies.txt e changesets/.
+        try:
+            abs_path = path if path.is_absolute() else (Path.cwd() / path)
+            abs_root = (
+                self.storage_root
+                if self.storage_root.is_absolute()
+                else (Path.cwd() / self.storage_root)
+            )
+            rel_path = abs_path.resolve().relative_to(abs_root.resolve())
+        except (ValueError, OSError):
+            # Ainda fora da raiz: compara pelo caminho cru, mas sem o prefixo
+            # da raiz, para os padroes relativos continuarem valendo.
+            raw = str(path).replace("\\", "/")
+            root_name = self.storage_root.name
+            rel_path = Path(raw.split(f"{root_name}/", 1)[-1]) if f"{root_name}/" in raw else path
+
+        path_str = str(rel_path).replace("\\", "/")
+        path_parts = path_str.split("/")
+
+        for pattern in self._BLACKLIST_PATTERNS:
+            # Handle patterns with **/
+            if pattern.startswith("**/"):
+                basename_pattern = pattern[3:]
+                # Check if any part of the path matches
+                if fnmatch(path_str, pattern) or any(fnmatch(p, basename_pattern) for p in path_parts):
+                    return True, pattern
+            else:
+                if fnmatch(path_str, pattern):
+                    return True, pattern
+
+        # Also check markdown files, which are documentation and should never be deleted
+        if path.suffix == ".md":
+            return True, "MARKDOWN_FILE"
+
+        return False, ""
 
     def _confine(self, path: Path) -> tuple[bool, str]:
         if path.is_symlink():
@@ -259,6 +382,147 @@ class StorageCleanup:
             counter += 1
         shutil.move(str(path), str(dest))
         return dest
+
+    def plan_live_capture(self, capture_dir: Path) -> list[CleanupItem]:
+        """Plan cleanup for a live capture directory based on publication status.
+
+        This planner works from the capture directory alone, without needing access
+        to pipeline run state. Eligibility is determined solely by the presence and
+        content of PUBLICATION.json in the capture directory.
+
+        Rules:
+        - Only proposes deletion if PUBLICATION.json exists with status="PUBLISHED_AND_VERIFIED"
+        - For scheduled shorts, checks if publish_at has passed (if not passed, ineligible)
+        - Proposes deletion of heavy media: source.mp4, renders, *.part, frames, audio.wav
+        - PRESERVES: PUBLICATION.json, private_upload_state.*.json, evidence_manifest.json,
+          ready_for_review.json, publication_receipt.json, *.info.json, markers*.json, *.md
+        - Computes SHA256 before deletion and writes tombstone
+
+        Args:
+            capture_dir: Path to storage/live_capture/<capture_id>
+
+        Returns:
+            List of CleanupItem objects (may be empty if not eligible)
+        """
+        items: list[CleanupItem] = []
+        capture_dir = Path(capture_dir).resolve()
+        action: Literal["delete", "archive"] = "archive" if self.policy.mode == "archive" else "delete"
+
+        # Check if PUBLICATION.json exists
+        publication_file = capture_dir / "PUBLICATION.json"
+        if not publication_file.exists():
+            logger.info("plan_live_capture_no_publication", capture_dir=str(capture_dir))
+            return items
+
+        try:
+            publication = json.loads(publication_file.read_text())
+        except (OSError, json.JSONDecodeError):
+            logger.warning("plan_live_capture_publication_invalid", path=str(publication_file))
+            return items
+
+        # Only proceed if status is PUBLISHED_AND_VERIFIED
+        if publication.get("status") != "PUBLISHED_AND_VERIFIED":
+            logger.info(
+                "plan_live_capture_not_verified",
+                capture_dir=str(capture_dir),
+                status=publication.get("status"),
+            )
+            return items
+
+        # For scheduled shorts, check if publish_at has passed
+        publish_at = publication.get("publish_at")
+        if publish_at:
+            try:
+                # Parse ISO format datetime string
+                # Handle both with and without timezone info
+                if "+" in publish_at or publish_at.endswith("Z"):
+                    # Has timezone info - use fromisoformat (works with Z but not with +00:00)
+                    publish_at_clean = publish_at.replace("Z", "+00:00")
+                    publish_dt = datetime.fromisoformat(publish_at_clean)
+                else:
+                    publish_dt = datetime.fromisoformat(publish_at)
+                now_dt = datetime.now(UTC)
+                if publish_dt > now_dt:
+                    logger.info(
+                        "plan_live_capture_scheduled_future",
+                        capture_dir=str(capture_dir),
+                        publish_at=publish_at,
+                    )
+                    return items
+            except (ValueError, TypeError):
+                logger.warning("plan_live_capture_publish_at_invalid", publish_at=publish_at)
+                return items
+
+        # Capture directory is eligible. Propose deletion of heavy media.
+
+        # Look for source.mp4 in shorts_pipeline or root
+        for candidate in [
+            capture_dir / "shorts_pipeline" / "source.mp4",
+            capture_dir / "source.mp4",
+        ]:
+            if candidate.exists():
+                ok, reason = self._confine(candidate)
+                if ok:
+                    size = candidate.stat().st_size
+                    items.append(
+                        CleanupItem(
+                            path=candidate,
+                            kind="live_capture_source",
+                            size_bytes=size,
+                            sha256=_sha256_file(candidate),
+                            action=action,
+                        )
+                    )
+
+        # Look for render outputs
+        shorts_pipeline = capture_dir / "shorts_pipeline"
+        if shorts_pipeline.exists():
+            # Delete *.mp4 render outputs
+            for rendered in shorts_pipeline.glob("rendered*.mp4"):
+                ok, reason = self._confine(rendered)
+                if ok:
+                    size = rendered.stat().st_size
+                    items.append(
+                        CleanupItem(
+                            path=rendered,
+                            kind="live_capture_render",
+                            size_bytes=size,
+                            sha256=_sha256_file(rendered),
+                            action=action,
+                        )
+                    )
+
+            # Delete partial renders
+            for partial in shorts_pipeline.glob("*.part"):
+                ok, reason = self._confine(partial)
+                if ok:
+                    size = partial.stat().st_size
+                    items.append(
+                        CleanupItem(
+                            path=partial,
+                            kind="live_capture_partial",
+                            size_bytes=size,
+                            sha256=_sha256_file(partial),
+                            action=action,
+                        )
+                    )
+
+            # Delete frames
+            frames_dir = shorts_pipeline / "frames"
+            if frames_dir.exists():
+                for frame in sorted(frames_dir.glob("*.jpg")):
+                    ok, reason = self._confine(frame)
+                    if ok:
+                        items.append(self._plain_item(frame, "live_capture_frames", action))
+
+            # Delete audio.wav
+            audio_wav = shorts_pipeline / "audio.wav"
+            if audio_wav.exists():
+                ok, reason = self._confine(audio_wav)
+                if ok:
+                    items.append(self._plain_item(audio_wav, "live_capture_audio", action))
+
+        return items
 
     def plan_intermediates(self, store: Any) -> list[CleanupItem]:
         items: list[CleanupItem] = []
@@ -497,6 +761,25 @@ class StorageCleanup:
                 report.items.append(item)
                 continue
 
+            # CRITICAL: Apply blacklist protection even if a planner mistakenly
+            # included a blacklisted path. This is the final safety check.
+            is_blacklisted, pattern = self._is_blacklisted(item.path)
+            if is_blacklisted:
+                err_msg = f"BLACKLIST_VIOLATION: {item.path} (matches pattern: {pattern})"
+                report.errors.append(err_msg)
+                logger.error("blacklist_violation_blocked", path=str(item.path), pattern=pattern)
+                # Convert to skip to prevent deletion
+                skip_item = CleanupItem(
+                    path=item.path,
+                    kind=item.kind,
+                    size_bytes=0,
+                    sha256=None,
+                    action="skip",
+                    reason=f"BLACKLIST_VIOLATION: {pattern}",
+                )
+                report.items.append(skip_item)
+                continue
+
             if dry_run:
                 report.items.append(item)
                 report.freed_bytes += item.size_bytes
@@ -578,6 +861,236 @@ class StorageCleanup:
                 (run_dir / "CLEANUP.json").write_text(json.dumps(report_dict, indent=2))
             except OSError:
                 logger.warning("cleanup_report_write_failed", run_dir=str(run_dir))
+
+
+def reconcile_live_capture_publication(
+    capture_dir: Path, upload_state: dict[str, Any], *, now: Any = time.time
+) -> bool:
+    """Reconcile a live capture's publication state by re-reading remote status.
+
+    If the upload state shows processing_status="succeeded" and other conditions
+    match (privacy, publish time), promotes SCHEDULED to PUBLISHED_AND_VERIFIED
+    and writes PUBLICATION.json.
+
+    This function only reads remote state (from locally cached upload_state dict),
+    never makes YouTube API calls.
+
+    Args:
+        capture_dir: Path to storage/live_capture/<capture_id>
+        upload_state: The private_upload_state.*.json content as a dict
+        now: Time function for testing (defaults to time.time)
+
+    Returns:
+        True if promotion occurred (PUBLICATION.json was written), False otherwise
+    """
+    current_status = upload_state.get("status", "")
+    if current_status != "SCHEDULED":
+        logger.info(
+            "reconcile_live_capture_not_scheduled",
+            capture_dir=str(capture_dir),
+            current_status=current_status,
+        )
+        return False
+
+    processing = upload_state.get("processing", {})
+    if processing.get("processing_status") != "succeeded":
+        logger.info(
+            "reconcile_live_capture_processing_incomplete",
+            capture_dir=str(capture_dir),
+            processing_status=processing.get("processing_status"),
+        )
+        return False
+
+    # Check if publish_at (if present) has passed
+    scheduled_at_utc = upload_state.get("scheduled_at_utc")
+    if scheduled_at_utc:
+        try:
+            # Parse ISO format datetime string
+            if "+" in scheduled_at_utc or scheduled_at_utc.endswith("Z"):
+                scheduled_at_clean = scheduled_at_utc.replace("Z", "+00:00")
+                publish_dt = datetime.fromisoformat(scheduled_at_clean)
+            else:
+                publish_dt = datetime.fromisoformat(scheduled_at_utc)
+            now_dt = datetime.now(UTC)
+            if publish_dt > now_dt:
+                logger.info(
+                    "reconcile_live_capture_scheduled_future",
+                    capture_dir=str(capture_dir),
+                    scheduled_at=scheduled_at_utc,
+                )
+                return False
+        except (ValueError, TypeError):
+            logger.warning("reconcile_live_capture_scheduled_at_invalid", scheduled_at=scheduled_at_utc)
+            return False
+
+    # Extract video_id from the upload state
+    video_id = upload_state.get("video_id")
+    if not video_id:
+        logger.warning("reconcile_live_capture_no_video_id", capture_dir=str(capture_dir))
+        return False
+
+    # Promotion: write PUBLICATION.json
+    write_publication_json(
+        capture_dir,
+        status="PUBLISHED_AND_VERIFIED",
+        video_ids=[video_id],
+        verified_at=datetime.now(UTC).isoformat(),
+        processing_status=processing.get("processing_status"),
+        privacy_status=upload_state.get("privacy_status"),
+        publish_at=upload_state.get("scheduled_at_utc"),
+        payload_sha256=upload_state.get("payload_sha256"),
+        source_sha256=upload_state.get("render_sha256"),
+    )
+    logger.info("reconcile_live_capture_promoted", capture_dir=str(capture_dir), video_id=video_id)
+    return True
+
+
+def resume_deferred_cleanups(storage_root: Path, policy: CleanupPolicy, *, now: Any = time.time) -> dict[str, Any]:
+    """Resume cleanup operations deferred by grace_hours > 0.
+
+    Scans storage/pipeline_runs/*/state.json for cleanup entries with status="PENDING"
+    and eligible_at timestamp. If grace period has elapsed, performs the cleanup.
+
+    Args:
+        storage_root: Path to storage root
+        policy: CleanupPolicy (must have grace_hours config)
+        now: Time function for testing
+
+    Returns:
+        Dict with stats: {"resumed": count, "still_pending": count, "errors": [...]}
+    """
+    result = {
+        "resumed": 0,
+        "still_pending": 0,
+        "errors": [],
+    }
+
+    if not policy.grace_hours or policy.grace_hours <= 0:
+        return result
+
+    runs_root = storage_root / "pipeline_runs"
+    if not runs_root.exists():
+        return result
+
+    grace_seconds = policy.grace_hours * 3600
+    current_time = now()
+
+    for run_dir in sorted(runs_root.iterdir()):
+        if not run_dir.is_dir():
+            continue
+        state_path = run_dir / "state.json"
+        if not state_path.exists():
+            continue
+
+        try:
+            state = json.loads(state_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+
+        cleanup = state.get("outputs", {}).get("cleanup", {})
+        if not cleanup or cleanup.get("status") != "PENDING":
+            continue
+
+        eligible_at_str = cleanup.get("eligible_at")
+        if not eligible_at_str:
+            continue
+
+        try:
+            # Parse ISO format datetime string
+            if "+" in eligible_at_str or eligible_at_str.endswith("Z"):
+                eligible_at_clean = eligible_at_str.replace("Z", "+00:00")
+                eligible_dt = datetime.fromisoformat(eligible_at_clean)
+            else:
+                eligible_dt = datetime.fromisoformat(eligible_at_str)
+            # Convert to timestamp for comparison
+            eligible_ts = eligible_dt.timestamp()
+            if current_time < eligible_ts + grace_seconds:
+                result["still_pending"] += 1
+                continue
+        except (ValueError, TypeError, AttributeError):
+            logger.warning("resume_deferred_cleanups_invalid_eligible_at", run_id=run_dir.name)
+            continue
+
+        # Grace period has elapsed. Re-run the cleanup with force flag.
+        view = _RunStateView(state, run_dir.name, run_dir, state_path)
+        try:
+            cleanup_svc = StorageCleanup(storage_root, policy, now=now)
+            items = cleanup_svc.plan_intermediates(view) + cleanup_svc.plan_after_publish(view)
+            if items:
+                cleanup_svc.execute(items, dry_run=False, store=view)
+                result["resumed"] += 1
+                logger.info("resume_deferred_cleanups_executed", run_id=run_dir.name)
+        except Exception as exc:
+            result["errors"].append(f"Failed to resume cleanup for {run_dir.name}: {exc}")
+            logger.error("resume_deferred_cleanups_failed", run_id=run_dir.name, error=str(exc))
+
+    return result
+
+
+def expire_archive_entries(storage_root: Path, policy: CleanupPolicy, *, now: Any = time.time) -> dict[str, Any]:
+    """Expire archived files that exceed the TTL configured in policy.archive_ttl_days.
+
+    Scans storage/archive/*/YYYY-MMDDTHHMMSZ/* for directories older than the TTL
+    and deletes them.
+
+    Args:
+        storage_root: Path to storage root
+        policy: CleanupPolicy (must have archive_ttl_days config)
+        now: Time function for testing
+
+    Returns:
+        Dict with stats: {"deleted_count": count, "freed_bytes": int, "errors": [...]}
+    """
+    result = {
+        "deleted_count": 0,
+        "freed_bytes": 0,
+        "errors": [],
+    }
+
+    if policy.archive_ttl_days <= 0:
+        return result
+
+    archive_root = storage_root / "archive"
+    if not archive_root.exists():
+        return result
+
+    ttl_seconds = policy.archive_ttl_days * 86400
+    current_time = now()
+
+    for run_dir in sorted(archive_root.iterdir()):
+        if not run_dir.is_dir():
+            continue
+
+        for timestamp_dir in sorted(run_dir.iterdir()):
+            if not timestamp_dir.is_dir():
+                continue
+
+            try:
+                mtime = timestamp_dir.stat().st_mtime
+            except OSError:
+                continue
+
+            if current_time < mtime + ttl_seconds:
+                continue
+
+            # TTL has expired, delete this timestamp directory
+            try:
+                # Calculate freed bytes before deletion
+                for file_path in timestamp_dir.rglob("*"):
+                    if file_path.is_file():
+                        try:
+                            result["freed_bytes"] += file_path.stat().st_size
+                        except OSError:
+                            pass
+
+                shutil.rmtree(timestamp_dir)
+                result["deleted_count"] += 1
+                logger.info("archive_entry_expired", path=str(timestamp_dir))
+            except OSError as exc:
+                result["errors"].append(f"Failed to delete {timestamp_dir}: {exc}")
+                logger.error("archive_entry_deletion_failed", path=str(timestamp_dir), error=str(exc))
+
+    return result
 
 
 async def maybe_cleanup_after_publish(

@@ -49,11 +49,28 @@ class ArtifactGate:
             reasons.append("confidence_out_of_range")
         if next_state == "SEO_READY":
             self._require_keys(artifact.payload, ("title_candidates", "description", "tags"), reasons)
-            scores = artifact.payload.get("title_scoring") or artifact.payload.get("scores") or []
+            # IMPORTANT: Only accept scores with independent scorer provenance.
+            # Scores must come from title_scoring list with an evaluator field,
+            # and that evaluator must be different from the generating agent.
+            # This prevents agents from self-certifying their own output.
+            scores = artifact.payload.get("title_scoring") or []
             if scores:
-                numeric = [float(item.get("score", 0)) for item in scores if isinstance(item, dict)]
-                if numeric and max(numeric) < 85:
+                independent_scores = []
+                for item in scores:
+                    if isinstance(item, dict):
+                        score_val = float(item.get("score", 0))
+                        evaluator = item.get("evaluator") or ""
+                        # Accept score only if evaluator is present and different from source_agent
+                        if evaluator and evaluator != artifact.source_agent:
+                            independent_scores.append(score_val)
+                if independent_scores and max(independent_scores) < 85:
                     reasons.append("seo_score_below_85")
+                elif not independent_scores and artifact.payload.get("score") is not None:
+                    # Self-assigned score without independent evaluator is not acceptable
+                    reasons.append("seo_score_not_independent")
+            elif artifact.payload.get("score") is not None:
+                # Direct "score" field without independent evaluator provenance is not acceptable
+                reasons.append("seo_score_not_independent")
             if artifact.payload.get("claims_blocked") is True:
                 reasons.append("seo_claims_blocked")
         if next_state == "THUMBNAIL_CONCEPTS_READY":

@@ -72,71 +72,6 @@ class VideoForensicsAgent:
         )
 
 
-class NicheResearchAgent:
-    def run(self, task: AgentTaskInput, *, video: dict[str, Any], market: str = "GLOBAL") -> AgentOutput:
-        subject = _subject(video)
-        queries = [subject, market]
-        evidence_ids = list(task.previous_artifact_ids)
-        payload = {
-            "niche": subject,
-            "market": market,
-            "queries_used": [q for q in queries if q],
-            "vidiq_status": "NOT_CONNECTED",
-            "queries": {
-                "core": [subject, market],
-                "mods": [],
-            },
-        }
-        report = ResearchReport(
-            run_id=task.run_id,
-            video_id=task.video_id,
-            source_agent=task.agent_name,
-            payload=payload,
-            evidence_ids=tuple(evidence_ids),
-        )
-        return AgentOutput(
-            artifact=report,
-            result=AgentTaskResult(
-                status=AgentTaskStatus.PASS,
-                confidence=0.75,
-                artifact_type=report.artifact_type,
-                artifact_id=report.artifact_id,
-                evidence_ids=evidence_ids,
-                metrics={"queries_used": len(payload["queries_used"])},
-                recommended_action=WorkflowState.RESEARCH_COMPLETE.value,
-            ),
-        )
-
-
-class CompetitorIntelligenceAgent:
-    def run(self, task: AgentTaskInput, *, video: dict[str, Any]) -> AgentOutput:
-        payload = {
-            "tier_a_established": [],
-            "tier_b_mid": [],
-            "tier_c_breakout": [],
-            "market": "GLOBAL",
-            "visual_patterns": ["subject-focused composition", "clear focal point", "legible mobile contrast"],
-        }
-        artifact = CompetitorReport(
-            run_id=task.run_id,
-            video_id=task.video_id,
-            source_agent=task.agent_name,
-            payload=payload,
-            evidence_ids=tuple(task.previous_artifact_ids),
-        )
-        return AgentOutput(
-            artifact=artifact,
-            result=AgentTaskResult(
-                status=AgentTaskStatus.PASS,
-                confidence=0.68,
-                artifact_type=artifact.artifact_type,
-                artifact_id=artifact.artifact_id,
-                evidence_ids=list(task.previous_artifact_ids),
-                recommended_action=WorkflowState.RESEARCH_COMPLETE.value,
-            ),
-        )
-
-
 class ContentStrategyAgent:
     def run(self, task: AgentTaskInput, *, video: dict[str, Any], research: dict[str, Any]) -> AgentOutput:
         payload = {
@@ -212,7 +147,6 @@ class SEOArchitectAgent:
             "tags": [subject],
             "hashtags": [],
             "search_intent": "DISCOVERY",
-            "score": 85,
             "chapters": [],
             "cards": [],
             "end_screen": [],
@@ -233,7 +167,6 @@ class SEOArchitectAgent:
                 artifact_type=artifact.artifact_type,
                 artifact_id=artifact.artifact_id,
                 evidence_ids=list(task.previous_artifact_ids),
-                metrics={"score": payload["score"]},
                 recommended_action=WorkflowState.SEO_READY.value,
             ),
         )
@@ -372,34 +305,6 @@ class ThumbnailEvaluationAgent:
                 evidence_ids=list(task.previous_artifact_ids),
                 metrics={"score": gate_result["score"]},
                 recommended_action=WorkflowState.THUMBNAIL_READY.value,
-            ),
-        )
-
-
-class ShortsAgent:
-    def run(self, task: AgentTaskInput, *, edit_plan: dict[str, Any]) -> AgentOutput:
-        payload = {
-            "candidates": [
-                {"hook": "interesting moment", "event": "action", "payoff": "next beat"},
-            ],
-            "source": edit_plan,
-        }
-        artifact = ShortsPlan(
-            run_id=task.run_id,
-            video_id=task.video_id,
-            source_agent=task.agent_name,
-            payload=payload,
-            evidence_ids=tuple(task.previous_artifact_ids),
-        )
-        return AgentOutput(
-            artifact=artifact,
-            result=AgentTaskResult(
-                status=AgentTaskStatus.PASS,
-                confidence=0.7,
-                artifact_type=artifact.artifact_type,
-                artifact_id=artifact.artifact_id,
-                evidence_ids=list(task.previous_artifact_ids),
-                recommended_action=WorkflowState.SHORTS_READY.value,
             ),
         )
 

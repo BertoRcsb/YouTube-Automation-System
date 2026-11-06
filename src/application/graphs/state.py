@@ -107,6 +107,10 @@ class RunState(TypedDict, total=False):
     # Execution context
     workspace: str  # Workspace directory for this run
 
+    # Optional input paths (for feature parity with CLI)
+    research_evidence_path: str | None  # Optional path to research evidence JSON
+    music_licenses_path: str | None  # Optional path to music license manifest JSON
+
     # Output artifacts (lean references only)
     artifact_refs: Annotated[list[ArtifactRef], operator.add]
 

@@ -5,11 +5,11 @@ set -euo pipefail
 # up to 1080p, then initialize the local evidence-gated Shorts workspace. The
 # post-capture command performs no YouTube write and intentionally does not
 # attach a possibly stale research snapshot.
-CHANNEL_LIVE_URL="https://www.youtube.com/@bertorcsb/live"
+LIVE_CHANNEL_URL="${LIVE_CHANNEL_URL:?Please set LIVE_CHANNEL_URL environment variable}"
 CAPTURE_ROOT="storage/live_capture"
 mkdir -p "$CAPTURE_ROOT"
 
-exec yt-dlp \
+yt-dlp \
   --no-cookies \
   --no-cookies-from-browser \
   --js-runtimes node \
@@ -24,4 +24,5 @@ exec yt-dlp \
   --newline \
   --exec 'after_move:python3 -m src.interfaces.cli.main live-shorts prepare %(id)q %(filepath)q' \
   --output "$CAPTURE_ROOT/%(id)s/source.%(ext)s" \
-  "$CHANNEL_LIVE_URL"
+  "$LIVE_CHANNEL_URL"
+# TODO: replace 'live-shorts prepare' with 'live-graph run' when Fase 3 lands

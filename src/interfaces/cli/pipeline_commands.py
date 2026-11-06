@@ -83,6 +83,125 @@ def _file_sha256(path_value: str | Path) -> str:
     return digest.hexdigest()
 
 
+async def _run_prepare_with_engine(
+    engine: str,
+    video_file: str,
+    final_privacy: str,
+    optimization_level: str,
+    game: str,
+    title: str | None,
+    run_id: str,
+    from_step: str | None = None,
+    skip_vidiq: bool = False,
+) -> PipelineRunStore:
+    """Run preparation pipeline with either legacy or graph engine.
+
+    Args:
+        engine: "legacy" or "graph"
+        All other args: passed through to _run_prepare or graph
+
+    Returns:
+        PipelineRunStore with completed preparation steps
+    """
+    if engine == "legacy":
+        return await _run_prepare(
+            video_file=video_file,
+            final_privacy=final_privacy,
+            optimization_level=optimization_level,
+            game=game,
+            title=title,
+            run_id=run_id,
+            from_step=from_step,
+            skip_vidiq=skip_vidiq,
+        )
+    elif engine == "graph":
+        from src.application.graphs.vod_graph import build_prepare_graph
+        from src.infrastructure.persistence.langgraph_checkpointer import build_checkpointer
+
+        # Create initial state from CLI parameters
+        state = {
+            "run_id": run_id,
+            "video_id": run_id,
+            "youtube_video_id": "",
+            "current_state": "INGESTED",
+            "attempt": 1,
+            "source_path": video_file,
+            "source_sha256": _file_sha256(video_file) if Path(video_file).is_file() else "",
+            "workspace": str(_storage() / "working" / run_id),
+            "artifact_refs": [],
+            "audit": [],
+            "provider_calls": [],
+            "budget_spent_usd": 0.0,
+            "blockers": [],
+            "spec_hash": "",
+        }
+
+        # Build and invoke the graph
+        async with build_checkpointer() as checkpointer:
+            graph = build_prepare_graph(checkpointer)
+            result_state = await graph.ainvoke(
+                state,
+                config={"configurable": {"thread_id": run_id}},
+            )
+
+        # Return PipelineRunStore with the run results
+        return PipelineRunStore(run_id)
+    else:
+        raise click.ClickException(f"Unknown engine: {engine}. Use 'legacy' or 'graph'")
+
+
+async def _run_remote_with_engine(
+    engine: str,
+    run_id: str,
+) -> PipelineRunStore:
+    """Run remote publishing with either legacy or graph engine.
+
+    Args:
+        engine: "legacy" or "graph"
+        run_id: The run ID to publish
+
+    Returns:
+        PipelineRunStore with completed remote steps
+    """
+    if engine == "legacy":
+        return await _run_remote(run_id)
+    elif engine == "graph":
+        from src.application.graphs.vod_graph import build_publish_graph
+        from src.infrastructure.persistence.langgraph_checkpointer import build_checkpointer
+
+        store = PipelineRunStore(run_id)
+
+        # Build initial state from the stored run
+        state = {
+            "run_id": run_id,
+            "video_id": store.get("video_id", run_id),
+            "youtube_video_id": store.get("youtube_video_id", ""),
+            "current_state": "READY_FOR_REVIEW",
+            "attempt": store.state.get("attempt", 1),
+            "source_path": store.state.get("input", ""),
+            "source_sha256": store.get("source_sha256", ""),
+            "workspace": str(_storage() / "working" / run_id),
+            "artifact_refs": [],
+            "audit": [],
+            "provider_calls": [],
+            "budget_spent_usd": store.get("budget_spent_usd", 0.0),
+            "blockers": [],
+        }
+
+        # Build and invoke the graph
+        async with build_checkpointer() as checkpointer:
+            graph = build_publish_graph(checkpointer)
+            result_state = await graph.ainvoke(
+                state,
+                config={"configurable": {"thread_id": run_id}},
+            )
+
+        # Return the store with updated state
+        return PipelineRunStore(run_id)
+    else:
+        raise click.ClickException(f"Unknown engine: {engine}. Use 'legacy' or 'graph'")
+
+
 def _publication_manifest(store: PipelineRunStore) -> dict[str, Any]:
     """Build the immutable payload a human approves for remote publication."""
     rendered_file = store.get("rendered_file")
@@ -2225,12 +2344,14 @@ def pipeline_group():
 @click.option("--run-id", default=None)
 @click.option("--from-step", default=None, type=click.Choice(ALL_STEPS))
 @click.option("--skip-vidiq", is_flag=True, default=False)
-def pipeline_run(video_file, game, title, final_privacy, optimization_level, run_id, from_step, skip_vidiq):
+@click.option("--engine", default="legacy", type=click.Choice(["legacy", "graph"]), help="Pipeline engine: legacy or graph-based")
+def pipeline_run(video_file, game, title, final_privacy, optimization_level, run_id, from_step, skip_vidiq, engine):
     """Prepare a local video and stop at READY_FOR_REVIEW."""
     rid = run_id or uuid.uuid4().hex[:12]
     click.echo(f"RUN_ID: {rid}")
     asyncio.run(
-        _run_prepare(
+        _run_prepare_with_engine(
+            engine=engine,
             video_file=video_file,
             final_privacy=final_privacy,
             optimization_level=optimization_level,
@@ -2549,7 +2670,8 @@ def approve_run(run_id: str, approved_by: str):
 
 @click.command(name="resume-run")
 @click.argument("run_id")
-def resume_run(run_id: str):
+@click.option("--engine", default="legacy", type=click.Choice(["legacy", "graph"]), help="Pipeline engine: legacy or graph-based")
+def resume_run(run_id: str, engine: str):
     """Resume approved remote publication or incomplete work."""
     store = PipelineRunStore(run_id)
     if not store.done("READY_FOR_REVIEW"):
@@ -2557,7 +2679,8 @@ def resume_run(run_id: str):
         if not video_file:
             raise click.ClickException("Run has no input path to resume")
         asyncio.run(
-            _run_prepare(
+            _run_prepare_with_engine(
+                engine=engine,
                 video_file=video_file,
                 final_privacy=store.state.get("final_privacy", "public"),
                 optimization_level=store.state.get("optimization_level", "MAX"),
@@ -2567,7 +2690,7 @@ def resume_run(run_id: str):
             )
         )
         return
-    asyncio.run(_run_remote(run_id))
+    asyncio.run(_run_remote_with_engine(engine=engine, run_id=run_id))
 
 
 @click.command(name="run-status")

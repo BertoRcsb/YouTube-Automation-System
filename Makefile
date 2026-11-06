@@ -1,4 +1,4 @@
-.PHONY: setup dev down test test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze analyze-async analysis-status process status retry audit seo approve publish publish-local approve-run resume-run run-status publication-status monitor-video autonomous-publish autonomous-publish-help security quality architecture vidiq-auth vidiq-private-auth vidiq-doctor doctor live-shorts-prepare live-shorts-evidence live-shorts-analyze live-shorts-review live-shorts-render live-shorts-audit-render live-shorts-recording-brief live-shorts-finalize live-shorts-status live-shorts-catalog live-shorts-compose live-shorts-copy-plan live-shorts-build live-shorts-status-v3
+.PHONY: setup dev down test test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze analyze-async analysis-status process status retry audit seo approve publish publish-local approve-run resume-run run-status publication-status monitor-video autonomous-publish autonomous-publish-help security quality architecture vidiq-auth vidiq-private-auth vidiq-doctor doctor live-shorts-prepare live-shorts-evidence live-shorts-analyze live-shorts-review live-shorts-render live-shorts-audit-render live-shorts-recording-brief live-shorts-finalize live-shorts-status live-shorts-catalog live-shorts-compose live-shorts-copy-plan live-shorts-build live-shorts-status-v3 live-shorts-graph
 
 setup:
 	pip install -e ".[dev]"
@@ -363,6 +363,11 @@ live-shorts-build:
 live-shorts-status-v3:
 	@test -n "$(LIVE_ID)" || (echo "LIVE_ID is required"; exit 2)
 	python3 -m src.interfaces.cli.main live-shorts status-v3 "$(LIVE_ID)"
+
+live-shorts-graph:
+	@test -n "$(LIVE_ID)" || (echo "LIVE_ID is required"; exit 2)
+	@test -n "$(SOURCE)" || (echo "SOURCE is required"; exit 2)
+	python3 -m src.interfaces.cli.main live-graph run "$(LIVE_ID)" "$(SOURCE)" $(if $(SHORTS_RESEARCH),--research "$(SHORTS_RESEARCH)",)
 
 shell:
 	docker compose exec api python3

@@ -395,13 +395,36 @@ def test_cta_suggestions_rotate_one_primary_action_by_rank(tmp_path: Path) -> No
 
     template = pipeline.analyze(markers, research_evidence=_research())
 
-    assert [item["cta_suggestion"] for item in template["candidates"]] == [
-        "Essa resenha: o que você faria? Comente.",
-        "Curtiu essa resenha? Deixe seu like.",
-        "Quer mais essa resenha? Inscreva-se.",
-        "Mais essa resenha? Entre no servidor J4CKASS.",
-        "Essa resenha MILSIM? Participe da comunidade.",
-    ]
+    # As CTAs deixaram de ser geradas por f-string e passaram a vir do banco
+    # revisado pelo dono do canal (config/knowledge/shorts_editorial.yaml),
+    # com o slot {topic} preenchido pela cena. O contrato testado continua o
+    # mesmo -- rotacao por rank, uma acao primaria, contextual e dentro do
+    # limite -- so que sem fixar o texto, que agora e editorial.
+    import yaml as _yaml
+
+    from src.application.services.live_shorts_pipeline import _is_contextual_cta
+
+    _bank_cfg = _yaml.safe_load(
+        (
+            Path(__file__).resolve().parents[2]
+            / "config"
+            / "knowledge"
+            / "shorts_editorial.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    _rendered = {
+        str(entry["text"]).format(topic=topic)
+        for entry in _bank_cfg["cta"]["bank"]
+        for topic in ("esse combate", "essa tensão", "esse tiro", "essa resenha", "essa ação")
+    }
+
+    suggestions = [item["cta_suggestion"] for item in template["candidates"]]
+    assert len(suggestions) == 5
+    for candidate, suggestion in zip(template["candidates"], suggestions, strict=True):
+        assert suggestion in _rendered, f"CTA fora do banco: {suggestion}"
+        assert len(suggestion) <= 48, f"CTA acima de 48 chars: {suggestion}"
+        assert _is_contextual_cta(suggestion, candidate), f"CTA nao contextual: {suggestion}"
+    assert len(set(suggestions)) == len(suggestions), "CTAs devem rotacionar, nao repetir"
     reviews, metadata, render_qc = _ready_inputs(
         pipeline, source_document, template, approve_count=5
     )

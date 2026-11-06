@@ -1,0 +1,99 @@
+"""LangGraph workflow for live→shorts automation.
+
+Graph flow:
+START → capture → evidence → analyze → [branch] → review → render → audit_render → finalize → END
+                                      │
+                                      └─ (if eligible_count == 0) → recording_brief → END
+
+The graph is idempotent: it can be resumed from any checkpoint, and re-executed
+nodes will skip their work if output artifacts already exist with correct hashes.
+
+RESTRICTION: This graph contains NO imports of YouTubeClient or googleapiclient.
+Upload and publication are external, behind human approval.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from langgraph.graph import START, END, StateGraph
+from langgraph.checkpoint.base import BaseCheckpointSaver
+
+from src.application.graphs.state import RunState
+from src.application.graphs.nodes.live_nodes import (
+    node_capture,
+    node_evidence_markers,
+    node_analyze,
+    node_review,
+    node_render,
+    node_audit_render,
+    node_finalize,
+    node_recording_brief,
+)
+
+
+def _should_skip_to_brief(state: RunState) -> str:
+    """Route to recording_brief if no eligible candidates, else continue to review."""
+    eligible_count = state.get("eligible_count", 0)
+    if eligible_count == 0:
+        return "recording_brief"
+    return "review"
+
+
+def build_live_graph(
+    checkpointer: BaseCheckpointSaver | None = None,
+) -> Any:
+    """Build the live→shorts LangGraph workflow.
+
+    Args:
+        checkpointer: Optional LangGraph checkpoint saver for resumability.
+                      If None, uses in-memory storage.
+
+    Returns:
+        Compiled StateGraph ready for invocation.
+    """
+    builder = StateGraph(RunState)
+
+    # Add nodes
+    builder.add_node("capture", node_capture)
+    builder.add_node("evidence", node_evidence_markers)
+    builder.add_node("analyze", node_analyze)
+    builder.add_node("review", node_review)
+    builder.add_node("render", node_render)
+    builder.add_node("audit_render", node_audit_render)
+    builder.add_node("finalize", node_finalize)
+    builder.add_node("recording_brief", node_recording_brief)
+
+    # Add edges
+    builder.add_edge(START, "capture")
+    builder.add_edge("capture", "evidence")
+    builder.add_edge("evidence", "analyze")
+
+    # Conditional branch: if eligible_count == 0, go to recording_brief; else review
+    builder.add_conditional_edges(
+        "analyze",
+        _should_skip_to_brief,
+        {
+            "review": "review",
+            "recording_brief": "recording_brief",
+        },
+    )
+
+    # Main flow (if eligible candidates exist)
+    builder.add_edge("review", "render")
+    builder.add_edge("render", "audit_render")
+    builder.add_edge("audit_render", "finalize")
+    builder.add_edge("finalize", END)
+
+    # Alternative flow (no eligible candidates)
+    builder.add_edge("recording_brief", END)
+
+    # Compile with optional checkpointer
+    kwargs = {}
+    if checkpointer is not None:
+        kwargs["checkpointer"] = checkpointer
+
+    return builder.compile(**kwargs)
+
+
+__all__ = ["build_live_graph"]
