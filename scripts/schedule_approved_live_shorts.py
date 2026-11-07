@@ -53,6 +53,14 @@ async def run(args: argparse.Namespace) -> None:
     changeset = load(changeset_path)
     if approval.get("approved") is not True:
         raise RuntimeError("publication approval is not affirmative")
+    # O uploader ja amarra a aprovacao ao payload aprovado; o agendador aceitava
+    # qualquer arquivo com approved=true, o que permitia agendar com a aprovacao
+    # de outro pacote. Agora os dois lados exigem o mesmo hash.
+    expected_payload = str(changeset.get("payload_sha256") or "").strip()
+    if not expected_payload:
+        raise RuntimeError("changeset does not record payload_sha256")
+    if str(approval.get("payload_sha256") or "").strip() != expected_payload:
+        raise RuntimeError("approval does not match the changeset payload")
     if changeset.get("status") not in {
         "UPLOADED_PRIVATE_READY_TO_SCHEDULE",
         "UPLOADED_PRIVATE_READY_TO_SCHEDULE_WITHOUT_RELATED_VIDEO",

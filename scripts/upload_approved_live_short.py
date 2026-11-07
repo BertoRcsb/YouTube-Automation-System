@@ -151,7 +151,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
     qc = candidate["render_qc"]
     candidate_id = str(candidate["candidate_id"])
     privacy_status = args.privacy_status
-    state_path = report_path.with_name(f"upload_state.{candidate_id}.{privacy_status}.json")
+    state_path = report_path.with_name(f"private_upload_state.{candidate_id}.json")
     state = _load_object(state_path, "private upload state") if state_path.exists() else {}
     if state and (
         state.get("payload_sha256") != report["payload_sha256"]
@@ -250,7 +250,9 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
 
     state.update(
         {
-            "status": "READY_FOR_RELATED_VIDEO",
+            "status": "UPLOADED_PRIVATE_READY_TO_SCHEDULE_WITHOUT_RELATED_VIDEO",
+            "related_video_state": "READY_FOR_RELATED_VIDEO",
+            "related_video_set_in_studio": False,
             "verified_at": datetime.now(UTC).isoformat(),
             "remote_details": details,
             "processing": processing,

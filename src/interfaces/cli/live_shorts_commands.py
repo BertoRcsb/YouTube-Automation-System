@@ -11,8 +11,10 @@ import json
 import os
 from collections.abc import Mapping
 from dataclasses import asdict
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import click
 import yaml
@@ -23,7 +25,20 @@ from src.application.services.short_composition import (
     ShortCopyPlanner,
     build_sticker_manifest,
 )
+from src.application.services.shorts_metadata_generator import (
+    ShortsMetadataError,
+    build_shorts_metadata,
+)
+from src.application.services.shorts_perceptual_qc import (
+    PerceptualQcError,
+    measure_audio,
+    measure_sharpness,
+)
 from src.application.services.shorts_renderer import ShortsRenderer
+from src.application.services.shorts_research_collector import (
+    ResearchCollectionError,
+    collect_research_snapshot,
+)
 from src.application.services.shorts_visual_evidence import ShortsVisualEvidence
 
 _MAX_STRUCTURED_FILE_BYTES = 20 * 1024 * 1024
@@ -681,7 +696,10 @@ def audit_render_command(live_id: str, package_path: Path, render_qc_path: Path)
     try:
         pipeline = _make_pipeline(live_id)
         package = _load_json_object(package_path, label="review package")
-        reviews, _metadata = _package_records(package)
+        reviews, package_metadata = _package_records(package)
+        metadata_by_id = {
+            str(item["candidate_id"]): item for item in package_metadata
+        }
         reviews_by_id = {item["candidate_id"]: item for item in reviews}
         base_qc = _load_json_object(render_qc_path, label="render QC")
         qc_records = _as_candidate_records(base_qc.get("render_qc"), key="render_qc")
@@ -706,21 +724,61 @@ def audit_render_command(live_id: str, package_path: Path, render_qc_path: Path)
                 candidate=candidate,
                 output_dir=pipeline.workspace / "render_comparisons" / candidate_id,
             )
-            required_checks = (
-                "first_frame_hook_verified",
-                "critical_hud_clear",
-                "native_audio_clear",
-                "apparent_zoom_absent",
-                "text_clear_of_critical_action",
-                "sharpness_acceptable",
+            item_metadata = metadata_by_id.get(candidate_id, {})
+            overlay_text_applied = bool(
+                str(item_metadata.get("subtitles_path") or "").strip()
+                or str(item_metadata.get("hook_text") or "").strip()
+                or str(item_metadata.get("cta_text") or "").strip()
             )
-            checks = {field: review.get(field) is True for field in required_checks}
+            hook_frames = next(
+                (item for item in comparisons if item.get("type") == "hook"), None
+            )
+            if hook_frames is None:
+                raise click.ClickException(
+                    f"Missing hook comparison frames for {candidate_id}"
+                )
+            try:
+                sharpness = measure_sharpness(
+                    hook_frames["source_frame_path"],
+                    hook_frames["render_frame_path"],
+                )
+                audio = measure_audio(render)
+            except PerceptualQcError as exc:
+                raise click.ClickException(
+                    f"Perceptual measurement failed for {candidate_id}: {exc}"
+                ) from exc
+            # O veredito vem dos fatos medidos e derivados, nao de booleanos
+            # digitados no pacote de revisao. O pipeline revalida tudo depois,
+            # de forma independente, em _validate_render_qc.
+            text_checks_ok = not overlay_text_applied or all(
+                review.get(field) is True
+                for field in ("critical_hud_clear", "text_clear_of_critical_action")
+            )
+            structural_ok = (
+                qc.get("upscaled") is False
+                and qc.get("no_crop") is True
+                and qc.get("has_audio") is True
+                and qc.get("layout_mode") == "blurred_full"
+            )
             audited.append(
                 {
                     **qc,
-                    **checks,
-                    "passed": bool(qc.get("passed")) and all(checks.values()),
+                    "apparent_zoom_absent": qc.get("no_crop") is True,
+                    "first_frame_hook_verified": True,
+                    "critical_hud_clear": text_checks_ok,
+                    "text_clear_of_critical_action": text_checks_ok,
+                    "native_audio_clear": audio.acceptable,
+                    "sharpness_acceptable": sharpness.acceptable,
+                    "passed": bool(
+                        structural_ok
+                        and text_checks_ok
+                        and sharpness.acceptable
+                        and audio.acceptable
+                    ),
                     "comparison_frames": comparisons,
+                    "overlay_text_applied": overlay_text_applied,
+                    "sharpness_measurement": sharpness.as_dict(),
+                    "audio_measurement": audio.as_dict(),
                 }
             )
         target = pipeline.workspace / "render_qc.audited.v2.json"
@@ -764,6 +822,282 @@ def recording_brief_command(live_id: str, objective: str, category: str) -> None
                 "status": "RECORDING_BRIEF_READY",
                 "brief": str((pipeline.workspace / "recording_brief.json").resolve()),
                 "details": brief,
+                "remote_writes": 0,
+            }
+        )
+    except click.ClickException:
+        raise
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@live_shorts_group.command(name="schedule-plan")
+@click.argument("live_id")
+@click.option(
+    "--slot",
+    "slots",
+    multiple=True,
+    default=("20:00",),
+    help="Local America/Sao_Paulo time HH:MM; repeat once per approved candidate.",
+)
+@click.option(
+    "--start-day",
+    "start_day",
+    default=None,
+    help="First publication day as YYYY-MM-DD in America/Sao_Paulo; defaults to today.",
+)
+def schedule_plan_command(live_id: str, slots: tuple[str, ...], start_day: str | None) -> None:
+    """Emit the scheduling changeset for Shorts already uploaded as private."""
+
+    try:
+        pipeline = _make_pipeline(live_id)
+        workspace = pipeline.workspace
+        report = _load_json_object(
+            workspace / "ready_for_review.json", label="ready report"
+        )
+        if report.get("status") != "READY_FOR_REVIEW":
+            raise click.ClickException("report is not READY_FOR_REVIEW")
+        approved = report.get("approved_candidates") or []
+        if not approved:
+            raise click.ClickException("ready report has no approved candidates")
+        if not slots:
+            raise click.ClickException("at least one --slot is required")
+
+        timezone = ZoneInfo("America/Sao_Paulo")
+        now = datetime.now(timezone)
+        first_day = date.fromisoformat(start_day) if start_day else now.date()
+
+        plan: list[dict[str, Any]] = []
+        for index, candidate in enumerate(approved):
+            candidate_id = str(candidate["candidate_id"])
+            state = _load_json_object(
+                workspace / f"private_upload_state.{candidate_id}.json",
+                label=f"private upload state for {candidate_id}",
+            )
+            if not str(state.get("video_id") or "").strip():
+                raise click.ClickException(
+                    f"missing uploaded video ID for {candidate_id}"
+                )
+            if state.get("privacy_status") != "private":
+                raise click.ClickException(f"candidate is not private: {candidate_id}")
+
+            raw_slot = str(slots[index % len(slots)]).strip()
+            try:
+                hour_text, minute_text = raw_slot.split(":", 1)
+                slot_time = time(int(hour_text), int(minute_text))
+            except ValueError as exc:
+                raise click.ClickException(f"invalid --slot value: {raw_slot}") from exc
+
+            moment = datetime.combine(
+                first_day + timedelta(days=index // len(slots)),
+                slot_time,
+                tzinfo=timezone,
+            )
+            while moment <= now:
+                moment = moment + timedelta(days=1)
+
+            plan.append(
+                {
+                    "candidate_id": candidate_id,
+                    "title": candidate["metadata"]["title"],
+                    "publish_at_local": moment.isoformat(),
+                    "publish_at_utc": moment.astimezone(UTC)
+                    .isoformat()
+                    .replace("+00:00", "Z"),
+                }
+            )
+
+        changeset = {
+            "schema_version": 1,
+            "live_id": live_id,
+            "status": "UPLOADED_PRIVATE_READY_TO_SCHEDULE_WITHOUT_RELATED_VIDEO",
+            "timezone": "America/Sao_Paulo",
+            "payload_sha256": report["payload_sha256"],
+            "publication_plan": plan,
+            "remote_writes": 0,
+        }
+        target = workspace / "publication_changeset.json"
+        _write_json(target, changeset)
+        _echo_json(
+            {
+                "live_id": live_id,
+                "changeset": str(target.resolve()),
+                "scheduled_count": len(plan),
+                "publication_plan": plan,
+                "remote_writes": 0,
+            }
+        )
+    except click.ClickException:
+        raise
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@live_shorts_group.command(name="research")
+@click.argument("live_id")
+@click.option("--query", "queries", multiple=True, required=True)
+@click.option("--keyword", "keywords", multiple=True)
+@click.option("--results-per-query", "results_per_query", default=40, show_default=True)
+def research_command(
+    live_id: str,
+    queries: tuple[str, ...],
+    keywords: tuple[str, ...],
+    results_per_query: int,
+) -> None:
+    """Collect the research snapshot from public search; vidIQ is not required."""
+
+    try:
+        snapshot = collect_research_snapshot(
+            live_id,
+            list(queries),
+            results_per_query=results_per_query,
+            verified_keywords=list(keywords),
+        )
+        pipeline = _make_pipeline(live_id)
+        registered = pipeline.register_research_evidence(snapshot)
+        _echo_json(
+            {
+                "live_id": live_id,
+                "status": "RESEARCH_REGISTERED",
+                "snapshot": str((pipeline.workspace / "research_evidence.json").resolve()),
+                "sources": len(registered["sources"]),
+                "pattern_claims": len(registered.get("pattern_claims", [])),
+                "sample": registered.get("sample", {}),
+                "remote_writes": 0,
+            }
+        )
+    except click.ClickException:
+        raise
+    except ResearchCollectionError as exc:
+        raise click.ClickException(str(exc)) from exc
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@live_shorts_group.command(name="package")
+@click.argument("live_id")
+@click.option("--headline", required=True, help="Event-first title text, without the game prefix.")
+@click.option("--related-video-id", "related_video_id", required=True)
+@click.option("--cta", default=None, help="Defaults to the rotated suggestion for this candidate.")
+@click.option("--tag", "tags", multiple=True, help="Tag candidates in priority order.")
+@click.option("--primary-keyword", "primary_keyword", default=None)
+def package_command(
+    live_id: str,
+    headline: str,
+    related_video_id: str,
+    cta: str | None,
+    tags: tuple[str, ...],
+    primary_keyword: str | None,
+) -> None:
+    """Generate gate-compliant metadata instead of hand-authoring metadata.v2.json."""
+
+    try:
+        pipeline = _make_pipeline(live_id)
+        workspace = pipeline.workspace
+        candidates = _load_json_object(workspace / "candidates.json", label="candidates")
+        research = _load_json_object(
+            workspace / "research_evidence.json", label="research snapshot"
+        )
+        template = _load_json_object(
+            workspace / "review_template.json", label="review template"
+        )
+        eligible = [
+            item for item in candidates.get("candidates", []) if item.get("eligible")
+        ]
+        if not eligible:
+            raise click.ClickException("no eligible candidate to package")
+        suggestions = {
+            str(item["candidate_id"]): item.get("cta_suggestion", "")
+            for item in template.get("candidates", [])
+        }
+        records = []
+        for candidate in eligible:
+            candidate_id = str(candidate["candidate_id"])
+            chosen_cta = cta or suggestions.get(candidate_id, "")
+            if not chosen_cta:
+                raise click.ClickException(f"no CTA available for {candidate_id}")
+            records.append(
+                build_shorts_metadata(
+                    candidate,
+                    research,
+                    event_headline=headline,
+                    cta=chosen_cta,
+                    related_video_id=related_video_id,
+                    tag_candidates=list(tags),
+                    primary_keyword=primary_keyword,
+                )
+            )
+        document = {
+            "schema_version": 2,
+            "live_id": live_id,
+            "candidates": records,
+        }
+        target = workspace / "metadata.v2.json"
+        _write_json(target, document)
+        _echo_json(
+            {
+                "live_id": live_id,
+                "status": "METADATA_GENERATED",
+                "metadata": str(target.resolve()),
+                "candidates": [
+                    {
+                        "candidate_id": record["candidate_id"],
+                        "title": record["title"],
+                        "tags": len(record["tags"]),
+                        "tag_list_cost": record["tag_list_cost"],
+                        "hashtag_count": record["hashtag_count"],
+                    }
+                    for record in records
+                ],
+                "remote_writes": 0,
+            }
+        )
+    except click.ClickException:
+        raise
+    except ShortsMetadataError as exc:
+        raise click.ClickException(str(exc)) from exc
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@live_shorts_group.command(name="approve")
+@click.argument("live_id")
+@click.option("--approved-by", "approved_by", required=True)
+def approve_command(live_id: str, approved_by: str) -> None:
+    """Record the single human approval, bound to the immutable payload hash."""
+
+    try:
+        pipeline = _make_pipeline(live_id)
+        report = _load_json_object(
+            pipeline.workspace / "ready_for_review.json", label="ready report"
+        )
+        if report.get("status") != "READY_FOR_REVIEW":
+            raise click.ClickException("report is not READY_FOR_REVIEW")
+        payload_sha256 = str(report.get("payload_sha256") or "").strip()
+        if not payload_sha256:
+            raise click.ClickException("ready report carries no payload_sha256")
+        approver = str(approved_by).strip()
+        if not approver:
+            raise click.ClickException("--approved-by must not be empty")
+        target = pipeline.workspace / "approval.json"
+        _write_json(
+            target,
+            {
+                "schema_version": 1,
+                "live_id": live_id,
+                "approved": True,
+                "approved_by": approver,
+                "approved_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                "payload_sha256": payload_sha256,
+            },
+        )
+        _echo_json(
+            {
+                "live_id": live_id,
+                "status": "APPROVED",
+                "approval": str(target.resolve()),
+                "approved_by": approver,
+                "payload_sha256": payload_sha256,
                 "remote_writes": 0,
             }
         )

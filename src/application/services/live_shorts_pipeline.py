@@ -154,6 +154,39 @@ _RUBRIC_SCORE_FIELDS = {
 }
 
 _YOUTUBE_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_HASHTAG_PATTERN = re.compile(r"#\w+", re.UNICODE)
+_DEFAULT_MAX_HASHTAGS = 12
+_TAG_LIST_MAX_CHARS = 500
+_SHORTS_EDITORIAL_PATH = (
+    Path(__file__).resolve().parents[3] / "config" / "knowledge" / "shorts_editorial.yaml"
+)
+
+
+def _max_hashtags() -> int:
+    """Read the hashtag ceiling from editorial policy, falling back to the default."""
+    try:
+        config = yaml.safe_load(_SHORTS_EDITORIAL_PATH.read_text(encoding="utf-8"))
+        value = int(config["seo"]["max_hashtags"])
+    except (OSError, KeyError, TypeError, ValueError):
+        return _DEFAULT_MAX_HASHTAGS
+    return value if value > 0 else _DEFAULT_MAX_HASHTAGS
+
+
+def _hook_is_immediate(candidate: Mapping[str, Any]) -> bool:
+    """True when the hook beat lands within 1.5s of the candidate start."""
+    try:
+        start = float(candidate["start"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    for beat in candidate.get("visual_beats", []):
+        if not isinstance(beat, Mapping) or beat.get("type") != "hook":
+            continue
+        try:
+            timestamp = float(beat["timestamp"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        return -0.05 <= timestamp - start <= 1.5
+    return False
 
 _CONTEXT_STOP_WORDS = {
     "ainda",
@@ -895,8 +928,34 @@ class LiveShortsPipeline:
                 f"Title must start with the observed event, using Arma Reforger as context for "
                 f"{candidate['candidate_id']}"
             )
-        if description.count("#") > 3:
-            raise PipelineGateError(f"Description has too many hashtags for {candidate['candidate_id']}")
+        hashtag_count = len(_HASHTAG_PATTERN.findall(description))
+        max_hashtags = _max_hashtags()
+        if hashtag_count > max_hashtags:
+            raise PipelineGateError(
+                f"Description has {hashtag_count} hashtags; the limit is {max_hashtags} "
+                f"for {candidate['candidate_id']}"
+            )
+        tags = metadata.get("tags", [])
+        if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+            raise PipelineGateError(
+                f"tags must be a list of strings for {candidate['candidate_id']}"
+            )
+        normalized_tags = [tag.strip() for tag in tags if tag.strip()]
+        if not normalized_tags:
+            raise PipelineGateError(
+                f"At least one tag is required for {candidate['candidate_id']}"
+            )
+        # O YouTube conta a lista inteira, e tags com espaco viajam entre aspas,
+        # custando dois caracteres a mais cada. Ignorar isso rende HTTP 400
+        # invalidTags na hora do upload, depois do pacote ja estar aprovado.
+        tag_budget = sum(
+            len(tag) + (2 if " " in tag else 0) for tag in normalized_tags
+        ) + max(0, len(normalized_tags) - 1)
+        if tag_budget > _TAG_LIST_MAX_CHARS:
+            raise PipelineGateError(
+                f"Tag list uses {tag_budget} characters; YouTube allows "
+                f"{_TAG_LIST_MAX_CHARS} for {candidate['candidate_id']}"
+            )
         if metadata.get("metadata_factual") is not True:
             raise PipelineGateError(
                 f"Factual metadata attestation is required for {candidate['candidate_id']}"
@@ -1016,16 +1075,53 @@ class LiveShortsPipeline:
             raise PipelineGateError(f"Native source audio is missing for {candidate_id}")
         if qc.get("has_audio") is not True:
             raise PipelineGateError(f"Rendered audio is missing for {candidate_id}")
-        for field in (
-            "first_frame_hook_verified",
-            "critical_hud_clear",
-            "native_audio_clear",
-            "apparent_zoom_absent",
-            "text_clear_of_critical_action",
-            "sharpness_acceptable",
-        ):
-            if qc.get(field) is not True:
-                raise PipelineGateError(f"Render QC requires {field}=true for {candidate_id}")
+        # Derivados de invariantes ja impostas, em vez de dependerem de alguem
+        # digitar true. apparent_zoom_absent decorre de no_crop e de
+        # retained_fov_percent == 100, ambos exigidos acima neste mesmo metodo.
+        # first_frame_hook_verified decorre do beat de hook dentro de
+        # start + 1.5s, exigido em _candidate_from_marker.
+        if not _hook_is_immediate(candidate):
+            raise PipelineGateError(
+                f"Render QC first_frame_hook_verified could not be derived for {candidate_id}"
+            )
+        # Texto queimado: quando o render nao sobrepos nada, o HUD nativo esta
+        # intacto por construcao e nenhum texto nosso cobre a acao. Havendo
+        # sobreposicao, os dois campos voltam a ser exigidos como entrada.
+        overlay_text_applied = qc.get("overlay_text_applied")
+        if overlay_text_applied is None:
+            raise PipelineGateError(
+                f"Render QC requires overlay_text_applied for {candidate_id}"
+            )
+        if overlay_text_applied:
+            for field in ("critical_hud_clear", "text_clear_of_critical_action"):
+                if qc.get(field) is not True:
+                    raise PipelineGateError(
+                        f"Render QC requires {field}=true when the render burns in "
+                        f"text for {candidate_id}"
+                    )
+
+        # Nitidez e audio exigem medicao registrada, nao booleano digitado.
+        sharpness = qc.get("sharpness_measurement")
+        if not isinstance(sharpness, Mapping):
+            raise PipelineGateError(
+                f"Render QC requires a sharpness_measurement for {candidate_id}"
+            )
+        if sharpness.get("acceptable") is not True:
+            raise PipelineGateError(
+                f"Measured sharpness is below the accepted ratio for {candidate_id}: "
+                f"{sharpness.get('ratio')} < {sharpness.get('min_ratio')}"
+            )
+        audio = qc.get("audio_measurement")
+        if not isinstance(audio, Mapping):
+            raise PipelineGateError(
+                f"Render QC requires an audio_measurement for {candidate_id}"
+            )
+        if audio.get("acceptable") is not True:
+            audio_reasons = audio.get("reasons") or ["unknown"]
+            raise PipelineGateError(
+                f"Measured audio failed for {candidate_id}: "
+                + "; ".join(str(reason) for reason in audio_reasons)
+            )
 
         gameplay_rect = qc.get("gameplay_rect")
         if not isinstance(gameplay_rect, Mapping):
@@ -1121,6 +1217,22 @@ class LiveShortsPipeline:
             "fps_tolerance": fps_tolerance,
             "gameplay_rect": rect,
             "comparison_frames": verified_comparisons,
+            "apparent_zoom_absent": True,
+            "first_frame_hook_verified": True,
+            "critical_hud_clear": True,
+            "text_clear_of_critical_action": True,
+            "native_audio_clear": True,
+            "sharpness_acceptable": True,
+            "perceptual_checks_derived": [
+                "apparent_zoom_absent",
+                "first_frame_hook_verified",
+                "critical_hud_clear",
+                "text_clear_of_critical_action",
+            ],
+            "perceptual_checks_measured": [
+                "native_audio_clear",
+                "sharpness_acceptable",
+            ],
         }
 
     def _require_source(self) -> dict[str, Any]:

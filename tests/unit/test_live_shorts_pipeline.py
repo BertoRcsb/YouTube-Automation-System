@@ -278,6 +278,23 @@ def _ready_inputs(
                 "text_clear_of_critical_action": True,
                 "sharpness_acceptable": True,
                 "comparison_frames": comparisons,
+                "overlay_text_applied": False,
+                "sharpness_measurement": {
+                    "source_variance": 120.0,
+                    "render_variance": 90.0,
+                    "ratio": 0.75,
+                    "min_ratio": 0.55,
+                    "acceptable": True,
+                },
+                "audio_measurement": {
+                    "has_audio": True,
+                    "integrated_lufs": -16.6,
+                    "true_peak_dbtp": -0.5,
+                    "silence_ratio": 0.0,
+                    "duration_seconds": item["duration_seconds"],
+                    "acceptable": True,
+                    "reasons": [],
+                },
             }
         )
     return reviews, metadata, render_qc
@@ -630,9 +647,27 @@ def test_render_qc_rejects_upscale_or_wrong_hash(tmp_path: Path) -> None:
         ({"width": 1000}, "9:16 aspect ratio"),
         ({"has_audio": False}, "Rendered audio is missing"),
         ({"fps": 30.0}, "does not preserve source cadence"),
-        ({"first_frame_hook_verified": False}, "first_frame_hook_verified=true"),
-        ({"critical_hud_clear": False}, "critical_hud_clear=true"),
-        ({"native_audio_clear": False}, "native_audio_clear=true"),
+        (
+            {"overlay_text_applied": True, "critical_hud_clear": False},
+            "critical_hud_clear=true when the render burns in text",
+        ),
+        (
+            {"audio_measurement": {"acceptable": False, "reasons": ["true peak 0.0"]}},
+            "Measured audio failed",
+        ),
+        (
+            {
+                "sharpness_measurement": {
+                    "ratio": 0.2,
+                    "min_ratio": 0.55,
+                    "acceptable": False,
+                }
+            },
+            "Measured sharpness is below the accepted ratio",
+        ),
+        ({"overlay_text_applied": None}, "requires overlay_text_applied"),
+        ({"audio_measurement": None}, "requires an audio_measurement"),
+        ({"sharpness_measurement": None}, "requires a sharpness_measurement"),
     ],
 )
 def test_render_qc_requires_vertical_audio_cadence_and_editorial_checks(
@@ -650,6 +685,19 @@ def test_render_qc_requires_vertical_audio_cadence_and_editorial_checks(
             metadata=metadata,
             render_qc=render_qc,
         )
+
+
+def test_first_frame_hook_is_derived_from_beats_not_from_a_typed_flag() -> None:
+    """A late hook must be rejected even when the QC flag claims it was verified."""
+    from src.application.services.live_shorts_pipeline import _hook_is_immediate
+
+    immediate = {"start": 10.0, "visual_beats": [{"type": "hook", "timestamp": 11.0}]}
+    late = {"start": 10.0, "visual_beats": [{"type": "hook", "timestamp": 14.0}]}
+    missing = {"start": 10.0, "visual_beats": [{"type": "climax", "timestamp": 11.0}]}
+
+    assert _hook_is_immediate(immediate) is True
+    assert _hook_is_immediate(late) is False
+    assert _hook_is_immediate(missing) is False
 
 
 def test_render_dimensions_cannot_hide_upscale_behind_false_flag(tmp_path: Path) -> None:

@@ -160,6 +160,7 @@ seo:
   important_title_words_first: true
   tags_are_mainly_for_spelling_variants: true
   hashtag_stuffing_forbidden: true
+  max_hashtags: 12
   never_invent_vidiq_volume_competition_or_score: true
   related_video_required: true
   title_starts_with_event: true

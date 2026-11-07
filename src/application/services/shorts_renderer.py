@@ -290,7 +290,7 @@ class ShortsRenderer:
             # retains mode=bleep so a licensed tone can replace it later.
             filters.append(f"[{audio_label}]volume=enable='between(t,{start:.3f},{end:.3f})':volume=0[{next_label}]")
             audio_label = next_label
-        command.extend(["-filter_complex", ";".join(filters), "-map", f"[{video_label}]", "-map", f"[{audio_label}]", "-c:v", "libx264", "-preset", "slow", "-crf", "17", "-pix_fmt", "yuv420p", "-r", f"{fps:.3f}", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output)])
+        command.extend(["-filter_complex", ";".join(filters), "-map", f"[{video_label}]", "-map", f"[{audio_label}]", "-c:v", "libx264", "-preset", "slow", "-crf", "14", "-pix_fmt", "yuv420p", "-r", f"{fps:.3f}", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output)])
         return command
 
     @staticmethod
@@ -354,7 +354,7 @@ class ShortsRenderer:
         return [
             "ffmpeg", "-y", "-ss", f"{start:.3f}", "-i", str(source),
             "-t", f"{duration:.3f}", "-vf", video_filter,
-            "-c:v", "libx264", "-preset", "slow", "-crf", "17",
+            "-c:v", "libx264", "-preset", "slow", "-crf", "14",
             "-profile:v", "high", "-pix_fmt", "yuv420p", "-r", f"{output_fps:.3f}",
             "-af", "loudnorm=I=-14:TP=-1:LRA=11",
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output),
