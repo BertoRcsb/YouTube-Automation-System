@@ -82,6 +82,15 @@ class PublicationGateway:
     def _candidate_key(self, intent: PublicationIntent) -> tuple[str, str, str]:
         return (intent.channel_id, intent.source_id, intent.candidate_id)
 
+    def seed_existing_video(self, intent: PublicationIntent, *, video_id: str) -> None:
+        """Register an already-existing remote video_id for a candidate this
+        gateway did not upload itself (e.g. the video backing an
+        already-live broadcast). Additive only: does not touch `_receipts`,
+        so idempotency/resumability for subsequent `apply()` calls is
+        unaffected.
+        """
+        self._video_id_by_candidate[self._candidate_key(intent)] = video_id
+
     @require_master_authorization
     def apply(
         self, intent: PublicationIntent, *, authorization: MasterAuthorization

@@ -1,4 +1,4 @@
-.PHONY: setup dev down test test-all test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze analyze-async analysis-status process status retry audit seo approve publish publish-local approve-run resume-run run-status publication-status monitor-video autonomous-publish autonomous-publish-help security quality architecture vidiq-auth vidiq-private-auth vidiq-doctor doctor live-shorts-prepare live-shorts-evidence live-shorts-analyze live-shorts-review live-shorts-render live-shorts-audit-render live-shorts-recording-brief live-shorts-finalize live-shorts-status live-shorts-catalog live-shorts-compose live-shorts-copy-plan live-shorts-build live-shorts-status-v3 live-shorts-graph live-session-start live-session-status live-session-mark-short live-session-acknowledge-success
+.PHONY: setup dev down test test-all test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze analyze-async analysis-status process status retry audit seo approve publish publish-local approve-run resume-run run-status publication-status monitor-video autonomous-publish autonomous-publish-help security quality architecture vidiq-auth vidiq-private-auth vidiq-doctor doctor live-shorts-prepare live-shorts-evidence live-shorts-analyze live-shorts-review live-shorts-render live-shorts-audit-render live-shorts-recording-brief live-shorts-finalize live-shorts-status live-shorts-catalog live-shorts-compose live-shorts-copy-plan live-shorts-build live-shorts-status-v3 live-shorts-graph live-session-start live-session-status live-session-mark-short live-session-acknowledge-success live-active publish-session
 
 setup:
 	pip install -e ".[dev]"
@@ -443,3 +443,33 @@ ifndef MESSAGE
 	$(error MESSAGE is required)
 endif
 	python3 -m src.interfaces.cli.main live-session acknowledge-success --session-id "$(SESSION_ID)" --message "$(MESSAGE)"
+
+live-active:
+ifndef SESSION_ID
+	$(error SESSION_ID is required)
+endif
+ifndef LIVE_VIDEO_ID
+	$(error LIVE_VIDEO_ID is required)
+endif
+ifndef TITLE
+	$(error TITLE is required)
+endif
+ifndef DESCRIPTION
+	$(error DESCRIPTION is required)
+endif
+	python3 -m src.interfaces.cli.main live-session apply --session-id "$(SESSION_ID)" --live-video-id "$(LIVE_VIDEO_ID)" --title "$(TITLE)" --description "$(DESCRIPTION)" $(if $(TAGS),--tags "$(TAGS)",) $(if $(THUMBNAIL_PATH),--thumbnail-path "$(THUMBNAIL_PATH)",) --yes
+
+publish-session:
+ifndef SESSION_ID
+	$(error SESSION_ID is required)
+endif
+ifndef VIDEO_PATH
+	$(error VIDEO_PATH is required)
+endif
+ifndef TITLE
+	$(error TITLE is required)
+endif
+ifndef DESCRIPTION
+	$(error DESCRIPTION is required)
+endif
+	python3 -m src.interfaces.cli.main live-session publish --session-id "$(SESSION_ID)" --video-path "$(VIDEO_PATH)" --title "$(TITLE)" --description "$(DESCRIPTION)" $(if $(TAGS),--tags "$(TAGS)",) $(if $(THUMBNAIL_PATH),--thumbnail-path "$(THUMBNAIL_PATH)",) --yes
