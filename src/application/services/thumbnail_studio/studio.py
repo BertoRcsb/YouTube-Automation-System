@@ -305,7 +305,12 @@ class ThumbnailStudio:
         except Exception:
             legibility = {}
         mobile_check = bool(legibility.get("legible", True))
-        fidelity_check = ai_allowed is False or used_ai_hero or True
+        # `used_ai_hero` is only ever set True after FidelityGuard.check()
+        # already confirmed verdict.matches_video for that hero (see above);
+        # a trailing `or True` here previously made this always pass
+        # regardless of that real check — autoaprovação sem referência real,
+        # diagnosed in 00_LEIA_PRIMEIRO_PLANO_MESTRE.md seção 2.
+        fidelity_check = ai_allowed is False or used_ai_hero
 
         gate = ThumbnailQualityGate().evaluate(
             concept_score=int(overall_winner.studio_score) if overall_winner else 0,

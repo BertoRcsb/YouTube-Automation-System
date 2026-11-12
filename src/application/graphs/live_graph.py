@@ -1,9 +1,14 @@
 """LangGraph workflow for live→shorts automation.
 
 Graph flow:
-START → capture → evidence → analyze → [branch] → review → render → audit_render → finalize → END
-                                      │
-                                      └─ (if eligible_count == 0) → recording_brief → END
+START → capture → detect_markers → [branch] → evidence → analyze → [branch] → review → render → audit_render → finalize → END
+                                  │                                │
+                                  └─ (0 detected) → recording_brief ┴─ (if eligible_count == 0) → recording_brief → END
+
+detect_markers auto-detects candidate markers from real frames/audio/
+transcript (src.application.services.live_moment_detection) ONLY when
+markers.json hasn't already been supplied manually; manual markers always
+win and skip detection entirely.
 
 The graph is idempotent: it can be resumed from any checkpoint, and re-executed
 nodes will skip their work if output artifacts already exist with correct hashes.
@@ -22,6 +27,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from src.application.graphs.state import RunState
 from src.application.graphs.nodes.live_nodes import (
     node_capture,
+    node_detect_markers,
     node_evidence_markers,
     node_analyze,
     node_review,
@@ -30,6 +36,17 @@ from src.application.graphs.nodes.live_nodes import (
     node_finalize,
     node_recording_brief,
 )
+
+
+def _should_skip_after_detection(state: RunState) -> str:
+    """Route to recording_brief if auto-detection ran and found zero
+    candidates (manually-supplied markers.json never sets this field, so
+    the default is to continue to evidence as before).
+    """
+    detected_count = state.get("detected_marker_count")
+    if detected_count is not None and detected_count == 0:
+        return "recording_brief"
+    return "evidence"
 
 
 def _should_skip_to_brief(state: RunState) -> str:
@@ -56,6 +73,7 @@ def build_live_graph(
 
     # Add nodes
     builder.add_node("capture", node_capture)
+    builder.add_node("detect_markers", node_detect_markers)
     builder.add_node("evidence", node_evidence_markers)
     builder.add_node("analyze", node_analyze)
     builder.add_node("review", node_review)
@@ -66,7 +84,15 @@ def build_live_graph(
 
     # Add edges
     builder.add_edge(START, "capture")
-    builder.add_edge("capture", "evidence")
+    builder.add_edge("capture", "detect_markers")
+    builder.add_conditional_edges(
+        "detect_markers",
+        _should_skip_after_detection,
+        {
+            "evidence": "evidence",
+            "recording_brief": "recording_brief",
+        },
+    )
     builder.add_edge("evidence", "analyze")
 
     # Conditional branch: if eligible_count == 0, go to recording_brief; else review

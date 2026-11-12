@@ -54,8 +54,8 @@ def vod_group() -> None:
 
 @vod_group.command(name="fetch")
 @click.argument("video_id")
-@click.option("--max-height", type=int, default=1080)
-def vod_fetch_cmd(video_id: str, max_height: int) -> None:
+@click.option("--max-height", type=int, default=None)
+def vod_fetch_cmd(video_id: str, max_height: int | None) -> None:
     """Download a local copy of an already-published video via yt-dlp."""
     from src.infrastructure.video.ytdlp_downloader import YtDlpDownloader
 

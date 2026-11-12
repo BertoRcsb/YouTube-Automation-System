@@ -72,7 +72,7 @@ def test_cross_source_montage_downgrades_to_720_without_upscale(tmp_path: Path) 
     result = ShortCompositionPlanner().compose(live_id="live-a", sources=sources, candidates=candidates, scope="catalog")
     montage = result["compositions"][0]
     assert montage["composition_type"] == "montage"
-    assert montage["output"] == {"width": 720, "height": 1280, "fps": 60.0, "layout_mode": "blurred_full", "upscaled": False}
+    assert montage["output"] == {"width": 720, "height": 1280, "fps": 60.0, "layout_mode": "honest_graphic", "upscaled": False}
 
 
 def test_rejects_source_below_720_and_composition_over_180(tmp_path: Path) -> None:

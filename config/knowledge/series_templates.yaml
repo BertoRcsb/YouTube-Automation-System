@@ -5,23 +5,25 @@ games:
     platform: "PS5"
     language: "pt-BR"
     title_patterns:
-      - "Arma Reforger PS5: {hook} ({context})"
-      - "Arma Reforger PS5: {hook} no servidor {server}"
+      - "ARMA REFORGER PS5: {hook}"
+      - "ARMA REFORGER PS5: {hook} ({context})"
     live_title_patterns:
       - "ARMA REFORGER PS5 AO VIVO | {hook} 🇧🇷"
     description_template: |
       {payoff}
       {context}
+      Servidor: [BR] J4CKASS MISSIONS [PVE][CROSSPLAY] · Modo: Conflict PvE · PS5 direto do console
       Gameplay no PS5, servidor {server}. {cta}
       {chapters}
       {hashtags}
     live_description_template: |
       {payoff}
-      Servidor: {server}
+      {context}
+      Servidor: [BR] J4CKASS MISSIONS [PVE][CROSSPLAY] · Modo: Conflict PvE · PS5 direto do console
       Lives todo dia às 21h no J4CKASS!
       {cta}
       {hashtags}
-    tags_base: ["arma reforger ps5", "arma reforger", "milsim", "ps5 gameplay", "servidor brasileiro", "arma reforger gameplay"]
+    tags_base: ["arma reforger ps5", "arma reforger", "arma reforger brasil", "arma reforger gameplay", "arma reforger gameplay em portugues", "arma reforger milsim", "arma reforger ao vivo", "arma reforger pve", "arma reforger pvp", "arma reforger crossplay", "milsim", "milsim brasil", "simulador militar", "servidor brasileiro", "servidor j4ckass", "j4ckass", "gameplay ps5", "tactical shooter", "combate tático"]
     hashtags: ["#ArmaReforger", "#PS5", "#MilSim"]
     playlist_title: "Arma Reforger PS5"
     comment_cta: "Qual foi o melhor momento? Capítulos no vídeo."

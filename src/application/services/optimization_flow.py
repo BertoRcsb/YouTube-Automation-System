@@ -157,6 +157,78 @@ def load_latest_changeset(video_id: str, state: str) -> tuple[Path, dict]:
     return path, data
 
 
+def load_exact_changeset(
+    video_id: str,
+    changeset_id: str,
+    *,
+    state: str | None = None,
+) -> tuple[Path, dict]:
+    """Load one explicitly named changeset, never a DB workflow or a newer file.
+
+    This is the safe approval primitive when the owner approved an exact package:
+    callers bind both the YouTube video ID and the changeset ID and may also require
+    its current workflow state.
+    """
+    for path in changeset_dir().glob(f"{video_id}*.json"):
+        if path.name.endswith("_snapshot.json"):
+            continue
+        try:
+            data = json.loads(path.read_text())
+        except json.JSONDecodeError:
+            continue
+        if data.get("video_id") != video_id or data.get("changeset_id") != changeset_id:
+            continue
+        if state is not None and data.get("state") != state:
+            raise ValueError(
+                f"Changeset {changeset_id} is {data.get('state')}, expected {state}"
+            )
+        return path, data
+    raise FileNotFoundError(
+        f"Changeset {changeset_id} for video {video_id} was not found"
+    )
+
+
+def changeset_approval_manifest_sha256(changeset: dict) -> str:
+    """Hash the immutable publication payload bound by human approval.
+
+    Mutable lifecycle fields (state, timestamps, receipt/readback) are deliberately
+    excluded. BEFORE, AFTER, preservation fields, thumbnail hash/path and optional
+    distribution are all included through the selected payload sections.
+    """
+    immutable_keys = (
+        "changeset_id",
+        "video_id",
+        "before",
+        "after",
+        "preserved",
+        "kind",
+        "distribution",
+    )
+    manifest = {key: changeset[key] for key in immutable_keys if key in changeset}
+    payload = json.dumps(
+        manifest,
+        sort_keys=True,
+        ensure_ascii=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def assert_approved_manifest_unchanged(changeset: dict) -> None:
+    """Fail closed when an approved exact package changed after approval."""
+    approved_hash = changeset.get("approval_manifest_sha256")
+    if approved_hash is None:
+        # Compatibility with approvals created before exact-manifest binding was
+        # introduced. Every new file approval records this field.
+        return
+    current_hash = changeset_approval_manifest_sha256(changeset)
+    if approved_hash != current_hash:
+        raise ValueError(
+            "Approved changeset manifest changed; return it to READY_FOR_REVIEW "
+            "and approve the exact package again"
+        )
+
+
 def compare_before_to_remote(changeset: dict, remote: dict) -> list[str]:
     from src.interfaces.cli.main import _normalize_for_comparison, _before_value
 

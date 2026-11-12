@@ -1,6 +1,15 @@
 # YouTube Automation System
 
+> **Leitura obrigatória:** agentes e desenvolvedores devem ler primeiro o
+> contrato canônico em [`origins.md`](origins.md), depois este README e somente
+> então o código relacionado à tarefa.
+
 Modular, secure, automated system for managing, analyzing, editing, SEO optimizing, creating thumbnails, producing Shorts, and publishing videos for a gaming YouTube channel.
+
+The owner's current explicit order defines the requested product behavior within
+platform, system, and safety constraints. Preparation is local: only `live ativa`
+may apply a prepared live package, and only `publicar` may publish prepared items.
+See `origins.md` for the complete command contract, workflow, and invariants.
 
 ## Architecture
 

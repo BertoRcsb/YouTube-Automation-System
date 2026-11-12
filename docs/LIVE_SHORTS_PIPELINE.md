@@ -87,7 +87,7 @@ Faça nova revisão em workspace v2; se nada passar, gere `recording_brief.json`
    DECISIONS=/CAMINHO/review_decisions.json`, declarando reprodução integral,
    storyboard e notas de gancho, clímax, payoff, HUD, texto, áudio e zoom.
 
-6. Renderizar sempre em `blurred_full`, sem upscale e preservando até 60 FPS.
+6. Renderizar sempre em `honest_graphic`, sem upscale e preservando até 60 FPS.
    O quadro 16:9 inteiro permanece visível; `center_crop` é bloqueado neste
    fluxo. Fonte nativa 1920x1080 gera
    1080x1920; fonte nativa 1280x720 gera 720x1280. A esteira reprova fonte
@@ -248,7 +248,7 @@ repetidas. Views brutas, horário ou um único vencedor não demonstram causa.
 O fluxo v3 é aditivo e grava somente em
 `storage/live_capture/<LIVE_ID>/shorts_pipeline_v3/`; pacotes, aprovações e
 renders v2 não são sobrescritos. Ele aceita eventos únicos e montagens de até
-180 segundos, conserva `blurred_full`, áudio nativo, a resolução da fonte mais
+180 segundos, conserva `honest_graphic`, áudio nativo, a resolução da fonte mais
 fraca aprovada e no máximo 60 fps, sempre sem upscale.
 
 ```bash

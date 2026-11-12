@@ -10,6 +10,7 @@ from os import getenv
 
 from src.application.ports.secret_provider import SecretProvider
 from src.infrastructure.secrets.keyring_provider import KeyringSecretProvider
+from src.infrastructure.secrets.windows_dpapi_provider import WindowsDpapiSecretProvider
 
 _DEFAULT_PROVIDER = "keyring"
 
@@ -26,6 +27,9 @@ def get_secret_provider() -> SecretProvider:
     if name == "keyring":
         return KeyringSecretProvider()
 
+    if name in {"windows-dpapi", "windows_dpapi", "dpapi"}:
+        return WindowsDpapiSecretProvider()
+
     if name == "gcp":
         # The GCP Secret Manager adapter was deleted as dead code; returning
         # the keyring here would put production secrets in the wrong store.
@@ -35,8 +39,9 @@ def get_secret_provider() -> SecretProvider:
         )
 
     raise ValueError(
-        f"Unknown secret provider: {name!r}. Supported values: 'keyring'."
+        f"Unknown secret provider: {name!r}. Supported values: "
+        "'keyring', 'windows-dpapi'."
     )
 
 
-__all__ = ["KeyringSecretProvider", "get_secret_provider"]
+__all__ = ["KeyringSecretProvider", "WindowsDpapiSecretProvider", "get_secret_provider"]

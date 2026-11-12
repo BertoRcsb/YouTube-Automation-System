@@ -9,6 +9,8 @@ silently degrades/fails, so that flag is always included when js_runtimes is set
 from __future__ import annotations
 
 import os
+import hashlib
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -49,16 +51,13 @@ class YtDlpDownloader:
     def _video_url(self, video_id: str) -> str:
         return f"https://www.youtube.com/watch?v={video_id}"
 
-    def download(self, video_id: str, out_dir: str | Path, *, max_height: int = 1080) -> Path:
+    def download(self, video_id: str, out_dir: str | Path, *, max_height: int | None = None) -> Path:
         self._check_available()
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         target = out_dir / "source.mp4"
-        cmd = [
-            self.binary,
-            *self._base_args(),
-            "-f",
-            f"bv*[height<={max_height}]+ba/b[height<={max_height}]",
+        format_selector = "bv*+ba/b" if max_height is None else f"bv*[height<={max_height}]+ba/b[height<={max_height}]"
+        cmd = [self.binary, *self._base_args(), "-f", format_selector,
             "--merge-output-format",
             "mp4",
             "-o",
@@ -94,7 +93,7 @@ class YtDlpDownloader:
         sections: list[tuple[float, float]],
         out_dir: str | Path,
         *,
-        max_height: int = 720,
+        max_height: int | None = None,
     ) -> list[Path]:
         self._check_available()
         out_dir = Path(out_dir)
@@ -102,10 +101,11 @@ class YtDlpDownloader:
         cmd = [self.binary, *self._base_args()]
         for start, end in sections:
             cmd += ["--download-sections", f"*{start}-{end}"]
+        format_selector = "bv*+ba/b" if max_height is None else f"bv*[height<={max_height}]+ba/b[height<={max_height}]"
         cmd += [
             "--force-keyframes-at-cuts",
             "-f",
-            f"bv*[height<={max_height}]+ba/b[height<={max_height}]",
+            format_selector,
             "--merge-output-format",
             "mp4",
             "-o",
@@ -117,6 +117,18 @@ class YtDlpDownloader:
             raise YtDlpError(f"yt-dlp download-sections failed for {video_id}: {result.stderr[-500:]}")
 
         files = sorted(out_dir.glob("sec_*.*"), key=lambda p: p.name)
+        manifest = []
+        for path in files:
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            marker = path.stem.removeprefix("sec_")
+            try:
+                start = float(marker)
+            except ValueError:
+                start = None
+            manifest.append({"path": str(path), "start_seconds": start, "sha256": digest})
+        (out_dir / "segments.manifest.json").write_text(
+            json.dumps({"schema_version": 1, "segments": manifest}, indent=2), encoding="utf-8"
+        )
         return files
 
     def probe_duration(self, video_id: str) -> float:

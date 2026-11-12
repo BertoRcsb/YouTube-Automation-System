@@ -70,7 +70,7 @@ selection:
     rule: genuinely_funny_friend_interaction_with_clear_setup_and_payoff
 
 editing:
-  channel_layout_mode: blurred_full
+  channel_layout_mode: honest_graphic
   preserve_full_16_9_frame: true
   center_crop_forbidden_for_channel: true
   duration_rule: keep_only_the_time_needed_for_hook_progression_and_payoff

@@ -1,3 +1,4 @@
+import os
 import keyring
 import structlog
 
@@ -23,14 +24,14 @@ class KeyringSecretProvider:
     _backend_checked = False
 
     def _assert_secure_backend(self) -> None:
-        """Warn if keyring is using a plaintext fallback backend.
+        """Fail closed if keyring is using an insecure plaintext backend.
 
         Called lazily on first use. In production headless environments (WSL2, CI),
-        the keyring may fall back to plaintext storage. Set SECRET_PROVIDER=gcp
-        or configure a secure keyring backend to avoid this.
+        the keyring may fall back to plaintext storage. This method raises
+        KeyringBackendError unless explicitly opted in via ALLOW_INSECURE_KEYRING=1.
 
-        Note: This check is informational only to allow test suite to run.
-        In production, enforce by wrapping keyring calls or setting an env guard.
+        Set SECRET_PROVIDER=gcp or configure a secure keyring backend to avoid this.
+        For local dev/test, set ALLOW_INSECURE_KEYRING=1 to proceed with a warning.
         """
         if KeyringSecretProvider._backend_checked:
             return
@@ -44,12 +45,21 @@ class KeyringSecretProvider:
             "EnvironKeyring",
         }
         if backend_name in unsafe_backends:
-            logger.warning(
-                "keyring_plaintext_fallback",
-                backend=backend_name,
-                notice="Keyring using plaintext storage (typical in headless/CI). "
-                "For production, set SECRET_PROVIDER=gcp or configure secure backend.",
-            )
+            allow_insecure = os.environ.get("ALLOW_INSECURE_KEYRING", "").strip()
+            if allow_insecure == "1":
+                logger.warning(
+                    "keyring_plaintext_fallback",
+                    backend=backend_name,
+                    notice="Keyring using plaintext storage (typical in headless/CI). "
+                    "For production, set SECRET_PROVIDER=gcp or configure secure backend.",
+                )
+            else:
+                KeyringSecretProvider._backend_checked = True
+                raise KeyringBackendError(
+                    f"Keyring backend '{backend_name}' is insecure (plaintext storage). "
+                    "Set SECRET_PROVIDER=gcp or configure a secure backend. "
+                    "For local dev/test, set ALLOW_INSECURE_KEYRING=1 to opt in."
+                )
         else:
             logger.info("keyring_backend_ok", backend=backend_name)
         KeyringSecretProvider._backend_checked = True

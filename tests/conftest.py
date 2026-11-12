@@ -47,12 +47,22 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "api: API test")
     config.addinivalue_line("markers", "e2e: end-to-end test")
 
-    # Initialize Dramatiq broker with AsyncIO middleware for test session
+    # Initialize Dramatiq broker with AsyncIO middleware for test session.
+    # Default to a hermetic in-memory StubBroker so the standard (unit) suite
+    # never requires a real Redis server. A real RedisBroker is only wired up
+    # when a test explicitly needs one (opt-in via USE_REAL_REDIS_BROKER=1),
+    # which integration/e2e tests should set themselves.
     import dramatiq
-    from dramatiq.brokers.redis import RedisBroker
     from dramatiq.middleware import AsyncIO
 
-    broker = RedisBroker(url=os.getenv("REDIS_URL", "redis://localhost:6379/0"))
+    if os.getenv("USE_REAL_REDIS_BROKER") == "1":
+        from dramatiq.brokers.redis import RedisBroker
+
+        broker = RedisBroker(url=os.getenv("REDIS_URL", "redis://localhost:6379/0"))
+    else:
+        from dramatiq.brokers.stub import StubBroker
+
+        broker = StubBroker()
     broker.add_middleware(AsyncIO())
     dramatiq.set_broker(broker)
 

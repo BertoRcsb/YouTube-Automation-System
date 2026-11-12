@@ -34,7 +34,7 @@ def ingest_command(source: str, source_kind: str, settle_seconds: float) -> None
 @click.option("--start", "start_seconds", type=click.FloatRange(min=0), required=True)
 @click.option("--end", "end_seconds", type=click.FloatRange(min=0), required=True)
 @click.option("--execute", is_flag=True, help="Run FFmpeg locally. Default is dry-run.")
-@click.option("--layout-mode", type=click.Choice(["blurred_full", "center_crop"]), default="blurred_full")
+@click.option("--layout-mode", type=click.Choice(["honest_graphic", "center_crop"]), default="honest_graphic")
 @click.option("--subtitles", "subtitles_path", type=click.Path(exists=True, dir_okay=False))
 @click.option("--hook", "hook_text", default=None)
 @click.option("--cta", "cta_text", default=None)

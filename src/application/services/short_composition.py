@@ -200,7 +200,7 @@ class ShortCompositionPlanner:
             "output": {
                 "width": target_width, "height": target_width * 16 // 9,
                 "fps": min(60.0, *(item.source_fps for item in segments)),
-                "layout_mode": "blurred_full", "upscaled": False,
+                "layout_mode": "honest_graphic", "upscaled": False,
             },
             "transition_plan": [
                 {"after_segment": index, "type": "cut", "duration_seconds": 0}

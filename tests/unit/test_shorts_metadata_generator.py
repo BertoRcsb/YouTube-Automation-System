@@ -77,16 +77,20 @@ def test_description_rejects_an_overlong_cta() -> None:
         build_description(factual_summary=_SUMMARY, cta="x" * (CTA_MAX_CHARS + 1))
 
 
-def test_title_must_not_start_with_the_game_name() -> None:
-    with pytest.raises(ShortsMetadataError, match="must not start"):
-        build_title(event_headline="Arma Reforger: sniper na laje")
+def test_title_puts_the_game_first_and_never_duplicates_it() -> None:
+    title = build_title(event_headline="sniper na laje")
+    assert title == "ARMA REFORGER PS5: SNIPER NA LAJE #shorts"
+
+    redundant = build_title(event_headline="Arma Reforger: sniper na laje")
+    assert redundant == "ARMA REFORGER PS5: SNIPER NA LAJE #shorts"
 
 
 def test_title_is_truncated_to_the_youtube_limit() -> None:
     title = build_title(event_headline="E" * 200)
 
     assert len(title) <= TITLE_MAX_CHARS
-    assert title.endswith("#armareforger #ps5")
+    assert title.startswith("ARMA REFORGER PS5: ")
+    assert title.endswith("#shorts")
 
 
 def test_generated_metadata_carries_every_required_evidence_field() -> None:
@@ -103,7 +107,7 @@ def test_generated_metadata_carries_every_required_evidence_field() -> None:
     assert metadata["metadata_factual"] is True
     assert metadata["factual_evidence_ids"] == ["marker:short-test"]
     assert metadata["packaging_promise_evidence_ids"] == ["frame:climax", "frame:payoff"]
-    assert metadata["layout_mode"] == "blurred_full"
+    assert metadata["layout_mode"] == "honest_graphic"
     assert metadata["seo"]["primary_keyword"] == "sniper"
     assert metadata["seo"]["evidence_ids"] == ["research:cmp-a", "research:cmp-b"]
     assert metadata["music"] == {"mode": "none", "track_id": None}

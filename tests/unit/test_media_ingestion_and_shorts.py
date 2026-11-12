@@ -61,7 +61,8 @@ def test_short_dry_run_writes_manifest_without_running_ffmpeg(tmp_path: Path) ->
     manifest = json.loads(Path(result.manifest_path).read_text(encoding="utf-8"))
     assert manifest["format"]["aspect_ratio"] == "9:16"
     assert manifest["published"] is False
-    assert "crop=1080:1920" in " ".join(manifest["command"])
+    assert "scale=1080:-2:force_original_aspect_ratio=decrease" in " ".join(manifest["command"])
+    assert "pad=1080:1920" in " ".join(manifest["command"])
 
 
 def test_short_execute_verifies_vertical_output(tmp_path: Path) -> None:
@@ -113,10 +114,11 @@ def test_short_uses_honest_720x1280_canvas_for_native_720p_source(tmp_path: Path
     assert manifest["format"]["width"] == 720
     assert manifest["format"]["height"] == 1280
     assert manifest["format"]["upscaled"] is False
-    assert "crop=720:1280" in " ".join(result.command)
+    assert "scale=720:-2:force_original_aspect_ratio=decrease" in " ".join(result.command)
+    assert "pad=720:1280" in " ".join(result.command)
 
 
-def test_blurred_full_preserves_complete_horizontal_gameplay_rect(tmp_path: Path) -> None:
+def test_honest_graphic_preserves_complete_horizontal_gameplay_rect(tmp_path: Path) -> None:
     source = tmp_path / "source-1080p.mp4"
     source.write_bytes(b"video")
 
@@ -125,11 +127,12 @@ def test_blurred_full_preserves_complete_horizontal_gameplay_rect(tmp_path: Path
     )
     manifest = json.loads(Path(result.manifest_path).read_text(encoding="utf-8"))
 
-    assert manifest["layout_mode"] == "blurred_full"
+    assert manifest["layout_mode"] == "honest_graphic"
     assert manifest["retained_fov_percent"] == 100.0
     assert manifest["no_crop"] is True
     assert manifest["gameplay_rect"] == {"x": 0, "y": 656, "width": 1080, "height": 608}
-    assert "[fg]scale=1080:-2" in " ".join(result.command)
+    assert "scale=1080:-2:force_original_aspect_ratio=decrease" in " ".join(result.command)
+    assert "pad=1080:1920" in " ".join(result.command)
 
 
 def test_center_crop_remains_available_to_generic_renderer(tmp_path: Path) -> None:

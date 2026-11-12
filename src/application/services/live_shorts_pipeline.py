@@ -567,7 +567,7 @@ class LiveShortsPipeline:
                 "research_evidence": True,
                 "research_freshness": True,
                 "render_qc": True,
-                "blurred_full_only": True,
+                "honest_graphic_only": True,
                 "full_field_of_view_retained": True,
                 "hook_climax_payoff_comparisons": True,
                 "apparent_zoom_absent": True,
@@ -889,7 +889,7 @@ class LiveShortsPipeline:
         description = str(metadata.get("description", "")).strip()
         cta = str(metadata.get("cta", "")).strip()
         related_video_id = str(metadata.get("related_video_id", "")).strip()
-        layout_mode = str(metadata.get("layout_mode", "blurred_full")).strip()
+        layout_mode = str(metadata.get("layout_mode", "honest_graphic")).strip()
         if not title or len(title) > 100:
             raise PipelineGateError(
                 f"{candidate['candidate_id']} title must contain 1-100 characters"
@@ -918,9 +918,9 @@ class LiveShortsPipeline:
                 f"A valid 11-character related_video_id is required for "
                 f"{candidate['candidate_id']}"
             )
-        if layout_mode != "blurred_full":
+        if layout_mode != "honest_graphic":
             raise PipelineGateError(
-                f"BertoRCSBPlays Shorts require layout_mode=blurred_full for "
+                f"BertoRCSBPlays Shorts require layout_mode=honest_graphic for "
                 f"{candidate['candidate_id']}"
             )
         if title.lower().startswith("arma reforger"):
@@ -1059,8 +1059,8 @@ class LiveShortsPipeline:
             raise PipelineGateError(f"Render QC did not pass for {candidate_id}")
         if qc.get("upscaled") is not False:
             raise PipelineGateError(f"Render must explicitly report no upscale for {candidate_id}")
-        if qc.get("layout_mode") != "blurred_full":
-            raise PipelineGateError(f"Render must use blurred_full for {candidate_id}")
+        if qc.get("layout_mode") != "honest_graphic":
+            raise PipelineGateError(f"Render must use honest_graphic for {candidate_id}")
         if qc.get("no_crop") is not True:
             raise PipelineGateError(f"Render must preserve the full 16:9 frame for {candidate_id}")
         try:

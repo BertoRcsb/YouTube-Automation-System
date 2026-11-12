@@ -4,7 +4,7 @@ Use this reference before rendering, auditing a render, finalizing metadata, or 
 
 ## BertoRCSBPlays vertical policy
 
-Use `blurred_full` only. Preserve 100% of the 16:9 gameplay frame centered over a subtle blurred duplicate. `center_crop` may remain available to unrelated generic renderer callers, but it is forbidden in this channel workflow.
+Use `honest_graphic` only. Preserve 100% of the 16:9 gameplay frame centered over a subtle blurred duplicate. `center_crop` may remain available to unrelated generic renderer callers, but it is forbidden in this channel workflow.
 
 - Native 1920x1080 produces 1080x1920.
 - Native 1280x720 produces 720x1280.

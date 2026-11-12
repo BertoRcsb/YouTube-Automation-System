@@ -18,6 +18,9 @@ from src.application.services.optimization_flow import (
     build_optimization_proposal,
     write_changeset,
     load_latest_changeset,
+    load_exact_changeset,
+    changeset_approval_manifest_sha256,
+    assert_approved_manifest_unchanged,
     compare_before_to_remote,
     verify_after_publish,
     changeset_dir,
@@ -444,8 +447,21 @@ class RemoteStateChangedError(Exception):
     """Raised when remote metadata differs from the approved BEFORE snapshot."""
 
 
-async def _publish_approved_metadata(video_id: str) -> dict:
-    path, changeset = load_latest_changeset(video_id, "APPROVED")
+def _load_approved_changeset_for_publish(
+    video_id: str,
+    changeset_id: str | None = None,
+) -> tuple[Path, dict]:
+    if changeset_id:
+        return load_exact_changeset(video_id, changeset_id, state="APPROVED")
+    return load_latest_changeset(video_id, "APPROVED")
+
+
+async def _publish_approved_metadata(
+    video_id: str,
+    changeset_id: str | None = None,
+) -> dict:
+    path, changeset = _load_approved_changeset_for_publish(video_id, changeset_id)
+    assert_approved_manifest_unchanged(changeset)
     oauth_client = YouTubeOAuthClient(get_secret_provider())
     credentials = await oauth_client.get_authenticated_service()
     if not _has_write_scope(credentials):
@@ -731,27 +747,39 @@ def seo(video_id):
 @cli.command()
 @click.argument("video_id")
 @click.option("--approved-by", default=None, help="Human approver name for the workflow gate")
-def approve(video_id, approved_by):
+@click.option(
+    "--changeset-id",
+    default=None,
+    help="Approve this exact local READY_FOR_REVIEW changeset instead of a DB workflow run.",
+)
+def approve(video_id, approved_by, changeset_id):
     """Approve video for publication."""
     try:
         from src.interfaces.cli import workflow_commands
 
         approval_name = approved_by or os.getenv("APPROVED_BY", "manual")
-        try:
-            result = asyncio.run(workflow_commands.approve(video_id, approval_name))
-            click.echo("Workflow Approval")
-            click.echo("=" * 50)
-            click.echo(f"run_id: {result['run_id']}")
-            click.echo(f"approved_by: {result['approved_by']}")
-            click.echo(f"approved_at: {result['approved_at']}")
-            click.echo(f"manifest_hash: {result['manifest_hash']}")
-            click.echo("Status: APPROVED")
-            return
-        except (ValueError, OSError):
-            # No DB-backed workflow run (or DB unreachable): fall back to the file changeset.
-            pass
+        if changeset_id:
+            path, changeset = load_exact_changeset(
+                video_id,
+                changeset_id,
+                state="READY_FOR_REVIEW",
+            )
+        else:
+            try:
+                result = asyncio.run(workflow_commands.approve(video_id, approval_name))
+                click.echo("Workflow Approval")
+                click.echo("=" * 50)
+                click.echo(f"run_id: {result['run_id']}")
+                click.echo(f"approved_by: {result['approved_by']}")
+                click.echo(f"approved_at: {result['approved_at']}")
+                click.echo(f"manifest_hash: {result['manifest_hash']}")
+                click.echo("Status: APPROVED")
+                return
+            except (ValueError, OSError):
+                # No DB-backed workflow run (or DB unreachable): fall back to the file changeset.
+                pass
 
-        path, changeset = load_latest_changeset(video_id, "READY_FOR_REVIEW")
+            path, changeset = load_latest_changeset(video_id, "READY_FOR_REVIEW")
         click.echo("Approve Changeset")
         click.echo("=" * 50)
         click.echo(f"Changeset: {changeset.get('changeset_id')}")
@@ -767,8 +795,11 @@ def approve(video_id, approved_by):
 
         changeset["state"] = "APPROVED"
         changeset["approved_at"] = datetime.now(UTC).isoformat()
+        changeset["approved_by"] = approval_name
+        changeset["approval_manifest_sha256"] = changeset_approval_manifest_sha256(changeset)
         _write_changeset_file(path, changeset)
         click.echo()
+        click.echo(f"Approval manifest: {changeset['approval_manifest_sha256']}")
         click.echo("Status: APPROVED")
     except Exception as e:
         click.echo(f"✗ Approval failed: {e}", err=True)
@@ -777,7 +808,12 @@ def approve(video_id, approved_by):
 
 @cli.command()
 @click.argument("video_id")
-def publish(video_id):
+@click.option(
+    "--changeset-id",
+    default=None,
+    help="Publish this exact local APPROVED changeset instead of the latest file.",
+)
+def publish(video_id, changeset_id):
     """Publish an APPROVED metadata changeset to YouTube (real API call + verification).
 
     This calls the YouTube Data API (videos.update) through YouTubeClient and
@@ -791,7 +827,7 @@ def publish(video_id):
     use `publish-local` / `approve-run` / `resume-run` instead.
     """
     try:
-        result = asyncio.run(_publish_approved_metadata(video_id))
+        result = asyncio.run(_publish_approved_metadata(video_id, changeset_id))
         click.echo("Publish Metadata")
         click.echo("=" * 50)
         click.echo(f"Changeset: {result['changeset_id']}")
@@ -1355,6 +1391,7 @@ from src.interfaces.cli.vod_commands import register as _register_vod_commands  
 from src.interfaces.cli.short_batch_commands import register as _register_short_batch_commands  # noqa: E402
 from src.interfaces.cli.live_shorts_commands import register as _register_live_shorts_commands  # noqa: E402
 from src.interfaces.cli.live_graph_commands import register as _register_live_graph_commands  # noqa: E402
+from src.interfaces.cli.live_session_commands import register as _register_live_session_commands  # noqa: E402
 
 _register_media_commands(cli)
 _register_vidiq_commands(cli)
@@ -1364,6 +1401,7 @@ _register_secrets_commands(cli)
 _register_storage_commands(cli)
 _register_thumbnail_commands(cli)
 _register_live_commands(cli)
+_register_live_session_commands(cli)
 _register_vod_commands(cli)
 _register_short_batch_commands(cli)
 _register_live_shorts_commands(cli)

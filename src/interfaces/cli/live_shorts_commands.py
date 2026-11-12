@@ -541,9 +541,9 @@ def render_command(live_id: str, package_path: Path, execute: bool) -> None:
             item_metadata = metadata_by_id.get(candidate_id)
             if item_metadata is None:
                 raise click.ClickException(f"Metadata is missing for approved candidate: {candidate_id}")
-            if str(item_metadata.get("layout_mode", "blurred_full")) != "blurred_full":
+            if str(item_metadata.get("layout_mode", "honest_graphic")) != "honest_graphic":
                 raise click.ClickException(
-                    f"BertoRCSBPlays requires layout_mode=blurred_full: {candidate_id}"
+                    f"BertoRCSBPlays requires layout_mode=honest_graphic: {candidate_id}"
                 )
 
             output = pipeline.workspace / "renders" / f"{candidate_id}.mp4"
@@ -553,7 +553,7 @@ def render_command(live_id: str, package_path: Path, execute: bool) -> None:
                 start_seconds=float(candidate["start"]),
                 end_seconds=float(candidate["end"]),
                 dry_run=not execute,
-                layout_mode="blurred_full",
+                layout_mode="honest_graphic",
                 subtitles_path=_relative_package_path(
                     item_metadata.get("subtitles_path"), package_path
                 ),
@@ -622,7 +622,7 @@ def render_command(live_id: str, package_path: Path, execute: bool) -> None:
                             first_frame_verified and critical_hud_clear and native_audio_clear
                         ),
                         "upscaled": False,
-                        "layout_mode": "blurred_full",
+                        "layout_mode": "honest_graphic",
                         "no_crop": True,
                         "retained_fov_percent": 100.0,
                         "gameplay_rect": {
@@ -758,7 +758,7 @@ def audit_render_command(live_id: str, package_path: Path, render_qc_path: Path)
                 qc.get("upscaled") is False
                 and qc.get("no_crop") is True
                 and qc.get("has_audio") is True
-                and qc.get("layout_mode") == "blurred_full"
+                and qc.get("layout_mode") == "honest_graphic"
             )
             audited.append(
                 {

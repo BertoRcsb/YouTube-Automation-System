@@ -24,6 +24,8 @@ class StudioPage(Protocol):
 
     def locator(self, selector: str): ...
 
+    def fill(self, selector: str, value: str) -> object: ...
+
 
 @dataclass(frozen=True)
 class StudioCut:
@@ -42,6 +44,70 @@ class StudioPreviewReceipt:
     cuts: tuple[StudioCut, ...]
     screenshot_path: str
     previewed: bool = True
+
+
+@dataclass(frozen=True)
+class RelatedVideoSelection:
+    """Configuration for relating a video to another video in Studio."""
+
+    video_id: str
+    related_video_id: str
+
+    def __post_init__(self) -> None:
+        if self.related_video_id == self.video_id:
+            raise StudioEditorError("a video cannot relate to itself")
+        if not self.related_video_id:
+            raise StudioEditorError("related_video_id cannot be empty")
+
+
+@dataclass(frozen=True)
+class EndScreenConfig:
+    """Configuration for end screen elements in Studio."""
+
+    video_id: str
+    subscribe_element: bool = True
+    playlist_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.subscribe_element and not self.playlist_id:
+            raise StudioEditorError(
+                "end screen must have at least one element (subscribe or playlist)"
+            )
+
+
+@dataclass(frozen=True)
+class PinnedComment:
+    """Configuration for pinning a comment to a video in Studio."""
+
+    video_id: str
+    text: str
+
+    def __post_init__(self) -> None:
+        if not self.text or not self.text.strip():
+            raise StudioEditorError("comment text cannot be empty or whitespace")
+        if len(self.text) > 10000:
+            raise StudioEditorError(
+                "comment text exceeds YouTube's 10000 character limit"
+            )
+
+
+@dataclass(frozen=True)
+class CardInsertion:
+    """Configuration for inserting a card into a video in Studio."""
+
+    video_id: str
+    card_type: str
+    target_video_id: str
+    timestamp_seconds: float
+
+    def __post_init__(self) -> None:
+        valid_types = {"video", "playlist", "channel", "poll"}
+        if self.card_type not in valid_types:
+            raise StudioEditorError(
+                f"card_type must be one of {valid_types}, got {self.card_type}"
+            )
+        if self.timestamp_seconds < 0:
+            raise StudioEditorError("timestamp_seconds must be non-negative")
 
 
 class YouTubeStudioEditor:
@@ -96,3 +162,67 @@ class YouTubeStudioEditor:
         if not receipt.previewed or human_confirmation != expected:
             raise StudioEditorError(f"explicit confirmation required: {expected}")
         self.page.locator(self._SAVE_SELECTOR).click()
+
+    def set_related_video(
+        self, *, video_id: str, related_video_id: str, human_confirmation: str
+    ) -> RelatedVideoSelection:
+        """Set a related video for the target video with explicit confirmation."""
+        self._assert_editor_url(video_id)
+        selection = RelatedVideoSelection(video_id=video_id, related_video_id=related_video_id)
+        expected = f"SET_RELATED {video_id} {related_video_id}"
+        if human_confirmation != expected:
+            raise StudioEditorError(f"explicit confirmation required: {expected}")
+        self.page.fill("ytcp-video-metadata-editor-advanced related-video-input", related_video_id)
+        self.page.locator(self._SAVE_SELECTOR).click()
+        return selection
+
+    def configure_end_screen(
+        self, *, config: EndScreenConfig, human_confirmation: str
+    ) -> EndScreenConfig:
+        """Configure end screen elements with explicit confirmation."""
+        self._assert_editor_url(config.video_id)
+        expected = f"SET_END_SCREEN {config.video_id}"
+        if human_confirmation != expected:
+            raise StudioEditorError(f"explicit confirmation required: {expected}")
+        if config.subscribe_element:
+            self.page.locator("ytcp-endscreen-element-subscribe").click()
+        if config.playlist_id:
+            self.page.fill("ytcp-endscreen-playlist-input", config.playlist_id)
+        self.page.locator(self._SAVE_SELECTOR).click()
+        return config
+
+    def pin_comment(
+        self, *, comment: PinnedComment, human_confirmation: str
+    ) -> PinnedComment:
+        """Pin a comment to a video with explicit confirmation.
+
+        Note: This operates on the comments page, not the editor timeline,
+        so it validates studio.youtube.com/video/{id} presence but not /editor.
+        """
+        parsed = urlparse(self.page.url)
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname != self._ALLOWED_HOST
+            or not parsed.path.startswith(f"/video/{comment.video_id}")
+        ):
+            raise StudioEditorError("refusing to operate outside studio.youtube.com")
+        expected = f"PIN_COMMENT {comment.video_id}"
+        if human_confirmation != expected:
+            raise StudioEditorError(f"explicit confirmation required: {expected}")
+        self.page.fill("ytcp-comment-input", comment.text)
+        self.page.locator("ytcp-button#submit-comment").click()
+        self.page.locator("ytcp-button#pin-comment").click()
+        return comment
+
+    def add_card(
+        self, *, card: CardInsertion, human_confirmation: str
+    ) -> CardInsertion:
+        """Add a card to a video with explicit confirmation."""
+        self._assert_editor_url(card.video_id)
+        expected = f"ADD_CARD {card.video_id} {card.card_type}"
+        if human_confirmation != expected:
+            raise StudioEditorError(f"explicit confirmation required: {expected}")
+        self.page.locator("ytcp-video-card-type-selector").click()
+        self.page.fill("ytcp-card-target-input", card.target_video_id)
+        self.page.locator(self._SAVE_SELECTOR).click()
+        return card

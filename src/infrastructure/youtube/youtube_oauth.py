@@ -1,9 +1,12 @@
 """YouTube OAuth authentication and scope configuration.
 
+Default mode is read-only; credentials request minimal scopes for security.
+
 Environment variables:
     YOUTUBE_OAUTH_INCLUDE_ANALYTICS: Set to "1" to include analytics scope (read-only).
                                       Enables access to YouTube Analytics API v2.
-    YOUTUBE_OAUTH_MODE: Set to "write" to include write scope (force-ssl).
+    YOUTUBE_OAUTH_MODE: Set to "write" to include write scopes (legacy and force-ssl).
+                        Default is read-only mode.
     YOUTUBE_CREDENTIAL_SET: Set to "2", "3", or "4" to use an alternate Google Cloud
                              project's credentials (YT_REFRESH_TOKEN_<N>/YT_CLIENT_ID_<N>/
                              YT_CLIENT_SECRET_<N>), each with its own independent 10,000
@@ -27,11 +30,16 @@ ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
 
 
 def get_scopes() -> list[str]:
-    """Build OAuth scopes from environment flags."""
-    scopes = [READONLY_SCOPE, LEGACY_WRITE_SCOPE]
+    """Build OAuth scopes from environment flags.
+
+    Default is read-only mode with only READONLY_SCOPE.
+    Write mode includes both legacy and force-ssl write scopes.
+    """
+    scopes = [READONLY_SCOPE]
     if os.getenv("YOUTUBE_OAUTH_INCLUDE_ANALYTICS") == "1":
         scopes.append(ANALYTICS_SCOPE)
     if os.getenv("YOUTUBE_OAUTH_MODE") == "write":
+        scopes.append(LEGACY_WRITE_SCOPE)
         scopes.append(WRITE_SCOPE)
     return scopes
 

@@ -142,10 +142,15 @@ def live_prepare_cmd(
         if entry:
             live_entry = _live_template_entry(entry)
             title_after = templates.render_title(live_entry, hook=hook or "", server=server or "")
+            # `context` is left empty on purpose: the live description
+            # template already hardcodes the real server name/mode (see
+            # config/knowledge/series_templates.yaml live_description_template),
+            # so repeating it here via `server` would just duplicate the
+            # "Servidor:" line in the rendered description.
             description_after = templates.render_description(
                 live_entry,
                 payoff=hook or "",
-                server=server or "",
+                context="",
                 cta=entry.get("comment_cta", ""),
                 hashtags=" ".join(entry.get("hashtags", [])),
             )

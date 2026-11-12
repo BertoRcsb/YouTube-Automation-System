@@ -252,7 +252,10 @@ class TestFix03RealWhisper:
         """Verify no FakeTranscriptionProvider exists in src/."""
         import os
 
-        for root, _dirs, files in os.walk("/home/ronan/YouTube-Automation-System/src"):
+        repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        src_dir = os.path.join(repo_root, "src")
+        assert os.path.isdir(src_dir), f"src dir not found at {src_dir}"
+        for root, _dirs, files in os.walk(src_dir):
             for file in files:
                 if file.endswith(".py"):
                     filepath = os.path.join(root, file)

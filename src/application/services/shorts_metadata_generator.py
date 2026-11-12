@@ -14,7 +14,7 @@ from typing import Any
 
 TAG_LIST_MAX_CHARS = 500
 DEFAULT_MAX_HASHTAGS = 12
-TITLE_MAX_CHARS = 100
+TITLE_MAX_CHARS = 70  # channel convention (2026-11-09); YouTube's hard cap is 100
 CTA_MAX_CHARS = 48
 
 _DEFAULT_HASHTAGS = (
@@ -30,7 +30,8 @@ _DEFAULT_HASHTAGS = (
     "#guerra",
     "#squad",
 )
-_TITLE_HASHTAGS = ("#armareforger", "#ps5")
+_TITLE_HASHTAGS = ("#shorts",)
+_TITLE_PREFIX = "ARMA REFORGER PS5: "
 
 
 class ShortsMetadataError(ValueError):
@@ -103,19 +104,30 @@ def build_title(
     event_headline: str,
     max_chars: int = TITLE_MAX_CHARS,
 ) -> str:
-    """Start with the observed event; the game name is context, never a prefix."""
+    """Game first (search term #1 is "arma reforger ps5"), then the event, then #shorts.
+
+    Convention decided on 2026-11-09 for every format of the channel. If the
+    headline already carries the game name, it is stripped so the prefix is
+    never duplicated. The event is truncated to fit; the prefix and suffix never are.
+    """
     headline = " ".join(str(event_headline).split()).strip()
     if not headline:
         raise ShortsMetadataError("event_headline is required")
-    if headline.casefold().startswith("arma reforger"):
-        raise ShortsMetadataError("title must not start with the game name")
+    lowered = headline.casefold()
+    for redundant in ("arma reforger ps5:", "arma reforger ps5", "arma reforger:", "arma reforger"):
+        if lowered.startswith(redundant):
+            headline = headline[len(redundant):].lstrip(" :-|").strip()
+            break
+    if not headline:
+        raise ShortsMetadataError("event_headline has no event after the game name")
+    headline = headline.upper()
     suffix = " " + " ".join(_TITLE_HASHTAGS)
-    title = f"{headline}{suffix}"
+    title = f"{_TITLE_PREFIX}{headline}{suffix}"
     if len(title) > max_chars:
-        room = max_chars - len(suffix)
+        room = max_chars - len(_TITLE_PREFIX) - len(suffix)
         if room <= 0:
-            raise ShortsMetadataError("title hashtags leave no room for the event")
-        title = f"{headline[:room].rstrip()}{suffix}"
+            raise ShortsMetadataError("title prefix and hashtags leave no room for the event")
+        title = f"{_TITLE_PREFIX}{headline[:room].rstrip()}{suffix}"
     return title
 
 
@@ -194,7 +206,7 @@ def build_shorts_metadata(
         "tags": tags,
         "cta": str(cta).strip(),
         "related_video_id": str(related_video_id).strip(),
-        "layout_mode": "blurred_full",
+        "layout_mode": "honest_graphic",
         "metadata_factual": True,
         "factual_evidence_ids": [marker_evidence_id],
         "packaging_promise_evidence_ids": promise_ids,

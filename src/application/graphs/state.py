@@ -111,6 +111,12 @@ class RunState(TypedDict, total=False):
     research_evidence_path: str | None  # Optional path to research evidence JSON
     music_licenses_path: str | None  # Optional path to music license manifest JSON
 
+    # Set by node_detect_markers only when it actually ran detection (i.e.
+    # markers.json was not already supplied manually). Used to route
+    # straight to recording_brief when detection finds zero candidates,
+    # since analyze() requires at least one marker.
+    detected_marker_count: int | None
+
     # Output artifacts (lean references only)
     artifact_refs: Annotated[list[ArtifactRef], operator.add]
 

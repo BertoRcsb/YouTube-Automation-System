@@ -317,7 +317,7 @@ per_candidate_required_facts:
     - first_frame_contains_hook
     - captions_do_not_cover_enemy_crosshair_or_critical_hud
     - native_audio_remains_clear
-    - layout_mode_blurred_full
+    - layout_mode_honest_graphic
     - retained_fov_percent_100
     - gameplay_rect
     - no_crop_or_upscale

@@ -1,4 +1,4 @@
-.PHONY: setup dev down test test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze analyze-async analysis-status process status retry audit seo approve publish publish-local approve-run resume-run run-status publication-status monitor-video autonomous-publish autonomous-publish-help security quality architecture vidiq-auth vidiq-private-auth vidiq-doctor doctor live-shorts-prepare live-shorts-evidence live-shorts-analyze live-shorts-review live-shorts-render live-shorts-audit-render live-shorts-recording-brief live-shorts-finalize live-shorts-status live-shorts-catalog live-shorts-compose live-shorts-copy-plan live-shorts-build live-shorts-status-v3 live-shorts-graph
+.PHONY: setup dev down test test-all test-unit test-integration test-api lint format typecheck migrate migration oauth health videos inspect-video optimize-video optimize-max sync sync-async analyze analyze-async analysis-status process status retry audit seo approve publish publish-local approve-run resume-run run-status publication-status monitor-video autonomous-publish autonomous-publish-help security quality architecture vidiq-auth vidiq-private-auth vidiq-doctor doctor live-shorts-prepare live-shorts-evidence live-shorts-analyze live-shorts-review live-shorts-render live-shorts-audit-render live-shorts-recording-brief live-shorts-finalize live-shorts-status live-shorts-catalog live-shorts-compose live-shorts-copy-plan live-shorts-build live-shorts-status-v3 live-shorts-graph live-session-start live-session-status live-session-mark-short live-session-acknowledge-success
 
 setup:
 	pip install -e ".[dev]"
@@ -19,7 +19,11 @@ logs-api:
 logs-worker:
 	docker compose logs -f worker
 
-test:
+# Suíte padrão: hermética, sem Redis/Postgres/rede reais (T01). Para rodar
+# tudo, inclusive integração/e2e/api com serviços reais, use `make test-all`.
+test: test-unit
+
+test-all:
 	python3 -m pytest tests/ -v --cov=src --cov-report=term-missing
 
 test-unit:
@@ -161,7 +165,9 @@ approve:
 		echo "VIDEO_ID is required"; \
 		exit 1; \
 	fi; \
-	docker compose exec -T api python3 -m src.interfaces.cli.main approve "$$VIDEO_ID" --approved-by "$${APPROVED_BY:-manual}"
+	docker compose exec -T api python3 -m src.interfaces.cli.main approve "$$VIDEO_ID" \
+		--approved-by "$${APPROVED_BY:-manual}" \
+		$(if $(CHANGESET_ID),--changeset-id "$(CHANGESET_ID)",)
 
 # Publishes an APPROVED metadata changeset to an EXISTING YouTube video via a
 # real videos.update API call + remote verification (see `approve` target for
@@ -174,7 +180,8 @@ publish:
 		echo "VIDEO_ID is required"; \
 		exit 1; \
 	fi; \
-	docker compose exec -T api python3 -m src.interfaces.cli.main publish "$$VIDEO_ID"
+	docker compose exec -T api python3 -m src.interfaces.cli.main publish "$$VIDEO_ID" \
+		$(if $(CHANGESET_ID),--changeset-id "$(CHANGESET_ID)",)
 
 # Defaults use real AI (AI_PROVIDER=claude, ENABLE_WHISPER=true).
 # AI_PROVIDER=local and ENABLE_WHISPER=false remain available as offline/CI fallbacks.
@@ -403,3 +410,36 @@ clean:
 	find . -type d -name ".pytest_cache" -delete
 	find . -type d -name ".mypy_cache" -delete
 	find . -type d -name ".ruff_cache" -delete
+
+live-session-start:
+ifndef SESSION_ID
+	$(error SESSION_ID is required)
+endif
+ifndef CHANNEL_ID
+	$(error CHANNEL_ID is required)
+endif
+ifndef GAME
+	$(error GAME is required)
+endif
+	python3 -m src.interfaces.cli.main live-session start --session-id "$(SESSION_ID)" --channel-id "$(CHANNEL_ID)" --game "$(GAME)"
+
+live-session-status:
+ifndef SESSION_ID
+	$(error SESSION_ID is required)
+endif
+	python3 -m src.interfaces.cli.main live-session status --session-id "$(SESSION_ID)"
+
+live-session-mark-short:
+ifndef SESSION_ID
+	$(error SESSION_ID is required)
+endif
+	python3 -m src.interfaces.cli.main live-session mark-short --session-id "$(SESSION_ID)"
+
+live-session-acknowledge-success:
+ifndef SESSION_ID
+	$(error SESSION_ID is required)
+endif
+ifndef MESSAGE
+	$(error MESSAGE is required)
+endif
+	python3 -m src.interfaces.cli.main live-session acknowledge-success --session-id "$(SESSION_ID)" --message "$(MESSAGE)"

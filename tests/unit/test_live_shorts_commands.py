@@ -331,7 +331,7 @@ def test_channel_render_rejects_center_crop(
     )
 
     assert result.exit_code != 0
-    assert "requires layout_mode=blurred_full" in result.output
+    assert "requires layout_mode=honest_graphic" in result.output
 
 
 def test_render_execute_generates_truthful_hash_probe_and_qc(

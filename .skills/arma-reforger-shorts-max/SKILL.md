@@ -23,7 +23,7 @@ For research or adapting competitor mechanisms, read [references/research-and-or
 4. Analyze only v2 markers containing frame-backed hook, escalation, climax, payoff, and the 0-30 rubric.
 5. Reject every candidate below 24/30, every candidate with clarity/payoff/final legibility below 4, and every hard-gate failure.
 6. If nothing passes, generate `live-shorts recording-brief`; target one purposeful 15-30 second PS5 recording outside the live.
-7. Render approved candidates with `blurred_full`, then run `live-shorts audit-render` for source/render comparisons at hook, climax, and payoff.
+7. Render approved candidates with `honest_graphic`, then run `live-shorts audit-render` for source/render comparisons at hook, climax, and payoff.
 8. Finalize only after the complete technical, perceptual, research, metadata, and evidence gates pass. Stop at `READY_FOR_REVIEW` with `publication_authorized=false` and `remote_writes=0`. The local flow never uploads; the separate bridge accepts only the immutable report plus exact human approval. It defaults to private and permits unlisted only with explicit `--privacy-status unlisted`; public is forbidden. Never use a weak cut merely as a preview.
 
 Use the local Make targets documented in `docs/LIVE_SHORTS_PIPELINE.md`. Preserve legacy workspaces; a v2 reassessment belongs in a new workspace/package and cannot inherit an old approval.

@@ -1,5 +1,17 @@
 # Agent Instructions
 
+## Leitura obrigatória
+
+Antes de analisar, executar comandos ou editar o projeto, leia nesta ordem:
+
+1. [`origins.md`](origins.md), o contrato canônico;
+2. [`README.md`](README.md), a orientação operacional;
+3. o código relacionado à tarefa.
+
+A precedência é: regras da plataforma, instruções do sistema e segurança → ordem
+atual do proprietário → `origins.md` → README → defaults do código. Não amplie
+o escopo da ordem recebida e não reduza gates de segurança ou verificação.
+
 ## Leia primeiro: contexto operacional do canal (2026-10-30)
 
 **OBRIGATÓRIO antes de qualquer ação no canal BertoRCSBPlays:**
@@ -19,6 +31,6 @@ Leia [`docs/AGENTS_NOTES.md`](docs/AGENTS_NOTES.md) para entender:
 
 Use `.skills/youtube-max-optimizer/SKILL.md` for every real YouTube video optimization.
 
-YouTubeMaxOptimizer is mandatory before changing title, description, tags, thumbnail, edit plan, or publishing strategy for a real video. Do not optimize from metadata alone. The workflow must use real content analysis, vidIQ research, YouTube Data, YouTube Analytics when available, channel/history evidence, a persisted changeset, and a human approval gate.
+YouTubeMaxOptimizer is mandatory before changing title, description, tags, thumbnail, edit plan, or publishing strategy for a real video. Do not optimize from metadata alone. The workflow must use real content analysis, YouTube Data, YouTube Analytics when available, channel/history evidence, a persisted changeset, and a human approval gate. vidIQ is opt-in only when the owner's current order requests it; its absence never blocks the workflow.
 
-No remote YouTube write is allowed unless the user gives explicit approval after a `READY_FOR_REVIEW` report.
+No remote YouTube write is allowed unless a `READY_FOR_REVIEW` report exists and the owner gives the exact approval defined in `origins.md`: `live ativa` for the prepared live package or `publicar` for prepared session items.

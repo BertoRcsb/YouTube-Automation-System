@@ -35,7 +35,7 @@ class TestLiveTemplateDescription:
         live_desc = templates.render_description(
             live_entry,
             payoff="Test payoff",
-            server="BR-01",
+            context="Servidor: BR-01",
             cta="Test CTA"
         )
         assert "Lives todo dia às 21h no J4CKASS" in live_desc
@@ -59,7 +59,7 @@ class TestLiveTemplateDescription:
         live_desc = templates.render_description(
             live_entry,
             payoff="Test",
-            server="BR-01",
+            context="Servidor: BR-01",
             cta="Like"
         )
 
@@ -97,13 +97,13 @@ class TestLiveTemplateDescription:
         live_entry = dict(entry)
         live_entry["description_template"] = entry["live_description_template"]
 
-        # Live template has: {payoff}, {server}, {cta}, {hashtags}
-        # It doesn't have {chapters} or {context}
+        # Live template has: {payoff}, {context}, {cta}, {hashtags}
+        # It doesn't have {chapters} or {server}
         with pytest.raises(ValueError) as exc_info:
             templates.render_description(
                 live_entry,
                 payoff="Test",
-                server="BR-01",
+                context="Servidor: BR-01",
                 cta="Like",
                 hashtags="",
                 chapters="Ch1\nCh2"  # This slot is not in the live template

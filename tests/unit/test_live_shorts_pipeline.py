@@ -239,7 +239,7 @@ def _ready_inputs(
                     "metric_claims": metric_claims or [],
                 },
                 "music": music or {"mode": "none", "track_id": None},
-                "layout_mode": "blurred_full",
+                "layout_mode": "honest_graphic",
             }
         )
         output = pipeline.workspace / "renders" / f"{candidate_id}.mp4"
@@ -259,7 +259,7 @@ def _ready_inputs(
                 "candidate_id": candidate_id,
                 "passed": True,
                 "upscaled": False,
-                "layout_mode": "blurred_full",
+                "layout_mode": "honest_graphic",
                 "no_crop": True,
                 "retained_fov_percent": 100.0,
                 "gameplay_rect": {"x": 0, "y": 656, "width": 1080, "height": 608},
@@ -926,6 +926,11 @@ def test_vidiq_unavailable_requires_explicit_credit_reason(tmp_path: Path) -> No
 @pytest.mark.parametrize("live_id", ["Ag250vhucYQ", "KP8Lk2P90Uc-replay-final"])
 def test_legacy_real_workspaces_cannot_satisfy_v2_on_manual_flags_alone(live_id: str) -> None:
     root = Path("storage/live_capture") / live_id / "shorts_pipeline"
+    if not (root / "markers.json").exists():
+        pytest.skip(
+            f"local production workspace storage/live_capture/{live_id} not present "
+            "(gitignored real data, not a committed fixture; T01 hermeticity)"
+        )
     markers = json.loads((root / "markers.json").read_text(encoding="utf-8"))["markers"]
     ready = json.loads((root / "ready_for_review.json").read_text(encoding="utf-8"))
 

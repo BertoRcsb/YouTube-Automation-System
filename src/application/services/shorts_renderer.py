@@ -47,7 +47,7 @@ class ShortsRenderer:
         end_seconds: float,
         dry_run: bool = True,
         max_duration_seconds: float = 60.0,
-        layout_mode: str = "blurred_full",
+        layout_mode: str = "honest_graphic",
         subtitles_path: str | Path | None = None,
         hook_text: str | None = None,
         cta_text: str | None = None,
@@ -64,7 +64,7 @@ class ShortsRenderer:
                 f"source short edge {source_short_edge}px is below required "
                 f"{min_source_height}px"
             )
-        if layout_mode not in {"blurred_full", "center_crop"}:
+        if layout_mode not in {"honest_graphic", "center_crop", "vertical_crop"}:
             raise ShortsRenderError(f"unsupported layout_mode: {layout_mode}")
         subtitle_file = Path(subtitles_path).resolve() if subtitles_path else None
         if subtitle_file and not subtitle_file.is_file():
@@ -125,9 +125,9 @@ class ShortsRenderer:
                 "upscaled": False,
             },
             "layout_mode": layout_mode,
-            "gameplay_rect": gameplay_rect if layout_mode == "blurred_full" else None,
-            "retained_fov_percent": 100.0 if layout_mode == "blurred_full" else None,
-            "no_crop": layout_mode == "blurred_full",
+            "gameplay_rect": gameplay_rect if layout_mode == "honest_graphic" else None,
+            "retained_fov_percent": 100.0 if layout_mode == "honest_graphic" else None,
+            "no_crop": layout_mode == "honest_graphic",
             "subtitles_path": str(subtitle_file) if subtitle_file else None,
             "hook_text": hook_text,
             "cta_text": cta_text,
@@ -223,7 +223,7 @@ class ShortsRenderer:
             "segments": segments, "output_path": str(output_path),
             "duration_seconds": round(duration, 3),
             "format": {"width": output_width, "height": output_height, "fps": output_fps, "aspect_ratio": "9:16", "upscaled": False},
-            "layout_mode": "blurred_full", "retained_fov_percent": 100.0,
+            "layout_mode": "honest_graphic", "retained_fov_percent": 100.0,
             "overlays": list(overlays), "audio_censorship": list(audio_censorship),
             "transition_policy": "hard_cuts", "native_audio": True,
             "command": command, "dry_run": dry_run, "published": False,
@@ -263,9 +263,8 @@ class ShortsRenderer:
         concat_inputs = []
         for index, item in enumerate(segments):
             layout = (
-                f"split=2[bg{index}][fg{index}];[bg{index}]scale={width}:{height}:force_original_aspect_ratio=increase,"
-                f"crop={width}:{height},boxblur=30:10[blur{index}];[fg{index}]scale={width}:-2[front{index}];"
-                f"[blur{index}][front{index}]overlay=(W-w)/2:(H-h)/2,setsar=1,fps={fps:.3f}"
+                f"scale={width}:-2:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,"
+                f"setsar=1,fps={fps:.3f}"
             )
             filters.append(f"[{index}:v]setpts=PTS-STARTPTS,{layout}[v{index}]")
             filters.append(f"[{index}:a]asetpts=PTS-STARTPTS[a{index}]")
@@ -309,13 +308,12 @@ class ShortsRenderer:
                 f"scale={output_width}:{output_height}:force_original_aspect_ratio=increase,"
                 f"crop={output_width}:{output_height},setsar=1"
             )
+        elif layout_mode == "vertical_crop":
+            video_filter = f"scale={output_width}:{output_height}:force_original_aspect_ratio=increase,crop={output_width}:{output_height},setsar=1"
         else:
             video_filter = (
-                f"split=2[bg][fg];[bg]scale={output_width}:{output_height}:"
-                "force_original_aspect_ratio=increase,"
-                f"crop={output_width}:{output_height},boxblur=30:10[blur];"
-                f"[fg]scale={output_width}:-2[front];"
-                "[blur][front]overlay=(W-w)/2:(H-h)/2,setsar=1"
+                f"scale={output_width}:-2:force_original_aspect_ratio=decrease,"
+                f"pad={output_width}:{output_height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
             )
         if subtitles_path:
             escaped_path = str(subtitles_path).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
