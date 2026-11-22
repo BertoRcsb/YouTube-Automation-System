@@ -137,5 +137,11 @@ async def main() -> int:
     return 0
 
 
+try:
+    from scripts._remote_write_handoff import refuse
+except ModuleNotFoundError:
+    from _remote_write_handoff import refuse
+
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(main()))
+    refuse("schedule_relaunch_approved_shorts.py", supported="This script uploads, schedules, and deletes prior videos; deletion is not a Gateway operation.")
+

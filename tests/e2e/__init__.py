@@ -1,17 +1,45 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 from src.infrastructure.video.synthetic_video_generator import generate_test_video
+from src.application.services.authority.order_ledger import OrderLedger
+from src.domain.value_objects.owner_order import OwnerOrder
+from src.interfaces.cli.pipeline_commands import PipelineRunStore
 
 
 def make_synthetic_video(tmp_path: Path, *, duration_seconds: float = 18.0) -> Path:
     path = tmp_path / "synthetic.mp4"
     generate_test_video(str(path), duration_seconds=duration_seconds, width=1280, height=720, fps=30)
     return path
+
+
+def register_fake_publication_order(run_id: str, order_id: str) -> str:
+    """Register a local OwnerOrder bound to an approved E2E release manifest."""
+    store = PipelineRunStore(run_id)
+    package_path = Path(str(store.get("release_manifest_path"))).resolve()
+    order = OwnerOrder(
+        channel_id="UCfake",
+        target=run_id,
+        operations=frozenset({"publish", "metadata", "thumbnail", "set_privacy"}),
+        selection_policy="all_strong",
+        schedule_slots=(),
+        cost_policy="standard",
+        algorithm_versions={"e2e": "fixture"},
+        issued_at=datetime.now(UTC),
+    )
+    OrderLedger().register(
+        order_id,
+        order,
+        package_path=str(package_path),
+        payload_sha256=hashlib.sha256(package_path.read_bytes()).hexdigest(),
+    )
+    return order_id
 
 
 @dataclass

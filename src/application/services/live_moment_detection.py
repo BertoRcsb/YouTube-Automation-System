@@ -32,6 +32,9 @@ changing this module's public contract.
 from __future__ import annotations
 
 import hashlib
+import math
+import wave
+from array import array
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -330,3 +333,126 @@ async def detect_candidate_markers(
         except MomentGroundingError:
             continue
     return markers
+
+
+def audio_transient_times(audio_path: Path, *, limit: int = 20) -> list[float]:
+    """Find separated RMS onsets for visual triage. Loudness is not action evidence."""
+    try:
+        with wave.open(str(audio_path), "rb") as audio:
+            if audio.getsampwidth() != 2:
+                return []
+            step = max(1, audio.getframerate() // 2)
+            previous = 0.0
+            onsets = []
+            for index in range(math.ceil(audio.getnframes() / step)):
+                samples = array("h", audio.readframes(step))
+                if not samples:
+                    break
+                rms = math.sqrt(sum(value * value for value in samples) / len(samples))
+                if index and rms > 400 and rms > previous:
+                    onsets.append((rms - previous, index / 2))
+                previous = rms
+    except (wave.Error, EOFError):
+        return []
+
+    selected: list[float] = []
+    for _, timestamp in sorted(onsets, reverse=True):
+        if all(abs(timestamp - known) >= 12 for known in selected):
+            selected.append(timestamp)
+            if len(selected) == limit:
+                break
+    return sorted(selected)
+
+
+async def refine_action_markers(
+    *,
+    source_path: Path,
+    frame_output_dir: Path,
+    triage_markers: Sequence[dict[str, Any]],
+    transcript: str,
+    source_duration_seconds: float,
+    ai_provider: AiProvider,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> list[dict[str, Any]]:
+    """Review dense frame sequences for an observed opening and a resolved event."""
+    markers = []
+    for triage in triage_markers[:12]:
+        window = (float(triage["start"]), float(triage["end"]))
+        frames = {}
+        for index in range(int((window[1] - window[0]) * 2)):
+            timestamp = round(window[0] + index * 0.5, 3)
+            frame = extract_frame_at(
+                source_path, timestamp,
+                frame_output_dir / f"review-{timestamp:.3f}.jpg", runner=runner,
+            )
+            frames[timestamp] = frame
+
+        analysis = await ai_provider.analyze_video(
+            transcript, {"shorts_clip_review": True},
+            {"frame_samples": [
+                {"path": str(frame.path), "timestamp_seconds": ts}
+                for ts, frame in frames.items()
+            ]},
+        )
+        for scene in analysis.scenes:
+            marker = _verified_action_marker(scene, frames, source_duration_seconds)
+            if marker is None:
+                continue
+            if any(marker["start"] < item["end"] and item["start"] < marker["end"] for item in markers):
+                continue
+            markers.append(marker)
+    return markers
+
+
+def _verified_action_marker(
+    scene: dict[str, Any], frames: dict[float, GroundedFrame], duration: float,
+) -> dict[str, Any] | None:
+    category_by_event = {
+        "combat": "tactical_coordination_with_immediate_consequence",
+        "explosion": "explosion_or_destruction",
+        "elimination": "ambush_kill_or_near_death",
+        "unexpected_event": "difficult_skill_with_risk_and_resolution",
+        "epic_moment": "difficult_skill_with_risk_and_resolution",
+    }
+    try:
+        if scene["standalone"] is not True or scene["no_idle_over_2_seconds"] is not True:
+            return None
+        event = scene["event_type"]
+        category = category_by_event[event]
+        summary = scene["factual_summary"].strip()
+        scores = {key: scene["scores"][key] for key in _RUBRIC_FIELDS}
+        if not summary or any(type(value) is not int or not 0 <= value <= 5 for value in scores.values()):
+            return None
+        beats = []
+        for role in ("hook", "escalation", "climax", "payoff"):
+            observation = scene["beats"][role]
+            frame = frames[float(observation["timestamp_seconds"])]
+            description = observation["description"].strip()
+            if not description:
+                return None
+            beats.append({
+                "type": role, "timestamp": frame.timestamp_seconds,
+                "observed_description": description,
+                "frame_path": str(frame.path), "frame_sha256": frame.sha256,
+            })
+        start, escalation, climax, payoff = [beat["timestamp"] for beat in beats]
+        if not start < escalation < climax < payoff or len({beat["observed_description"] for beat in beats}) != 4:
+            return None
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+    return {
+        "start": start, "end": min(duration, payoff + 0.5),
+        "event_type": event, "factual_summary": summary,
+        "enemy_visible": scene.get("enemy_visible") is True,
+        "threat": event in {"combat", "explosion", "elimination"},
+        "payoff": True, "humor": False, "visual_beats": beats,
+        "event_rubric": {
+            "category": category, "scores": scores, "total": sum(scores.values()),
+            "hard_gates": {
+                "event_by_1_5_seconds": True, "no_idle_over_2_seconds": True,
+                "visual_evidence_complete": True,
+            },
+            "rejection_reasons": [],
+        },
+    }

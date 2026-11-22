@@ -28,5 +28,10 @@ async def main() -> None:
         print(json.dumps({"video_id": video_id, "title": title, "status": "deleted" if not check.get("items") else "still_present"}, ensure_ascii=False), flush=True)
 
 
+try:
+    from scripts._remote_write_handoff import refuse
+except ModuleNotFoundError:
+    from _remote_write_handoff import refuse
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    refuse("delete_live_batch_uploads.py", supported="Remote deletion is not represented by PublicationGateway.")

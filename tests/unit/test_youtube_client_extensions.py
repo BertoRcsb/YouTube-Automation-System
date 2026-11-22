@@ -135,12 +135,15 @@ class TestYouTubeClientExtensions:
         assert body["status"]["publishAt"] == "2099-01-02T15:00:00Z"
 
     @pytest.mark.asyncio
-    async def test_schedule_video_rejects_published_video(self, client, mock_service):
+    async def test_schedule_video_rejects_already_scheduled_video(self, client, mock_service):
+        # snippet.publishedAt is always set to the upload time by YouTube, even
+        # for private videos -- it must NOT be treated as "already published".
+        # The real signal that this video is already scheduled is status.publishAt.
         mock_service.videos.return_value.list.return_value.execute.return_value = {
             "items": [{
                 "snippet": {"publishedAt": "2026-01-01T00:00:00Z"},
-                "status": {"privacyStatus": "private"},
+                "status": {"privacyStatus": "private", "publishAt": "2026-01-02T00:00:00Z"},
             }]
         }
-        with pytest.raises(YouTubeApiError, match="already been published"):
+        with pytest.raises(YouTubeApiError, match="already been scheduled"):
             await client.schedule_video("vid1", "2099-01-02T12:00:00-03:00")

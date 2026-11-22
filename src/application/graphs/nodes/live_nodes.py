@@ -13,22 +13,25 @@ import json
 from pathlib import Path
 from typing import Any
 
+from src.application.graphs.state import RunState
+from src.application.ports.ai_provider import AiProvider
+from src.application.services.live_moment_detection import (
+    GroundedFrame,
+    audio_transient_times,
+    detect_candidate_markers,
+    extract_frame_at,
+    refine_action_markers,
+)
 from src.application.services.live_shorts_pipeline import (
     LiveShortsPipeline,
     PipelineGateError,
     _research_evidence_ids,
 )
+from src.application.services.shorts_perceptual_qc import measure_audio, measure_sharpness
+from src.application.services.shorts_renderer import ShortsRenderer
 from src.application.services.shorts_visual_evidence import (
     ShortsVisualEvidence,
-    sha256_file,
 )
-from src.application.services.shorts_renderer import ShortsRenderer
-from src.application.services.live_moment_detection import (
-    GroundedFrame,
-    detect_candidate_markers,
-)
-from src.application.ports.ai_provider import AiProvider
-from src.application.graphs.state import RunState
 
 
 def _pipeline_for(live_id: str, state: RunState) -> LiveShortsPipeline:
@@ -105,11 +108,28 @@ def _make_transcriber():
 
 
 def _make_ai_provider() -> AiProvider:
-    """Factory for the moment-detection AI provider, overridable in tests."""
-    from src.infrastructure.ai.claude_vision_provider import ClaudeVisionProvider
+    """Factory for the moment-detection AI provider, overridable in tests.
+
+    Defaults to Gemini (via GeminiMomentProvider, an AiProvider adapter built
+    specifically as the fallback moment-detection provider "when no valid
+    Anthropic API key is available" -- see its module docstring). Set
+    LIVE_GRAPH_AI_PROVIDER=anthropic to use Claude instead once a valid
+    anthropic_api_key secret is configured again.
+    """
+    import os
+
     from src.infrastructure.secrets import get_secret_provider
 
-    return ClaudeVisionProvider(get_secret_provider())
+    provider_name = os.getenv("LIVE_GRAPH_AI_PROVIDER", "gemini").strip().lower()
+    if provider_name in ("anthropic", "claude"):
+        from src.infrastructure.ai.claude_vision_provider import ClaudeVisionProvider
+
+        return ClaudeVisionProvider(get_secret_provider())
+
+    from src.infrastructure.ai.gemini_moment_provider import GeminiMomentProvider
+    from src.infrastructure.ai.gemini_providers import GeminiVisionProvider
+
+    return GeminiMomentProvider(GeminiVisionProvider(get_secret_provider()))
 
 
 def _make_frame_runner():
@@ -155,7 +175,7 @@ async def node_detect_markers(state: RunState) -> dict[str, Any]:
     extractor = _make_frame_extractor()
     frame_dir = pipeline.workspace / "sampling_frames"
     samples, _interval = extractor.extract_frames(
-        str(source_path), str(frame_dir), max_frames=40, video_duration=duration
+        str(source_path), str(frame_dir), max_frames=20, video_duration=duration
     )
     sampled_frames = [
         GroundedFrame(
@@ -167,20 +187,39 @@ async def node_detect_markers(state: RunState) -> dict[str, Any]:
     ]
 
     audio_path = pipeline.workspace / "sampling_audio.wav"
-    extractor.extract_audio(str(source_path), str(audio_path))
+    if not audio_path.is_file():
+        extractor.extract_audio(str(source_path), str(audio_path))
+    runner = _make_frame_runner()
+    sampled_frames.extend(
+        extract_frame_at(source_path, timestamp, frame_dir / f"audio-{timestamp:.3f}.jpg", runner=runner)
+        for timestamp in audio_transient_times(audio_path)
+        if timestamp < duration
+        and not any(abs(timestamp - frame.timestamp_seconds) < 0.25 for frame in sampled_frames)
+    )
+    sampled_frames.sort(key=lambda frame: frame.timestamp_seconds)
     transcript_result = _make_transcriber().transcribe(str(audio_path))
 
-    markers = await detect_candidate_markers(
+    provider = _make_ai_provider()
+    triage = await detect_candidate_markers(
         source_path=source_path,
         frame_output_dir=pipeline.workspace / "detected_frames",
         sampled_frames=sampled_frames,
         transcript=transcript_result.full_text,
         source_duration_seconds=duration,
-        ai_provider=_make_ai_provider(),
+        ai_provider=provider,
         metadata={},
         runner=_make_frame_runner(),
     )
 
+    markers = await refine_action_markers(
+        source_path=source_path,
+        frame_output_dir=pipeline.workspace / "action_review_frames",
+        triage_markers=triage,
+        transcript=transcript_result.full_text,
+        source_duration_seconds=duration,
+        ai_provider=provider,
+        runner=_make_frame_runner(),
+    )
     if not markers:
         return {"detected_marker_count": 0}
 
@@ -251,6 +290,11 @@ async def node_analyze(state: RunState) -> dict[str, Any]:
 
     candidates_doc = pipeline._read_json(pipeline.workspace / "candidates.json", required=True)
     candidates = candidates_doc.get("candidates", [])
+    media_game = str(state.get("game", "")).strip()
+    if media_game:
+        for candidate in candidates:
+            candidate["game"] = media_game
+        pipeline._write_json(pipeline.workspace / "candidates.json", candidates_doc)
     eligible = [c for c in candidates if c.get("eligible")]
 
     candidates_sha = _sha256_file(pipeline.workspace / "candidates.json")
@@ -263,17 +307,138 @@ async def node_analyze(state: RunState) -> dict[str, Any]:
 
 
 async def node_review(state: RunState) -> dict[str, Any]:
-    """Record visual review decisions (manual step simulation).
+    """Audit machine-checkable media evidence, then require human decisions.
 
-    For now, accepts review template as-is. In production, this is where
-    a human manually reviews and fills in the review_decisions.json.
+    This is a human-in-the-loop gate: a person runs
+    `live-shorts review LIVE_ID --decisions <file>` (which persists
+    review_decisions.json via LiveShortsPipeline.record_visual_review)
+    before the graph may continue. This node only ever reads that real
+    artifact back; it never fabricates or waives a review. If no decisions
+    file exists yet for this live, it populates state["blockers"] instead
+    of silently letting an un-reviewed candidate proceed as though a human
+    had reviewed it.
 
     Returns:
-        Partial state dict (no-op for now).
+        Partial state dict with:
+        - reviewed_candidate_ids: list[str] (candidate_ids with a recorded
+          decision), only set when a decisions file was found
+        - review_decisions_sha256: str (hash of review_decisions.json),
+          only set when a decisions file was found
+        - blockers: list[str] (non-empty only when the decisions file is
+          missing)
     """
-    # This is a manual step in the real workflow. The graph pauses here
-    # for human input. For now, we just acknowledge the state.
-    return {}
+    live_id = state["live_id"]
+    pipeline = _pipeline_for(live_id, state)
+    source = pipeline._read_json(pipeline.workspace / "source.json", required=True)
+    candidates_doc = pipeline._read_json(pipeline.workspace / "candidates.json", required=False) or {}
+    machine_results = []
+    blockers = []
+    source_path = Path(str(source.get("path", ""))).expanduser().resolve()
+    if not source_path.is_file() or _sha256_file(source_path) != source.get("sha256"):
+        blockers.append(f"AUTOMATED_SOURCE_EVIDENCE_INVALID:{live_id}")
+    for candidate in candidates_doc.get("candidates", []):
+        candidate_id = str(candidate.get("candidate_id", ""))
+        duration = float(source.get("probe", {}).get("duration_seconds", 0))
+        timestamps_ok = (
+            0 <= float(candidate.get("start", -1)) < float(candidate.get("end", -1)) <= duration
+            and all(
+                float(beat.get("timestamp", -1)) >= float(candidate["start"])
+                and float(beat.get("timestamp", duration + 1)) <= float(candidate["end"])
+                for beat in candidate.get("visual_beats", [])
+            )
+        )
+        frame_checks = []
+        for index, beat in enumerate(candidate.get("visual_beats", [])):
+            stored_frame = Path(str(beat.get("frame_path", ""))).expanduser()
+            timestamp = float(beat.get("timestamp", -1))
+            stored_frame_ok = (
+                stored_frame.is_file()
+                and _sha256_file(stored_frame) == beat.get("frame_sha256")
+                and beat.get("source_sha256") == source.get("sha256")
+            )
+            extracted_frame_ok = False
+            if stored_frame_ok and 0 <= timestamp <= duration and source_path.is_file():
+                check_path = (
+                    pipeline.workspace / "automated_review_frames"
+                    / f"{candidate_id}-{index:02d}.jpg"
+                )
+                try:
+                    extracted = extract_frame_at(source_path, timestamp, check_path)
+                    extracted_frame_ok = extracted.sha256 == beat.get("frame_sha256")
+                except Exception:  # surfaced as a failed evidence gate
+                    extracted_frame_ok = False
+            frame_checks.append(stored_frame_ok and extracted_frame_ok)
+        frames_ok = bool(frame_checks) and all(frame_checks)
+        passed = bool(source_path.is_file()) and timestamps_ok and frames_ok
+        machine_results.append({
+            "candidate_id": candidate_id,
+            "source_sha256": source.get("sha256"),
+            "candidate_interval_seconds": {
+                "start": candidate.get("start"), "end": candidate.get("end"),
+            },
+            "visual_beats": [
+                {
+                    "type": beat.get("type"),
+                    "timestamp_seconds": beat.get("timestamp"),
+                    "frame_path": beat.get("frame_path"),
+                    "frame_sha256": beat.get("frame_sha256"),
+                    "source_sha256": beat.get("source_sha256"),
+                }
+                for beat in candidate.get("visual_beats", [])
+            ],
+            "source_hash_verified": bool(source_path.is_file()) and _sha256_file(source_path) == source.get("sha256"),
+            "timestamps_within_source_and_candidate": timestamps_ok,
+            "source_frames_reextracted_at_timestamps": frames_ok,
+            "uncertainty": {
+                "semantic_event_and_payoff": "REQUIRES_HUMAN_REVIEW",
+                "audio_clarity_and_context": "REQUIRES_HUMAN_REVIEW",
+                "timestamp_precision": "SECONDS_FROM_SOURCE; frame identity verified by SHA-256",
+                "machine_evidence_limitations": [
+                    "Frame hashes establish file identity, not interpretation.",
+                    "Automated checks do not establish that the event is understandable or valuable.",
+                ],
+            },
+            "render_qc": "PENDING_RENDER" if not (pipeline.workspace / "renders" / f"{candidate_id}.mp4").is_file() else "REQUIRES_RENDER_AUDIT",
+            "passed": passed,
+        })
+        if not passed:
+            blockers.append(f"AUTOMATED_MEDIA_EVIDENCE_FAILED:{candidate_id}")
+    pipeline._write_json(pipeline.workspace / "automated_media_review.json", {
+        "schema_version": 1, "live_id": live_id,
+        "review_type": "machine_verification_only",
+        "human_review_performed": False,
+        "remote_writes": 0,
+        "candidates": machine_results,
+    })
+    decisions_path = pipeline.workspace / "review_decisions.json"
+
+    if not decisions_path.exists():
+        return {
+            "automated_review_path": str((pipeline.workspace / "automated_media_review.json").resolve()),
+            "blockers": blockers + [
+                f"REVIEW_DECISIONS_MISSING:{live_id}: run `live-shorts review "
+                f"{live_id} --decisions <file>` before continuing; the graph "
+                "never treats an un-reviewed candidate as reviewed."
+            ],
+        }
+
+    decisions_doc = pipeline._read_json(decisions_path, required=True)
+    if decisions_doc.get("live_id") not in (None, live_id):
+        return {
+            "automated_review_path": str((pipeline.workspace / "automated_media_review.json").resolve()),
+            "blockers": blockers + [f"REVIEW_DECISIONS_LIVE_ID_MISMATCH:{live_id}"],
+        }
+    reviews = decisions_doc.get("reviews", [])
+    reviewed_ids = [
+        str(item["candidate_id"]) for item in reviews if item.get("candidate_id")
+    ]
+
+    return {
+        "automated_review_path": str((pipeline.workspace / "automated_media_review.json").resolve()),
+        "review_decisions_sha256": _sha256_file(decisions_path),
+        "reviewed_candidate_ids": reviewed_ids,
+        "blockers": blockers,
+    }
 
 
 def _real_render_qc_record(
@@ -335,6 +500,9 @@ def _real_render_qc_record(
             "height": gameplay_height,
         },
         "source_sha256": source_sha256,
+        "candidate_interval_seconds": {
+            "start": candidate.get("start"), "end": candidate.get("end"),
+        },
         "output_path": str(output_path),
         "render_sha256": _sha256_file(output_path),
         "width": width,
@@ -373,8 +541,25 @@ async def node_render(state: RunState) -> dict[str, Any]:
     candidates_doc = pipeline._read_json(pipeline.workspace / "candidates.json", required=True)
     candidates = {c["candidate_id"]: c for c in candidates_doc.get("candidates", [])}
 
-    review_template = pipeline._read_json(pipeline.workspace / "review_template.json", required=True)
-    review_items = {c["candidate_id"]: c for c in review_template.get("candidates", [])}
+    # Load real human review decisions from review_decisions.json
+    decisions_path = pipeline.workspace / "review_decisions.json"
+    if not decisions_path.exists():
+        return {
+            "blockers": [
+                f"REVIEW_DECISIONS_MISSING:{live_id}: run `live-shorts review "
+                f"{live_id} --decisions <file>` before rendering; real review "
+                "decisions must be recorded."
+            ]
+        }
+
+    decisions_doc = pipeline._read_json(decisions_path, required=True)
+    if decisions_doc.get("live_id") not in (None, live_id):
+        return {"blockers": [f"REVIEW_DECISIONS_LIVE_ID_MISMATCH:{live_id}"]}
+    decisions_by_id = {
+        review["candidate_id"]: review
+        for review in decisions_doc.get("reviews", [])
+        if review.get("candidate_id")
+    }
 
     source_document = pipeline._read_json(pipeline.workspace / "source.json", required=True)
     source_probe = source_document.get("probe", {})
@@ -393,8 +578,9 @@ async def node_render(state: RunState) -> dict[str, Any]:
     for candidate_id, candidate in candidates.items():
         if not candidate.get("eligible"):
             continue
-        review = review_items.get(candidate_id, {}).get("decision", {})
-        if not review.get("approved"):
+        # Use real review from review_decisions.json, not the placeholder
+        review = decisions_by_id.get(candidate_id, {})
+        if not (review.get("approved") is True and review.get("visual_reviewed") is True):
             continue
 
         output_dir = pipeline.workspace / "renders"
@@ -403,7 +589,16 @@ async def node_render(state: RunState) -> dict[str, Any]:
 
         # Idempotency: if the output and its QC record already exist, skip
         # re-rendering (and re-measuring) this candidate.
-        if output_path.exists() and candidate_id in render_qc_by_id:
+        prior_qc = render_qc_by_id.get(candidate_id, {})
+        if (
+            output_path.is_file()
+            and candidate_id in render_qc_by_id
+            and prior_qc.get("render_sha256") == _sha256_file(output_path)
+            and prior_qc.get("source_sha256") == source_sha256
+            and prior_qc.get("candidate_interval_seconds") == {
+                "start": candidate.get("start"), "end": candidate.get("end"),
+            }
+        ):
             rendered_ids.append(candidate_id)
             continue
 
@@ -464,37 +659,153 @@ async def node_audit_render(state: RunState) -> dict[str, Any]:
     candidates_doc = pipeline._read_json(pipeline.workspace / "candidates.json", required=True)
     candidates = {c["candidate_id"]: c for c in candidates_doc.get("candidates", [])}
 
-    review_template = pipeline._read_json(pipeline.workspace / "review_template.json", required=True)
-    review_items = {c["candidate_id"]: c for c in review_template.get("candidates", [])}
+    # Decisions must come from the persisted human-review artifact.  The
+    # review template contains candidate facts, but its embedded decision
+    # field is only a placeholder and must never authorize an audit.
+    decisions_path = pipeline.workspace / "review_decisions.json"
+    if not decisions_path.exists():
+        return {
+            "audited_candidate_ids": [],
+            "blockers": [
+                f"REVIEW_DECISIONS_MISSING:{live_id}: run `live-shorts review "
+                f"{live_id} --decisions <file>` before auditing; real review "
+                "decisions must be recorded."
+            ],
+        }
+    decisions_doc = pipeline._read_json(decisions_path, required=True)
+    if decisions_doc.get("live_id") not in (None, live_id):
+        return {
+            "audited_candidate_ids": [],
+            "blockers": [f"REVIEW_DECISIONS_LIVE_ID_MISMATCH:{live_id}"],
+        }
+    decisions_by_id = {
+        item["candidate_id"]: item
+        for item in decisions_doc.get("reviews", [])
+        if item.get("candidate_id")
+    }
 
     evidence = ShortsVisualEvidence()
     audited_ids = []
     blockers: list[str] = []
+    audit_errors: list[dict[str, str]] = []
+    generated_qc_path = pipeline.workspace / "render_qc.generated.json"
+    audited_path = pipeline.workspace / "render_qc.audited.v2.json"
+    generated_doc = pipeline._read_json(generated_qc_path, required=False) or {}
+    prior_audit_doc = pipeline._read_json(audited_path, required=False) or {}
+    source_doc = pipeline._read_json(pipeline.workspace / "source.json", required=True)
+    qc_by_id = {
+        item["candidate_id"]: item
+        for item in generated_doc.get("render_qc", [])
+        if item.get("candidate_id")
+    }
+    qc_by_id.update({
+        item["candidate_id"]: item
+        for item in prior_audit_doc.get("render_qc", [])
+        if item.get("candidate_id")
+    })
 
     for candidate_id, candidate in candidates.items():
         if not candidate.get("eligible"):
             continue
-        review = review_items.get(candidate_id, {}).get("decision", {})
-        if not review.get("approved"):
+        review = decisions_by_id.get(candidate_id, {})
+        if not (review.get("approved") is True and review.get("visual_reviewed") is True):
             continue
 
         render_path = pipeline.workspace / "renders" / f"{candidate_id}.mp4"
         if not render_path.exists():
+            reason = "render file is missing"
+            blockers.append(f"AUDIT_RENDER_MISSING:{candidate_id}")
+            audit_errors.append({"candidate_id": candidate_id, "status": "FAILED", "reason": reason})
             continue
 
         output_dir = pipeline.workspace / "render_comparisons" / candidate_id
         output_dir.mkdir(parents=True, exist_ok=True)
+        qc = qc_by_id.get(candidate_id)
 
         try:
-            _comparisons = evidence.compare_candidate(
+            if qc is None:
+                raise ValueError("measured render QC is missing")
+            if qc.get("render_sha256") != _sha256_file(render_path):
+                raise ValueError("render hash does not match measured QC")
+            if qc.get("source_sha256") != source_doc.get("sha256"):
+                raise ValueError("render QC refers to a different source hash")
+            if qc.get("candidate_interval_seconds") != {
+                "start": candidate.get("start"), "end": candidate.get("end"),
+            }:
+                raise ValueError("render QC refers to a different candidate interval")
+            comparisons = evidence.compare_candidate(
                 source=source_path,
                 render=render_path,
                 candidate=candidate,
                 output_dir=output_dir,
             )
+            hook_frames = next(item for item in comparisons if item["type"] == "hook")
+            # These are human attestations captured in review_decisions.json.
+            # Frame extraction/comparison alone cannot certify hook meaning,
+            # HUD readability, or native audio clarity.
+            required_review_checks = (
+                "first_frame_hook_verified",
+                "critical_hud_clear",
+                "native_audio_clear",
+            )
+            missing_checks = [
+                field for field in required_review_checks
+                if not isinstance(review.get(field), bool)
+            ]
+            if missing_checks:
+                raise ValueError(
+                    "human review attestations are missing: " + ", ".join(missing_checks)
+                )
+            sharpness = measure_sharpness(
+                hook_frames["source_frame_path"], hook_frames["render_frame_path"]
+            )
+            audio = measure_audio(render_path)
+            overlay_applied = False
+            hud_clear = review["critical_hud_clear"] is True
+            text_clear = (
+                review.get("text_clear_of_critical_action") is True
+                if overlay_applied else True
+            )
+            structural_ok = (
+                qc.get("upscaled") is False and qc.get("no_crop") is True
+                and qc.get("has_audio") is True and qc.get("layout_mode") == "honest_graphic"
+            )
+            qc_by_id[candidate_id] = {
+                **qc,
+                "apparent_zoom_absent": qc.get("no_crop") is True,
+                "first_frame_hook_verified": review["first_frame_hook_verified"],
+                "critical_hud_clear": hud_clear,
+                "text_clear_of_critical_action": text_clear,
+                "native_audio_clear": review["native_audio_clear"] is True and audio.acceptable,
+                "sharpness_acceptable": sharpness.acceptable,
+                "passed": bool(
+                    structural_ok and review["first_frame_hook_verified"] is True
+                    and hud_clear and text_clear
+                    and review["native_audio_clear"] is True
+                    and sharpness.acceptable and audio.acceptable
+                ),
+                "comparison_frames": comparisons,
+                "overlay_text_applied": overlay_applied,
+                "sharpness_measurement": sharpness.as_dict(),
+                "audio_measurement": audio.as_dict(),
+            }
             audited_ids.append(candidate_id)
         except Exception as exc:  # noqa: BLE001 - surfaced as a blocker, not swallowed
             blockers.append(f"AUDIT_COMPARISON_FAILED:{candidate_id}:{exc}")
+            audit_errors.append({
+                "candidate_id": candidate_id,
+                "status": "FAILED",
+                "reason": str(exc),
+            })
+
+    pipeline._write_json(audited_path, {
+        "schema_version": 2,
+        "live_id": live_id,
+        "review_decisions_sha256": _sha256_file(decisions_path),
+        "render_qc": list(qc_by_id.values()),
+        "audit_errors": audit_errors,
+        "remote_writes": 0,
+    })
 
     return {"audited_candidate_ids": audited_ids, "blockers": blockers}
 
@@ -516,7 +827,7 @@ def _load_json_from_path(path: Path) -> dict[str, Any] | None:
     try:
         with path.open("r") as f:
             return json.load(f)
-    except (json.JSONDecodeError, IOError) as e:
+    except (json.JSONDecodeError, OSError) as e:
         raise ValueError(f"Failed to load JSON from {path}: {e}") from e
 
 
@@ -540,16 +851,34 @@ async def node_finalize(state: RunState) -> dict[str, Any]:
     live_id = state["live_id"]
     pipeline = _pipeline_for(live_id, state)
 
-    # Load the review template to extract decisions
-    review_template = pipeline._read_json(pipeline.workspace / "review_template.json", required=True)
-    reviews = [{"candidate_id": c["candidate_id"], **c.get("decision", {})} for c in review_template.get("candidates", [])]
+    # Load real human review decisions from review_decisions.json
+    decisions_path = pipeline.workspace / "review_decisions.json"
+    if not decisions_path.exists():
+        return {
+            "blockers": [
+                f"REVIEW_DECISIONS_MISSING:{live_id}: run `live-shorts review "
+                f"{live_id} --decisions <file>` before finalizing; real review "
+                "decisions must be recorded."
+            ]
+        }
 
-    # Metadata is derived from the real observed facts on each candidate
-    # (never the game name as a prefix: build_ready_for_review's gate rejects
-    # titles starting with "arma reforger", per the plan's rule that the
-    # observed event — not the game — leads). A human reviewer may supply a
+    decisions_doc = pipeline._read_json(decisions_path, required=True)
+    if decisions_doc.get("live_id") not in (None, live_id):
+        return {"blockers": [f"REVIEW_DECISIONS_LIVE_ID_MISMATCH:{live_id}"]}
+    decisions_by_id = {
+        review["candidate_id"]: review
+        for review in decisions_doc.get("reviews", [])
+        if review.get("candidate_id")
+    }
+
+    # reviews list comes directly from review_decisions.json, which already has
+    # the right shape for build_ready_for_review
+    reviews = decisions_doc.get("reviews", [])
+
+    # Metadata is derived from the real observed facts on each candidate.
+    # A human reviewer may supply a
     # full override (title/description/cta/related_video_id/tags) via
-    # candidate["decision"]["metadata_override"]; fields this node cannot
+    # the metadata_override in review_decisions.json; fields this node cannot
     # independently derive from real evidence (related_video_id, tags) are
     # left absent rather than invented, so the existing fail-closed gate in
     # build_ready_for_review correctly rejects an incomplete candidate
@@ -559,13 +888,20 @@ async def node_finalize(state: RunState) -> dict[str, Any]:
     )
     research_ids = _research_evidence_ids(research_evidence_doc or {})
 
+    # Load review_template for factual candidate data (not for review decisions)
+    review_template = pipeline._read_json(pipeline.workspace / "review_template.json", required=True)
+
     metadata = []
     for candidate in review_template.get("candidates", []):
         candidate_id = candidate["candidate_id"]
-        decision = candidate.get("decision", {}) or {}
-        override = decision.get("metadata_override", {}) or {}
+        # Only build metadata for candidates that have a real review in review_decisions.json
+        real_review = decisions_by_id.get(candidate_id)
+        if not real_review:
+            continue
+        override = real_review.get("metadata_override", {}) or {}
 
         factual_summary = str(candidate.get("factual_summary", ""))
+        game = candidate.get("game") or state.get("game")
         cta = str(override.get("cta", candidate.get("cta_suggestion", "")))
         description = override.get("description")
         if not description:
@@ -574,6 +910,7 @@ async def node_finalize(state: RunState) -> dict[str, Any]:
 
         metadata_entry: dict[str, Any] = {
             "candidate_id": candidate_id,
+            "game": game,
             "title": title,
             "description": description,
             "cta": cta,
@@ -599,35 +936,36 @@ async def node_finalize(state: RunState) -> dict[str, Any]:
             metadata_entry["tags"] = override["tags"]
         metadata.append(metadata_entry)
 
-    # Render QC records: loaded from the REAL artifact produced by the CLI's
-    # render/audit_render commands (actual ffmpeg probe + human-verified review
+    # Render QC records must come from the completed audit artifact (actual
+    # ffmpeg probe + measurements + human-verified review
     # flags). Never fabricated here — a candidate with no real QC record is
     # left out and will fail the gate in build_ready_for_review() below
     # ("Render QC is missing for ..."), consistent with the plan's rule that
     # missing evidence must never be silently treated as a passing score.
     render_qc_path = pipeline.workspace / "render_qc.audited.v2.json"
     if not render_qc_path.exists():
-        render_qc_path = pipeline.workspace / "render_qc.generated.json"
-    if render_qc_path.exists():
-        render_qc_doc = pipeline._read_json(render_qc_path, required=True)
-        render_qc = list(render_qc_doc.get("render_qc", []))
-    else:
-        render_qc = []
+        return {"blockers": [f"RENDER_AUDIT_MISSING:{live_id}: audit approved renders before finalize."]}
+    render_qc_doc = pipeline._read_json(render_qc_path, required=True)
+    if render_qc_doc.get("review_decisions_sha256") != _sha256_file(decisions_path):
+        return {"blockers": [f"RENDER_AUDIT_STALE:{live_id}: review decisions changed after audit."]}
+    render_qc = list(render_qc_doc.get("render_qc", []))
 
     # Load optional research evidence and music license manifest from state or workspace.
     # State rule: state carries only paths, never content. Node loads the content.
     research_evidence = None
     music_license_manifest = None
 
-    # Check for research evidence: either from provided path in state or from workspace default
-    research_evidence_path = state.get("research_evidence_path")
-    if research_evidence_path:
-        research_evidence = _load_json_from_path(Path(research_evidence_path))
+    # Explicit paths take precedence; otherwise load the canonical workspace
+    # artifacts produced by the graph/CLI pipeline when present.
+    research_evidence_path = Path(
+        state.get("research_evidence_path") or pipeline.workspace / "research_evidence.json"
+    )
+    research_evidence = _load_json_from_path(research_evidence_path)
 
-    # Check for music license manifest: either from provided path in state or from workspace
-    music_licenses_path = state.get("music_licenses_path")
-    if music_licenses_path:
-        music_license_manifest = _load_json_from_path(Path(music_licenses_path))
+    music_licenses_path = Path(
+        state.get("music_licenses_path") or pipeline.workspace / "music_license_manifest.json"
+    )
+    music_license_manifest = _load_json_from_path(music_licenses_path)
 
     report = pipeline.build_ready_for_review(
         reviews=reviews,
@@ -657,7 +995,7 @@ async def node_recording_brief(state: RunState) -> dict[str, Any]:
     live_id = state["live_id"]
 
     pipeline = _pipeline_for(live_id, state)
-    brief = pipeline.build_recording_brief()
+    pipeline.build_recording_brief(game=state.get("game"))
 
     brief_path = pipeline.workspace / "recording_brief.json"
     return {

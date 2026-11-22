@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -91,6 +92,8 @@ def write_changeset(
     kind: str = "metadata",
     thumbnail_path: str | None = None,
     distribution: dict | None = None,
+    evidence: dict | None = None,
+    privacy_status_after: str | None = None,
 ) -> dict:
     changeset = {
         "changeset_id": f"{video_id}-{snapshot['checksum_sha256'][:12]}",
@@ -114,8 +117,17 @@ def write_changeset(
         payload = Path(thumbnail_path).read_bytes()
         changeset["after"]["thumbnail_path"] = thumbnail_path
         changeset["after"]["thumbnail_sha256"] = hashlib.sha256(payload).hexdigest()
+    if privacy_status_after is not None:
+        if privacy_status_after not in {"private", "unlisted", "public"}:
+            raise ValueError(f"Invalid privacy status: {privacy_status_after}")
+        changeset["after"]["privacyStatus"] = privacy_status_after
     if distribution:
         changeset["distribution"] = distribution
+    if evidence:
+        changeset["evidence"] = evidence
+    evidence_sources = proposal.get("evidence_sources")
+    if isinstance(evidence_sources, list) and evidence_sources:
+        changeset["evidence_sources"] = evidence_sources
     path = changeset_dir() / f"{video_id}_changeset.json"
     path.write_text(json.dumps(changeset, indent=2, ensure_ascii=False, sort_keys=True))
     changeset["path"] = str(path)
@@ -134,7 +146,7 @@ def mark_changeset_state(path: Path, changeset: dict, new_state: str, **extra) -
 
 
 def changeset_dir() -> Path:
-    path = Path("storage/changesets")
+    path = Path(os.getenv("STORAGE_PATH", "storage")) / "changesets"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -230,7 +242,7 @@ def assert_approved_manifest_unchanged(changeset: dict) -> None:
 
 
 def compare_before_to_remote(changeset: dict, remote: dict) -> list[str]:
-    from src.interfaces.cli.main import _normalize_for_comparison, _before_value
+    from src.interfaces.cli.main import _before_value, _normalize_for_comparison
 
     checks = [
         ("title", "title"),
@@ -254,7 +266,7 @@ def compare_before_to_remote(changeset: dict, remote: dict) -> list[str]:
 
 
 def verify_after_publish(changeset: dict, before_remote: dict, after_remote: dict) -> list[str]:
-    from src.interfaces.cli.main import _normalize_text, _normalize_tags, _normalize_field
+    from src.interfaces.cli.main import _normalize_field, _normalize_tags, _normalize_text
 
     approved = changeset["after"]
     errors = []
@@ -272,13 +284,20 @@ def verify_after_publish(changeset: dict, before_remote: dict, after_remote: dic
             f"approved={len(approved_tags)} missing={missing!r} extra={extra!r})"
         )
 
+    approved_privacy = approved.get("privacyStatus")
+    if approved_privacy is not None and _normalize_field(
+        after_remote.get("privacy_status"), "privacy_status"
+    ) != _normalize_field(approved_privacy, "privacy_status"):
+        errors.append("privacy_status did not match approved value")
+
     unchanged_fields = [
         "category_id",
-        "privacy_status",
         "published_at",
         "default_language",
         "default_audio_language",
     ]
+    if approved_privacy is None:
+        unchanged_fields.append("privacy_status")
     for key in unchanged_fields:
         if _normalize_field(after_remote.get(key), key) != _normalize_field(before_remote.get(key), key):
             errors.append(f"{key} changed unexpectedly")

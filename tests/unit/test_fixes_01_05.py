@@ -64,8 +64,8 @@ class TestFix01FrameCoverage:
 
     @patch("src.infrastructure.video.ffprobe.FFProbeWrapper.probe_video")
     @patch("subprocess.run")
-    def test_extract_frames_with_dynamic_interval(self, mock_run, mock_probe):
-        """Test extract_frames calculates interval when not provided."""
+    def test_extract_frames_uses_seeks_and_real_sample_timestamps(self, mock_run, mock_probe):
+        """Sparse samples seek independently and retain their source timestamps."""
         # Setup
         mock_probe_result = MagicMock(
             duration_seconds=1800.0,
@@ -93,25 +93,15 @@ class TestFix01FrameCoverage:
                 probe_result=mock_probe_result,
             )
 
-            # Verify ffmpeg was called with correct fps
-            assert mock_run.called
-            ffmpeg_cmd = mock_run.call_args[0][0]
-            # Find fps in filter string
-            filter_arg = None
-            for i, arg in enumerate(ffmpeg_cmd):
-                if arg == "-vf" and i + 1 < len(ffmpeg_cmd):
-                    filter_arg = ffmpeg_cmd[i + 1]
-                    break
-
-            assert filter_arg is not None
-            assert "fps=" in filter_arg
-            # fps should be ~0.055 (1 / (1800 / 99) = 1 / 18.18 ≈ 0.055)
-            # Check fps is in reasonable range (0.05-0.06)
-            import re
-            fps_match = re.search(r"fps=([\d.]+)", filter_arg)
-            assert fps_match is not None
-            fps_value = float(fps_match.group(1))
-            assert 0.05 < fps_value < 0.06, f"Expected fps ~0.055, got {fps_value}"
+            assert mock_run.call_count == 100
+            first_cmd = mock_run.call_args_list[0].args[0]
+            second_cmd = mock_run.call_args_list[1].args[0]
+            assert first_cmd[first_cmd.index("-ss") + 1] == "0.000000"
+            assert second_cmd[first_cmd.index("-ss") + 1] == "18.181818"
+            samples, interval = result
+            assert interval == pytest.approx(1800 / 99)
+            assert samples[0].timestamp_seconds == 0
+            assert samples[-1].timestamp_seconds == pytest.approx(1800)
 
 
 @pytest.mark.unit
@@ -336,8 +326,8 @@ class TestFix04ProxyForHighResolution:
                 max_frames=10,
             )
 
-            # Verify only one call (frames extraction, no proxy)
-            assert mock_run.call_count == 1
+            # Ten independently sought samples, with no proxy creation.
+            assert mock_run.call_count == 10
 
     def test_4k_detection_threshold(self):
         """Test 4K is correctly detected at threshold (3840x2160)."""

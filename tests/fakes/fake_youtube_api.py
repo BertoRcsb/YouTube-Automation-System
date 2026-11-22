@@ -42,6 +42,8 @@ class FakeYouTubeApi:
         self._videos: dict[str, dict] = {}
         # Track source_sha256 to video_id for idempotency
         self._sha256_to_video_id: dict[str, str] = {}
+        self._pending_thumbnail_paths: dict[str, str] = {}
+        self._playlists: dict[str, set[str]] = {}
 
     def authenticated_channel_id(self) -> str:
         """Return the authenticated channel ID."""
@@ -98,6 +100,9 @@ class FakeYouTubeApi:
         # Return a shallow copy to simulate GET from remote API
         return copy(self._videos[video_id])
 
+    def stage_thumbnail(self, video_id: str, image_path: str) -> None:
+        self._pending_thumbnail_paths[video_id] = image_path
+
     def update_metadata(self, video_id: str, *, metadata: dict) -> None:
         """Update video metadata with shallow merge.
 
@@ -131,6 +136,9 @@ class FakeYouTubeApi:
             raise KeyError(f"Video {video_id} not found")
 
         self._videos[video_id]["thumbnail_sha256"] = thumbnail_sha256
+        url = f"https://thumbnail.invalid/{thumbnail_sha256}"
+        self._videos[video_id]["thumbnail_remote_urls"] = [url]
+        self._videos[video_id]["thumbnail_set_remote_urls"] = [url]
 
     def schedule_publish(self, video_id: str, *, publish_at_utc: str) -> None:
         """Schedule a video for publication at a specific UTC time.
@@ -155,6 +163,17 @@ class FakeYouTubeApi:
         # Store scheduled publish time and ensure video remains private
         video["scheduled_publish_at_utc"] = publish_at_utc
         video["privacy_status"] = "private"
+
+    def set_privacy(self, video_id: str, *, privacy_status: str) -> None:
+        if privacy_status not in {"private", "unlisted", "public"}:
+            raise ValueError(f"invalid privacy status: {privacy_status}")
+        self._videos[video_id]["privacy_status"] = privacy_status
+
+    def add_to_playlist(self, playlist_id: str, video_id: str) -> None:
+        self._playlists.setdefault(playlist_id, set()).add(video_id)
+
+    def video_in_playlist(self, playlist_id: str, video_id: str) -> bool:
+        return video_id in self._playlists.get(playlist_id, set())
 
     def get_video_status(self, video_id: str) -> str:
         """Get video processing status.

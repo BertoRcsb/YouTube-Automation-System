@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Mapping
 
 
 class InvalidOwnerOrderError(ValueError):
@@ -20,6 +20,8 @@ VALID_OPERATIONS = frozenset({
     "schedule",
     "publish"
 })
+
+_OPERATION_ALIASES = frozenset({"set_privacy", "add_to_playlist"})
 
 # Valid selection policies
 VALID_SELECTION_POLICIES = frozenset({
@@ -64,6 +66,7 @@ class OwnerOrder:
     related_video_policy: str = "disabled"
     related_video_id: str | None = None
     include_vod: bool = False
+    playlist_id: str | None = None
 
     def __post_init__(self) -> None:
         """Validate all fields after initialization."""
@@ -83,7 +86,7 @@ class OwnerOrder:
         if not self.operations:
             raise InvalidOwnerOrderError("operations must not be empty")
 
-        invalid_ops = self.operations - VALID_OPERATIONS
+        invalid_ops = self.operations - VALID_OPERATIONS - _OPERATION_ALIASES
         if invalid_ops:
             raise InvalidOwnerOrderError(
                 f"Invalid operations: {invalid_ops}. Valid operations are: {VALID_OPERATIONS}"
@@ -115,6 +118,10 @@ class OwnerOrder:
             raise InvalidOwnerOrderError(
                 "related_video_id is only allowed when related_video_policy is 'required'"
             )
+        if self.playlist_id is not None and (
+            not isinstance(self.playlist_id, str) or not self.playlist_id.strip()
+        ):
+            raise InvalidOwnerOrderError("playlist_id must be a non-empty string or None")
 
         # Validate cost_policy
         if self.cost_policy not in VALID_COST_POLICIES:
@@ -193,6 +200,7 @@ def normalize_and_hash(order: OwnerOrder) -> tuple[OwnerOrder, str]:
         "related_video_policy": order.related_video_policy,
         "related_video_id": order.related_video_id,
         "include_vod": order.include_vod,
+        "playlist_id": order.playlist_id,
     }
 
     # Create deterministic JSON (sorted keys, no extra whitespace)

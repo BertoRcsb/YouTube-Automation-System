@@ -285,6 +285,10 @@ async def _video_id_mode(
     if not do_apply:
         return
 
+    from src.application.services.publication.legacy_write_gate import reject_legacy_remote_write
+
+    reject_legacy_remote_write("thumbnail studio apply")
+
     old_bytes: bytes | None = None
     old_url = _best_thumbnail_url(details.get("thumbnails") or {})
     if old_url:
@@ -427,6 +431,10 @@ def thumbnail_apply_cmd(video_id, image_path, keep_best, yes) -> None:
             f"{' with --keep-best comparison' if keep_best else ''}. Re-run with --yes to execute."
         )
         return
+
+    from src.application.services.publication.legacy_write_gate import reject_legacy_remote_write
+
+    reject_legacy_remote_write("thumbnail apply")
 
     async def _do_apply() -> None:
         yt = await _build_youtube_client_async()

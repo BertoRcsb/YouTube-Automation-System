@@ -83,5 +83,11 @@ async def main() -> int:
     return 0
 
 
+try:
+    from scripts._remote_write_handoff import refuse
+except ModuleNotFoundError:
+    from _remote_write_handoff import refuse
+
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(main()))
+    refuse("reschedule_approved_shorts_today.py", supported="Schedule changes must use a registered OrderLedger order and Gateway schedule operation.")
+

@@ -38,5 +38,11 @@ async def main() -> None:
         print(json.dumps({"video_id": video_id, "title": title, "privacy": status.get("privacyStatus"), "publishAt": status.get("publishAt")}, ensure_ascii=False), flush=True)
 
 
+try:
+    from scripts._remote_write_handoff import refuse
+except ModuleNotFoundError:
+    from _remote_write_handoff import refuse
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    refuse("cancel_live_batch.py", supported="Unschedule/privacy changes are not a Gateway operation.")
+

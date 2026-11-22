@@ -25,6 +25,15 @@ games:
       {hashtags}
     tags_base: ["arma reforger ps5", "arma reforger", "arma reforger brasil", "arma reforger gameplay", "arma reforger gameplay em portugues", "arma reforger milsim", "arma reforger ao vivo", "arma reforger pve", "arma reforger pvp", "arma reforger crossplay", "milsim", "milsim brasil", "simulador militar", "servidor brasileiro", "servidor j4ckass", "j4ckass", "gameplay ps5", "tactical shooter", "combate tático"]
     hashtags: ["#ArmaReforger", "#PS5", "#MilSim"]
+    # Shorts-specific packaging (src/application/services/shorts_metadata_generator.py).
+    # Kept distinct from the generic `hashtags`/`title_patterns` above (those feed
+    # longform/live titles and descriptions, a different gate and budget) and set to
+    # the exact values this module hardcoded before it became config-driven, so
+    # Arma Reforger Shorts output is unchanged byte-for-byte.
+    shorts_title_prefix: "ARMA REFORGER PS5: "
+    shorts_title_strip_prefixes: ["arma reforger ps5:", "arma reforger ps5", "arma reforger:", "arma reforger"]
+    shorts_hashtags: ["#armareforger", "#armareforgerps5", "#ps5", "#shorts", "#fps", "#milsim", "#gameplay", "#games", "#gaming", "#guerra", "#squad"]
+    shorts_recording_objective: "Demonstrar uma ação de Arma Reforger com resultado legível"
     playlist_title: "Arma Reforger PS5"
     comment_cta: "Qual foi o melhor momento? Capítulos no vídeo."
     thumbnail:

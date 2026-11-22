@@ -19,6 +19,7 @@ for a cryptographic remote proof.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -83,13 +84,21 @@ class YouTubeRemoteWriteApi:
                 "title": resource.get("title"),
                 "description": resource.get("description"),
                 "tags": resource.get("tags") or [],
+                "category_id": resource.get("category_id"),
                 "default_language": resource.get("default_language"),
                 "default_audio_language": resource.get("default_audio_language"),
             },
             "privacy_status": resource.get("privacy_status"),
             "source_sha256": attested.get("source_sha256"),
             "thumbnail_sha256": attested.get("thumbnail_sha256"),
-            "scheduled_publish_at_utc": attested.get("scheduled_publish_at_utc"),
+            "thumbnail_remote_urls": sorted(
+                value.get("url") for value in (resource.get("thumbnails") or {}).values()
+                if value.get("url")
+            ),
+            "thumbnail_set_remote_urls": attested.get("thumbnail_set_remote_urls", []),
+            # schedule verification must come from YouTube readback, never
+            # from the local attestation sidecar.
+            "scheduled_publish_at_utc": resource.get("scheduled_publish_at_utc"),
         }
 
     def update_metadata(self, video_id: str, *, metadata: dict) -> None:
@@ -100,6 +109,7 @@ class YouTubeRemoteWriteApi:
                 title=str(metadata.get("title", current.get("title") or "")),
                 description=str(metadata.get("description", current.get("description") or "")),
                 tags=list(metadata.get("tags", current.get("tags") or [])),
+                category_id=metadata.get("category_id", current.get("category_id")),
                 default_language=metadata.get("default_language", current.get("default_language")),
                 default_audio_language=metadata.get(
                     "default_audio_language", current.get("default_audio_language")
@@ -114,11 +124,25 @@ class YouTubeRemoteWriteApi:
                 "no thumbnail file path staged for this video_id; call "
                 "stage_thumbnail(video_id, image_path) before apply()"
             )
-        asyncio.run(self.client.set_thumbnail(video_id, image_path))
+        if hashlib.sha256(Path(image_path).read_bytes()).hexdigest() != thumbnail_sha256:
+            raise ValueError("thumbnail file changed before the Gateway uploaded it")
+        response = asyncio.run(self.client.set_thumbnail(video_id, image_path))
         record = self._attestations.setdefault(video_id, {"source_sha256": None})
         record["thumbnail_sha256"] = thumbnail_sha256
+        record["thumbnail_set_remote_urls"] = sorted(
+            value.get("url") for value in response.get("items", []) if value.get("url")
+        )
         record.pop("_pending_thumbnail_path", None)
         self._save_attestations()
+
+    def set_privacy(self, video_id: str, *, privacy_status: str) -> None:
+        asyncio.run(self.client.update_video_privacy(video_id, privacy_status))
+
+    def add_to_playlist(self, playlist_id: str, video_id: str) -> None:
+        asyncio.run(self.client.add_to_playlist(playlist_id, video_id))
+
+    def video_in_playlist(self, playlist_id: str, video_id: str) -> bool:
+        return asyncio.run(self.client.video_in_playlist(playlist_id, video_id))
 
     def schedule_publish(self, video_id: str, *, publish_at_utc: str) -> None:
         asyncio.run(self.client.schedule_video(video_id, publish_at_utc))
@@ -134,12 +158,7 @@ class YouTubeRemoteWriteApi:
         return "processing"
 
     def stage_thumbnail(self, video_id: str, image_path: str) -> None:
-        """Record the local image file `set_thumbnail` should upload for `video_id`.
-
-        Required because the `RemoteWriteApi` Protocol's `set_thumbnail` only
-        carries a hash, not a path -- the gateway was designed against the
-        fake, which never touches a real file.
-        """
+        """Stage a path only when invoked by PublicationGateway."""
         record = self._attestations.setdefault(video_id, {"source_sha256": None})
         record["_pending_thumbnail_path"] = str(image_path)
         self._save_attestations()

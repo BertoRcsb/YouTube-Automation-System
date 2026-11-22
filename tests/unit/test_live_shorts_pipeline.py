@@ -600,6 +600,26 @@ def test_metadata_requires_valid_related_video_id(
         )
 
 
+def test_title_leading_with_the_game_name_is_rejected(tmp_path: Path) -> None:
+    """The title gate uses the candidate's configured per-media game profile."""
+    pipeline = _pipeline(tmp_path)
+    source_document = pipeline.capture(_source(tmp_path))
+    template = pipeline.analyze(_markers(tmp_path), research_evidence=_research())
+    candidates_doc = pipeline._read_json(pipeline.workspace / "candidates.json", required=True)
+    for candidate in candidates_doc["candidates"]:
+        candidate["game"] = "Arma Reforger"
+    pipeline._write_json(pipeline.workspace / "candidates.json", candidates_doc)
+    reviews, metadata, render_qc = _ready_inputs(pipeline, source_document, template)
+    metadata[0]["title"] = "Arma Reforger: " + metadata[0]["title"]
+
+    with pytest.raises(PipelineGateError, match="using Arma Reforger as context"):
+        pipeline.build_ready_for_review(
+            reviews=reviews,
+            metadata=metadata,
+            render_qc=render_qc,
+        )
+
+
 @pytest.mark.parametrize(
     ("captured_at", "message"),
     [
@@ -691,7 +711,7 @@ def test_first_frame_hook_is_derived_from_beats_not_from_a_typed_flag() -> None:
     """A late hook must be rejected even when the QC flag claims it was verified."""
     from src.application.services.live_shorts_pipeline import _hook_is_immediate
 
-    immediate = {"start": 10.0, "visual_beats": [{"type": "hook", "timestamp": 11.0}]}
+    immediate = {"start": 10.0, "visual_beats": [{"type": "hook", "timestamp": 10.9}]}
     late = {"start": 10.0, "visual_beats": [{"type": "hook", "timestamp": 14.0}]}
     missing = {"start": 10.0, "visual_beats": [{"type": "climax", "timestamp": 11.0}]}
 

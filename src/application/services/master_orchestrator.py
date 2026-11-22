@@ -13,9 +13,9 @@ that is T10. This module only establishes the Master's own authorized path.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
+from src.application.services.authority.order_ledger import OrderLedger, OrderLedgerError
 from src.application.services.model_router import DecisionKind, ModelRouter
 from src.application.services.write_barrier import (
     MasterAuthorization,
@@ -42,17 +42,20 @@ class MasterOrchestrator:
     """
 
     model_router: ModelRouter
+    order_ledger: OrderLedger = field(default_factory=OrderLedger)
     schema_validators: Mapping[str, Callable[[Mapping[str, Any]], bool]] = field(
         default_factory=dict
     )
     _active_order_hash: str | None = field(default=None, init=False, repr=False)
     _consumed_next_live_once: bool = field(default=False, init=False, repr=False)
 
-    def accept_order(self, order: OwnerOrder) -> MasterAuthorization:
-        """Validate and accept an OwnerOrder, issuing a MasterAuthorization.
+    def accept_order(self, order: OwnerOrder, *, order_id: str) -> MasterAuthorization:
+        """Accept an already registered owner order and retrieve its token.
 
-        A `next_live_once` order can only ever be accepted once per
-        MasterOrchestrator instance.
+        This method cannot create or register authorization. The supplied
+        order must match the persisted OrderLedger record, and its reviewed
+        package must still pass the ledger's integrity check. A
+        `next_live_once` order can only be accepted once per orchestrator.
         """
         if order.is_next_live_once() and self._consumed_next_live_once:
             raise OrderAlreadyConsumedError(
@@ -60,14 +63,37 @@ class MasterOrchestrator:
             )
 
         _, order_hash = normalize_and_hash(order)
+        record, _ = self.order_ledger.load_package(order_id)
+        if record["owner_order_hash"] != order_hash:
+            raise OrderLedgerError(
+                f"order {order_id} does not match the persisted owner order"
+            )
+        authorization = self.order_ledger.authorization_for(order_id)
+        operation_by_owner_operation = {
+            "metadata": "update_metadata",
+            "thumbnail": "set_thumbnail",
+            "publish": "upload_private",
+            "schedule": "schedule_publish",
+        }
+        ledger_operation = next(
+            (
+                operation_by_owner_operation[operation]
+                for operation in order.operations
+                if operation in operation_by_owner_operation
+            ),
+            None,
+        )
+        if ledger_operation is None:
+            raise OrderLedgerError(
+                f"order {order_id} has no operation recognized by OrderLedger"
+            )
+        self.order_ledger.check(
+            authorization, channel_id=order.channel_id, operation=ledger_operation
+        )
         self._active_order_hash = order_hash
         if order.is_next_live_once():
             self._consumed_next_live_once = True
-
-        return MasterAuthorization(
-            owner_order_hash=order_hash,
-            granted_at=datetime.now(timezone.utc),
-        )
+        return authorization
 
     def model_for(self, decision_kind: DecisionKind, escalate: bool = False) -> str:
         """Delegate to the ModelRouter for which model to use."""
@@ -100,7 +126,8 @@ class MasterOrchestrator:
 
         This is the ONLY place state mutation happens, and it is gated by
         `@require_master_authorization`: it refuses to run without a valid
-        `MasterAuthorization` issued by `accept_order`.
+        `MasterAuthorization` retrieved from the persisted `OrderLedger` by
+        `accept_order`.
         """
         if result.status != "accepted":
             raise ValueError("only accepted results may be committed to state")

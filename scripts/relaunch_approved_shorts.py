@@ -192,9 +192,11 @@ async def main() -> int:
     return 0
 
 
+try:
+    from scripts._remote_write_handoff import refuse
+except ModuleNotFoundError:
+    from _remote_write_handoff import refuse
+
 if __name__ == "__main__":
-    try:
-        raise SystemExit(asyncio.run(main()))
-    except Exception as exc:
-        print(f"RELAUNCH_FAILED: {exc}", file=sys.stderr)
-        raise
+    refuse("relaunch_approved_shorts.py", supported="This script replaces and deletes remote videos and promotes replacements publicly; neither delete nor public promotion is a Gateway operation.")
+

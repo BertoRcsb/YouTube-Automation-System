@@ -107,5 +107,11 @@ async def main() -> None:
         }, ensure_ascii=False), flush=True)
 
 
+try:
+    from scripts._remote_write_handoff import refuse
+except ModuleNotFoundError:
+    from _remote_write_handoff import refuse
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    refuse("upload_schedule_live_batch_v2.py", supported="Historical upload and schedule batches have no current OrderLedger package; reprepare through the canonical session CLI.")
+

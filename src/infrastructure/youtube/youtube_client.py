@@ -305,15 +305,16 @@ class YouTubeClient(YouTubeGatewayPort):
         try:
             current = await self.get_video_resource(video_id)
             current_snippet = current.get("snippet", {})
-            snippet = {
-                "title": title,
-                "description": description,
-                "tags": tags,
-                "categoryId": category_id or current_snippet.get("categoryId"),
-            }
-            snippet["defaultLanguage"] = default_language or current_snippet.get("defaultLanguage")
-            snippet["defaultAudioLanguage"] = default_audio_language or current_snippet.get("defaultAudioLanguage")
-            snippet = {key: value for key, value in snippet.items() if value is not None}
+            # videos.update replaces the supplied snippet. Preserve every
+            # field returned by YouTube and overlay only caller-specified values.
+            snippet = dict(current_snippet)
+            snippet.update({"title": title, "description": description, "tags": tags})
+            if category_id is not None:
+                snippet["categoryId"] = category_id
+            if default_language is not None:
+                snippet["defaultLanguage"] = default_language
+            if default_audio_language is not None:
+                snippet["defaultAudioLanguage"] = default_audio_language
 
             request = self.service.videos().update(
                 part="snippet",
@@ -501,8 +502,11 @@ class YouTubeClient(YouTubeGatewayPort):
             status = dict(item.get("status", {}))
             if status.get("privacyStatus") != "private":
                 raise YouTubeApiError("Only private videos can be scheduled")
-            if item.get("snippet", {}).get("publishedAt"):
-                raise YouTubeApiError("Video has already been published")
+            # snippet.publishedAt is always set to the upload time, even for
+            # private videos -- it is not a "made public" signal. The real
+            # already-scheduled/published indicator is status.publishAt.
+            if status.get("publishAt"):
+                raise YouTubeApiError("Video has already been scheduled")
             status["privacyStatus"] = "private"
             status["publishAt"] = scheduled.astimezone(UTC).isoformat().replace("+00:00", "Z")
             response = await asyncio.to_thread(
@@ -533,6 +537,7 @@ class YouTubeClient(YouTubeGatewayPort):
             processing = items[0].get("processingDetails", {})
             return {
                 "privacy_status": status.get("privacyStatus"),
+                "scheduled_publish_at_utc": status.get("publishAt"),
                 "upload_status": status.get("uploadStatus"),
                 "processing_status": processing.get("processingStatus"),
                 "failure_reason": status.get("failureReason"),
@@ -698,6 +703,25 @@ class YouTubeClient(YouTubeGatewayPort):
         except Exception as e:
             logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to add video to playlist: {e}") from e
+
+    async def video_in_playlist(self, playlist_id: str, video_id: str) -> bool:
+        """Read back playlist membership using the real playlistItems API."""
+        next_page_token = None
+        while True:
+            response = await asyncio.to_thread(
+                self.service.playlistItems().list(
+                    part="contentDetails", playlistId=playlist_id, maxResults=50,
+                    pageToken=next_page_token,
+                ).execute
+            )
+            if any(
+                item.get("contentDetails", {}).get("videoId") == video_id
+                for item in response.get("items", [])
+            ):
+                return True
+            next_page_token = response.get("nextPageToken")
+            if not next_page_token:
+                return False
 
     async def insert_comment(self, video_id: str, text: str) -> str:
         """Insert a top-level comment on a video; returns the comment thread id."""

@@ -39,7 +39,7 @@ class PublicationIntent:
     - channel_id: non-empty string (YouTube channel ID)
     - source_id: non-empty string (live_id or video_id of origin)
     - candidate_id: non-empty string (identifier for this candidate within source)
-    - operation: one of {"upload_private", "update_metadata", "set_thumbnail", "schedule_publish"}
+    - operation: one of {"upload_private", "update_metadata", "set_thumbnail", "schedule_publish", "set_privacy", "add_to_playlist"}
     - source_hashes: non-empty tuple of SHA256 hex strings (content/media involved)
     - render_sha256: optional SHA256 hex of rendered thumbnail bytes
     - thumbnail_sha256: optional SHA256 hex of final thumbnail
@@ -58,7 +58,10 @@ class PublicationIntent:
     channel_id: str
     source_id: str
     candidate_id: str
-    operation: Literal["upload_private", "update_metadata", "set_thumbnail", "schedule_publish"]
+    operation: Literal[
+        "upload_private", "update_metadata", "set_thumbnail", "schedule_publish",
+        "set_privacy", "add_to_playlist",
+    ]
     source_hashes: tuple[str, ...]
     render_sha256: str | None = None
     thumbnail_sha256: str | None = None
@@ -67,6 +70,9 @@ class PublicationIntent:
     privacy_status: Literal["private", "unlisted", "public"] = "private"
     related_video_policy: Literal["disabled", "required"] = "disabled"
     related_video_id: str | None = None
+    thumbnail_path: str | None = None
+    playlist_id: str | None = None
+    order_id: str | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def __post_init__(self) -> None:
@@ -78,6 +84,8 @@ class PublicationIntent:
         # Validate owner_order_hash
         if not self.owner_order_hash or not isinstance(self.owner_order_hash, str):
             raise InvalidPublicationIntentError("owner_order_hash must be a non-empty string")
+        if self.order_id is not None and (not isinstance(self.order_id, str) or not self.order_id.strip()):
+            raise InvalidPublicationIntentError("order_id must be a non-empty string or None")
 
         # Validate channel_id
         if not self.channel_id or not isinstance(self.channel_id, str):
@@ -92,7 +100,10 @@ class PublicationIntent:
             raise InvalidPublicationIntentError("candidate_id must be a non-empty string")
 
         # Validate operation (type checking is handled by Literal, but we validate the value)
-        valid_operations = {"upload_private", "update_metadata", "set_thumbnail", "schedule_publish"}
+        valid_operations = {
+            "upload_private", "update_metadata", "set_thumbnail", "schedule_publish",
+            "set_privacy", "add_to_playlist",
+        }
         if self.operation not in valid_operations:
             raise InvalidPublicationIntentError(
                 f"operation must be one of {valid_operations}, got '{self.operation}'"
@@ -160,6 +171,20 @@ class PublicationIntent:
             raise InvalidPublicationIntentError(
                 "related_video_id is only allowed when related_video_policy is 'required'"
             )
+
+        if self.operation == "set_thumbnail":
+            if not self.thumbnail_path:
+                raise InvalidPublicationIntentError("set_thumbnail requires thumbnail_path")
+            if not self.thumbnail_sha256:
+                raise InvalidPublicationIntentError("set_thumbnail requires thumbnail_sha256")
+        elif self.thumbnail_path is not None:
+            raise InvalidPublicationIntentError("thumbnail_path is only valid for set_thumbnail")
+
+        if self.operation == "add_to_playlist":
+            if not self.playlist_id:
+                raise InvalidPublicationIntentError("add_to_playlist requires playlist_id")
+        elif self.playlist_id is not None:
+            raise InvalidPublicationIntentError("playlist_id is only valid for add_to_playlist")
 
         # Validate created_at
         if not isinstance(self.created_at, datetime):
@@ -260,12 +285,15 @@ def idempotency_key(intent: PublicationIntent) -> str:
     """
     # Concatenate the four key fields with a fixed separator
     key_components = [
+        intent.order_id or "",
         intent.channel_id,
         intent.source_id,
         intent.candidate_id,
         intent.operation,
         intent.related_video_policy,
         intent.related_video_id or "",
+        intent.privacy_status if intent.operation == "set_privacy" else "",
+        intent.playlist_id or "",
     ]
 
     key_string = "|".join(key_components)

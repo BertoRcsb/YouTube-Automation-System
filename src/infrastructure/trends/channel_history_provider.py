@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import structlog
 
 from src.domain.entities.evidence import EvidenceRecord, EvidenceSource, EvidenceStatus
@@ -45,7 +47,10 @@ class ChannelHistoryProvider:
                     source=EvidenceSource.CHANNEL_HISTORY,
                     status=EvidenceStatus.EMPTY,
                     video_id=video_id,
-                    payload={},
+                    payload={
+                        "provider": "ChannelHistoryProvider",
+                        "fetched_at": datetime.now(UTC).isoformat(),
+                    },
                     confidence=0.0,
                     provider="ChannelHistoryProvider",
                 )
@@ -55,6 +60,8 @@ class ChannelHistoryProvider:
             enriched = await self.client.enrich_video_metadata(video_ids) if video_ids else {}
 
             payload = {
+                "provider": "ChannelHistoryProvider",
+                "fetched_at": datetime.now(UTC).isoformat(),
                 "channel": channel.name,
                 "channel_id": channel.youtube_channel_id,
                 "subscriber_count": channel.subscriber_count,
@@ -64,8 +71,8 @@ class ChannelHistoryProvider:
                     {
                         "video_id": video_data.youtube_video_id,
                         "title": video_data.title,
-                        "views": video_data.view_count or 0,
-                        "likes": video_data.like_count or 0,
+                        "views": video_data.view_count,
+                        "likes": video_data.like_count,
                         "published_at": video_data.published_at,
                     }
                     for video_data in enriched.values()
@@ -144,8 +151,9 @@ class WebTrendProvider:
                 {
                     "video_id": video_data.youtube_video_id,
                     "title": video_data.title,
-                    "views": video_data.view_count or 0,
-                    "likes": video_data.like_count or 0,
+                    "views": video_data.view_count,
+                    "likes": video_data.like_count,
+                    "duration_seconds": video_data.duration_seconds,
                     "published_at": video_data.published_at,
                 }
                 for video_data in enriched.values()

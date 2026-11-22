@@ -24,6 +24,7 @@ from src.application.services.short_composition import (
     _cta_action_categories,
     select_cta,
 )
+from src.application.services.shorts_experiment import MIN_SCORE, score_candidate
 from src.infrastructure.video.ffprobe import FFProbeWrapper, VideoProbeResult
 
 
@@ -172,6 +173,30 @@ def _max_hashtags() -> int:
     return value if value > 0 else _DEFAULT_MAX_HASHTAGS
 
 
+def _game_entry_for(game: str | None) -> Mapping[str, Any]:
+    """Resolve the per-media game entry or configured generic defaults."""
+    from src.application.services.series_templates import SeriesTemplates
+
+    templates = SeriesTemplates.load()
+    return templates.match(game) or dict(templates.defaults)
+
+
+def _game_display_name(game: str | None) -> str:
+    entry = _game_entry_for(game)
+    return str(entry.get("display_name", "")).strip()
+
+
+def _default_recording_objective(game: str | None) -> str:
+    entry = _game_entry_for(game)
+    objective = str(entry.get("shorts_recording_objective", "")).strip()
+    if objective:
+        return objective
+    display_name = str(entry.get("display_name", "")).strip()
+    if display_name:
+        return f"Demonstrar uma ação de {display_name} com resultado legível"
+    return "Demonstrar uma ação com resultado legível"
+
+
 def _hook_is_immediate(candidate: Mapping[str, Any]) -> bool:
     """True when the hook beat lands within 1.5s of the candidate start."""
     try:
@@ -185,7 +210,7 @@ def _hook_is_immediate(candidate: Mapping[str, Any]) -> bool:
             timestamp = float(beat["timestamp"])
         except (KeyError, TypeError, ValueError):
             return False
-        return -0.05 <= timestamp - start <= 1.5
+        return 0 <= timestamp - start < 1
     return False
 
 _CONTEXT_STOP_WORDS = {
@@ -330,7 +355,13 @@ class LiveShortsPipeline:
         candidate_ids = [candidate["candidate_id"] for candidate in candidates]
         if len(candidate_ids) != len(set(candidate_ids)):
             raise PipelineGateError("Duplicate markers produce the same candidate evidence")
-        candidates.sort(key=lambda item: (-item["score"], item["start"], item["candidate_id"]))
+        ledger_path = self.workspace.parent.parent.parent / "working" / "shorts_performance.json"
+        ledger = self._read_json(ledger_path, required=False)
+        preferred_event = (ledger or {}).get("experiment", {}).get("preferred_event_for_ties")
+        candidates.sort(key=lambda item: (
+            -item["weighted_score"]["score"], -item["score"],
+            item["event_type"] != preferred_event, item["start"], item["candidate_id"],
+        ))
         for rank, candidate in enumerate(candidates, start=1):
             candidate["rank"] = rank
 
@@ -343,7 +374,10 @@ class LiveShortsPipeline:
         existing = self._read_json(self.workspace / "markers.json", required=False)
         if existing is not None and _canonical_hash(existing) == _canonical_hash(markers_document):
             prior_review = self._read_json(self.workspace / "review_template.json", required=False)
-            if prior_review is not None:
+            if prior_review is not None and (
+                self.state == PipelineState.READY_FOR_REVIEW
+                or all("weighted_score" in item for item in prior_review["candidates"])
+            ):
                 return prior_review
         elif self.state == PipelineState.READY_FOR_REVIEW:
             raise PipelineGateError("READY_FOR_REVIEW markers are immutable")
@@ -594,10 +628,17 @@ class LiveShortsPipeline:
     def build_recording_brief(
         self,
         *,
-        objective: str = "Demonstrar uma ação de Arma Reforger com resultado legível",
+        objective: str | None = None,
         category: str = "controlled_comparison_or_test",
+        game: str | None = None,
     ) -> dict[str, Any]:
-        """Persist a 15-30s PS5 recording plan when no live marker reaches 24/30."""
+        """Persist a 15-30s PS5 recording plan when no live marker reaches 24/30.
+
+        `objective` defaults to the matched `game`'s shorts_recording_objective
+        in series_templates.yaml (or a generic "Demonstrar uma ação de
+        {game} com resultado legível" when the config has none), falling
+        back to a generic objective when `game` is absent.
+        """
 
         candidate_document = self._read_json(self.workspace / "candidates.json", required=True)
         eligible = [item for item in candidate_document.get("candidates", []) if item.get("eligible")]
@@ -606,8 +647,9 @@ class LiveShortsPipeline:
         normalized_category = _slug(category)
         if normalized_category not in _ACCEPTED_EVENT_CATEGORIES:
             raise PipelineGateError("Recording brief category is not accepted")
+        resolved_objective = objective if objective else _default_recording_objective(game)
         brief = RecordingBrief(
-            objective=objective.strip(),
+            objective=resolved_objective.strip(),
             preparation=(
                 "Gravar no PS5 em 1080p/60 quando disponível",
                 "Escolher local e alvo com leitura visual imediata",
@@ -664,6 +706,7 @@ class LiveShortsPipeline:
         hook_delay = None if hook is None else round(float(hook["timestamp"]) - marker.start, 3)
 
         hard_gates = rubric["hard_gates"]
+        weighted = score_candidate(rubric["scores"], hook_delay=hook_delay)
         rubric_passes = (
             rubric["total"] >= 24
             and rubric["scores"]["clarity"] >= 4
@@ -678,6 +721,9 @@ class LiveShortsPipeline:
             not explicitly_weak
             and visual_arc_complete
             and starts_in_time
+            and weighted["action_in_first_second"]
+            and weighted["score"] >= MIN_SCORE
+            and marker.payoff
             and rubric_passes
             and not beat_rejections
             and not rubric_rejections
@@ -712,6 +758,10 @@ class LiveShortsPipeline:
             rejection_reasons.append("VISUAL_ARC_INCOMPLETE")
         if not starts_in_time:
             rejection_reasons.append("EVENT_DOES_NOT_START_WITHIN_1_5_SECONDS")
+        if not weighted["action_in_first_second"]:
+            rejection_reasons.append("NO_ACTION_IN_FIRST_SECOND")
+        if weighted["score"] < MIN_SCORE:
+            rejection_reasons.append("WEIGHTED_SCORE_BELOW_80")
         if rubric["total"] < 24:
             rejection_reasons.append("RUBRIC_BELOW_24")
         for field in ("clarity", "payoff", "final_legibility"):
@@ -731,6 +781,7 @@ class LiveShortsPipeline:
         marker_evidence_id = f"marker:{candidate_id}"
         return {
             "candidate_id": candidate_id,
+            "game": source.get("game"),
             "start": marker.start,
             "end": marker.end,
             "duration_seconds": duration,
@@ -749,6 +800,7 @@ class LiveShortsPipeline:
             "visual_evidence_ids": [beat["evidence_id"] for beat in beats],
             "event_rubric": rubric,
             "hook_delay_seconds": hook_delay,
+            "weighted_score": weighted,
             "score": score,
             "eligible": eligible,
             "rejection_reasons": rejection_reasons,
@@ -923,9 +975,10 @@ class LiveShortsPipeline:
                 f"BertoRCSBPlays Shorts require layout_mode=honest_graphic for "
                 f"{candidate['candidate_id']}"
             )
-        if title.lower().startswith("arma reforger"):
+        display_name = _game_display_name(candidate.get("game"))
+        if display_name and title.casefold().startswith(display_name.casefold()):
             raise PipelineGateError(
-                f"Title must start with the observed event, using Arma Reforger as context for "
+                f"Title must start with the observed event, using {display_name} as context for "
                 f"{candidate['candidate_id']}"
             )
         hashtag_count = len(_HASHTAG_PATTERN.findall(description))

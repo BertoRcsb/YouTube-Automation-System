@@ -263,3 +263,45 @@ depois um tema documentado entre lives e, sem ganho narrativo, mantém eventos
 fortes separados. `build` persiste alternativas, fontes/hashes, copy directions,
 overlays, censura, stickers locais e o pacote final. O estado terminal continua
 `READY_FOR_REVIEW`, com `publication_authorized=false` e `remote_writes=0`.
+
+## Experimento de ação imediata e frequência
+
+De 20/11 a 03/12/2026, o planejamento usa no máximo dois Shorts por dia, às
+11h e 19h de Brasília. A publicação continua vinculada à aprovação `publicar`
+do pacote exato. O planejador normal de Shorts exige uma leitura atual do
+canal durante o experimento para evitar conflitos com envios existentes.
+
+A captura concluída chama `live-shorts collect LIVE_ID SOURCE`. A coleta usa
+quadros distribuídos e picos de áudio para levantar hipóteses. Uma segunda
+análise visual usa quadros de meio em meio segundo para identificar início,
+progressão, clímax e consequência. Áudio e transcrição servem de contexto.
+A régua pondera impacto no primeiro segundo (30), retenção (25), ação (20),
+qualidade audiovisual (15) e engajamento (10). Candidatos abaixo de 80,
+dependentes de contexto ou com desfecho ausente ficam fora. O fluxo gera
+prévias locais dos melhores candidatos, com áudio nativo e capa de um quadro
+de ação disponível. O pacote final ainda pede revisão de metadados e de
+identidade visual, incluindo a referência Geek Jogos quando fornecida. O vidIQ
+apoia pesquisa de SEO quando houver acesso e créditos.
+
+O Short do BMP de 06/11 é uma hipótese editorial informada pelo proprietário
+(1.189 visualizações, um inscrito, nove tags e abertura imediata). O registro
+dele fica fora da comparação quantitativa até haver idade de medição verificável.
+
+O timer `shorts-experiment.timer` verifica a cada cinco minutos se há Shorts
+confirmados no Studio e no recibo de agendamento com checkpoints de 24, 48 ou
+168 horas. Os dados vão para `storage/working/shorts_performance.json`. A API
+de Analytics agrega por data do Pacífico. Esses dados são guardados como
+contexto diário e a comparação de idade usa somente observações feitas no
+checkpoint, com tolerância de até 15 minutos. Exibições no feed e percentual
+que escolheu assistir podem ser importados de observações do Studio quando
+houver evidência da idade correspondente.
+
+Para incorporar observações históricas da coorte de quatro por dia ou dados
+do Studio, use `python3 -m scripts.monitor_shorts_experiment --import-snapshots ARQUIVO --report-only`.
+O JSON tem uma lista `snapshots`, com `video_id`, `format` (`short`),
+`cohort` (`four_per_day` ou `two_per_day`), `checkpoint_hours`,
+`published_at`, `observed_at`, `source` e `metrics` por observação.
+Registre as datas com fuso e preserve campos ausentes como `null`.
+O relatório compara medianas com contagens por métrica e janela. O primeiro
+relatório sai no encerramento dos 14 dias e a versão final espera os
+checkpoints de 168 horas ainda abertos.

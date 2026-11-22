@@ -66,6 +66,24 @@ class _FakeAiProvider:
         self._key_moments = key_moments
 
     async def analyze_video(self, transcript, metadata, frames_analysis=None):
+        if metadata.get("shorts_clip_review"):
+            return VideoAnalysisResult(
+                key_moments=[], pacing_issues=[], engagement_score=0.5, recommendations=[],
+                scenes=[{
+                    "event_type": "elimination",
+                    "factual_summary": "eliminou o atirador",
+                    "standalone": True, "no_idle_over_2_seconds": True, "enemy_visible": True,
+                    "scores": dict.fromkeys(
+                        ("clarity", "hook_strength", "risk", "progression", "payoff", "final_legibility"), 5,
+                    ),
+                    "beats": {
+                        "hook": {"timestamp_seconds": 20, "description": "Atirador entra no quadro"},
+                        "escalation": {"timestamp_seconds": 21, "description": "Atirador mira"},
+                        "climax": {"timestamp_seconds": 22, "description": "Disparo visível"},
+                        "payoff": {"timestamp_seconds": 23, "description": "Atirador cai"},
+                    },
+                }],
+            )
         return VideoAnalysisResult(
             key_moments=self._key_moments,
             pacing_issues=[],

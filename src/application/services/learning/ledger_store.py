@@ -1,10 +1,13 @@
 """Persistent JSON storage for learning ledgers with promotion decision recording."""
 import json
+import math
 import os
+import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .ledgers import LEDGER_NAMES, evaluate_promotion, PromotionDecision
+from .ledgers import LEDGER_NAMES, PromotionDecision, evaluate_promotion
 
 if TYPE_CHECKING:
     pass
@@ -68,8 +71,30 @@ def save_ledger(name: str, data: dict, *, base_dir: Path | str | None = None) ->
     path = ledger_path(name, base_dir=base_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    with open(path, 'w', encoding='utf-8') as f:
-        json.dump(data, f, indent=2, ensure_ascii=False, sort_keys=True)
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(data, f, indent=2, ensure_ascii=False, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temporary, path)
+        # Make the rename durable across a machine crash where the platform
+        # supports syncing directory entries.
+        try:
+            directory_fd = os.open(path.parent, os.O_RDONLY)
+        except OSError:
+            directory_fd = None
+        if directory_fd is not None:
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
 
     return path
 
@@ -141,3 +166,41 @@ def record_candidate_result(
         save_ledger(name, ledger_data, base_dir=base_dir)
 
     return decision
+
+
+def record_observation(
+    name: str,
+    key: str,
+    *,
+    value: float | int | None,
+    source: str,
+    evidence_id: str,
+    observed_at: str | datetime | None = None,
+    dimensions: dict | None = None,
+    base_dir: Path | str | None = None,
+) -> bool:
+    """Append an idempotent, provenance-bearing observation; unavailable stays null."""
+    if not key.strip() or not source.strip() or not evidence_id.strip():
+        raise ValueError("key, source, and evidence_id are required")
+    if value is not None and (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or (isinstance(value, float) and not math.isfinite(value))
+    ):
+        raise ValueError("value must be a finite number or None")
+    ledger = load_ledger(name, base_dir=base_dir)
+    record = ledger.setdefault(key, {"observations": []})
+    observations = record.setdefault("observations", [])
+    if any(item.get("evidence_id") == evidence_id for item in observations):
+        return False
+    timestamp = observed_at or datetime.now(UTC)
+    if isinstance(timestamp, datetime):
+        if timestamp.tzinfo is None:
+            raise ValueError("observed_at must be timezone-aware")
+        timestamp = timestamp.isoformat()
+    observations.append({
+        "value": value, "source": source, "evidence_id": evidence_id,
+        "observed_at": timestamp, "dimensions": dimensions or {},
+    })
+    save_ledger(name, ledger, base_dir=base_dir)
+    return True

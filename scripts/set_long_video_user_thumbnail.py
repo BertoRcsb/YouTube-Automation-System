@@ -81,5 +81,11 @@ async def main() -> None:
     print(json.dumps(result, ensure_ascii=False), flush=True)
 
 
+try:
+    from scripts._remote_write_handoff import refuse
+except ModuleNotFoundError:
+    from _remote_write_handoff import refuse
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    refuse("set_long_video_user_thumbnail.py", supported="Historical thumbnail updates must be reissued as a reviewed package and applied through the Gateway.")
+

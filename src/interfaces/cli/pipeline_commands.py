@@ -93,6 +93,7 @@ async def _run_prepare_with_engine(
     run_id: str,
     from_step: str | None = None,
     skip_vidiq: bool = False,
+    thumbnail_path: str | None = None,
 ) -> PipelineRunStore:
     """Run preparation pipeline with either legacy or graph engine.
 
@@ -113,6 +114,7 @@ async def _run_prepare_with_engine(
             run_id=run_id,
             from_step=from_step,
             skip_vidiq=skip_vidiq,
+            thumbnail_path=thumbnail_path,
         )
     elif engine == "graph":
         from src.application.graphs.vod_graph import build_prepare_graph
@@ -308,11 +310,18 @@ def _manifest_sha256(manifest: dict[str, Any]) -> str:
 def _timeline_map(store: "PipelineRunStore") -> dict[str, Any]:
     """Build a complete, ordered source-to-final map from the approved edit."""
     duration = float(store.get("duration") or 0.0)
-    keeps = sorted(
+    raw_keeps = sorted(
         (max(0.0, float(start)), min(duration, float(end)))
         for start, end in (store.get("keep_segments") or [])
-        if float(end) > float(start)
+        if float(end) > float(start) and float(end) > 0 and float(start) < duration
     )
+    keeps: list[tuple[float, float]] = []
+    for start, end in raw_keeps:
+        if end <= start:
+            continue
+        if keeps and start < keeps[-1][1]:
+            raise ValueError("KEEP segments overlap; timeline must be explicit and non-overlapping")
+        keeps.append((start, end))
     mappings: list[dict[str, Any]] = []
     source_cursor = 0.0
     final_cursor = 0.0
@@ -354,6 +363,88 @@ def _timeline_map(store: "PipelineRunStore") -> dict[str, Any]:
         "final_duration_ms": round(final_cursor * 1000),
         "mappings": mappings,
     }
+
+
+def _map_source_time(timeline: dict[str, Any], seconds: float) -> float | None:
+    for item in timeline.get("mappings", []):
+        if item.get("decision") != "KEEP":
+            continue
+        start, end = float(item["start_ms"]) / 1000, float(item["end_ms"]) / 1000
+        if start <= seconds < end:
+            return float(item["final_start_ms"]) / 1000 + seconds - start
+    return None
+
+
+def _remap_intervals(items: list[dict[str, Any]], timeline: dict[str, Any]) -> list[dict[str, Any]]:
+    """Clip source intervals to KEEP spans and express each piece on final time."""
+    mapped: list[dict[str, Any]] = []
+    for item in items:
+        pairs = (
+            ("start_seconds", "end_seconds", 1.0),
+            ("start_ms", "end_ms", 1000.0),
+            ("start", "end", 1.0),  # Legacy transcript contract: unqualified values are seconds.
+        )
+        pair = next(((start, end, scale) for start, end, scale in pairs if start in item and end in item), None)
+        if pair is None:
+            continue
+        start_key, end_key, scale = pair
+        start, end = float(item[start_key]) / scale, float(item[end_key]) / scale
+        if end <= start:
+            continue
+        for span in timeline.get("mappings", []):
+            if span.get("decision") != "KEEP":
+                continue
+            source_start, source_end = float(span["start_ms"]) / 1000, float(span["end_ms"]) / 1000
+            left, right = max(start, source_start), min(end, source_end)
+            if right <= left:
+                continue
+            final_start = float(span["final_start_ms"]) / 1000 + left - source_start
+            final_end = final_start + right - left
+            piece = dict(item)
+            piece[start_key], piece[end_key] = final_start * scale, final_end * scale
+            mapped.append(piece)
+    return mapped
+
+
+def _remap_markers(items: list[dict[str, Any]], timeline: dict[str, Any]) -> list[dict[str, Any]]:
+    mapped = []
+    for item in items:
+        fields = (("seconds", 1.0), ("timestamp_seconds", 1.0), ("start_seconds", 1.0),
+                  ("timestamp_ms", 1000.0), ("start_ms", 1000.0))
+        field = next(((key, scale) for key, scale in fields if key in item), None)
+        if field is None:
+            continue
+        key, scale = field
+        source_seconds = float(item[key]) / scale
+        final_time = _map_source_time(timeline, source_seconds)
+        if final_time is not None:
+            mapped.append({**item, key: final_time * scale, "source_seconds": source_seconds})
+    return mapped
+
+
+def _write_srt(segments: list[dict[str, Any]], output: Path) -> str | None:
+    if not segments:
+        return None
+
+    def stamp(seconds: float) -> str:
+        milliseconds = max(0, round(seconds * 1000))
+        hours, remainder = divmod(milliseconds, 3_600_000)
+        minutes, remainder = divmod(remainder, 60_000)
+        whole_seconds, millis = divmod(remainder, 1000)
+        return f"{hours:02d}:{minutes:02d}:{whole_seconds:02d},{millis:03d}"
+
+    blocks = []
+    for index, segment in enumerate(segments, 1):
+        start = float(segment.get("start", 0))
+        end = float(segment.get("end", 0))
+        text = str(segment.get("text", "")).strip()
+        if end > start and text:
+            blocks.append(f"{index}\n{stamp(start)} --> {stamp(end)}\n{text}")
+    if not blocks:
+        return None
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
+    return str(output)
 
 
 def _capability_plan(store: "PipelineRunStore") -> dict[str, Any]:
@@ -409,6 +500,11 @@ def _release_artifacts(store: "PipelineRunStore") -> tuple[Any, dict[str, str], 
         "transcript_status": store.get("transcript_status"),
         "transcript_quality": store.get("transcript_quality"),
         "key_moments": store.get("key_moments") or [],
+        "final_key_moments": store.get("final_key_moments") or [],
+        "final_pacing_markers": store.get("final_pacing_markers") or [],
+        "final_value_markers": store.get("final_value_markers") or [],
+        "final_transcript_segments": store.get("final_transcript_segments") or [],
+        "rendered_subtitles_file": store.get("rendered_subtitles_file"),
         "value_signals": store.get("value_signals") or [],
         "edit_decisions": store.get("edit_decisions") or [],
         "quality_gate": store.get("quality_gate"),
@@ -766,6 +862,7 @@ async def _run_prepare(
     run_id: str,
     from_step: str | None = None,
     skip_vidiq: bool = False,
+    thumbnail_path: str | None = None,
 ) -> PipelineRunStore:
     store = PipelineRunStore(run_id)
     source = _resolve_video_path(video_file)
@@ -787,6 +884,8 @@ async def _run_prepare(
             "optimization_level": optimization_level,
         }
     )
+    if thumbnail_path:
+        store.state["owner_thumbnail_path"] = str(Path(thumbnail_path).resolve())
     store.save()
 
     if from_step:
@@ -991,9 +1090,27 @@ async def _run_prepare(
         except Exception as exc:
             logger.warning("cleanup_after_render_skipped", error=str(exc)[:200])
 
+    timeline = store.get("timeline_map") or _timeline_map(store)
+    store.put("final_transcript_segments", _remap_intervals(store.get("transcript_segments") or [], timeline))
+    store.put("final_key_moments", _remap_markers(store.get("key_moments") or [], timeline))
+    store.put("final_pacing_markers", _remap_intervals(store.get("pacing_issues") or [], timeline))
+    store.put("final_value_markers", _remap_markers(store.get("value_signals") or [], timeline))
+    subtitles = _write_srt(
+        store.get("final_transcript_segments") or [],
+        Path(str(store.get("rendered_file"))).with_suffix(".srt"),
+    )
+    store.put("rendered_subtitles_file", subtitles)
+
     if not store.done("SEO"):
         store.mark("SEO", "RUNNING")
         seo = await _generate_seo(store, base_title, game)
+        from src.application.services.packaging_optimizer import build_chapters_from_evidence
+
+        seo["chapters"] = build_chapters_from_evidence(
+            store.get("final_transcript_segments") or [],
+            store.get("final_key_moments") or [],
+            final_duration=float(timeline.get("final_duration_ms") or 0) / 1000,
+        )
         store.put("seo", seo)
         store.put("final_title", seo["selected_title"])
         store.put("final_description", seo["description"])
@@ -1105,6 +1222,25 @@ async def _run_prepare(
         store.put("thumbnail_winner", studio_result.selected_path)
         store.put("thumbnail_winner_concept", studio_result.selected_concept)
         store.put("thumbnail_evaluation", studio_result.evaluation_payload)
+        # The owner may select an existing candidate. Re-evaluate that exact
+        # file against the final title so the report and gate share one result.
+        selected_override = store.get("owner_thumbnail_path")
+        if selected_override:
+            selected_path = Path(str(selected_override))
+            if not selected_path.is_file():
+                raise click.ClickException(f"Owner thumbnail not found: {selected_path}")
+            candidates = [c for c in store.get("thumbnails") or [] if str(c.get("path") or c.get("image_path") or "") == str(selected_path)]
+            selected_candidate = candidates[0] if candidates else {"path": str(selected_path), "concept_id": "OWNER_SELECTED", "score": 85}
+            from src.application.services.thumbnail_pipeline import build_thumbnail_evaluation
+            selected_eval = build_thumbnail_evaluation(
+                run_id=run_id, video_id=run_id, evidence_ids=[], title=str(store.get("final_title") or ""),
+                concept=selected_candidate, thumbnail_text=selected_candidate.get("text_overlay"), mobile_check=True,
+            ).payload
+            selected_eval["file"] = str(selected_path.resolve())
+            selected_eval["title"] = str(store.get("final_title") or "")
+            store.put("thumbnail_winner", str(selected_path.resolve()))
+            store.put("thumbnail_winner_concept", selected_candidate.get("concept_id") or "OWNER_SELECTED")
+            store.put("thumbnail_evaluation", selected_eval)
         store.put("package_pair_audit", studio_result.pair_audit)
         store.put(
             "thumbnail_studio",
@@ -1754,6 +1890,10 @@ def _quality_gate(store: PipelineRunStore) -> list[str]:
     thumbnail_score = (thumbnail_eval.get("gate") or {}).get("score") or thumbnail_eval.get("score")
     if thumbnail_score is not None and float(thumbnail_score) < 85:
         problems.append("THUMBNAIL_SCORE_BELOW_85")
+    if thumbnail_eval and (thumbnail_eval.get("gate") or {}).get("pass") is not True:
+        gate = thumbnail_eval.get("gate") or {}
+        failed = gate.get("failed_criteria") or gate.get("reasons") or ["thumbnail gate returned pass=false"]
+        problems.append("THUMBNAIL_EVALUATION_FAILED: " + ", ".join(map(str, failed)))
     if not store.get("edit_decisions"):
         problems.append("EDIT_PLAN_MISSING")
     if str(store.state.get("optimization_level", "MAX")).upper() == "MAX":
@@ -1797,7 +1937,7 @@ def _quality_gate(store: PipelineRunStore) -> list[str]:
         for chapter in (store.get("seo") or {}).get("chapters") or []:
             seconds = chapter.get("seconds")
             if seconds is None:
-                seconds = chapter.get("start_seconds", chapter.get("start_time_seconds"))
+                seconds = chapter.get("start_seconds", chapter.get("start_time_seconds", chapter.get("start_time")))
             if seconds is not None and (float(seconds) < 0 or float(seconds) > final_duration):
                 problems.append("CHAPTER_TIMESTAMP_OUT_OF_RANGE")
                 break
@@ -1905,6 +2045,9 @@ def _build_ready_report(store: PipelineRunStore) -> str:
 
 
 async def _run_remote(run_id: str) -> PipelineRunStore:
+    from src.application.services.publication.legacy_write_gate import reject_legacy_remote_write
+
+    reject_legacy_remote_write("pipeline upload/metadata/thumbnail/privacy")
     from src.infrastructure.youtube.youtube_client import YouTubeClient
     from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
     from src.interfaces.cli.main import _has_write_scope, get_secret_provider
@@ -2612,8 +2755,10 @@ def pipeline_attach_existing(run_id: str, video_id: str) -> None:
 @click.option("--title", default=None)
 @click.option("--run-id", default=None)
 @click.option("--skip-vidiq", is_flag=True, default=False)
+@click.option("--thumbnail", "thumbnail_path", type=click.Path(exists=True, dir_okay=False), default=None,
+              help="Use this owner-selected thumbnail and evaluate this exact file.")
 @click.option("--auto-publish/--no-auto-publish", default=False, hidden=True)
-def publish_local(video_path, final_privacy, optimization_level, game, title, run_id, skip_vidiq, auto_publish):
+def publish_local(video_path, final_privacy, optimization_level, game, title, run_id, skip_vidiq, thumbnail_path, auto_publish):
     """Prepare a local video and publish it after QUALITY_GATE PASS when enabled."""
     rid = run_id or uuid.uuid4().hex[:12]
     click.echo(f"RUN_ID: {rid}")
@@ -2626,6 +2771,7 @@ def publish_local(video_path, final_privacy, optimization_level, game, title, ru
             title=title,
             run_id=rid,
             skip_vidiq=skip_vidiq,
+            thumbnail_path=thumbnail_path,
         )
     )
     if auto_publish:
@@ -2670,8 +2816,9 @@ def approve_run(run_id: str, approved_by: str):
 
 @click.command(name="resume-run")
 @click.argument("run_id")
+@click.option("--order-id", default=None, help="OwnerOrder previamente registrada para este run.")
 @click.option("--engine", default="legacy", type=click.Choice(["legacy", "graph"]), help="Pipeline engine: legacy or graph-based")
-def resume_run(run_id: str, engine: str):
+def resume_run(run_id: str, order_id: str | None, engine: str):
     """Resume approved remote publication or incomplete work."""
     store = PipelineRunStore(run_id)
     if not store.done("READY_FOR_REVIEW"):
@@ -2687,10 +2834,161 @@ def resume_run(run_id: str, engine: str):
                 game=str(store.state.get("game") or ""),
                 title=None,
                 run_id=run_id,
+                thumbnail_path=store.state.get("owner_thumbnail_path"),
             )
         )
         return
-    asyncio.run(_run_remote_with_engine(engine=engine, run_id=run_id))
+    if not order_id:
+        raise click.ClickException("Remote publication requires --order-id from a previously registered OwnerOrder")
+    _publish_run_via_gateway(run_id=run_id, order_id=order_id)
+
+
+def _publish_run_via_gateway(*, run_id: str, order_id: str) -> PipelineRunStore:
+    """Publish one reviewed local release under a previously registered order."""
+    from src.application.services.authority.order_ledger import OrderLedger, OrderLedgerError
+    from src.application.services.publication.publication_gateway import PublicationGateway
+    from src.domain.value_objects.publication_intent import PublicationIntent
+    from src.infrastructure.youtube.remote_write_api import YouTubeRemoteWriteApi
+    from src.infrastructure.youtube.youtube_client import YouTubeClient
+    from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
+    from src.interfaces.cli.main import _has_write_scope, get_secret_provider
+
+    store = PipelineRunStore(run_id)
+    if not store.done("READY_FOR_REVIEW") or not store.state.get("approval", {}).get("approved"):
+        raise click.ClickException("Run must be READY_FOR_REVIEW and locally approved")
+    _verify_release(store)
+    approval = store.state["approval"]
+    if approval.get("manifest_sha256") != _manifest_sha256(_publication_manifest(store)):
+        raise click.ClickException("Approved publication manifest changed")
+    ledger = OrderLedger()
+    try:
+        order_record, package_text = ledger.load_package(order_id)
+        authorization = ledger.authorization_for(order_id)
+    except OrderLedgerError as exc:
+        raise click.ClickException(str(exc)) from exc
+    manifest_path = Path(str(store.get("release_manifest_path"))).resolve()
+    if Path(str(order_record.get("package_path"))).resolve() != manifest_path:
+        raise click.ClickException("OwnerOrder package must be this run's immutable release manifest")
+    if order_record.get("target") != run_id or order_record.get("channel_id") == "":
+        raise click.ClickException("OwnerOrder destination must match this run and a concrete channel")
+    expected_channel = os.getenv("YOUTUBE_EXPECTED_CHANNEL_ID", "").strip()
+    if expected_channel and order_record["channel_id"] != expected_channel:
+        raise click.ClickException("OwnerOrder channel does not match YOUTUBE_EXPECTED_CHANNEL_ID")
+    try:
+        release_package = json.loads(package_text)
+    except json.JSONDecodeError as exc:
+        raise click.ClickException("OwnerOrder package is not a valid release manifest") from exc
+    if not store.get("release_id") or approval.get("release_id") != store.get("release_id"):
+        raise click.ClickException("Approved release_id does not match this run")
+    if (
+        release_package.get("release_id") != store.get("release_id")
+        or release_package.get("run_id") != run_id
+    ):
+        raise click.ClickException("OwnerOrder manifest identity does not match the reviewed run")
+
+    video_path = Path(str(store.get("rendered_file") or ""))
+    thumbnail_path = Path(str(store.get("thumbnail_winner") or ""))
+    if not video_path.is_file() or not thumbnail_path.is_file():
+        raise click.ClickException("Reviewed render or thumbnail is missing")
+    source_hash = _file_sha256(video_path)
+    thumbnail_hash = _file_sha256(thumbnail_path)
+    metadata = {
+        "file_path": str(video_path.resolve()),
+        "title": store.get("final_title"),
+        "description": store.get("final_description"),
+        "tags": store.get("final_tags") or [],
+        "category_id": str(store.get("category_id") or "20"),
+        "default_language": store.get("language") or (store.get("content_identity") or {}).get("language"),
+        "default_audio_language": store.get("audio_language") or (store.get("content_identity") or {}).get("language"),
+    }
+    if not metadata["title"] or metadata["description"] is None:
+        raise click.ClickException("Reviewed metadata intent is incomplete")
+    privacy = str(release_package.get("privacy_status") or "")
+    if privacy not in {"private", "unlisted", "public"}:
+        raise click.ClickException("Release manifest has no valid final privacy")
+
+    credentials = asyncio.run(YouTubeOAuthClient(get_secret_provider()).get_authenticated_service())
+    if not _has_write_scope(credentials):
+        raise click.ClickException("YouTube OAuth token lacks write scope")
+    client = YouTubeClient(credentials)
+    channel = asyncio.run(client.get_authenticated_channel())
+    if channel.youtube_channel_id != order_record["channel_id"]:
+        raise click.ClickException("Authenticated channel does not match OwnerOrder channel")
+    api = YouTubeRemoteWriteApi(
+        client=client,
+        channel_id=channel.youtube_channel_id,
+        attestation_path=_storage() / "publication" / "attestations.json",
+    )
+    gateway = PublicationGateway(
+        api=api,
+        expected_channel_id=order_record["channel_id"],
+        order_ledger=ledger,
+        receipt_root=_storage() / "publication" / "receipts",
+    )
+    required_ops = {"publish", "metadata", "thumbnail"}
+    if privacy != "private":
+        required_ops.add("set_privacy")
+    if not required_ops.issubset(set(order_record.get("operations", []))):
+        raise click.ClickException("OwnerOrder does not authorize every required publication intent")
+    playlist_id = order_record.get("playlist_id")
+    if playlist_id and "add_to_playlist" not in order_record.get("operations", []):
+        raise click.ClickException("OwnerOrder playlist_id requires add_to_playlist authorization")
+
+    common = dict(
+        order_id=order_id,
+        owner_order_hash=authorization.owner_order_hash,
+        channel_id=order_record["channel_id"],
+        source_id=run_id,
+        candidate_id=run_id,
+        source_hashes=(source_hash,),
+    )
+    upload = PublicationIntent(**common, operation="upload_private", metadata_payload=metadata)
+    try:
+        receipt = gateway.apply(upload, authorization=authorization)
+        if not receipt.remote_video_id:
+            raise click.ClickException("Upload receipt has no remote video ID")
+        store.put("youtube_video_id", receipt.remote_video_id)
+        store.put("publication_order_id", order_id)
+        store.put("publication_receipt", receipt.__dict__)
+        store.save()
+
+        video_id = receipt.remote_video_id
+        metadata_payload = {key: value for key, value in metadata.items() if key != "file_path"}
+        meta_intent = PublicationIntent(**common, operation="update_metadata", metadata_payload=metadata_payload)
+        meta_receipt = gateway.apply(meta_intent, authorization=authorization)
+        if not meta_receipt.readback_matches:
+            raise click.ClickException("Metadata readback failed")
+        thumb_intent = PublicationIntent(
+            **common, operation="set_thumbnail", thumbnail_path=str(thumbnail_path.resolve()),
+            thumbnail_sha256=thumbnail_hash,
+        )
+        thumb_receipt = gateway.apply(thumb_intent, authorization=authorization)
+        if not thumb_receipt.readback_matches:
+            raise click.ClickException("Thumbnail readback failed")
+        if privacy != "private":
+            privacy_intent = PublicationIntent(
+                **common, operation="set_privacy", privacy_status=privacy,
+            )
+            privacy_receipt = gateway.apply(privacy_intent, authorization=authorization)
+            if not privacy_receipt.readback_matches:
+                raise click.ClickException("Privacy readback failed")
+        if playlist_id:
+            playlist_intent = PublicationIntent(
+                **common, operation="add_to_playlist", playlist_id=str(playlist_id),
+            )
+            playlist_receipt = gateway.apply(playlist_intent, authorization=authorization)
+            if not playlist_receipt.readback_matches:
+                raise click.ClickException("Playlist membership readback failed")
+        ledger.finalize(order_id)
+        store.mark("PUBLISH", "DONE", order_id=order_id, video_id=video_id)
+        store.put("publication_reconciled", True)
+        click.echo(f"VERIFIED: https://youtube.com/watch?v={video_id}")
+        return store
+    except (OrderLedgerError, RuntimeError, ValueError, click.ClickException) as exc:
+        store.mark("PUBLISH", "FAILED", order_id=order_id, error=str(exc)[:300])
+        if isinstance(exc, click.ClickException):
+            raise
+        raise click.ClickException(str(exc)) from exc
 
 
 @click.command(name="run-status")

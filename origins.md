@@ -102,6 +102,17 @@ podem usar a única sessão ativa; qualquer ambiguidade bloqueia a operação.
 - `prepara a live`, `status` e `\S` nunca autorizam escrita remota.
 - Somente a ordem explícita `live ativa` autoriza aplicar o pacote exato à live;
   somente `publicar` autoriza os itens preparados da sessão atual.
+- A autorização nunca é construída pelo mesmo comando que escreve. `live-session
+  order` é o único ponto que registra uma ordem do proprietário (`OrderLedger`),
+  amarrada ao canal da sessão e ao SHA-256 do pacote revisado; `apply`/`publish`
+  só recebem `--order-id` e o gateway revalida canal, operação, validade e
+  não-consumo contra esse registro a cada escrita. Limite honesto: isto é um
+  JSON local append-only, não uma assinatura criptográfica — qualquer processo
+  com acesso ao disco desta máquina poderia chamar `OrderLedger.register()`
+  diretamente, assim como a CLI legítima faz. O que isso fecha é a forma
+  específica de autoaprovação já observada (uma função fabricando, no mesmo
+  corpo, a ordem e a autorização para a própria escrita que está prestes a
+  fazer), não uma garantia contra código local hostil.
 - Antes de qualquer alteração, o sistema valida canal, destino, sessão e hash e
   cria snapshot completo. Campos não alterados, inclusive
   `defaultAudioLanguage`, são preservados.

@@ -6,9 +6,13 @@ Tests that:
 3. alembic_version matches head revision
 """
 
+import asyncio
+import os
 import sqlite3
 
 import pytest
+import sqlalchemy
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic.config import Config
@@ -21,8 +25,23 @@ class TestAlembicMigrations:
 
     @pytest.fixture
     def alembic_config(self):
-        """Create Alembic config for testing."""
-        return Config("alembic.ini")
+        """Point Alembic at the isolated test database, never alembic.ini's app DB."""
+        config = Config("alembic.ini")
+        db_url = os.getenv("DATABASE_TEST_URL")
+        if db_url:
+            database = make_url(db_url).database
+            if not database or not database.endswith(("_test", "_test_db")):
+                raise RuntimeError(
+                    "DATABASE_TEST_URL must point to a database ending in '_test' or '_test_db'"
+                )
+            config.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
+        else:
+            # Do not fall back to alembic.ini: it points at the application database.
+            config.set_main_option(
+                "sqlalchemy.url",
+                "postgresql+asyncpg://youtube:youtube@127.0.0.1:5432/youtube_automation_test",
+            )
+        return config
 
     @pytest.fixture
     def migration_context(self, alembic_config):
@@ -74,6 +93,8 @@ class TestAlembicMigrations:
     @pytest.mark.asyncio
     async def test_required_tables_exist(self, alembic_config):
         """Test that all required tables were created."""
+        if os.getenv("DATABASE_TEST_URL_EXPLICIT") != "True":
+            pytest.skip("Set DATABASE_TEST_URL to inspect an isolated PostgreSQL test database")
         # Get database URL from config
         db_url = alembic_config.get_main_option("sqlalchemy.url")
 
@@ -97,6 +118,8 @@ class TestAlembicMigrations:
             "workflow_idempotency_keys",
             "workflow_locks",
             "vidiq_budget",
+            "video_metric_snapshots",
+            "llm_budget_ledgers",
         }
 
         if db_url.startswith("sqlite"):
@@ -121,6 +144,8 @@ class TestAlembicMigrations:
     @pytest.mark.asyncio
     async def test_alembic_version_matches_head(self, alembic_config, migration_context):
         """Test that alembic_version in DB matches migration head."""
+        if os.getenv("DATABASE_TEST_URL_EXPLICIT") != "True":
+            pytest.skip("Set DATABASE_TEST_URL to inspect an isolated PostgreSQL test database")
         db_url = alembic_config.get_main_option("sqlalchemy.url")
         if db_url.startswith("sqlite"):
             path = db_url.removeprefix("sqlite+aiosqlite:///")
@@ -144,6 +169,48 @@ class TestAlembicMigrations:
         assert db_version == head_revision, (
             f"DB version {db_version} doesn't match head {head_revision}"
         )
+
+    @pytest.mark.asyncio
+    async def test_upgrade_from_revision_003_reaches_head_idempotently(
+        self, alembic_config, migration_context
+    ):
+        """Exercise the real 003→006 path on an explicitly provisioned test DB."""
+        if os.getenv("DATABASE_TEST_URL_EXPLICIT") != "True":
+            pytest.skip("Set DATABASE_TEST_URL to an isolated database initialized at revision 003")
+
+        from alembic import command
+
+        db_url = alembic_config.get_main_option("sqlalchemy.url")
+        engine = create_async_engine(db_url, echo=False)
+        try:
+            async with engine.begin() as conn:
+                result = await conn.exec_driver_sql("SELECT version_num FROM alembic_version")
+                current = result.scalar_one()
+        finally:
+            await engine.dispose()
+
+        assert current == "003", (
+            "This regression test requires a dedicated test database already at revision 003; "
+            "it will not stamp, downgrade, or reset a database"
+        )
+
+        # env.py owns its event loop via asyncio.run(); do not invoke it from
+        # this async test's running loop.
+        await asyncio.to_thread(command.upgrade, alembic_config, "head")
+        await asyncio.to_thread(command.upgrade, alembic_config, "head")
+
+        engine = create_async_engine(db_url, echo=False)
+        try:
+            async with engine.begin() as conn:
+                version = await conn.exec_driver_sql("SELECT version_num FROM alembic_version")
+                assert version.scalar_one() == migration_context.get_current_head()
+                tables = await conn.run_sync(
+                    lambda sync_conn: sqlalchemy.inspect(sync_conn).get_table_names()
+                )
+            assert "video_metric_snapshots" in tables
+            assert "llm_budget_ledgers" in tables
+        finally:
+            await engine.dispose()
 
     # ========================================================================
     # TEST: DOWNGRADE SAFETY

@@ -131,7 +131,8 @@ async def _run_workflow(
     # Build and run graph
     async with build_checkpointer(checkpointer_type="memory") as checkpointer:
         graph = build_live_graph(checkpointer=checkpointer)
-        result = graph.invoke(initial_state)
+        config = {"configurable": {"thread_id": initial_state["run_id"]}}
+        result = await graph.ainvoke(initial_state, config=config)
 
     # Extract key outputs
     status = "READY_FOR_REVIEW" if Path(result.get("ready_for_review_path", "")).exists() else "BLOCKED"

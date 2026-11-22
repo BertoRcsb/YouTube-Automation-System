@@ -8,7 +8,10 @@ Uses real VideoUnderstandingResult + MarketResearchBundle to generate:
 
 from __future__ import annotations
 
+import hashlib
+import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import structlog
@@ -79,6 +82,45 @@ class PackagingOptimizer:
     def __init__(self):
         self.title_scorer = TitleScorer()
 
+    @staticmethod
+    def _learned_patterns() -> dict[str, Any] | None:
+        patterns = KnowledgeBase.load().learned_patterns
+        return patterns if patterns.get("status") == "OK" else None
+
+    @staticmethod
+    def _record_public_benchmarks(bundle: MarketResearchBundle) -> None:
+        """Persist only public numeric measurements tied to an observed video ID."""
+        from src.application.services.learning.ledger_store import record_observation
+
+        base_dir = Path(os.getenv("STORAGE_PATH", "./storage")) / "learning"
+        source_times = {
+            str(source.get("source", source.get("name", "youtube_research"))):
+                source.get("fetched_at") or source.get("collected_at")
+            for source in bundle.sources
+            if isinstance(source, dict)
+        }
+        items = [*bundle.comparables, *bundle.trending_videos, *bundle.outlier_videos]
+        for item in items:
+            if not isinstance(item, dict) or not item.get("video_id"):
+                continue
+            video_id = str(item["video_id"])
+            source = str(item.get("source") or "public_youtube_research")
+            observed_at = item.get("fetched_at") or item.get("collected_at") or source_times.get(source)
+            for metric in ("views", "likes", "comments"):
+                value = item.get(metric)
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    continue
+                evidence_id = hashlib.sha256(
+                    f"market:{source}:{video_id}:{metric}:{observed_at or ''}".encode()
+                ).hexdigest()
+                record_observation(
+                    "market_benchmarks", f"{video_id}:{metric}", value=value,
+                    source=source, evidence_id=evidence_id, observed_at=observed_at,
+                    dimensions={"video_id": video_id, "format": item.get("format"),
+                                "published_at": item.get("publishedAt")},
+                    base_dir=base_dir,
+                )
+
     async def optimize(
         self,
         video_id: str,
@@ -108,6 +150,8 @@ class PackagingOptimizer:
             trending_count=len(market_research.trending_videos),
         )
 
+        self._record_public_benchmarks(market_research)
+
         # Extract narrative and timeline from video understanding
         narrative = self._extract_narrative(video_understanding)
         timeline = self._extract_timeline(video_understanding)
@@ -127,6 +171,7 @@ class PackagingOptimizer:
             trending=market_research.trending_videos,
             narrative=narrative,
             timeline=timeline,
+            learned_patterns=self._learned_patterns(),
         )
 
         # Build title_candidates output with all scoring dimensions
@@ -521,33 +566,56 @@ def build_chapters_from_evidence(
       support them (otherwise chapters are skipped entirely, same as the
       pre-existing behavior for very short videos).
 
-    NOTE (scope limitation): `timeline_map` is accepted for forward
-    compatibility but intentionally NOT used to remap timestamps here. Wiring
-    the real pre-cut -> post-cut timeline remap requires passing the actual
-    remapped timeline object from pipeline_commands.py's assembly code, which
-    is outside this file's edit scope for this change. Chapters below use the
-    un-remapped (pre-cut) timestamps already present in `key_moments`/
-    `transcript_segments`. This is a clearly documented follow-up, not a bug.
     """
     if final_duration and final_duration < min_gap_seconds * min_chapters:
         return []
 
     candidates: list[tuple[float, str]] = []
 
+    def final_time(source_time: float) -> float | None:
+        mappings = timeline_map.get("mappings", []) if isinstance(timeline_map, dict) else []
+        for mapping in mappings:
+            if mapping.get("decision") != "KEEP":
+                continue
+            source_start = float(mapping.get("start_ms", 0)) / 1000
+            source_end = float(mapping.get("end_ms", 0)) / 1000
+            if source_start <= source_time < source_end:
+                return float(mapping.get("final_start_ms", 0)) / 1000 + source_time - source_start
+        return None if mappings else source_time
+
+    def source_seconds(item: Any, *, marker: bool) -> float | None:
+        """Read timestamps from named units; legacy ``timestamp``/``start`` mean seconds."""
+        keys = (("timestamp_seconds", 1.0), ("seconds", 1.0), ("timestamp", 1.0),
+                ("start_seconds", 1.0), ("start", 1.0), ("timestamp_ms", 1000.0),
+                ("start_ms", 1000.0)) if marker else (
+                ("start_seconds", 1.0), ("start", 1.0), ("start_ms", 1000.0))
+        for key, scale in keys:
+            if isinstance(item, dict) and key in item:
+                return float(item[key]) / scale
+        if not isinstance(item, dict) and hasattr(item, "timestamp"):
+            value = item.timestamp
+            milliseconds = getattr(value, "milliseconds", None)
+            return float(milliseconds) / 1000 if milliseconds is not None else float(value)
+        return None
+
     for moment in key_moments or []:
-        timestamp = moment.get("timestamp", moment.get("start", 0)) if isinstance(moment, dict) else getattr(moment, "timestamp", 0)
         title = None
         if isinstance(moment, dict):
             title = moment.get("description") or moment.get("label")
         else:
             title = getattr(moment, "description", None)
-        candidates.append((float(timestamp or 0), title or ""))
+        timestamp = source_seconds(moment, marker=True)
+        mapped = final_time(timestamp) if timestamp is not None else None
+        if mapped is not None:
+            candidates.append((mapped, title or ""))
 
     if not candidates and transcript_segments:
         for seg in transcript_segments:
-            start = seg.get("start", 0) if isinstance(seg, dict) else getattr(seg, "start", 0)
+            start = source_seconds(seg, marker=False)
             text = seg.get("text", "") if isinstance(seg, dict) else getattr(seg, "text", "")
-            candidates.append((float(start or 0), (text or "")[:40]))
+            mapped = final_time(start) if start is not None else None
+            if mapped is not None:
+                candidates.append((mapped, (text or "")[:40]))
 
     candidates.sort(key=lambda c: c[0])
 
@@ -556,7 +624,7 @@ def build_chapters_from_evidence(
     part_index = 1
 
     for start, title in candidates:
-        if start <= 0.0:
+        if start <= 0.0 or (final_duration and start >= final_duration):
             continue
         if start - last_start < min_gap_seconds:
             continue
@@ -579,9 +647,7 @@ def render_chapters_block(chapters: list[dict[str, Any]]) -> str:
     'CAPÍTULOS\\nMM:SS Title\\n...' description block. Returns an empty
     string for an empty/falsy chapters list.
 
-    Integration note: wiring this into the final assembled description is a
-    pipeline_commands.py concern (outside this file's edit scope) — this is a
-    ready-to-use, independently tested utility for that call site to invoke.
+    Timestamps are expected to already refer to the final rendered timeline.
     """
     if not chapters:
         return ""

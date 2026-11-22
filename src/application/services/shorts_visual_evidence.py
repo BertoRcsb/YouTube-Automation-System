@@ -109,7 +109,11 @@ class ShortsVisualEvidence:
             if beat_type not in {"hook", "climax", "payoff"}:
                 continue
             source_timestamp = float(beat["timestamp"])
-            render_timestamp = max(0.0, source_timestamp - start)
+            # A beat exactly at the candidate's end (e.g. payoff == end) maps to a
+            # render_timestamp equal to the render's own duration, which has no
+            # frame to extract. Clamp with a small safety margin before the end.
+            render_duration = float(candidate["end"]) - start
+            render_timestamp = max(0.0, min(source_timestamp - start, render_duration - 0.1))
             beat_dir = output_dir / beat_type
             source_frame = beat_dir / "source.jpg"
             render_frame = beat_dir / "render.jpg"

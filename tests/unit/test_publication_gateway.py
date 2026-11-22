@@ -123,18 +123,26 @@ def test_update_metadata_gets_full_record_and_preserves_untouched_fields() -> No
     assert video["metadata"]["tags"] == ["arma"], "fields not sent must be preserved, never dropped"
 
 
-def test_set_thumbnail_readback_confirms_exact_hash() -> None:
+def test_set_thumbnail_readback_confirms_exact_hash(tmp_path) -> None:
     api = FakeYouTubeApi(channel_id=CHANNEL)
     gateway = PublicationGateway(api=api, expected_channel_id=CHANNEL)
     gateway.apply(_upload_intent(), authorization=_auth())
+    thumbnail = tmp_path / "thumb.jpg"
+    thumbnail.write_bytes(b"reviewed thumbnail")
+    import hashlib
+
+    thumbnail_sha256 = hashlib.sha256(thumbnail.read_bytes()).hexdigest()
 
     receipt = gateway.apply(
-        _upload_intent(operation="set_thumbnail", thumbnail_sha256="b" * 64),
+        _upload_intent(
+            operation="set_thumbnail", thumbnail_sha256=thumbnail_sha256,
+            thumbnail_path=str(thumbnail),
+        ),
         authorization=_auth(),
     )
 
     assert receipt.readback_matches is True
-    assert list(api._videos.values())[0]["thumbnail_sha256"] == "b" * 64
+    assert list(api._videos.values())[0]["thumbnail_sha256"] == thumbnail_sha256
 
 
 def test_schedule_publish_rejects_collision_on_the_same_channel_slot() -> None:

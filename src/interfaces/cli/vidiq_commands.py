@@ -316,6 +316,9 @@ def doctor():
     oauth_ok = cli_main.check_youtube_oauth()
     click.echo(_line("YOUTUBE OAUTH", "PASS" if oauth_ok else "WARN"))
 
+    studio_ok = cli_main.check_studio_browser()
+    click.echo(_line("STUDIO BROWSER (UIA)", "PASS" if studio_ok else "WARN (no Edge/Studio window reachable)"))
+
     click.echo("")
     click.echo("AI / IMAGE PROVIDERS")
     click.echo("-" * 50)

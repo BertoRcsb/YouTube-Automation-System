@@ -304,3 +304,194 @@ def test_extracts_current_vidiq_keyword_payload_shape():
     assert keywords[0]["estimated_monthly_search"] == 4437
     assert keywords[0]["country_volume"] == 1200
     assert sources == ["arma reforger ps5 gameplay"]
+
+
+def test_normalizes_real_source_oriented_brazil_global_and_channel_research():
+    research = {
+        "keyword_research": {
+            "status": "AVAILABLE",
+            "variants": {
+                "PT_BR": {
+                    "status": "AVAILABLE",
+                    "arguments": {"country": "BR"},
+                    "result": {
+                        "data": "| keyword | volume | competition | overall | estimatedMonthlySearch | countryVolume |\n"
+                        "|---|---|---|---|---|---|\n"
+                        "| arma reforger ps5 | 0 | 41 | 12 | <750 | 0 |\n"
+                        "| arma reforger pve | 8 | null | null | null | null |"
+                    },
+                },
+                "GLOBAL": {
+                    "status": "AVAILABLE",
+                    "arguments": {},
+                    "result": {
+                        "data": "| keyword | volume | competition | overall | estimatedMonthlySearch |\n"
+                        "|---|---|---|---|---|\n"
+                        "| arma reforger gameplay | 12 | 30 | 22 | <750 |"
+                    },
+                },
+            },
+        },
+        "youtube_search": {
+            "status": "AVAILABLE",
+            "region": "BR",
+            "items": [{"title": "Arma Reforger PS5 Brasil", "video_id": "br1"}],
+        },
+        "youtube_search_international": {
+            "status": "AVAILABLE",
+            "region": "US",
+            "items": [{"title": "Arma Reforger tactical gameplay", "video_id": "us1"}],
+        },
+        "youtube_trending": {
+            "status": "AVAILABLE",
+            "items": [{"title": "Arma Reforger tactical trend Brasil", "views": 123}],
+        },
+        "channel_history": {
+            "status": "AVAILABLE",
+            "items": [{"title": "Our previous Arma Reforger video", "views": 456}],
+        },
+    }
+    evidence = _sample_evidence("video123")
+    evidence["title"] = "Arma Reforger PS5 firefight"
+    evidence["narrative"] = "Arma Reforger PS5 firefight with tactical squad combat."
+    evidence["research"] = research
+
+    normalized = YouTubeMaxOptimizer._normalize_evidence(
+        YouTubeMaxOptimizer(), evidence, "video123", None
+    )
+
+    keywords = [row for row in normalized["keywords"] if row.get("market")]
+    assert [(row["keyword"], row["market"]) for row in keywords] == [
+        ("arma reforger ps5", "BR"),
+        ("arma reforger pve", "BR"),
+        ("arma reforger gameplay", "GLOBAL"),
+    ]
+    # A real zero is retained; null metrics stay absent rather than becoming 0.
+    assert keywords[0]["volume"] == "0"
+    assert keywords[0]["country_volume"] == "0"
+    assert "competition" not in keywords[1]
+    assert "estimated_monthly_search" not in keywords[1]
+    assert {item["source"] for item in normalized["trending"]} >= {
+        "YOUTUBE_TRENDING",
+        "YOUTUBE_SEARCH_BR",
+        "YOUTUBE_SEARCH_INTERNATIONAL",
+    }
+    assert normalized["source_evidence"]["market_research_sources"] == {
+        "brazilian_search": "AVAILABLE",
+        "international_search": "AVAILABLE",
+        "brazilian_trending": "AVAILABLE",
+        "own_channel_history": "AVAILABLE",
+        "own_analytics": "UNKNOWN",
+        "keyword_research": "AVAILABLE",
+        "vidiq": "AVAILABLE",
+    }
+
+
+def test_normalizes_persisted_provider_payloads_and_keeps_evidence_in_final_changeset(tmp_path):
+    video_id = "evidence123"
+    run_dir = tmp_path / "storage" / "analysis_runs" / video_id
+    run_dir.mkdir(parents=True)
+    research = {
+        "youtube_search": {
+            "status": "AVAILABLE",
+            "provider": "YouTubeSearchProvider",
+            "payload": {
+                "query": "Arma Reforger PS5",
+                "items": [
+                    {"video_id": "br-video", "title": "Arma Reforger PS5 Brasil", "region_code": "BR"},
+                    {"video_id": "us-video", "title": "Arma Reforger tactical gameplay", "region_code": "US"},
+                ],
+            },
+        },
+        "channel_history": {
+            "status": "AVAILABLE",
+            "provider": "ChannelHistoryProvider",
+            "payload": {
+                "channel": "BertoRCSBPlays",
+                "items": [{"video_id": "own-video", "title": "Arma Reforger PS5 AO VIVO", "views": 321}],
+            },
+        },
+        "analytics": {
+            "status": "AVAILABLE",
+            "provider": "YouTubeAnalyticsEvidenceProvider",
+            "payload": {
+                "window_days": 90,
+                "search_terms": [{"insightTrafficSourceDetail": "arma reforger ps5", "views": 12}],
+                "traffic_sources": [{"insightTrafficSourceType": "YT_SEARCH", "views": 12}],
+                "recent_videos": [{"video_id": video_id, "views": 45, "averageViewPercentage": 32.5}],
+            },
+        },
+        "vidiq": {"status": "SKIPPED"},
+        "trending_videos": {
+            "status": "AVAILABLE",
+            "variants": {
+                "PT_BR": {"status": "AVAILABLE", "result": {"data": {"videos": [
+                    {"videoId": "trend-br", "videoTitle": "Arma Reforger Brasil", "viewCount": 900}
+                ]}}},
+                "EN_GLOBAL": {"status": "AVAILABLE", "result": {"data": {"videos": [
+                    {"videoId": "trend-global", "videoTitle": "Arma Reforger tactical", "viewCount": 1200}
+                ]}}},
+            },
+        },
+    }
+    evidence = _sample_evidence(video_id)
+    evidence["research"] = research
+    evidence_path = run_dir / "evidence.json"
+    evidence_path.write_text(json.dumps({"evidence": evidence}, ensure_ascii=False), encoding="utf-8")
+    _write_run(run_dir, "run-evidence", "COMPLETED", str(evidence_path), "2026-11-20T00:00:00+00:00")
+
+    report = YouTubeMaxOptimizer(project_root=tmp_path).build_report(
+        video_id, {"video_id": video_id, "title": "Arma Reforger PS5 firefight", "duration_seconds": 120}
+    )
+    changeset_path = next((tmp_path / "storage" / "changesets").glob("*.json"))
+    changeset = json.loads(changeset_path.read_text(encoding="utf-8"))
+
+    assert "READY_FOR_REVIEW" in report
+    assert "SEO EVIDENCE SUMMARY:" in report
+    assert "YOUTUBE_SEARCH_BR" in report and "YOUTUBE_SEARCH_US" in report
+    assert changeset["evidence"]["source_provenance"]["YOUTUBE_SEARCH_BR"]["item_count"] == 1
+    assert changeset["evidence"]["source_provenance"]["YOUTUBE_SEARCH_US"]["item_count"] == 1
+    assert changeset["evidence"]["source_provenance"]["CHANNEL_HISTORY"]["item_count"] == 1
+    assert changeset["evidence"]["analytics"]["recent_videos"][0]["averageViewPercentage"] == 32.5
+    assert changeset["evidence"]["market_research"]["own_channel_references"][0]["video_id"] == "own-video"
+    assert changeset["evidence"]["market_research"]["sources"]["vidiq"] == "AVAILABLE"
+    trend_rows = changeset["evidence"]["market_research"]["trending_references"]
+    assert [(row["video_id"], row.get("region", row.get("region_code"))) for row in trend_rows] == [
+        ("trend-br", "PT_BR"),
+        ("trend-global", "EN_GLOBAL"),
+        ("br-video", "BR"),
+        ("us-video", "US"),
+    ]
+    assert changeset["remote_write"] == "NOT_EXECUTED"
+
+    vidiq_analytics = {"status": "FAILED", "tool": "vidiq_channel_analytics"}
+    assert YouTubeMaxOptimizer._normalize_analytics(None, vidiq_analytics)["status"] == "UNAVAILABLE"
+    unavailable_analytics = YouTubeMaxOptimizer._normalize_analytics(None, None)
+    assert "traffic_sources" not in unavailable_analytics
+    uncollected = YouTubeMaxOptimizer._source_provenance({})
+    assert uncollected["YOUTUBE_ANALYTICS"] == {"status": "NOT_COLLECTED", "item_count": None}
+    assert "VIDIQ_ANALYTICS" in YouTubeMaxOptimizer._source_provenance({"analytics": vidiq_analytics})
+
+
+def test_keyword_fallback_without_vidiq_uses_search_titles_without_metrics():
+    research = {
+        "youtube_search": {
+            "status": "AVAILABLE",
+            "items": [
+                {"title": "Arma Reforger PS5 gameplay Brasil", "region_code": "BR"},
+                {"title": "Arma Reforger tactical squad gameplay", "region_code": "US"},
+            ],
+        },
+    }
+
+    keywords, _sources = YouTubeMaxOptimizer._extract_keywords(research)
+
+    assert [item["keyword"] for item in keywords] == [
+        "Arma Reforger PS5 gameplay Brasil",
+        "Arma Reforger tactical squad gameplay",
+    ]
+    assert [(item["source"], item["market"]) for item in keywords] == [
+        ("YOUTUBE_SEARCH_TITLE_BR", "BR"),
+        ("YOUTUBE_SEARCH_TITLE_INTERNATIONAL", "US"),
+    ]
+    assert all("volume" not in item and "competition" not in item for item in keywords)

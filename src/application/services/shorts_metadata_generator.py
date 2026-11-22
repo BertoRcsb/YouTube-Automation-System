@@ -17,21 +17,46 @@ DEFAULT_MAX_HASHTAGS = 12
 TITLE_MAX_CHARS = 70  # channel convention (2026-11-09); YouTube's hard cap is 100
 CTA_MAX_CHARS = 48
 
-_DEFAULT_HASHTAGS = (
-    "#armareforger",
-    "#armareforgerps5",
-    "#ps5",
-    "#shorts",
-    "#fps",
-    "#milsim",
-    "#gameplay",
-    "#games",
-    "#gaming",
-    "#guerra",
-    "#squad",
-)
 _TITLE_HASHTAGS = ("#shorts",)
-_TITLE_PREFIX = "ARMA REFORGER PS5: "
+
+def _series_entry(game: str | None) -> Mapping[str, Any]:
+    """Resolve a per-media game profile, with only configured defaults."""
+    from src.application.services.series_templates import SeriesTemplates
+
+    templates = SeriesTemplates.load()
+    return templates.match(game) or dict(templates.defaults)
+
+
+def _title_prefix_for(entry: Mapping[str, Any]) -> str:
+    prefix = str(entry.get("shorts_title_prefix", "")).strip()
+    if prefix:
+        return prefix if prefix.endswith(" ") else f"{prefix} "
+    display_name = str(entry.get("display_name", "")).strip()
+    if display_name:
+        return f"{display_name.upper()}: "
+    return ""
+
+
+def _title_strip_prefixes_for(entry: Mapping[str, Any]) -> tuple[str, ...]:
+    raw = entry.get("shorts_title_strip_prefixes")
+    if isinstance(raw, (list, tuple)) and raw:
+        return tuple(str(value).casefold() for value in raw)
+    names = [str(entry.get("display_name", "")).strip()]
+    names.extend(str(alias) for alias in entry.get("aliases") or [])
+    normalized = sorted({name.casefold() for name in names if name}, key=len, reverse=True)
+    if normalized:
+        return tuple(normalized)
+    return ()
+
+
+def _hashtags_for(entry: Mapping[str, Any]) -> tuple[str, ...]:
+    raw = entry.get("shorts_hashtags")
+    if isinstance(raw, (list, tuple)) and raw:
+        return tuple(str(tag) for tag in raw)
+    generic = entry.get("hashtags")
+    if isinstance(generic, (list, tuple)) and generic:
+        return tuple(str(tag).lower() for tag in generic)
+    return ()
 
 
 class ShortsMetadataError(ValueError):
@@ -66,8 +91,8 @@ def fit_tags(candidates: Sequence[str], *, budget: int = TAG_LIST_MAX_CHARS) -> 
     return selected
 
 
-def _hashtag_block(max_hashtags: int) -> str:
-    return " ".join(_DEFAULT_HASHTAGS[: max(0, max_hashtags)])
+def _hashtag_block(hashtags: Sequence[str], max_hashtags: int) -> str:
+    return " ".join(hashtags[: max(0, max_hashtags)])
 
 
 def build_description(
@@ -76,12 +101,15 @@ def build_description(
     cta: str,
     body: str = "Gameplay real de PS5, direto da live, sem corte de enfeite.",
     max_hashtags: int = DEFAULT_MAX_HASHTAGS,
+    game: str | None = None,
 ) -> str:
     """Open with the factual summary verbatim and close with the exact CTA.
 
     The verbatim opening is what satisfies the gate requiring the marker summary
     inside the description. It only reads naturally when the marker summary is
     itself written in Brazilian Portuguese.
+
+    `game` selects the hashtag block via series_templates.yaml.
     """
     summary = str(factual_summary).strip()
     action = str(cta).strip()
@@ -94,7 +122,8 @@ def build_description(
             f"cta must contain at most {CTA_MAX_CHARS} characters: {len(action)}"
         )
     reserved = len(_TITLE_HASHTAGS)
-    block = _hashtag_block(max(0, max_hashtags - reserved))
+    hashtags = _hashtags_for(_series_entry(game))
+    block = _hashtag_block(hashtags, max(0, max_hashtags - reserved))
     parts = [summary, str(body).strip(), action, block]
     return "\n\n".join(part for part in parts if part)
 
@@ -103,31 +132,36 @@ def build_title(
     *,
     event_headline: str,
     max_chars: int = TITLE_MAX_CHARS,
+    game: str | None = None,
 ) -> str:
-    """Game first (search term #1 is "arma reforger ps5"), then the event, then #shorts.
+    """Use the configured media profile, then the observed event, then #shorts.
 
     Convention decided on 2026-11-09 for every format of the channel. If the
     headline already carries the game name, it is stripped so the prefix is
     never duplicated. The event is truncated to fit; the prefix and suffix never are.
+
+    `game` selects the title prefix/dedup list via series_templates.yaml.
     """
     headline = " ".join(str(event_headline).split()).strip()
     if not headline:
         raise ShortsMetadataError("event_headline is required")
+    entry = _series_entry(game)
     lowered = headline.casefold()
-    for redundant in ("arma reforger ps5:", "arma reforger ps5", "arma reforger:", "arma reforger"):
+    for redundant in _title_strip_prefixes_for(entry):
         if lowered.startswith(redundant):
             headline = headline[len(redundant):].lstrip(" :-|").strip()
             break
     if not headline:
         raise ShortsMetadataError("event_headline has no event after the game name")
     headline = headline.upper()
+    prefix = _title_prefix_for(entry)
     suffix = " " + " ".join(_TITLE_HASHTAGS)
-    title = f"{_TITLE_PREFIX}{headline}{suffix}"
+    title = f"{prefix}{headline}{suffix}"
     if len(title) > max_chars:
-        room = max_chars - len(_TITLE_PREFIX) - len(suffix)
+        room = max_chars - len(prefix) - len(suffix)
         if room <= 0:
             raise ShortsMetadataError("title prefix and hashtags leave no room for the event")
-        title = f"{_TITLE_PREFIX}{headline[:room].rstrip()}{suffix}"
+        title = f"{prefix}{headline[:room].rstrip()}{suffix}"
     return title
 
 
@@ -160,8 +194,14 @@ def build_shorts_metadata(
     tag_candidates: Sequence[str],
     primary_keyword: str | None = None,
     max_hashtags: int = DEFAULT_MAX_HASHTAGS,
+    game: str | None = None,
 ) -> dict[str, Any]:
-    """Assemble one metadata record that clears every documented gate."""
+    """Assemble one metadata record that clears every documented gate.
+
+    `game` picks the series_templates.yaml packaging entry; when omitted it
+    uses the candidate's own per-media `game` field and configured defaults.
+    """
+    resolved_game = game if game is not None else candidate.get("game")
     summary = str(candidate.get("factual_summary", "")).strip()
     promise_ids = [
         str(beat["evidence_id"])
@@ -194,6 +234,7 @@ def build_shorts_metadata(
         factual_summary=summary,
         cta=cta,
         max_hashtags=max_hashtags,
+        game=resolved_game,
     )
     tags = fit_tags(tag_candidates)
     if not tags:
@@ -201,7 +242,7 @@ def build_shorts_metadata(
 
     return {
         "candidate_id": str(candidate["candidate_id"]),
-        "title": build_title(event_headline=event_headline),
+        "title": build_title(event_headline=event_headline, game=resolved_game),
         "description": description,
         "tags": tags,
         "cta": str(cta).strip(),

@@ -52,6 +52,25 @@ clearly-evidenced moment>}}],
 """
 
 
+_CLIP_REVIEW_PROMPT = """Review this sequence of timestamped gameplay frames. Return only
+a JSON object with a "clips" array. Include a clip only when the opening frame already
+shows the meaningful action, it makes sense without lengthy context, and the consequence
+is clearly visible. Exclude menus, loading, inactivity, and unresolved contact. The
+first second must contain visible action. Never use the transcript or sound alone to
+infer a visual event or a result. Never fill a quota.
+
+Each clip must have:
+- "event_type": "combat", "explosion", "elimination", "unexpected_event", or "epic_moment"
+- "factual_summary": a concise observable summary in Brazilian Portuguese
+- "standalone", "no_idle_over_2_seconds", "enemy_visible": booleans
+- "beats": an object with "hook", "escalation", "climax" and "payoff", each containing
+  "timestamp_seconds" from an exact labeled frame and a distinct "description" in Portuguese.
+  The four frame times must be strictly chronological.
+- "scores": independent integer ratings from 0 to 5 for clarity, hook_strength,
+  risk, progression, payoff, and final_legibility. Score each aspect from the frames.
+Return {"clips": []} when no clip meets these criteria."""
+
+
 class GeminiMomentProvider:
     """AiProvider implementation for live-moment detection, backed by Gemini vision."""
 
@@ -87,6 +106,15 @@ class GeminiMomentProvider:
                 recommendations=["No readable frame files"], capability="PARTIAL", scenes=[],
             )
 
+        if metadata.get("shorts_clip_review"):
+            verdict = await self._vision.analyze_images(images, _CLIP_REVIEW_PROMPT, max_tokens=3000)
+            clips = (verdict or {}).get("clips", [])
+            return VideoAnalysisResult(
+                key_moments=[], pacing_issues=[], engagement_score=0.0,
+                recommendations=[], capability="AVAILABLE" if verdict else "PARTIAL",
+                scenes=[clip for clip in clips if isinstance(clip, dict)] if isinstance(clips, list) else [],
+            )
+
         prompt = _PROMPT_TEMPLATE.format(
             game=metadata.get("game", "unknown"),
             transcript=transcript[:4000],
@@ -94,7 +122,10 @@ class GeminiMomentProvider:
             signal_types=", ".join(_SIGNAL_TYPES),
         )
 
-        verdict = await self._vision.analyze_images(images, prompt, max_tokens=2000)
+        # 39 labeled frames can produce a long key_moments/value_signals JSON
+        # body; 2000 tokens truncates it mid-object and breaks json.loads in
+        # GeminiVisionProvider.analyze_images. Give it enough room to finish.
+        verdict = await self._vision.analyze_images(images, prompt, max_tokens=8000)
         if not verdict:
             logger.warning("gemini_moment_provider_no_verdict")
             return VideoAnalysisResult(

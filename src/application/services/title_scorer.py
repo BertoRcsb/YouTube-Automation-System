@@ -372,6 +372,7 @@ class TitleScorer:
         trending: list[dict[str, Any]] | None = None,
         narrative: str | None = None,
         timeline: list[dict[str, Any]] | None = None,
+        learned_patterns: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """Rank multiple title candidates and return sorted by score.
 
@@ -394,6 +395,7 @@ class TitleScorer:
                 trending=trending,
                 narrative=narrative,
                 timeline=timeline,
+                learned_patterns=learned_patterns,
             )
 
             ranked.append({

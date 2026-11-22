@@ -153,10 +153,8 @@ def test_detect_candidate_markers_end_to_end_with_fake_ai_provider(tmp_path: Pat
     assert markers[0]["factual_summary"] == "clean kill on the ridge"
 
 
-def test_detected_marker_round_trips_through_real_pipeline_analyze(tmp_path: Path) -> None:
-    """The real proof: a marker built by this module passes LiveShortsPipeline's
-    independent, fail-closed frame-hash and rubric validation unmodified.
-    """
+def test_coarse_marker_without_payoff_is_ineligible(tmp_path: Path) -> None:
+    """Coarse action classification without resolved evidence cannot pass review."""
     pipeline = _pipeline(tmp_path)
     source_path = _source(tmp_path)
     pipeline.capture(source_path)
@@ -174,4 +172,5 @@ def test_detected_marker_round_trips_through_real_pipeline_analyze(tmp_path: Pat
 
     review_template = pipeline.analyze([marker], research_evidence=_research())
     candidate = review_template["candidates"][0]
-    assert candidate["eligible"] is True, candidate.get("rejection_reasons")
+    assert candidate["eligible"] is False
+    assert "NO_CLEAR_PAYOFF" in candidate["rejection_reasons"]

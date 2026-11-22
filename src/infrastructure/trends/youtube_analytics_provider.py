@@ -129,6 +129,8 @@ class YouTubeAnalyticsEvidenceProvider:
         ]
 
         payload = {
+            "provider": "YouTubeAnalyticsEvidenceProvider",
+            "fetched_at": _dt.datetime.now(_dt.UTC).isoformat(),
             "search_terms": search_terms,
             "traffic_sources": traffic_sources,
             "device_types": device_types,

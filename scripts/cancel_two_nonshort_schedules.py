@@ -111,5 +111,11 @@ async def main() -> None:
         )
 
 
+try:
+    from scripts._remote_write_handoff import refuse
+except ModuleNotFoundError:
+    from _remote_write_handoff import refuse
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    refuse("cancel_two_nonshort_schedules.py", supported="Unschedule/privacy changes are not a Gateway operation.")
+

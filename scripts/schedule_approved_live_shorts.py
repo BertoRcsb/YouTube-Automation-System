@@ -167,5 +167,11 @@ def main() -> None:
     asyncio.run(run(args))
 
 
+try:
+    from scripts._remote_write_handoff import refuse
+except ModuleNotFoundError:
+    from _remote_write_handoff import refuse
+
 if __name__ == "__main__":
-    main()
+    refuse("schedule_approved_live_shorts.py", supported="Schedule changes must use a registered OrderLedger order and Gateway schedule operation.")
+

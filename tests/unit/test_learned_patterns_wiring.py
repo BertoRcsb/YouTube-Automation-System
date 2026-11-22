@@ -9,8 +9,13 @@ Instead we unit-test the specific small pieces added: `build_learn_snapshots`
 
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
+
 import pytest
 
+from src.application.services.knowledge_base import KnowledgeBase
+from src.application.services.niche_pattern_analyzer import save_learned_patterns
 from src.application.services.title_scorer import TitleScorer
 from src.interfaces.cli.growth_commands import build_learn_snapshots
 
@@ -26,6 +31,45 @@ class TestBuildLearnSnapshots:
         snaps = [{"video_id": "vid1", "ctr": 0.05, "avg_view_pct": 40.0}]
         result = {"videos": 1, "snapshots": 1, "failures": [], "snapshots_detail": snaps}
         assert build_learn_snapshots(result, ["vid1"]) == snaps
+
+    def test_merges_only_persisted_rows_for_same_period(self, tmp_path):
+        path = tmp_path / "analytics" / "vid2" / "snapshots.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({
+            "video_id": "vid2", "period_start": "2026-01-01",
+            "period_end": "2026-01-28", "collected_at": "2026-01-29T00:00:00+00:00",
+            "ctr": 0.04, "avg_view_pct": 30,
+        }) + "\n" + json.dumps({
+            "video_id": "vid3", "period_start": "2025-12-01",
+            "period_end": "2025-12-28", "collected_at": "2025-12-29T00:00:00+00:00",
+            "ctr": 0.99, "avg_view_pct": 99,
+        }) + "\n", encoding="utf-8")
+        current = {
+            "snapshots_detail": [{
+                "video_id": "vid1", "period_start": "2026-01-01",
+                "period_end": "2026-01-28", "collected_at": datetime.now(UTC),
+                "ctr": 0.05, "avg_view_pct": 40,
+            }]
+        }
+
+        rows = build_learn_snapshots(current, ["vid2"], str(tmp_path))
+
+        assert {row["video_id"] for row in rows} == {"vid1", "vid2"}
+
+
+def test_learned_patterns_persist_to_seo_ledger_and_are_retrieved(tmp_path, monkeypatch):
+    monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
+    result = {
+        "status": "OK", "sample_size": 5,
+        "ctr_by_title_length": {"short": 0.07, "medium": 0.03},
+        "ctr_by_title_has_number": {}, "avg_view_pct_by_duration": {}, "top_tags": [],
+    }
+
+    save_learned_patterns(result, storage_path=str(tmp_path))
+
+    assert KnowledgeBase.load().learned_patterns["sample_size"] == 5
+    persisted = json.loads((tmp_path / "learning" / "seo_packaging.json").read_text())
+    assert persisted["ctr_by_title_length"] == result["ctr_by_title_length"]
 
 
 class TestTitleScorerLearnedPatternsPrior:

@@ -15,6 +15,7 @@ Environment variables:
 """
 
 import os
+from pathlib import Path
 
 import structlog
 from google.auth.transport.requests import Request
@@ -55,6 +56,14 @@ def get_credential_suffix() -> str:
     """
     credential_set = os.getenv("YOUTUBE_CREDENTIAL_SET")
     return f"_{credential_set}" if credential_set in ("2", "3", "4") else ""
+
+
+def _running_under_wsl() -> bool:
+    """Detect WSL, where `webbrowser.open()` has no real handler to call."""
+    try:
+        return "microsoft" in Path("/proc/version").read_text(encoding="utf-8").lower()
+    except OSError:
+        return False
 
 
 class YouTubeOAuthClient:
@@ -128,8 +137,13 @@ class YouTubeOAuthClient:
                 scopes=get_scopes(),
             )
 
-        # In containers, disable browser opening; in host, use default behavior
-        in_container = os.path.exists("/.dockerenv")
+        # In containers, disable browser opening; in host, use default behavior.
+        # WSL has no GUI browser handler either -- `webbrowser.open()` calls
+        # `xdg-open`, which blocks indefinitely waiting on a D-Bus portal that
+        # is never there, so the authorization URL (printed only *after* that
+        # call returns) never reaches the operator. Treat it like a container:
+        # skip the auto-open and print the URL immediately instead.
+        in_container = os.path.exists("/.dockerenv") or _running_under_wsl()
 
         # Listen on 0.0.0.0 but use localhost for redirect_uri
         credentials = flow.run_local_server(

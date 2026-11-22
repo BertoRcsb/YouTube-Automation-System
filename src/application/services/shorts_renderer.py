@@ -354,7 +354,7 @@ class ShortsRenderer:
             "-t", f"{duration:.3f}", "-vf", video_filter,
             "-c:v", "libx264", "-preset", "slow", "-crf", "14",
             "-profile:v", "high", "-pix_fmt", "yuv420p", "-r", f"{output_fps:.3f}",
-            "-af", "loudnorm=I=-14:TP=-1:LRA=11",
+            "-af", "loudnorm=I=-14:TP=-1.5:LRA=11,volume=0.5,alimiter=limit=0.89:level_in=1:level_out=1",
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output),
         ]
 

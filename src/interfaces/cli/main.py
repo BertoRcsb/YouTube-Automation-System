@@ -460,6 +460,9 @@ async def _publish_approved_metadata(
     video_id: str,
     changeset_id: str | None = None,
 ) -> dict:
+    from src.application.services.publication.legacy_write_gate import reject_legacy_remote_write
+
+    reject_legacy_remote_write("metadata/thumbnail/privacy/playlist")
     path, changeset = _load_approved_changeset_for_publish(video_id, changeset_id)
     assert_approved_manifest_unchanged(changeset)
     oauth_client = YouTubeOAuthClient(get_secret_provider())
@@ -484,6 +487,9 @@ async def _publish_approved_metadata(
         description=approved["description"],
         tags=approved["tags"],
     )
+    approved_privacy = approved.get("privacyStatus")
+    if approved_privacy is not None and approved_privacy != before_remote.get("privacy_status"):
+        await youtube_client.update_video_privacy(video_id, approved_privacy)
 
     changeset["state"] = "APPLIED"
     changeset["applied_at"] = datetime.now(UTC).isoformat()
@@ -1032,6 +1038,9 @@ async def _upload_video(
     category_id: str,
     workflow_run_id: str | None,
 ) -> dict:
+    from src.application.services.publication.legacy_write_gate import reject_legacy_remote_write
+
+    reject_legacy_remote_write("upload/metadata/thumbnail")
     if not workflow_run_id:
         raise ActionRequiredWorkflowApprovalError()
 
@@ -1288,6 +1297,42 @@ def check_worker() -> bool:
         return r.ping()
     except Exception:
         return False
+
+
+def check_studio_browser() -> bool:
+    """Check that a YouTube Studio window is reachable via Windows UI
+    Automation from WSL (Edge already logged in). Read-only: lists window
+    titles only, never drives any control. Returns False (not an error) when
+    powershell.exe or the Studio window is unavailable -- this check is
+    informational for `doctor`, never a hard dependency.
+    """
+    import shutil
+    import subprocess
+
+    powershell = shutil.which("powershell.exe")
+    if not powershell:
+        return False
+    # PowerShell's console defaults to the OEM codepage, not UTF-8; without
+    # forcing it, any non-ASCII window title (accented Portuguese titles are
+    # common here) makes the pipe produce bytes `text=True` cannot decode.
+    command = (
+        "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); "
+        "(Get-Process msedge -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.MainWindowTitle -match 'Studio' } | "
+        "Select-Object -First 1).MainWindowTitle"
+    )
+    try:
+        result = subprocess.run(
+            [powershell, "-NoProfile", "-Command", command],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
+    except Exception:
+        return False
+    return result.returncode == 0 and bool(result.stdout.strip())
 
 
 @cli.command("workflow-simulate")

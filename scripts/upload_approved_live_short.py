@@ -280,5 +280,11 @@ def main() -> None:
     print(json.dumps(asyncio.run(_run(args)), ensure_ascii=False, indent=2))
 
 
+try:
+    from scripts._remote_write_handoff import refuse
+except ModuleNotFoundError:
+    from _remote_write_handoff import refuse
+
 if __name__ == "__main__":
-    main()
+    refuse("upload_approved_live_short.py", supported="Use the canonical live-session order/publish flow with the persisted READY_FOR_REVIEW package.")
+

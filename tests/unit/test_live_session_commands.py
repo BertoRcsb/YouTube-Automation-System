@@ -298,3 +298,43 @@ def test_live_session_acknowledge_success_from_published(cli_runner, isolated_st
     updated_manifest = store.load("ack-test-2")
     assert updated_manifest.state == SessionState.OWNER_CONFIRMED
     assert updated_manifest.owner_success_ack is not None
+
+
+def test_live_session_mark_short_includes_window_boundaries(cli_runner, isolated_storage):
+    """live-session mark-short includes explicit window_start_seconds and window_end_seconds."""
+    store = LiveSessionStore(root=isolated_storage / "live_sessions")
+    manifest = store.create(
+        session_id="mark-window-test",
+        channel_id="UC_test",
+        game="Arma",
+    )
+
+    # Transition to CAPTURING state
+    manifest = store.transition(manifest.session_id, SessionState.READY_FOR_REVIEW)
+    manifest = store.transition(manifest.session_id, SessionState.LIVE_DETECTED)
+    manifest = store.transition(manifest.session_id, SessionState.CAPTURING)
+
+    result = cli_runner.invoke(
+        cli,
+        [
+            "live-session",
+            "mark-short",
+            "--session-id",
+            "mark-window-test",
+        ],
+    )
+
+    assert result.exit_code == 0
+
+    # Verify evidence file contains window boundaries
+    marks_dir = isolated_storage / "live_sessions" / "mark-window-test" / "short_marks"
+    mark_files = list(marks_dir.glob("mark_*.json"))
+    assert len(mark_files) == 1
+
+    evidence = json.loads(mark_files[0].read_text())
+    assert evidence["session_id"] == "mark-window-test"
+    assert evidence["window_seconds"] == 300
+    assert "marked_at" in evidence
+    # New fields: window boundaries (relative to marked_at)
+    assert evidence["window_start_seconds"] == -300
+    assert evidence["window_end_seconds"] == 0

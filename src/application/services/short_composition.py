@@ -66,7 +66,11 @@ class ShortCompositionPlanner:
             raise CompositionGateError("max_outputs must be between 1 and 3")
         source_by_live = {str(item["live_id"]): self._validate_source(item) for item in sources}
         eligible = [dict(item) for item in candidates if item.get("eligible") is True]
-        eligible.sort(key=lambda item: (-float(item.get("score", 0)), float(item["start"])))
+        eligible.sort(key=lambda item: (
+            -float(item.get("weighted_score", {}).get("score", item.get("score", 0) * 100 / 30)),
+            item.get("rank", 0),
+            float(item["start"]),
+        ))
         alternatives: list[dict[str, Any]] = []
         compositions: list[dict[str, Any]] = []
 

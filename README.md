@@ -188,6 +188,27 @@ make clean          # Remove Python cache files
 - [Development Guide](docs/DEVELOPMENT.md)
 - [Operational handoff](docs/AI_HANDOFF.md)
 
+### Referência visual das lives de Arma Reforger
+
+A [thumbnail de Anizay com a cidade em chamas](assets/thumbnail_references/arma_reforger_anizay_incendio.png)
+é a referência de composição aprovada para as lives de Arma Reforger PS5 do
+Berto RCSB Plays com o J4CKASS.
+
+- Em 16:9, coloque o título branco condensado à esquerda e um operador com o
+  patch do Brasil à direita, em uma ação legível. A silhueta pode passar à
+  frente da borda do título sem prejudicar a leitura no celular.
+- Use três planos claros: operador em primeiro plano, terreno e construções no
+  meio, e atmosfera no horizonte. Na referência, o amanhecer frio contrasta
+  com o fogo alaranjado distante, atrás das letras.
+- Mantenha os logos oficiais do PS5 e do Arma Reforger no topo e a assinatura
+  `BERTO RCSB PLAYS | J4CKASS` no rodapé. Aplique textos e logos na composição
+  final e use `AO VIVO` nas peças de live.
+- Em cada preparação, crie três variações da composição conforme o
+  [fluxo de thumbnails](.agents/06-thumbnail-max.md): ação, tensão e objetivo.
+  Varie o gesto do operador, o enquadramento e a atmosfera conforme o conteúdo
+  da live. Use o nome do mapa confirmado e trate o incêndio como um recurso
+  visual opcional, sem prometer um evento que a live não entrega.
+
 ## Security
 
 **CRITICAL**: This project handles sensitive YouTube credentials. Never:

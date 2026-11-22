@@ -11,6 +11,7 @@ from src.application.services.learning.ledger_store import (
     load_ledger,
     record_candidate_result,
     save_ledger,
+    record_observation,
 )
 
 
@@ -124,6 +125,45 @@ class TestSaveLedger:
         loaded_data = load_ledger(name, base_dir=tmp_path)
 
         assert loaded_data == test_data
+
+    def test_observation_is_deduplicated_and_keeps_null_with_provenance(self, tmp_path):
+        args = dict(value=None, source="youtube_analytics", evidence_id="evidence-1",
+                    observed_at="2026-11-20T12:00:00+00:00", base_dir=tmp_path)
+        assert record_observation("video_performance", "video:ctr", **args) is True
+        assert record_observation("video_performance", "video:ctr", **args) is False
+        item = load_ledger("video_performance", base_dir=tmp_path)["video:ctr"]["observations"][0]
+        assert item == {"value": None, "source": "youtube_analytics", "evidence_id": "evidence-1",
+                        "observed_at": "2026-11-20T12:00:00+00:00", "dimensions": {}}
+
+    def test_atomic_save_leaves_no_temporary_file(self, tmp_path):
+        path = save_ledger(LEDGER_NAMES[0], {"observed": {"value": 3}}, base_dir=tmp_path)
+        assert json.loads(path.read_text()) == {"observed": {"value": 3}}
+        assert list(tmp_path.glob("*.tmp")) == []
+
+    def test_each_canonical_ledger_accepts_nullable_provenance(self, tmp_path):
+        ensure_all_ledgers_exist(base_dir=tmp_path)
+        for name in LEDGER_NAMES:
+            assert record_observation(
+                name,
+                "sample",
+                value=None,
+                source="analytics_dimension_unavailable",
+                evidence_id=f"{name}:sample",
+                observed_at="2026-11-20T12:00:00+00:00",
+                dimensions={"format": None, "age_days": None},
+                base_dir=tmp_path,
+            )
+            observation = load_ledger(name, base_dir=tmp_path)["sample"]["observations"][0]
+            assert observation["value"] is None
+            assert observation["dimensions"] == {"format": None, "age_days": None}
+
+    @pytest.mark.parametrize("value", [True, float("nan"), float("inf"), "12"])
+    def test_rejects_non_numeric_or_non_finite_observation(self, tmp_path, value):
+        with pytest.raises(ValueError, match="finite number or None"):
+            record_observation(
+                "video_performance", "sample", value=value, source="test",
+                evidence_id="bad-value", base_dir=tmp_path,
+            )
 
 
 class TestEnsureAllLedgersExist:

@@ -8,7 +8,7 @@ from src.infrastructure.video.ffprobe import FFProbeWrapper
 from src.interfaces.cli import main as cli_main
 from src.interfaces.cli import pipeline_commands
 from src.interfaces.cli.pipeline_commands import ALL_STEPS, PipelineRunStore
-from tests.e2e import FakeYouTubeClient, make_synthetic_video
+from tests.e2e import FakeYouTubeClient, make_synthetic_video, register_fake_publication_order
 
 
 class FakeVidiqToolClient:
@@ -116,7 +116,10 @@ def test_publish_local_golden_path(tmp_path, monkeypatch):
     assert result.exit_code == 0, result.output
     approval = runner.invoke(pipeline_commands.approve_run, [run_id], catch_exceptions=False)
     assert approval.exit_code == 0, approval.output
-    resumed = runner.invoke(pipeline_commands.resume_run, [run_id], catch_exceptions=False)
+    order_id = register_fake_publication_order(run_id, "e2e-golden-order")
+    resumed = runner.invoke(
+        pipeline_commands.resume_run, [run_id, "--order-id", order_id], catch_exceptions=False
+    )
     assert resumed.exit_code == 0, resumed.output
     store = PipelineRunStore(run_id)
     rendered = tmp_path / "storage" / "rendered" / run_id / "final.mp4"

@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import sys
+from pathlib import Path
 from uuid import UUID
 
 import click
@@ -156,25 +157,43 @@ async def _fetch_videos_metadata(video_ids: list[str]) -> list[dict]:
         await engine.dispose()
 
 
-def build_learn_snapshots(result: dict, video_ids: list[str]) -> list[dict]:
+def build_learn_snapshots(
+    result: dict, video_ids: list[str], storage_path: str = "./storage"
+) -> list[dict]:
     """Build the minimal snapshot list consumable by niche_pattern_analyzer.analyze()
     from this run's collect-metrics result.
 
-    Scoping decision: we intentionally use only the snapshots collected in THIS run
-    (not full channel history), since assembling full history would require adding
-    read methods to repository files outside this phase's file ownership. The
-    `result` dict from CollectMetricsUseCase.execute() does not currently expose the
-    raw per-video snapshot values (only counts/failures), so when no video_ids were
-    explicitly requested we cannot reconstruct per-video ctr/avg_view_pct here without
-    re-querying; this helper is therefore a seam for callers that already have
-    snapshot-shaped dicts (e.g. tests, or a future enrichment of `result`). For now it
-    returns [] when `result` carries no usable per-video snapshot data, which keeps
-    --learn a safe no-op rather than a crash when this scoped data isn't available.
+    Uses the exact observed rows from this collection plus persisted Analytics
+    JSONL rows for the same videos and exact reporting period. Newest observation
+    wins per video. This preserves the analyzer's existing input contract and
+    prevents mixing incomparable windows.
     """
     snapshots = result.get("snapshots_detail") if isinstance(result, dict) else None
     if not snapshots:
         return []
-    return list(snapshots)
+    by_video = {row["video_id"]: row for row in snapshots if row.get("video_id")}
+    ids = set(video_ids) | set(result.get("video_ids", [])) | set(by_video)
+    period = {
+        (str(row.get("period_start")), str(row.get("period_end")))
+        for row in snapshots
+        if row.get("period_start") is not None and row.get("period_end") is not None
+    }
+    for video_id in ids:
+        path = Path(storage_path) / "analytics" / video_id / "snapshots.jsonl"
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            row_period = (str(row.get("period_start")), str(row.get("period_end")))
+            video_id = row.get("video_id")
+            if video_id and row_period in period:
+                current = by_video.get(video_id)
+                if current is None or str(row.get("collected_at", "")) > str(current.get("collected_at", "")):
+                    by_video[video_id] = row
+    return list(by_video.values())
 
 
 async def _learn_from_run(result: dict, video_ids: list[str]) -> None:
@@ -187,16 +206,17 @@ async def _learn_from_run(result: dict, video_ids: list[str]) -> None:
     """
     from src.application.services.niche_pattern_analyzer import analyze, save_learned_patterns
 
-    snapshots = build_learn_snapshots(result, video_ids)
+    storage_path = os.getenv("STORAGE_PATH", "./storage")
+    snapshots = build_learn_snapshots(result, video_ids, storage_path)
     if not snapshots:
         return
 
+    video_ids = list(dict.fromkeys(video_ids + [row["video_id"] for row in snapshots]))
     videos = await _fetch_videos_metadata(video_ids)
     if not videos:
         return
 
     analysis_result = analyze(snapshots, videos)
-    storage_path = os.getenv("STORAGE_PATH", "./storage")
     save_learned_patterns(analysis_result, storage_path=storage_path)
 
 
@@ -456,6 +476,26 @@ async def _apply_batch(batch_id: str, throttle_s: float) -> None:
 
     batch_data = json.loads(batch_file.read_text())
     videos = batch_data.get("videos", [])
+
+    # A batch with no owner-approved changeset is a local no-op. Resolve that
+    # state before touching credentials or the legacy-write gate so review
+    # reports can be closed gracefully without any remote side effect.
+    approved_entries = 0
+    for video_entry in videos:
+        video_id = video_entry.get("video_id")
+        try:
+            load_latest_changeset(video_id, "APPROVED")
+        except FileNotFoundError:
+            video_entry["state"] = "SKIPPED"
+            click.echo(f"Skipping {video_id}: not approved")
+        else:
+            approved_entries += 1
+    if approved_entries == 0:
+        batch_file.write_text(json.dumps(batch_data, indent=2, ensure_ascii=False, sort_keys=True))
+        return
+
+    from src.application.services.publication.legacy_write_gate import reject_legacy_remote_write
+    reject_legacy_remote_write("batch metadata")
 
     # Get OAuth credentials and YouTube client
     secret_provider = get_secret_provider()

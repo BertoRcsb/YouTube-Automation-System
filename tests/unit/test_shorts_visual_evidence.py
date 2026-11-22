@@ -59,6 +59,7 @@ def test_render_comparison_generates_hook_climax_payoff_hashes(tmp_path: Path) -
     render.write_bytes(b"render")
     candidate = {
         "start": 10,
+        "end": 30,
         "visual_beats": [
             {"type": "hook", "timestamp": 10.5},
             {"type": "escalation", "timestamp": 14.0},

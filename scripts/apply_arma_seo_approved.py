@@ -265,5 +265,11 @@ async def main() -> None:
     print(json.dumps({"event": "complete", "state": str(STATE_PATH)}), flush=True)
 
 
+try:
+    from scripts._remote_write_handoff import refuse
+except ModuleNotFoundError:
+    from _remote_write_handoff import refuse
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    refuse("apply_arma_seo_approved.py", supported="Historical metadata update must be reissued as a reviewed package and applied through the Gateway.")
+

@@ -12,6 +12,7 @@ with the same arguments to ensure feature parity.
 """
 
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,21 @@ from test_live_shorts_pipeline import (
 )
 
 pytestmark = pytest.mark.integration
+
+
+def _write_finalize_gate_artifacts(pipeline: LiveShortsPipeline, review_template: dict[str, Any]) -> None:
+    decisions_path = pipeline.workspace / "review_decisions.json"
+    decisions_path.write_text(json.dumps({
+        "live_id": "live-001",
+        "reviews": [
+            {"candidate_id": candidate["candidate_id"], "approved": True}
+            for candidate in review_template["candidates"]
+        ],
+    }))
+    (pipeline.workspace / "render_qc.audited.v2.json").write_text(json.dumps({
+        "review_decisions_sha256": hashlib.sha256(decisions_path.read_bytes()).hexdigest(),
+        "render_qc": [],
+    }))
 
 
 @pytest.mark.integration
@@ -72,6 +88,7 @@ def test_live_graph_node_finalize_loads_optional_arguments(tmp_path: Path) -> No
     markers = _markers(tmp_path)
     research_doc = _research()
     review_template = pipeline.analyze(markers, research_evidence=research_doc)
+    _write_finalize_gate_artifacts(pipeline, review_template)
 
     # Verify required files were created by analyze
     assert (pipeline.workspace / "review_template.json").exists(), "analyze should create review_template.json"
@@ -107,9 +124,8 @@ def test_live_graph_node_finalize_loads_optional_arguments(tmp_path: Path) -> No
     # Create renders directory
     (pipeline.workspace / "renders").mkdir(parents=True, exist_ok=True)
 
-    # Create external research evidence file
-    research_path = tmp_path / "research.json"
-    research_path.write_text(json.dumps(research_doc))
+    # Optional artifacts at their canonical workspace paths must be discovered.
+    (pipeline.workspace / "research_evidence.json").write_text(json.dumps(research_doc))
 
     # Create music license manifest
     music_manifest = {
@@ -119,8 +135,7 @@ def test_live_graph_node_finalize_loads_optional_arguments(tmp_path: Path) -> No
             "attribution_required": False,
         }]
     }
-    music_path = tmp_path / "music.json"
-    music_path.write_text(json.dumps(music_manifest))
+    (pipeline.workspace / "music_license_manifest.json").write_text(json.dumps(music_manifest))
 
     # Mock build_ready_for_review to capture arguments without validation
     captured_kwargs = {}
@@ -147,8 +162,6 @@ def test_live_graph_node_finalize_loads_optional_arguments(tmp_path: Path) -> No
         "spec_hash": "",
         "current_state": "INGESTED",
         "attempt": 0,
-        "research_evidence_path": str(research_path.resolve()),
-        "music_licenses_path": str(music_path.resolve()),
         "artifact_refs": [],
         "audit": [],
         "provider_calls": [],
@@ -214,6 +227,7 @@ def test_live_graph_node_finalize_handles_missing_optional_files(tmp_path: Path)
 
     markers = _markers(tmp_path)
     review_template = pipeline.analyze(markers, research_evidence=_research())
+    _write_finalize_gate_artifacts(pipeline, review_template)
 
     # Create renders directory
     (pipeline.workspace / "renders").mkdir(parents=True, exist_ok=True)

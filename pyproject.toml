@@ -45,9 +45,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-studio = [
-    "playwright>=1.55.0",
-]
 studio-ai = [
     "google-genai>=1.0",
     "openai>=1.50",

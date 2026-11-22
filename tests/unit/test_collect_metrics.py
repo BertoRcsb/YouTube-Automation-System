@@ -15,6 +15,7 @@ import pytest
 from src.application.use_cases.analytics.collect_analytics import CollectMetricsUseCase
 from src.domain.entities.video import Video
 from src.domain.value_objects.title import Title
+from src.infrastructure.persistence.repositories.metrics_repository_impl import MetricsRepositoryImpl
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
@@ -157,6 +158,49 @@ class TestCollectMetricsUseCase:
         assert result["snapshots"] == 2
         assert len(result["failures"]) == 0
         assert len(metrics_repo.snapshots) == 2
+        assert len(result["snapshots_detail"]) == 2
+        assert result["snapshots_detail"][0]["ctr"] == 0.05
+
+    def test_build_snapshot_preserves_unavailable_metrics_as_none(self):
+        snapshot = CollectMetricsUseCase._build_snapshot(
+            {"video": "vid1", "views": 12}, date(2026, 1, 1), date(2026, 1, 2)
+        )
+
+        assert snapshot["views"] == 12
+        assert snapshot["ctr"] is None
+        assert snapshot["avg_view_pct"] is None
+        assert snapshot["watch_time_min"] is None
+
+    @pytest.mark.asyncio
+    async def test_repository_skips_rows_with_unavailable_non_nullable_columns(self):
+        class CaptureSession:
+            def __init__(self):
+                self.added = []
+
+            def add(self, model):
+                self.added.append(model)
+
+            async def flush(self):
+                return None
+
+        session = CaptureSession()
+        repo = MetricsRepositoryImpl(session)
+        complete = {
+            "video_id": "observed",
+            "views": 5,
+            "impressions": 20,
+            "ctr": 0.25,
+            "avg_view_duration_s": 10,
+            "avg_view_pct": 50,
+            "watch_time_min": 1,
+            "subs_gained": 0,
+        }
+
+        inserted = await repo.save_snapshots([complete, {**complete, "ctr": None}])
+
+        assert inserted == 1
+        assert len(session.added) == 1
+        assert session.added[0].video_id == "observed"
 
     @pytest.mark.asyncio
     async def test_writes_jsonl_with_correct_content(self, tmp_path: Path):

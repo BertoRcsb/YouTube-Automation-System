@@ -243,5 +243,11 @@ async def main() -> None:
         )
 
 
+try:
+    from scripts._remote_write_handoff import refuse
+except ModuleNotFoundError:
+    from _remote_write_handoff import refuse
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    refuse("reupload_two_corrected_shorts.py", supported="This script replaces remote videos and may delete originals; delete is not a Gateway operation.")
+

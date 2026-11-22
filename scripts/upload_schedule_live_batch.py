@@ -81,5 +81,11 @@ async def main() -> None:
         print(json.dumps({"file": filename, "video_id": video_id, "title": title, "scheduled_local": local_time, "scheduled_utc": publish_at, "status": "scheduled"}, ensure_ascii=False), flush=True)
 
 
+try:
+    from scripts._remote_write_handoff import refuse
+except ModuleNotFoundError:
+    from _remote_write_handoff import refuse
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    refuse("upload_schedule_live_batch.py", supported="Historical upload and schedule batches have no current OrderLedger package; reprepare through the canonical session CLI.")
+

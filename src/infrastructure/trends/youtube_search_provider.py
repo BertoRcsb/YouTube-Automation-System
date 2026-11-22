@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import structlog
 
 from src.domain.entities.evidence import EvidenceRecord, EvidenceSource, EvidenceStatus
@@ -25,6 +27,7 @@ class YouTubeSearchProvider:
         youtube_client: YouTubeClient,
         query: str | None = None,
         region: str | None = None,
+        international_region: str | None = "US",
     ):
         """Create the provider.
 
@@ -39,7 +42,8 @@ class YouTubeSearchProvider:
         """
         self.client = youtube_client
         self.query = query or self.DEFAULT_QUERY
-        self.region = region or self.DEFAULT_REGION
+        self.region = (region or self.DEFAULT_REGION).upper()
+        self.international_region = international_region.upper() if international_region else None
 
     async def collect(self, video_id: str) -> EvidenceRecord:
         """Collect search evidence by finding related videos.
@@ -51,34 +55,67 @@ class YouTubeSearchProvider:
         try:
             query = self.query
 
-            request = self.client.service.search().list(
-                part="snippet",
-                q=query,
-                type="video",
-                order="relevance",
-                regionCode=self.region,
-                maxResults=10,
-            )
-            response = request.execute()
+            regional_results: dict[str, list[dict]] = {}
+            regional_errors: dict[str, str] = {}
+            regions = [self.region]
+            if self.international_region and self.international_region != self.region:
+                regions.append(self.international_region)
 
-            items = response.get("items", [])
+            for region in regions:
+                try:
+                    request = self.client.service.search().list(
+                        part="snippet",
+                        q=query,
+                        type="video",
+                        order="relevance",
+                        regionCode=region,
+                        relevanceLanguage="pt" if region == "BR" else "en",
+                        maxResults=10,
+                    )
+                    response = request.execute()
+                    regional_results[region] = response.get("items", [])
+                except Exception as exc:
+                    if region == self.region:
+                        raise
+                    regional_results[region] = []
+                    regional_errors[region] = f"{type(exc).__name__}: {str(exc)[:180]}"
+
+            items = [
+                {**item, "_research_region": region}
+                for region, region_items in regional_results.items()
+                for item in region_items
+            ]
             if not items:
                 return EvidenceRecord(
                     source=EvidenceSource.YOUTUBE_SEARCH,
                     status=EvidenceStatus.EMPTY,
                     video_id=video_id,
-                    payload={},
+                    payload={
+                        "provider": "YouTubeSearchProvider",
+                        "fetched_at": datetime.now(UTC).isoformat(),
+                        "query": query,
+                        "region": self.region,
+                        "international_region": self.international_region,
+                        "international_errors": regional_errors,
+                    },
                     confidence=0.0,
                 )
 
             payload = {
+                "provider": "YouTubeSearchProvider",
+                "fetched_at": datetime.now(UTC).isoformat(),
                 "query": query,
+                "region": self.region,
+                "international_region": self.international_region,
+                "international_errors": regional_errors,
                 "items": [
                     {
                         "video_id": item.get("id", {}).get("videoId"),
                         "title": item.get("snippet", {}).get("title"),
                         "channel": item.get("snippet", {}).get("channelTitle"),
+                        "channel_id": item.get("snippet", {}).get("channelId"),
                         "published_at": item.get("snippet", {}).get("publishedAt"),
+                        "region_code": item.get("_research_region"),
                     }
                     for item in items
                 ],
@@ -114,7 +151,16 @@ class SearchProvider:
     def __init__(self, youtube_client: YouTubeClient):
         self.client = youtube_client
 
-    async def search(self, query: str, *, region: str | None = None) -> list[dict]:
+    async def search(
+        self,
+        query: str,
+        *,
+        region: str | None = None,
+        language: str | None = None,
+        max_results: int = 10,
+        order: str = "relevance",
+        video_duration: str | None = None,
+    ) -> list[dict]:
         """Search YouTube for videos matching the query.
 
         Args:
@@ -129,9 +175,11 @@ class SearchProvider:
                 part="snippet",
                 q=query,
                 type="video",
-                order="relevance",
+                order=order,
                 regionCode=region or "BR",
-                maxResults=10,
+                relevanceLanguage=language,
+                maxResults=max(1, min(max_results, 50)),
+                videoDuration=video_duration,
             )
             response = request.execute()
 
@@ -140,6 +188,7 @@ class SearchProvider:
                     "video_id": item.get("id", {}).get("videoId"),
                     "title": item.get("snippet", {}).get("title"),
                     "channel": item.get("snippet", {}).get("channelTitle"),
+                    "channel_id": item.get("snippet", {}).get("channelId"),
                     "published_at": item.get("snippet", {}).get("publishedAt"),
                     "thumbnail": item.get("snippet", {}).get("thumbnails", {}).get("default", {}).get("url"),
                 }

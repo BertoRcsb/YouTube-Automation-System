@@ -57,6 +57,11 @@ def _should_skip_to_brief(state: RunState) -> str:
     return "review"
 
 
+def _route_after_review(state: RunState) -> str:
+    """Stop the graph when audiovisual evidence or human review is blocked."""
+    return "blocked" if state.get("blockers") else "render"
+
+
 def build_live_graph(
     checkpointer: BaseCheckpointSaver | None = None,
 ) -> Any:
@@ -106,7 +111,11 @@ def build_live_graph(
     )
 
     # Main flow (if eligible candidates exist)
-    builder.add_edge("review", "render")
+    builder.add_conditional_edges(
+        "review",
+        _route_after_review,
+        {"render": "render", "blocked": END},
+    )
     builder.add_edge("render", "audit_render")
     builder.add_edge("audit_render", "finalize")
     builder.add_edge("finalize", END)

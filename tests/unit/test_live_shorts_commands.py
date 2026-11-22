@@ -179,7 +179,9 @@ def _prepare_and_analyze(
         ["live-shorts", "prepare", "live-001", str(source), "--research", str(research)],
     )
     assert prepared.exit_code == 0, prepared.output
-    markers = _write_json(tmp_path / "markers.json", {"markers": _markers(tmp_path)})
+    markers = _write_json(
+        tmp_path / "markers.json", {"schema_version": 2, "markers": _markers(tmp_path)}
+    )
     analyzed = runner.invoke(
         local_cli,
         ["live-shorts", "analyze", "live-001", "--markers", str(markers)],
@@ -288,6 +290,132 @@ def test_analyze_reports_candidates_and_local_review_gate(
     assert payload["candidate_count"] == 2
     assert payload["eligible_count"] == 2
     assert payload["remote_writes"] == 0
+
+
+def test_analyze_rejects_markers_without_schema_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """analyze must reject raw/un-evidenced markers (T3): only the output of
+    `live-shorts evidence` (schema_version >= 2) may reach analyze."""
+    _install_pipeline_factory(monkeypatch, tmp_path)
+    source = tmp_path / "live.mp4"
+    source.write_bytes(b"native-live-source")
+    research = _write_json(tmp_path / "research.json", _research())
+    runner = CliRunner()
+    prepared = runner.invoke(
+        local_cli,
+        ["live-shorts", "prepare", "live-001", str(source), "--research", str(research)],
+    )
+    assert prepared.exit_code == 0, prepared.output
+
+    # Deliberately NOT wrapped with schema_version>=2, as if fed straight
+    # from raw detection output or a hand-authored file.
+    raw_markers = _write_json(tmp_path / "raw-markers.json", {"markers": _markers(tmp_path)})
+
+    result = runner.invoke(
+        local_cli,
+        ["live-shorts", "analyze", "live-001", "--markers", str(raw_markers)],
+    )
+
+    assert result.exit_code != 0
+    assert "schema_version" in result.output
+    assert "evidence" in result.output
+
+
+def test_analyze_rejects_markers_missing_per_beat_evidence(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Even with schema_version>=2, a marker whose visual_beats are missing
+    frame_path/frame_sha256 must be rejected before reaching analyze()."""
+    _install_pipeline_factory(monkeypatch, tmp_path)
+    source = tmp_path / "live.mp4"
+    source.write_bytes(b"native-live-source")
+    research = _write_json(tmp_path / "research.json", _research())
+    runner = CliRunner()
+    prepared = runner.invoke(
+        local_cli,
+        ["live-shorts", "prepare", "live-001", str(source), "--research", str(research)],
+    )
+    assert prepared.exit_code == 0, prepared.output
+
+    markers = _markers(tmp_path)
+    del markers[0]["visual_beats"][0]["frame_sha256"]
+    broken = _write_json(
+        tmp_path / "broken-markers.json", {"schema_version": 2, "markers": markers}
+    )
+
+    result = runner.invoke(
+        local_cli,
+        ["live-shorts", "analyze", "live-001", "--markers", str(broken)],
+    )
+
+    assert result.exit_code != 0
+    assert "frame_path/frame_sha256" in result.output
+
+
+def test_collect_runs_evidence_before_analyze(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`collect` must run the real evidence step (T2) between detection and
+    analyze(), never feeding raw detection output straight into analyze()."""
+    from PIL import Image
+
+    _install_pipeline_factory(monkeypatch, tmp_path)
+    source = tmp_path / "live.mp4"
+    source.write_bytes(b"native-live-source")
+
+    pipeline = commands._make_pipeline("live-001")
+    pipeline.capture(source)
+
+    # Pre-seed markers.json so node_detect_markers (called inside `collect`)
+    # is a no-op, matching its own documented contract ("manual authoring
+    # always wins"). Scores are deliberately weak so the candidates end up
+    # ineligible and `collect` takes its reporting branch instead of
+    # invoking the full v3 build/render chain (out of scope here).
+    weak_markers = []
+    for marker in _markers(tmp_path):
+        weak = dict(marker)
+        weak["event_rubric"] = {
+            **marker["event_rubric"],
+            "scores": dict.fromkeys(marker["event_rubric"]["scores"], 2),
+            "total": 12,
+        }
+        weak_markers.append(weak)
+    _write_json(pipeline.workspace / "markers.json", {"markers": weak_markers})
+
+    def _image_runner(command: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        output = Path(command[-1])
+        output.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (1920, 1080), (16, 32, 64)).save(output)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    from src.application.services.shorts_visual_evidence import ShortsVisualEvidence
+
+    monkeypatch.setattr(
+        commands, "_make_visual_evidence", lambda: ShortsVisualEvidence(runner=_image_runner)
+    )
+
+    result = CliRunner().invoke(local_cli, ["live-shorts", "collect", "live-001", str(source)])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["eligible_count"] == 0
+
+    evidenced_path = pipeline.workspace / "markers.evidenced.v2.json"
+    assert evidenced_path.is_file(), "collect must run the evidence step before analyze"
+    evidenced = json.loads(evidenced_path.read_text(encoding="utf-8"))
+    assert evidenced["schema_version"] == 2
+    assert Path(evidenced["storyboard_path"]).is_file()
+
+    candidates_doc = json.loads(
+        (pipeline.workspace / "candidates.json").read_text(encoding="utf-8")
+    )
+    for candidate in candidates_doc["candidates"]:
+        for beat in candidate["visual_beats"]:
+            assert "visual_evidence" in beat["frame_path"], (
+                "analyze() must receive the re-evidenced frames from the evidence "
+                "step, not the raw markers' original beats"
+            )
 
 
 def test_render_defaults_to_dry_run_and_skips_unapproved_items(
@@ -511,3 +639,79 @@ def test_data_catalog_prints_complete_searchable_contract(tmp_path: Path) -> Non
         "fps",
     ]
     assert payload["remote_writes"] == 0
+
+
+def _schedule_plan_fixture(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, channel_id: str
+) -> tuple[Path, Path]:
+    """Common setup for schedule-plan's channel-identity gate (T5): an
+    always-experimental window (so the gate under test is reached
+    deterministically regardless of the real wall-clock date) and a minimal
+    READY_FOR_REVIEW report with one approved candidate."""
+    from datetime import date as _date
+
+    monkeypatch.setattr(commands, "FIRST_DAY", _date(2020, 1, 1))
+    monkeypatch.setattr(commands, "END_DAY", _date(2099, 1, 1))
+    _install_pipeline_factory(monkeypatch, tmp_path)
+    pipeline = commands._make_pipeline("live-001")
+    pipeline.workspace.mkdir(parents=True, exist_ok=True)
+    _write_json(
+        pipeline.workspace / "ready_for_review.json",
+        {
+            "status": "READY_FOR_REVIEW",
+            "approved_candidates": [{"candidate_id": "short-1"}],
+        },
+    )
+    snapshot = _write_json(
+        tmp_path / "snapshot.json",
+        {
+            "observed_at": datetime.now(UTC).isoformat(),
+            "channel_id": channel_id,
+            "recent_uploads": [],
+        },
+    )
+    return pipeline.workspace, snapshot
+
+
+def test_schedule_plan_fails_closed_when_expected_channel_id_is_unset(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """T5: the channel-identity check must never be silently skipped when
+    YOUTUBE_EXPECTED_CHANNEL_ID is unset -- it must fail closed instead."""
+    monkeypatch.delenv("YOUTUBE_EXPECTED_CHANNEL_ID", raising=False)
+    _workspace, snapshot = _schedule_plan_fixture(
+        monkeypatch, tmp_path, channel_id="UC6nfEaEIdeBvJzt_jTfE0Dw"
+    )
+
+    result = CliRunner().invoke(
+        local_cli,
+        [
+            "live-shorts", "schedule-plan", "live-001",
+            "--slot", "11:00",
+            "--channel-snapshot", str(snapshot),
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "YOUTUBE_EXPECTED_CHANNEL_ID" in result.output
+
+
+def test_schedule_plan_rejects_snapshot_from_a_different_channel(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("YOUTUBE_EXPECTED_CHANNEL_ID", "UC6nfEaEIdeBvJzt_jTfE0Dw")
+    _workspace, snapshot = _schedule_plan_fixture(
+        monkeypatch, tmp_path, channel_id="UCsomeoneelse000000000000"
+    )
+
+    result = CliRunner().invoke(
+        local_cli,
+        [
+            "live-shorts", "schedule-plan", "live-001",
+            "--slot", "11:00",
+            "--channel-snapshot", str(snapshot),
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "does not match YOUTUBE_EXPECTED_CHANNEL_ID" in result.output

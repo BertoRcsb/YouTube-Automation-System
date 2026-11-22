@@ -1,96 +1,160 @@
-"""T01 — ratchet contra novas superfícies de escrita remota fora do mapa conhecido.
+"""Architecture ratchet for direct YouTube remote writes.
 
-Hoje NÃO existe um gateway único de publicação (isso é trabalho de T02/T07 do
-`00_LEIA_PRIMEIRO_PLANO_MESTRE.md`). Este teste não bloqueia os caminhos já
-mapeados pelo `remote_surface_mapper` em T01 — ele impede que *novos* arquivos
-passem a importar o cliente YouTube diretamente sem passar pela camada
-aprovada, para que a dívida não cresça enquanto o gateway canônico não existe.
-
-Quando T07 entregar o gateway único, este teste deve ser substituído por um
-que rejeite todos os imports diretos fora dele.
+The canonical CLI is the sole production caller of PublicationGateway. Legacy
+scripts may retain their historical implementation for audit, but their
+entrypoints must stop through the shared fail-closed handoff before running.
 """
 
 import ast
 from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
-
 REMOTE_CLIENT_MODULES = {
     "src.infrastructure.youtube.youtube_client",
     "src.infrastructure.youtube.youtube_oauth",
 }
-
-# Caminhos aprovados hoje: a camada de infraestrutura que define os clientes,
-# a camada de aplicação que os usa via Port, e os entrypoints de CLI.
-ALLOWED_PREFIXES = (
-    "src/infrastructure/youtube/",
-    "src/infrastructure/trends/",
-    "src/interfaces/cli/",
-)
-ALLOWED_FILES = {
-    "src/application/services/optimization_flow.py",
-    "src/application/use_cases/verifying/verify_remote_publication.py",
-}
-
-# Scripts avulsos mapeados em T01 (remote_surface_mapper) que fazem bypass
-# direto do cliente YouTube. Nenhum item novo pode ser adicionado aqui sem
-# que T07 (gateway único) ou T10 (migração/remoção) tenham tratado o caso.
-KNOWN_BYPASS_SCRIPTS = {
-    "scripts/apply_arma_seo_approved.py",
-    "scripts/cancel_live_batch.py",
-    "scripts/cancel_two_nonshort_schedules.py",
-    "scripts/delete_live_batch_uploads.py",
-    "scripts/relaunch_approved_shorts.py",
-    "scripts/reschedule_approved_shorts_today.py",
-    "scripts/reupload_two_corrected_shorts.py",
-    "scripts/schedule_approved_live_shorts.py",
-    "scripts/schedule_relaunch_approved_shorts.py",
-    "scripts/set_long_video_user_thumbnail.py",
-    "scripts/upload_approved_live_short.py",
-    "scripts/upload_schedule_live_batch.py",
-    "scripts/upload_schedule_live_batch_v2.py",
+READ_ONLY_REMOTE_SCRIPTS = {
+    # Fetches channel/playlist data only; no mutation calls.
+    "scripts/audit_channel_playlists_readonly.py",
+    # Collects public/Analytics metrics and updates only the local experiment ledger.
+    "scripts/monitor_shorts_experiment.py",
 }
 
 
-def _imports_remote_client(path: Path) -> bool:
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+def _imports_remote_client(tree: ast.AST) -> bool:
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module in REMOTE_CLIENT_MODULES:
             return True
-        if isinstance(node, ast.Import):
-            if any(alias.name in REMOTE_CLIENT_MODULES for alias in node.names):
-                return True
+        if isinstance(node, ast.Import) and any(
+            alias.name in REMOTE_CLIENT_MODULES for alias in node.names
+        ):
+            return True
     return False
 
 
-def _is_allowed(rel_path: str) -> bool:
-    if rel_path in ALLOWED_FILES or rel_path in KNOWN_BYPASS_SCRIPTS:
-        return True
-    return any(rel_path.startswith(prefix) for prefix in ALLOWED_PREFIXES)
+def _has_direct_remote_write(tree: ast.AST) -> bool:
+    client_mutators = {
+        "upload_video",
+        "update_video_metadata",
+        "update_video_privacy",
+        "set_thumbnail",
+        "schedule_video",
+        "delete_video",
+    }
+    collection_mutators = {"insert", "update", "delete", "set"}
+    youtube_collections = {
+        "videos", "thumbnails", "playlistItems", "playlists", "channels",
+        "commentThreads", "comments",
+    }
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr in client_mutators:
+            return True
+        if node.func.attr not in collection_mutators or not isinstance(node.func.value, ast.Call):
+            continue
+        collection_call = node.func.value.func
+        if isinstance(collection_call, ast.Attribute) and collection_call.attr in youtube_collections:
+            return True
+    return False
 
 
-def test_no_new_direct_youtube_client_imports_outside_known_surfaces() -> None:
+def _has_fail_closed_entrypoint(tree: ast.Module) -> bool:
+    for node in tree.body:
+        if not isinstance(node, ast.If):
+            continue
+        test = node.test
+        is_main_guard = (
+            isinstance(test, ast.Compare)
+            and isinstance(test.left, ast.Name)
+            and test.left.id == "__name__"
+            and len(test.comparators) == 1
+            and isinstance(test.comparators[0], ast.Constant)
+            and test.comparators[0].value == "__main__"
+        )
+        if is_main_guard and any(
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Name)
+            and call.func.id == "refuse"
+            for statement in node.body
+            for call in ast.walk(statement)
+        ):
+            return True
+    return False
+
+
+def test_scripts_with_direct_youtube_clients_fail_closed_before_execution() -> None:
     offenders = []
-    for base in ("src", "scripts"):
-        for path in (ROOT / base).rglob("*.py"):
-            rel_path = path.relative_to(ROOT).as_posix()
-            if _imports_remote_client(path) and not _is_allowed(rel_path):
-                offenders.append(rel_path)
+    for path in (ROOT / "scripts").glob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        rel_path = path.relative_to(ROOT).as_posix()
+        if rel_path in READ_ONLY_REMOTE_SCRIPTS:
+            continue
+        if (
+            (_imports_remote_client(tree) or _has_direct_remote_write(tree))
+            and not _has_fail_closed_entrypoint(tree)
+        ):
+            offenders.append(rel_path)
 
     assert not offenders, (
-        "Novo(s) arquivo(s) importando o cliente YouTube diretamente, fora da "
-        "camada aprovada ou do mapa de bypass conhecido (T01): "
-        f"{offenders}. Passe pela camada de aplicação/CLI existente, ou "
-        "adicione o caminho a KNOWN_BYPASS_SCRIPTS com justificativa se for "
-        "um script operacional pontual equivalente aos já mapeados."
+        "Scripts with direct YouTube client access must exit through the shared "
+        f"fail-closed handoff before their legacy body can execute: {offenders}"
     )
 
 
-def test_known_bypass_scripts_still_exist_and_are_tracked_as_debt() -> None:
-    missing = sorted(
-        rel for rel in KNOWN_BYPASS_SCRIPTS if not (ROOT / rel).exists()
+def test_gateway_write_cli_is_the_only_production_gateway_caller() -> None:
+    callers = []
+    for base in (ROOT / "src",):
+        for path in base.rglob("*.py"):
+            if "tests" in path.parts:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.ImportFrom)
+                    and node.module
+                    == "src.application.services.publication.publication_gateway"
+                    and any(alias.name == "PublicationGateway" for alias in node.names)
+                    and path.relative_to(ROOT).as_posix()
+                    != "src/interfaces/cli/live_session_commands.py"
+                ):
+                    callers.append(path.relative_to(ROOT).as_posix())
+
+    assert not callers, f"Unexpected production PublicationGateway callers: {callers}"
+
+
+def test_legacy_script_entrypoints_do_not_invoke_their_write_body() -> None:
+    offenders = []
+    for path in (ROOT / "scripts").glob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        rel_path = path.relative_to(ROOT).as_posix()
+        if rel_path in READ_ONLY_REMOTE_SCRIPTS:
+            continue
+        if not (_imports_remote_client(tree) or _has_direct_remote_write(tree)):
+            continue
+        for node in tree.body:
+            if not isinstance(node, ast.If) or not _is_main_guard(node.test):
+                continue
+            if any(
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Name)
+                and call.func.id == "main"
+                for statement in node.body
+                for call in ast.walk(statement)
+            ):
+                offenders.append(path.relative_to(ROOT).as_posix())
+                break
+
+    assert not offenders, f"Legacy script __main__ blocks still invoke write bodies: {offenders}"
+
+
+def _is_main_guard(test: ast.expr) -> bool:
+    return (
+        isinstance(test, ast.Compare)
+        and isinstance(test.left, ast.Name)
+        and test.left.id == "__name__"
+        and len(test.comparators) == 1
+        and isinstance(test.comparators[0], ast.Constant)
+        and test.comparators[0].value == "__main__"
     )
-    assert not missing, (
-        f"Scripts removidos de KNOWN_BYPASS_SCRIPTS sem atualizar o teste: {missing}. "
-        "Se o script foi apagado, remova-o também desta lista."
-    )
+

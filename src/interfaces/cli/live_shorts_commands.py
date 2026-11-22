@@ -6,15 +6,16 @@ They only create or inspect artifacts below the local live-capture workspace.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import click
 import yaml
@@ -25,6 +26,7 @@ from src.application.services.short_composition import (
     ShortCopyPlanner,
     build_sticker_manifest,
 )
+from src.application.services.shorts_experiment import BRASILIA, END_DAY, FIRST_DAY, experiment_slots
 from src.application.services.shorts_metadata_generator import (
     ShortsMetadataError,
     build_shorts_metadata,
@@ -235,6 +237,53 @@ def _pipeline_file(pipeline: LiveShortsPipeline, name: str) -> dict[str, Any]:
     return _load_json_object(pipeline.workspace / name, label=f"pipeline artifact {name}")
 
 
+def _require_evidenced_markers(markers: Any, *, label: str = "markers") -> None:
+    """Reject a markers file that was not produced by `live-shorts evidence`.
+
+    docs/LIVE_SHORTS_PIPELINE.md is explicit that only
+    `markers.evidenced.v2.json` (schema_version >= 2, each marker's
+    visual_beats carrying real per-frame evidence) may reach `analyze`. This
+    checks that up front with an actionable message, instead of letting an
+    operator feed raw/manual markers straight into analyze() and discover
+    the gap only from `LiveShortsPipeline`'s lower-level, less actionable
+    errors (or, worse, from manually-authored visual_beats that happen to
+    already carry frame_path/frame_sha256 and slip through silently).
+    """
+    hint = "Run `live-shorts evidence LIVE_ID --markers <raw-markers.json>` first."
+    if not isinstance(markers, Mapping):
+        raise click.ClickException(
+            f"{label} must be the evidenced document produced by `live-shorts "
+            f"evidence` (a JSON object with schema_version >= 2), not a bare list. {hint}"
+        )
+    schema_version = markers.get("schema_version")
+    if not isinstance(schema_version, int) or schema_version < 2:
+        raise click.ClickException(
+            f"{label} is missing schema_version >= 2; it looks like raw/un-evidenced "
+            f"markers. {hint}"
+        )
+    items = markers.get("markers")
+    if not isinstance(items, list) or not items:
+        raise click.ClickException(f"{label} must contain a non-empty markers list")
+    for index, item in enumerate(items):
+        if not isinstance(item, Mapping):
+            raise click.ClickException(f"{label} marker {index} must be an object")
+        beats = item.get("visual_beats")
+        if not isinstance(beats, list) or not beats:
+            raise click.ClickException(
+                f"{label} marker {index} has no visual_beats evidence. {hint}"
+            )
+        for beat in beats:
+            if (
+                not isinstance(beat, Mapping)
+                or not str(beat.get("frame_path", "")).strip()
+                or not str(beat.get("frame_sha256", "")).strip()
+            ):
+                raise click.ClickException(
+                    f"{label} marker {index} has a visual beat missing "
+                    f"frame_path/frame_sha256 evidence. {hint}"
+                )
+
+
 def _template_payload(live_id: str, source: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "schema_version": 2,
@@ -349,6 +398,55 @@ def prepare_command(live_id: str, source: Path, research_path: Path | None) -> N
         raise click.ClickException(str(exc)) from exc
 
 
+@live_shorts_group.command(name="collect")
+@click.argument("live_id")
+@click.argument("source", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.pass_context
+def collect_command(ctx: click.Context, live_id: str, source: Path) -> None:
+    """Collect and rank visually grounded clips from a completed capture."""
+    from src.application.graphs.nodes.live_nodes import node_detect_markers
+
+    try:
+        pipeline = _make_pipeline(live_id)
+        source_doc = pipeline.capture(source)
+        result = asyncio.run(node_detect_markers({
+            "live_id": live_id,
+            "source_path": source_doc["path"],
+            "workspace": str(pipeline.workspace.resolve()),
+        }))
+        if result.get("detected_marker_count") == 0:
+            _echo_json({"status": "NO_GROUNDED_MOMENTS", "live_id": live_id, "remote_writes": 0})
+            return
+        markers = _pipeline_file(pipeline, "markers.json")
+        # The evidence gate is mandatory before analyze (docs/LIVE_SHORTS_PIPELINE.md:
+        # "somente o arquivo markers.evidenced.v2.json segue para analyze"). The auto
+        # path has the source file right here, so it runs evidence for real instead
+        # of skipping straight to analyze() on raw detection output.
+        source_path = Path(str(source_doc["path"])).expanduser().resolve()
+        evidence = _make_visual_evidence().evidence_markers(
+            source=source_path,
+            markers_document=markers,
+            workspace=pipeline.workspace,
+        )
+        _write_json(pipeline.workspace / "markers.evidenced.v2.json", evidence)
+        review = pipeline.analyze(evidence)
+        eligible = sum(item["eligible"] for item in review["candidates"])
+        if eligible:
+            ctx.invoke(
+                build_command, live_id=live_id, scope="single-event", catalog_path=None,
+                transcript_path=None, max_outputs=2, execute=True,
+            )
+            return
+        _echo_json({
+            "status": review["status"], "live_id": live_id,
+            "eligible_count": eligible,
+            "review_template": str((pipeline.workspace / "review_template.json").resolve()),
+            "remote_writes": 0,
+        })
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
 @live_shorts_group.command(name="evidence")
 @click.argument("live_id")
 @click.option(
@@ -410,6 +508,7 @@ def analyze_command(live_id: str, markers_path: Path, research_path: Path | None
 
     try:
         markers = _load_json(markers_path, label="markers")
+        _require_evidenced_markers(markers, label="markers")
         research = (
             _load_json_object(research_path, label="research snapshot")
             if research_path is not None
@@ -808,14 +907,29 @@ def audit_render_command(live_id: str, package_path: Path, render_qc_path: Path)
 
 @live_shorts_group.command(name="recording-brief")
 @click.argument("live_id")
-@click.option("--objective", default="Demonstrar uma ação de Arma Reforger com resultado legível")
+@click.option(
+    "--objective",
+    default=None,
+    help=(
+        "Defaults to the --game's shorts_recording_objective in "
+        "config/knowledge/series_templates.yaml (Arma Reforger's current wording "
+        "when --game is omitted)."
+    ),
+)
 @click.option("--category", default="controlled_comparison_or_test")
-def recording_brief_command(live_id: str, objective: str, category: str) -> None:
+@click.option(
+    "--game",
+    default=None,
+    help="Game to match in series_templates.yaml; defaults to Arma Reforger.",
+)
+def recording_brief_command(
+    live_id: str, objective: str | None, category: str, game: str | None
+) -> None:
     """Generate a purposeful 15-30s PS5 recording plan when no live cut passes."""
 
     try:
         pipeline = _make_pipeline(live_id)
-        brief = pipeline.build_recording_brief(objective=objective, category=category)
+        brief = pipeline.build_recording_brief(objective=objective, category=category, game=game)
         _echo_json(
             {
                 "live_id": live_id,
@@ -829,6 +943,16 @@ def recording_brief_command(live_id: str, objective: str, category: str) -> None
         raise
     except Exception as exc:
         raise click.ClickException(str(exc)) from exc
+
+
+def _short_or_unknown(row: Mapping[str, Any]) -> bool:
+    if type(row.get("is_short")) is bool:
+        return row["is_short"]
+    match = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?", str(row.get("duration", "")))
+    if match is None:
+        return True
+    hours, minutes, seconds = (float(value or 0) for value in match.groups())
+    return hours * 3600 + minutes * 60 + seconds <= 180
 
 
 @live_shorts_group.command(name="schedule-plan")
@@ -846,7 +970,10 @@ def recording_brief_command(live_id: str, objective: str, category: str) -> None
     default=None,
     help="First publication day as YYYY-MM-DD in America/Sao_Paulo; defaults to today.",
 )
-def schedule_plan_command(live_id: str, slots: tuple[str, ...], start_day: str | None) -> None:
+@click.option("--channel-snapshot", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+def schedule_plan_command(
+    live_id: str, slots: tuple[str, ...], start_day: str | None, channel_snapshot: Path | None,
+) -> None:
     """Emit the scheduling changeset for Shorts already uploaded as private."""
 
     try:
@@ -863,9 +990,41 @@ def schedule_plan_command(live_id: str, slots: tuple[str, ...], start_day: str |
         if not slots:
             raise click.ClickException("at least one --slot is required")
 
-        timezone = ZoneInfo("America/Sao_Paulo")
+        timezone = BRASILIA
         now = datetime.now(timezone)
         first_day = date.fromisoformat(start_day) if start_day else now.date()
+
+        experimental = FIRST_DAY <= now.date() < END_DAY
+        if experimental:
+            if channel_snapshot is None:
+                raise click.ClickException("provide a current authenticated channel snapshot with --channel-snapshot")
+            snapshot = _load_json_object(channel_snapshot, label="channel snapshot")
+            observed_at = datetime.fromisoformat(snapshot["observed_at"])
+            if not timedelta(0) <= now - observed_at <= timedelta(hours=1):
+                raise click.ClickException("channel snapshot must be from the last hour")
+            expected_channel_id = os.getenv("YOUTUBE_EXPECTED_CHANNEL_ID", "").strip()
+            if not expected_channel_id:
+                raise click.ClickException(
+                    "YOUTUBE_EXPECTED_CHANNEL_ID must be set to validate the channel "
+                    "snapshot before scheduling the experiment (fails closed; never "
+                    "silently skipped)"
+                )
+            if snapshot["channel_id"] != expected_channel_id:
+                raise click.ClickException(
+                    "channel snapshot does not match YOUTUBE_EXPECTED_CHANNEL_ID"
+                )
+            occupied = [
+                datetime.fromisoformat(row["publish_at"] or row["published_at"])
+                for row in snapshot["recent_uploads"]
+                if _short_or_unknown(row) and (
+                    row.get("publish_at") or (row.get("privacy") == "public" and row.get("published_at"))
+                )
+            ]
+            available = experiment_slots(now=now, occupied=occupied, start_day=first_day)
+            if len(approved) > len(available):
+                raise click.ClickException("insufficient publication slots in the experiment")
+        else:
+            available = []
 
         plan: list[dict[str, Any]] = []
         for index, candidate in enumerate(approved):
@@ -881,20 +1040,19 @@ def schedule_plan_command(live_id: str, slots: tuple[str, ...], start_day: str |
             if state.get("privacy_status") != "private":
                 raise click.ClickException(f"candidate is not private: {candidate_id}")
 
-            raw_slot = str(slots[index % len(slots)]).strip()
-            try:
-                hour_text, minute_text = raw_slot.split(":", 1)
-                slot_time = time(int(hour_text), int(minute_text))
-            except ValueError as exc:
-                raise click.ClickException(f"invalid --slot value: {raw_slot}") from exc
-
-            moment = datetime.combine(
-                first_day + timedelta(days=index // len(slots)),
-                slot_time,
-                tzinfo=timezone,
-            )
-            while moment <= now:
-                moment = moment + timedelta(days=1)
+            if experimental:
+                moment = available[index]
+            else:
+                raw_slot = str(slots[index % len(slots)]).strip()
+                try:
+                    hour_text, minute_text = raw_slot.split(":", 1)
+                    slot_time = time(int(hour_text), int(minute_text))
+                except ValueError as exc:
+                    raise click.ClickException(f"invalid --slot value: {raw_slot}") from exc
+                day = first_day + timedelta(days=index // len(slots))
+                moment = datetime.combine(day, slot_time, tzinfo=timezone)
+                while moment <= now:
+                    moment += timedelta(days=1)
 
             plan.append(
                 {
@@ -1258,6 +1416,7 @@ def build_command(live_id: str, scope: str, catalog_path: Path | None, transcrip
         renderer = _make_renderer()
         workspace = _v3_workspace(pipeline)
         copy_plans, renders = [], []
+        by_candidate = {item["candidate_id"]: item for item in candidates}
         for composition in composition_doc["compositions"]:
             copy_plan = copy_planner.plan(composition, transcript=transcript)
             copy_plans.append(copy_plan)
@@ -1266,7 +1425,24 @@ def build_command(live_id: str, scope: str, catalog_path: Path | None, transcrip
                 overlays=copy_plan["overlays"], audio_censorship=copy_plan["audio_censorship"],
                 dry_run=not execute,
             )
-            renders.append(_render_result(result))
+            render = _render_result(result)
+            if execute:
+                offset = 0.0
+                for segment in composition["segments"]:
+                    candidate = by_candidate[segment["candidate_id"]]
+                    climax = next(
+                        (beat for beat in candidate.get("visual_beats", []) if beat["type"] == "climax"), None
+                    )
+                    if climax:
+                        media = Path(result.output_path)
+                        cover = media.with_suffix(".jpg")
+                        timestamp = offset + float(climax["timestamp"]) - segment["source_start"]
+                        _make_visual_evidence()._extract_frame(media, timestamp, cover)
+                        render["cover_path"] = str(cover)
+                        render["cover_sha256"] = _sha256_file(cover)
+                        break
+                    offset += segment["duration_seconds"]
+            renders.append(render)
         _write_json(workspace / "compositions.json", composition_doc)
         _write_json(workspace / "copy_plans.json", {"schema_version": 3, "live_id": live_id, "copy_plans": copy_plans, "remote_writes": 0})
         _write_json(workspace / "sticker_manifest.json", build_sticker_manifest(editorial["stickers"]))

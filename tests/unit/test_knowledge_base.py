@@ -1,6 +1,5 @@
 """Tests for KnowledgeBase YAML loading and platform/SEO/niche rule access."""
 
-import pytest
 from src.application.services.knowledge_base import KnowledgeBase
 
 
@@ -61,3 +60,34 @@ class TestKnowledgeBaseLoad:
         tiktok_spec = kb.platform_spec("tiktok")
 
         assert tiktok_spec == {}
+
+    def test_learning_ledger_observations_are_recovered_as_prior(self, tmp_path, monkeypatch):
+        import json
+
+        learning = tmp_path / "learning"
+        learning.mkdir()
+        (learning / "seo_packaging.json").write_text(
+            json.dumps(
+                {
+                    "live:title:ctr": {
+                        "observations": [
+                            {
+                                "value": 0.042,
+                                "source": "youtube_analytics",
+                                "evidence_id": "evidence-1",
+                                "observed_at": "2026-11-20T00:00:00+00:00",
+                                "dimensions": {"format": "live"},
+                            }
+                        ]
+                    }
+                }
+            )
+        )
+        monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
+
+        prior = KnowledgeBase.load(config_dir="config/knowledge").learned_patterns
+
+        assert prior["status"] == "OK"
+        assert prior["observations"][0]["key"] == "live:title:ctr"
+        assert prior["observations"][0]["value"] == 0.042
+        assert prior["observations"][0]["evidence_id"] == "evidence-1"

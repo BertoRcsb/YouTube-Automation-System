@@ -78,15 +78,15 @@ def test_description_rejects_an_overlong_cta() -> None:
 
 
 def test_title_puts_the_game_first_and_never_duplicates_it() -> None:
-    title = build_title(event_headline="sniper na laje")
+    title = build_title(event_headline="sniper na laje", game="Arma Reforger")
     assert title == "ARMA REFORGER PS5: SNIPER NA LAJE #shorts"
 
-    redundant = build_title(event_headline="Arma Reforger: sniper na laje")
+    redundant = build_title(event_headline="Arma Reforger: sniper na laje", game="Arma Reforger")
     assert redundant == "ARMA REFORGER PS5: SNIPER NA LAJE #shorts"
 
 
 def test_title_is_truncated_to_the_youtube_limit() -> None:
-    title = build_title(event_headline="E" * 200)
+    title = build_title(event_headline="E" * 200, game="Arma Reforger")
 
     assert len(title) <= TITLE_MAX_CHARS
     assert title.startswith("ARMA REFORGER PS5: ")
@@ -142,6 +142,23 @@ def test_unknown_keyword_is_rejected_instead_of_invented() -> None:
             tag_candidates=["sniper"],
             primary_keyword="termo inventado",
         )
+
+
+def test_title_and_description_pull_per_game_packaging_from_series_templates() -> None:
+    """Per-media profiles drive packaging; missing profile stays generic."""
+    gt7_title = build_title(event_headline="ultrapassagem na curva final", game="Gran Turismo 7")
+    assert gt7_title.startswith("GRAN TURISMO 7: ")
+    assert "ARMA REFORGER" not in gt7_title
+
+    arma_title = build_title(event_headline="sniper na laje", game="Arma Reforger")
+    assert arma_title != build_title(event_headline="sniper na laje")
+    assert "ARMA REFORGER" not in build_title(event_headline="sniper na laje")
+
+    gt7_description = build_description(
+        factual_summary=_SUMMARY, cta=_CTA, game="Gran Turismo 7"
+    )
+    assert "#granturismo7" in gt7_description
+    assert "#armareforger" not in gt7_description
 
 
 def test_generation_is_deterministic() -> None:
