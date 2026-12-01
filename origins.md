@@ -30,43 +30,53 @@ sistema executa somente o que foi pedido e não amplia silenciosamente o escopo.
 
 ```mermaid
 flowchart LR
-    A[prepara a live] --> B[Pesquisa própria]
-    B --> C[Pesquisa brasileira]
-    C --> D[Pesquisa internacional]
-    D --> E[Metadata e thumbnail]
-    E --> F[READY_FOR_REVIEW]
-    F --> G[Captura e análise local]
-    G --> H{Ordem explícita}
-    H -->|live ativa| I[Aplicar pacote na live]
-    H -->|barra S| J[Analisar últimos 5 minutos]
-    J --> K[Short ou vídeo candidato]
-    K --> L[READY_FOR_REVIEW]
+    A[preparar a live] --> B[Pesquisa própria e de mercado]
+    A --> E[Quatro famílias de thumbnail]
+    B --> F[Pacote e READY_FOR_REVIEW automático]
+    F -->|live ativa| I[Aplicar pacote na live]
+    I -->|live finalizou| G[Selecionar melhor fonte própria e resumir pesquisa]
+    G -->|preparar formato| K[Short, corte ou gameplay local]
+    K --> L[READY_FOR_REVIEW automático]
     L -->|publicar| M[Staging privado]
-    M --> N[Configurar Studio]
-    N --> O[Readback remoto]
+    M --> N[Aplicar metadados pela API]
+    N --> O[Readback pela API]
     O --> P[VERIFIED]
+    P --> S[Tarefas pendentes no Studio manual]
     P --> Q[Consolidar aprendizado]
-    Q -->|sucesso reconhecido| R[Limpar somente a sessão]
+    Q -->|primeiro lote bem-sucedido| R[Limpar temporários da sessão]
 ```
 
-`prepara a live` pesquisa, cria e persiste um pacote revisável, mas não escreve
-no YouTube. A captura e a análise podem começar localmente quando a live for
-detectada. Nenhuma transição remota presume autorização a partir de uma etapa
-local bem-sucedida.
+Cada sessão diária usa `America/Sao_Paulo` e Python 3.14 em `.venv`. O estado,
+os pacotes, a pesquisa e os artefatos mantêm os mesmos `session_id`,
+`package_id` e IDs de candidato/evidência ao longo do fluxo. O jogo padrão é
+Arma Reforger no PS5. Um jogo alternativo vale para a sessão informada. Mapa,
+servidor, reset e objetivo devem vir de contexto confirmado. O canal Berto RCSB Plays |
+J4CKASS promove amizade, jogos e cultura nerd em PT-BR, sem pauta política,
+religiosa ou provocação gratuita.
 
 ## Comandos canônicos
 
+Execute as ordens por `python -m src.interfaces.cli.main daily '<ordem>'`.
+
 | Ordem natural | Interface determinística | Efeito autorizado |
 |---|---|---|
-| `prepara a live` | `make prepare-live` | Pesquisa, gera metadata e thumbnail, persiste o pacote e inicia monitoramento local; zero escrita remota. |
-| `live ativa` | `make live-active` | Aplica somente o pacote preparado na única live válida do canal autorizado e exige readback. |
-| `status` | `make live-status` | Exibe sessão, captura, candidatos e bloqueios sem mudar estado. |
+| `preparar a live [sobre <jogo>]` | `daily 'preparar a live'` | Abre ou retoma a sessão sem exigir ID de live, coleta pesquisa e prepara o pacote local mais prompts para as quatro famílias visuais. |
+| `live ativa` | `daily 'live ativa'` | Aplica o pacote preparado à única live válida do canal autorizado e exige readback. Quando falta arte válida, usa a capa atual. |
+| `live finalizada` (também `live finalizou`) | `daily 'live finalizada' [--no-publish] [--so-encerrar]` | Encerra a sessão, obtém a fonte (gravação local ou VOD do próprio canal), substitui a pesquisa bruta por resumo, prepara shorts, cortes e gameplay e, sem `--no-publish`, publica os itens da sessão de forma agendada e escalonada (`config/knowledge/publication_schedule.yaml`). Esta ordem autoriza somente os itens desta sessão. |
+| `preparar os shorts`, `preparar os cortes`, `preparar a gameplay` | `daily '<ordem>'` | Analisa e renderiza somente os formatos pedidos. Shorts em 9:16 até 2min55s, cortes até 10 minutos e gameplay até 25 minutos. |
+| `usar o vidIQ para otimização máxima` | `daily 'usar o vidIQ para otimização máxima'` | Consulta vidIQ para a sessão selecionada quando disponível e dentro do orçamento autorizado. |
+| `anexar thumbnail` | `daily 'anexar thumbnail' --thumbnail <arquivo>` | Valida a imagem devolvida pelo proprietário e associa a versão válida à live ou ao candidato exato. |
+| `otimizar o vídeo <id ou link>` | `daily 'otimizar o vídeo <id|link>' [--game <jogo>] [--source <arquivo>]` | Para vídeo próprio privado, não listado ou público: analisa o conteúdo real (fonte local ou download do próprio vídeo), pesquisa e prepara título, descrição com capítulos e tags; aplica somente metadados pela API com snapshot, `OrderLedger`, readback e rollback. Nunca altera a visibilidade nem a thumbnail. Exige evidência do conteúdo; sem ela, nada é escrito. |
+| `status` | `daily status` | Exibe sessão, fontes, candidatos e bloqueios sem mudar estado. |
 | `\S` | comando do console da sessão | Analisa exatamente `[agora - 300s, agora]` e cria candidatos factuais. |
-| `publicar` | `make publish-session` | Publica somente os itens `READY_FOR_REVIEW` da sessão atual, começando em staging privado e terminando com readback. |
-| confirmação de sucesso ou `pode apagar` | `make acknowledge-success` | Autoriza limpeza depois de verificação e consolidação dos dados permanentes. |
+| `publicar` | `daily publicar` | Publica os candidatos elegíveis já preparados, com staging privado, readback e capa padrão se faltar arte válida. |
+| confirmação de sucesso ou `pode apagar` | `make acknowledge-success` | Comando de limpeza do fluxo legado, após verificação e consolidação. Não é gate intermediário do fluxo diário. |
 
-Os comandos determinísticos aceitam `SESSION_ID`. Sem esse identificador, só
-podem usar a única sessão ativa; qualquer ambiguidade bloqueia a operação.
+A CLI diária aceita `--session-id` quando houver mais de uma sessão elegível.
+Os comandos técnicos existentes continuam disponíveis para os fluxos legados.
+O fluxo diário não pede confirmações intermediárias entre preparação, análise
+e render local. `READY_FOR_REVIEW` é produzido automaticamente; escrita remota
+continua condicionada à ordem autorizadora exata descrita abaixo.
 
 ## Invariantes
 
@@ -74,6 +84,12 @@ podem usar a única sessão ativa; qualquer ambiguidade bloqueia a operação.
 
 - Cada preparação combina histórico próprio com referências brasileiras e
   internacionais atuais, separando live, vídeo e Short por idade de publicação.
+- A pesquisa registra `search_region` (geografia da consulta) separada de
+  `channel_country` (país declarado pelo canal); região de busca nunca é usada
+  como prova de localização do canal. Evidências, cobertura e falhas ficam
+  associadas aos IDs da sessão.
+- Cada pesquisa de live exige dez canais brasileiros e dez internacionais distintos.
+  Cobertura insuficiente fica registrada e permite que os trabalhos independentes continuem.
 - Dados ausentes continuam ausentes; nunca são convertidos em zero nem
   inventados. Métricas privadas de concorrentes não são inferidas.
 - A adaptação entre PvP e PvE pode aproveitar linguagem e necessidades do
@@ -82,6 +98,13 @@ podem usar a única sessão ativa; qualquer ambiguidade bloqueia a operação.
   nunca bloqueia a esteira quando estiver ausente ou sem crédito.
 - Títulos, descrições, tags, thumbnails e cortes devem ser rastreáveis às
   evidências do conteúdo ou da pesquisa.
+- Na preparação de cada live, use os detalhes editoriais da sessão para chegar
+  o mais perto possível de 5.000 bytes na descrição. Apresente o jogo e o
+  contexto confirmado logo na abertura, incorpore os termos de busca na
+  redação e inclua chamadas para o chat e a inscrição. Use hashtags relevantes
+  em minúsculas. Aproveite também o campo separado de 500 caracteres de tags
+  com termos pertinentes. Prefira referências próprias e parágrafos completos
+  quando o espaço restante for pequeno.
 
 ### Pacotes, identidade e qualidade
 
@@ -89,9 +112,21 @@ podem usar a única sessão ativa; qualquer ambiguidade bloqueia a operação.
   publicação, aprendizado e limpeza.
 - Um pacote de live segue `PREPARED -> READY_FOR_REVIEW -> CLAIMED -> APPLIED
   -> VERIFIED`; sucesso remoto exige leitura de volta.
-- Thumbnails usam um dos templates aprovados, logos oficiais sem deformação e
-  composição determinística de texto. IA pode gerar personagem, veículo ou
-  cenário, mas não texto ou logos.
+- O fluxo mantém quatro famílias de thumbnail: live, Short, cortes e gameplay.
+  Para Arma Reforger, deriva em conjunto das duas referências aprovadas
+  `arma_reforger_anizay_incendio.png` e
+  `arma_reforger_operador_tempestade_poeira.png`, identificadas por hash; são
+  referências de composição, não fatos da sessão. IA pode gerar personagem,
+  veículo ou cenário, mas não texto ou logos. Logos oficiais sem deformação e
+  texto determinístico são aplicados na composição final. A capa atual da live
+  é mantida se não houver arte válida. Cortes e gameplay sem arte válida ficam
+  privados e sem agendamento até `anexar thumbnail`; Shorts não dependem de capa.
+  A arte diária é gerada por IA com variação diária e checagem de novidade contra
+  as últimas cinco capas; se a geração falhar, o prompt exato é entregue ao proprietário.
+- A fonte de vídeo do fluxo diário é gravação própria, exportação local
+  autorizada ou, por ordem do proprietário, o VOD da própria live do canal
+  autorizado (resolução mínima 720p, `channel_id` verificado antes do download).
+  Não buscar nem importar gravações de terceiros, de outras pastas ou serviços.
 - Gameplay não recebe super-resolution, preenchimento generativo ou ampliação
   acima de `1.0`. Resolução e FPS declarados nunca excedem a fonte real.
 - Captura, análise, console e health check são independentes; uma falha de
@@ -101,26 +136,28 @@ podem usar a única sessão ativa; qualquer ambiguidade bloqueia a operação.
 
 - `prepara a live`, `status` e `\S` nunca autorizam escrita remota.
 - Somente a ordem explícita `live ativa` autoriza aplicar o pacote exato à live;
-  somente `publicar` autoriza os itens preparados da sessão atual.
-- A autorização nunca é construída pelo mesmo comando que escreve. `live-session
-  order` é o único ponto que registra uma ordem do proprietário (`OrderLedger`),
-  amarrada ao canal da sessão e ao SHA-256 do pacote revisado; `apply`/`publish`
-  só recebem `--order-id` e o gateway revalida canal, operação, validade e
-  não-consumo contra esse registro a cada escrita. Limite honesto: isto é um
-  JSON local append-only, não uma assinatura criptográfica — qualquer processo
-  com acesso ao disco desta máquina poderia chamar `OrderLedger.register()`
-  diretamente, assim como a CLI legítima faz. O que isso fecha é a forma
-  específica de autoaprovação já observada (uma função fabricando, no mesmo
-  corpo, a ordem e a autorização para a própria escrita que está prestes a
-  fazer), não uma garantia contra código local hostil.
+  somente `publicar` autoriza os itens preparados da sessão atual. Por ordem do
+  proprietário, `live finalizada` (sem `--no-publish`) é o `publicar` encadeado: autoriza
+  exatamente os mesmos itens da sessão, cada um com seu registro no `OrderLedger`.
+- `READY_FOR_REVIEW` é um comprovante técnico gerado automaticamente. Na interface
+  diária, a ordem explícita `live ativa` ou `publicar` registra a autorização no
+  `OrderLedger` antes de chamar o executor. O executor recebe o ID da ordem e
+  revalida canal, alvo, operação, validade e SHA-256 do pacote a cada escrita.
+  O registro local pressupõe acesso ao disco controlado. Alterar o pacote exige
+  uma ordem nova. A interface técnica mantém o registro `live-session order`.
 - Antes de qualquer alteração, o sistema valida canal, destino, sessão e hash e
   cria snapshot completo. Campos não alterados, inclusive
   `defaultAudioLanguage`, são preservados.
 - Toda escrita é idempotente, possui claim atômico, rollback quando aplicável e
   readback. Erro, quota esgotada, seletor divergente ou resposta parcial nunca é
   registrado como sucesso.
-- Uploads começam privados. Promoção a público ocorre somente após processamento
-  e configuração do Studio verificados.
+- Uploads começam privados. Promoção ocorre após processamento, confirmação de
+  formato e operações obrigatórias verificadas pela API do YouTube. Operações
+  suportadas pela API usam somente a API oficial, com snapshot e readback.
+  Configurações e extras disponíveis apenas no YouTube Studio são manuais e
+  aparecem como tarefas pendentes; não automatizar o navegador. Edição do
+  original permanece fora do fluxo diário e segue o procedimento legado com
+  alvo e intervalos explícitos.
 
 ### Aprendizado e limpeza
 
@@ -130,8 +167,11 @@ podem usar a única sessão ativa; qualquer ambiguidade bloqueia a operação.
 - Resultados são comparados apenas entre formatos equivalentes e na mesma idade
   de publicação. Estratégias só substituem a base quando melhoram pelo menos
   10% sem piora crítica superior a 5%.
-- A autorização de limpeza pode ser registrada antes do término, mas só executa
-  após `VERIFIED` e consolidação dos seis ledgers.
+- `live finalizou` permite substituir pesquisa bruta por resumo com fontes para
+  os derivados. Após o primeiro lote diário com publicação verificada e
+  consolidação nos seis ledgers, limpar os temporários pertencentes à sessão e
+  o resumo; não aguardar confirmação adicional do proprietário. Antes desse
+  sucesso, preservar os artefatos necessários para retomar o lote.
 - A limpeza alcança apenas temporários com ownership comprovado da sessão.
   Credenciais, referências visuais, fontes, logos, ledgers, snapshots e outros
   runs são preservados.
@@ -143,3 +183,15 @@ dados disponíveis do YouTube e do histórico do canal, persista um changeset e
 produza um relatório `READY_FOR_REVIEW`. Nenhum teste ou golden flow local faz
 write real. Uma escrita remota exige a ordem explícita correspondente e termina
 somente após readback verificável.
+
+## Reaproveitamento de Shorts em redes sociais
+
+`publicar nas redes` autoriza um lote de até três Shorts públicos próprios para
+os perfis vinculados de Instagram e TikTok. O primeiro lote tem um Short. O
+assistente executa a revisão editorial local e o projeto persiste um
+`READY_FOR_REVIEW` com mídia e hash, identidade de origem e destino, texto
+e horário antes de enviar mídia ou agendar. A autorização cobre apenas esse
+lote, com um registro por Short, rede e conta. Em caso de resposta ambígua,
+reconciliar com o agendador antes de tentar criar outra publicação. As ordens
+`listar shorts para redes` e `medir redes` não agendam posts. O agendador confirma
+a publicação com estado enviado e link no destino.

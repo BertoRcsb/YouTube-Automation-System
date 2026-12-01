@@ -87,6 +87,37 @@ class YtDlpDownloader:
 
         return target
 
+    def download_vod(
+        self, video_id: str, target: str | Path, *, min_height: int = 720, timeout: float | None = None
+    ) -> Path:
+        """Download a (possibly very long) own VOD resumably, never below ``min_height``.
+
+        Unlike :meth:`download` this has no 10-minute cap, keeps a stable file name so
+        yt-dlp's ``.part`` is resumed, and has no ``/b`` fallback to low quality.
+        """
+        self._check_available()
+        target = Path(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            self.binary,
+            *self._base_args(),
+            "--continue",
+            "--no-playlist",
+            "-f",
+            f"bv*[height>={min_height}]+ba",
+            "--merge-output-format",
+            "mp4",
+            "-o",
+            str(target),
+            self._video_url(video_id),
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        if result.returncode != 0:
+            raise YtDlpError(f"yt-dlp VOD download failed for {video_id}: {result.stderr[-500:]}")
+        if not target.exists() or target.stat().st_size == 0:
+            raise YtDlpError(f"yt-dlp reported success but {target} is missing or empty")
+        return target
+
     def download_sections(
         self,
         video_id: str,

@@ -1437,6 +1437,7 @@ from src.interfaces.cli.short_batch_commands import register as _register_short_
 from src.interfaces.cli.live_shorts_commands import register as _register_live_shorts_commands  # noqa: E402
 from src.interfaces.cli.live_graph_commands import register as _register_live_graph_commands  # noqa: E402
 from src.interfaces.cli.live_session_commands import register as _register_live_session_commands  # noqa: E402
+from src.interfaces.cli.daily_commands import register as _register_daily_commands  # noqa: E402
 
 _register_media_commands(cli)
 _register_vidiq_commands(cli)
@@ -1451,6 +1452,7 @@ _register_vod_commands(cli)
 _register_short_batch_commands(cli)
 _register_live_shorts_commands(cli)
 _register_live_graph_commands(cli)
+_register_daily_commands(cli)
 
 
 if __name__ == "__main__":

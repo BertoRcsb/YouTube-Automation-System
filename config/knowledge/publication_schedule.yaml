@@ -1,0 +1,12 @@
+# Agenda escalonada dos derivados da live (America/Sao_Paulo).
+timezone: America/Sao_Paulo
+shorts:
+  time: "20:00"
+  start_offset_days: 1   # primeiro Short no dia seguinte à live
+  step_days: 1           # um Short por dia
+cuts:
+  time: "12:00"
+  start_offset_days: 1
+gameplay:
+  time: "12:00"
+  start_offset_days: 2

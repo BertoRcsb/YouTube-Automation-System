@@ -1,0 +1,56 @@
+"""Staggered publication slots for post-live derivatives."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import yaml
+
+DEFAULT_PATH = Path("config/knowledge/publication_schedule.yaml")
+MIN_LEAD = timedelta(minutes=15)
+
+
+def load_schedule(path: Path = DEFAULT_PATH) -> dict:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def _slot(day: date, hhmm: str, tz: ZoneInfo) -> datetime:
+    hour, minute = (int(part) for part in hhmm.split(":"))
+    return datetime.combine(day, time(hour, minute), tzinfo=tz).astimezone(UTC)
+
+
+def assign_slots(
+    kinds: Iterable[str],
+    *,
+    live_day: date,
+    taken: Iterable[datetime] = (),
+    now: datetime | None = None,
+    schedule: dict | None = None,
+) -> list[tuple[int, str, datetime]]:
+    """Return ``(index, kind, publish_at_utc)`` for each item, in input order.
+
+    Slots already occupied by other scheduled videos are skipped, and slots in the
+    past (or less than 15 minutes ahead) are moved to the next available day.
+    """
+    schedule = schedule or load_schedule()
+    tz = ZoneInfo(schedule.get("timezone", "America/Sao_Paulo"))
+    now = now or datetime.now(UTC)
+    busy = {value.astimezone(UTC).replace(second=0, microsecond=0) for value in taken}
+    result: list[tuple[int, str, datetime]] = []
+    cursor: dict[str, int] = {}
+    for index, kind in enumerate(kinds):
+        rule = schedule[kind]
+        step = int(rule.get("step_days", 1))
+        offset = int(rule.get("start_offset_days", 1)) + cursor.get(kind, 0)
+        while True:
+            when = _slot(live_day + timedelta(days=offset), rule["time"], tz)
+            if when not in busy and when - now >= MIN_LEAD:
+                break
+            offset += 1
+        busy.add(when)
+        cursor[kind] = offset - int(rule.get("start_offset_days", 1)) + step
+        result.append((index, kind, when))
+    return result

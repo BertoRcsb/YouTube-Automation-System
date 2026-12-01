@@ -1,0 +1,428 @@
+from __future__ import annotations
+
+import hashlib
+import tempfile
+from pathlib import Path
+
+from src.application.services.daily_studio import plan_daily_studio, run_daily_studio
+
+VIDEO = "abcdefghijk"
+LIVE = "lmnopqrstuv"
+
+
+class _Adapter:
+    allowed = True
+    verified = True
+    verification_evidence = {"source": "unit-test-fixture", "selector_contract": "fixture-only"}
+    authenticated_browser_authorized = True
+    allowed_operations = {"related_video", "card", "end_screen", "pinned_comment", "cover", "trim"}
+    verified_operations = allowed_operations
+
+    def __init__(self, *, readback=True, eligibility=None):
+        self.readback_result = readback
+        self.eligibility = eligibility or {"channel_id": "UC_owner", "privacy": "unlisted"}
+        self.calls = []
+
+    def check_target(self, channel_id, video_id):
+        self.calls.append(("target", channel_id, video_id))
+        return True
+
+    def verify_related_video_eligibility(self, candidate_id, channel_id):
+        self.calls.append(("eligibility", candidate_id, channel_id))
+        return self.eligibility
+
+    def verify_existing_comment(self, comment_id, channel_id, video_id):
+        self.calls.append(("comment", comment_id, channel_id, video_id))
+        return {
+            "comment_id": comment_id,
+            "channel_id": channel_id,
+            "video_id": video_id,
+            "exists": True,
+        }
+
+    def execute(self, operation, channel_id, video_id):
+        self.calls.append(("execute", operation["operation"], channel_id, video_id))
+        return {"saved": True}
+
+    def readback(self, operation, result, channel_id, video_id):
+        self.calls.append(("readback", operation["operation"], channel_id, video_id))
+        return self.readback_result
+
+
+def test_short_default_related_video_is_optional_and_marks_eligibility_preconditions():
+    plan = plan_daily_studio(kind="short", live_id=LIVE)
+
+    assert plan == [
+        {
+            "operation": "related_video",
+            "required": False,
+            "status": "PENDING",
+            "target": {"channel_id": None, "video_id": None},
+            "payload": {"related_video_id": LIVE},
+            "reason": "No verified and explicitly allowed Studio adapter was supplied.",
+            "preconditions": [
+                "candidate ownership must match the target channel",
+                "candidate privacy must be public or unlisted",
+            ],
+        }
+    ]
+
+
+def test_requested_optional_operations_are_planned_without_blocking():
+    plan = plan_daily_studio(kind="video", live_id=None, required=("card", "cover"))
+
+    assert [(item["operation"], item["required"], item["status"]) for item in plan] == [
+        ("end_screen", False, "PENDING"),
+        ("card", True, "PENDING"),
+        ("cover", True, "PENDING"),
+    ]
+    assert [item["operation"] for item in plan_daily_studio(kind="video", live_id=None)] == [
+        "end_screen"
+    ]
+
+
+def test_unknown_operation_is_rejected():
+    try:
+        plan_daily_studio(kind="video", live_id=None, required=("guess_selector",))
+    except ValueError as exc:
+        assert "unsupported Studio operation" in str(exc)
+    else:
+        raise AssertionError("unknown operation must fail")
+
+
+def test_no_adapter_stays_pending_and_does_not_mutate_input():
+    plan = plan_daily_studio(
+        kind="cuts", live_id=LIVE, required=("card",), artifacts={"rendered_duration_seconds": 40}
+    )
+    result = run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO)
+
+    assert result[0]["status"] == "PENDING"
+    assert result[0]["target"] == {"channel_id": "UC_owner", "video_id": VIDEO}
+    assert plan[0]["target"] == {"channel_id": None, "video_id": None}
+
+
+def test_verified_adapter_checks_target_executes_and_requires_readback():
+    adapter = _Adapter()
+    plan = plan_daily_studio(kind="short", live_id=LIVE)
+
+    result = run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO, surface=adapter)
+
+    assert result[0]["status"] == "VERIFIED"
+    assert [call[0] for call in adapter.calls] == ["target", "eligibility", "execute", "readback"]
+
+
+def test_related_video_wrong_channel_or_private_candidate_is_blocked():
+    adapter = _Adapter(eligibility={"channel_id": "UC_other", "privacy": "public"})
+    plan = plan_daily_studio(kind="short", live_id=LIVE)
+
+    result = run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO, surface=adapter)
+
+    assert result[0]["status"] == "BLOCKED"
+    assert not any(call[0] == "execute" for call in adapter.calls)
+
+
+def test_unverified_or_unauthorized_adapter_cannot_execute():
+    adapter = _Adapter()
+    adapter.authenticated_browser_authorized = False
+    plan = plan_daily_studio(
+        kind="cuts", live_id=LIVE, required=("card",), artifacts={"card_time_seconds": 10}
+    )
+
+    result = run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO, surface=adapter)
+
+    assert result[0]["status"] == "PENDING"
+    assert adapter.calls == []
+
+
+def test_readback_failure_is_not_reported_as_success():
+    adapter = _Adapter(readback=False)
+    plan = plan_daily_studio(
+        kind="video",
+        live_id=None,
+        required=("end_screen",),
+        artifacts={"rendered_duration_seconds": 100},
+    )
+    plan[0]["payload"]["target_video_id"] = LIVE
+
+    result = run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO, surface=adapter)
+
+    assert result[0]["status"] == "FAILED"
+    assert result[0]["reason"] == "Studio readback did not verify the requested state."
+
+
+def test_existing_exact_comment_id_required_for_pin():
+    adapter = _Adapter()
+    plan = plan_daily_studio(kind="video", live_id=None, required=("pinned_comment",))
+
+    result = run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO, surface=adapter)
+
+    pin = next(item for item in result if item["operation"] == "pinned_comment")
+    assert pin["status"] == "BLOCKED"
+    assert "existing comment_id" in pin["reason"]
+    assert not any(call[0] == "execute" for call in adapter.calls)
+
+
+def test_pin_uses_and_verifies_only_the_supplied_comment_id():
+    adapter = _Adapter()
+    plan = plan_daily_studio(
+        kind="video", live_id=None, artifacts={"comment_id": "comment-exact-123"}
+    )
+
+    result = run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO, surface=adapter)
+    pin = next(item for item in result if item["operation"] == "pinned_comment")
+
+    assert pin["status"] == "VERIFIED"
+    assert pin["payload"]["comment_id"] == "comment-exact-123"
+    assert ("comment", "comment-exact-123", "UC_owner", VIDEO) in adapter.calls
+    assert ("execute", "pinned_comment", "UC_owner", VIDEO) in adapter.calls
+
+
+def test_pin_is_blocked_when_exact_comment_id_is_not_on_target_video():
+    class _WrongCommentAdapter(_Adapter):
+        def verify_existing_comment(self, comment_id, channel_id, video_id):
+            return {
+                "comment_id": comment_id,
+                "channel_id": channel_id,
+                "video_id": "wrong-video",
+                "exists": True,
+            }
+
+    adapter = _WrongCommentAdapter()
+    plan = plan_daily_studio(
+        kind="video", live_id=None, artifacts={"comment_id": "comment-exact-123"}
+    )
+    result = run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO, surface=adapter)
+    pin = next(item for item in result if item["operation"] == "pinned_comment")
+
+    assert pin["status"] == "BLOCKED"
+    assert not any(call[0] == "execute" for call in adapter.calls)
+
+
+def test_trim_requires_preview_and_exact_confirmation():
+    adapter = _Adapter()
+    adapter.preview_trim = lambda channel, video, start, end: True
+    plan = plan_daily_studio(
+        kind="video",
+        live_id=None,
+        required=("trim",),
+        artifacts={
+            "trim_start_seconds": 12,
+            "trim_end_seconds": 25,
+        },
+    )
+    trim = next(item for item in plan if item["operation"] == "trim")
+    trim["human_confirmation"] = f"CONFIRM_TRIM {VIDEO} 00:00:12.000 00:00:25.000"
+
+    result = run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO, surface=adapter)
+
+    assert next(item for item in result if item["operation"] == "trim")["status"] == "VERIFIED"
+
+
+def test_cuts_and_gameplay_offer_card_only_with_live_target_and_use_supplied_timing():
+    for kind in ("cuts", "gameplay"):
+        plan = plan_daily_studio(kind=kind, live_id=LIVE, artifacts={"card_time_seconds": 31.25})
+        card = next(item for item in plan if item["operation"] == "card")
+        assert card["required"] is False
+        assert card["payload"] == {
+            "target_video_id": LIVE,
+            "display_time_seconds": 31.25,
+            "display_timecode": "00:00:31.250",
+        }
+        assert card["time_source"] == "explicit"
+
+
+def test_card_time_can_be_derived_only_from_probed_render_duration():
+    plan = plan_daily_studio(
+        kind="cuts", live_id=LIVE, artifacts={"rendered_duration_seconds": 80.0}
+    )
+    card = next(item for item in plan if item["operation"] == "card")
+
+    assert card["payload"]["display_time_seconds"] == 60.0
+    assert card["payload"]["display_timecode"] == "00:01:00.000"
+    assert card["time_source"] == "probed_rendered_duration_75_percent"
+
+
+def test_end_screen_uses_explicit_or_probed_duration_timecodes():
+    plan = plan_daily_studio(
+        kind="video",
+        live_id=None,
+        artifacts={"rendered_duration_seconds": 100, "end_screen_target_video_id": LIVE},
+    )
+    end_screen = next(item for item in plan if item["operation"] == "end_screen")
+
+    assert end_screen["payload"]["start_timecode"] == "00:01:20.000"
+    assert end_screen["payload"]["end_timecode"] == "00:01:40.000"
+    assert end_screen["time_source"] == "probed_rendered_duration_final_20_seconds"
+
+
+def test_card_without_time_evidence_stays_pending_and_does_not_execute():
+    adapter = _Adapter()
+    plan = plan_daily_studio(kind="gameplay", live_id=LIVE)
+
+    result = run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO, surface=adapter)
+
+    card = next(item for item in result if item["operation"] == "card")
+    assert card["status"] == "PENDING"
+    assert not any(call[:2] == ("execute", "card") for call in adapter.calls)
+
+
+def test_short_cover_is_optional_only_when_art_path_is_attached():
+    plan = plan_daily_studio(
+        kind="short",
+        live_id=LIVE,
+        artifacts={"cover_path": "/tmp/short-cover.jpg", "cover_sha256": "a" * 64},
+    )
+    cover = next(item for item in plan if item["operation"] == "cover")
+
+    assert cover["required"] is False
+    assert cover["payload"] == {"art_path": "/tmp/short-cover.jpg", "expected_sha256": "a" * 64}
+
+
+def test_artifact_operations_are_optional_by_default_and_required_by_flag():
+    artifacts = {
+        "cover_path": "/tmp/cover.jpg",
+        "cover_sha256": "b" * 64,
+        "comment_id": "selected-comment",
+    }
+    optional = plan_daily_studio(kind="gameplay", live_id=None, artifacts=artifacts)
+    required = plan_daily_studio(
+        kind="gameplay",
+        live_id=None,
+        artifacts=artifacts,
+        required=("cover", "pinned_comment"),
+    )
+
+    assert {item["operation"]: item["required"] for item in optional} == {
+        "cover": False,
+        "pinned_comment": False,
+        "end_screen": False,
+    }
+    assert {item["operation"]: item["required"] for item in required} == {
+        "cover": True,
+        "pinned_comment": True,
+        "end_screen": False,
+    }
+
+
+def test_cover_hash_is_rechecked_immediately_before_write():
+    with tempfile.TemporaryDirectory() as directory:
+        art = Path(directory) / "cover.jpg"
+        art.write_bytes(b"reviewed cover")
+        expected_hash = hashlib.sha256(art.read_bytes()).hexdigest()
+        plan = plan_daily_studio(
+            kind="short",
+            live_id=LIVE,
+            artifacts={"cover_path": str(art), "cover_sha256": expected_hash},
+        )
+        adapter = _Adapter()
+
+        # Mutation after planning must prevent the adapter write.
+        art.write_bytes(b"changed cover")
+        result = run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO, surface=adapter)
+
+        cover = next(item for item in result if item["operation"] == "cover")
+        assert cover["status"] == "BLOCKED"
+        assert "SHA-256 changed" in cover["reason"]
+        assert not any(call[:2] == ("execute", "cover") for call in adapter.calls)
+
+
+def test_cover_with_matching_hash_reaches_adapter():
+    with tempfile.TemporaryDirectory() as directory:
+        art = Path(directory) / "cover.jpg"
+        art.write_bytes(b"reviewed cover")
+        expected_hash = hashlib.sha256(art.read_bytes()).hexdigest()
+        plan = plan_daily_studio(
+            kind="short",
+            live_id=LIVE,
+            artifacts={"cover_path": str(art), "cover_sha256": expected_hash},
+        )
+        adapter = _Adapter()
+
+        result = run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO, surface=adapter)
+        cover = next(item for item in result if item["operation"] == "cover")
+
+        assert cover["status"] == "VERIFIED"
+        assert ("execute", "cover", "UC_owner", VIDEO) in adapter.calls
+
+
+def test_trim_plan_emits_exact_proposal_timecodes_without_applying():
+    plan = plan_daily_studio(
+        kind="cuts",
+        live_id=None,
+        required=("trim",),
+        artifacts={
+            "trim_start_seconds": 65.125,
+            "trim_end_seconds": 92.5,
+        },
+    )
+    trim = next(item for item in plan if item["operation"] == "trim")
+
+    assert trim["trim_proposal"] == {
+        "start_timecode": "00:01:05.125",
+        "end_timecode": "00:01:32.500",
+        "status": "PROPOSAL_ONLY",
+    }
+    assert trim["status"] == "PENDING"
+
+
+def test_optional_failure_does_not_stop_required_sibling():
+    class _PartialAdapter(_Adapter):
+        def execute(self, operation, channel_id, video_id):
+            if operation["operation"] == "cover":
+                raise RuntimeError("cover unavailable")
+            return super().execute(operation, channel_id, video_id)
+
+    adapter = _PartialAdapter(eligibility={"channel_id": "UC_owner", "privacy": "public"})
+    with tempfile.TemporaryDirectory() as directory:
+        art = Path(directory) / "cover.jpg"
+        art.write_bytes(b"cover")
+        expected_hash = hashlib.sha256(art.read_bytes()).hexdigest()
+        plan = plan_daily_studio(
+            kind="cuts",
+            live_id=LIVE,
+            required=("card",),
+            artifacts={
+                "card_time_seconds": 10,
+                "cover_path": str(art),
+                "cover_sha256": expected_hash,
+            },
+        )
+
+        result = run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO, surface=adapter)
+
+    assert {item["operation"]: item["status"] for item in result} == {
+        "card": "VERIFIED",
+        "end_screen": "PENDING",
+        "cover": "FAILED",
+    }
+
+
+def test_unlisted_video_card_and_short_end_screen_stay_pending():
+    adapter = _Adapter()
+    plan = plan_daily_studio(
+        kind="cuts",
+        live_id=LIVE,
+        artifacts={
+            "rendered_duration_seconds": 24,
+            "end_screen_target_video_id": LIVE,
+        },
+    )
+    result = run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO, surface=adapter)
+
+    assert {item["operation"]: item["status"] for item in result} == {
+        "card": "PENDING",
+        "end_screen": "PENDING",
+    }
+    assert all(item["studio_url"].endswith(f"/{VIDEO}/editor") for item in result)
+    assert not any(call[0] == "execute" for call in adapter.calls)
+
+
+def test_invalid_target_video_id_is_rejected_before_adapter_calls():
+    adapter = _Adapter()
+    try:
+        run_daily_studio([], channel_id="UC_owner", video_id="bad", surface=adapter)
+    except ValueError as exc:
+        assert "video_id" in str(exc)
+    else:
+        raise AssertionError("invalid video ID must fail")
+    assert adapter.calls == []

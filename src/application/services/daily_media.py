@@ -1,0 +1,1291 @@
+"""Local-only source selection, full-timeline analysis, and daily media rendering."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import math
+import os
+import re
+import subprocess
+from collections.abc import Sequence
+from dataclasses import asdict, is_dataclass
+from pathlib import Path
+from typing import Any
+
+from src.application.services.daily_chapters import write_chapters
+from src.application.services.daily_game_events import analyze_game_events
+from src.application.services.daily_seo import build_media_metadata
+from src.application.services.learning.ledger_store import write_json_atomic
+from src.application.services.local_content_analysis import run_local_content_analysis
+from src.application.services.shorts_renderer import ShortsRenderer
+from src.infrastructure.ai.local_visual_provider import LocalVisualAiProvider
+from src.infrastructure.video.ffprobe import FFProbeWrapper
+
+_ANALYSIS_SCHEMA = 4
+_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
+
+
+class _GeminiDailyAdapter:
+    """Adapt the shared frame sample type to GeminiMomentProvider's dict API."""
+
+    def __init__(self, provider: Any) -> None:
+        self.provider = provider
+
+    async def analyze_video(
+        self,
+        transcript: str,
+        metadata: dict[str, Any],
+        frames_analysis: dict[str, Any] | None = None,
+    ) -> Any:
+        frames = (frames_analysis or {}).get("frame_samples", [])
+        adapted = [
+            {
+                "path": getattr(
+                    frame, "path", frame.get("path") if isinstance(frame, dict) else ""
+                ),
+                "timestamp_seconds": getattr(
+                    frame,
+                    "timestamp_seconds",
+                    frame.get("timestamp_seconds", 0) if isinstance(frame, dict) else 0,
+                ),
+            }
+            for frame in frames
+        ]
+        return await self.provider.analyze_video(transcript, metadata, {"frame_samples": adapted})
+
+
+def _analysis_engine() -> tuple[Any, str, str]:
+    # Daily media is isolated from legacy provider selection: enabling a
+    # network model elsewhere must not alter this workflow's local default.
+    requested = os.getenv("DAILY_VISION_PROVIDER", "local").strip().lower()
+    if requested in {"", "local"}:
+        return LocalVisualAiProvider(), "local", "deterministic-local-v1"
+    if requested not in {"gemini", "gemini_moment", "gemini-moment"}:
+        raise ValueError(
+            "daily media supports local by default and opt-in Gemini free-tier analysis only"
+        )
+    if os.getenv("DAILY_VISION_ROLE", "").strip() != "daily_media_analysis":
+        raise ValueError(
+            "DAILY_VISION_ROLE=daily_media_analysis is required for external vision analysis"
+        )
+    try:
+        daily_limit = int(os.getenv("DAILY_VISION_DAILY_CALL_LIMIT", "0"))
+    except ValueError as exc:
+        raise ValueError("DAILY_VISION_DAILY_CALL_LIMIT must be a positive integer") from exc
+    if daily_limit <= 0:
+        raise ValueError("DAILY_VISION_DAILY_CALL_LIMIT must be configured above zero")
+    from src.infrastructure.ai.gemini_moment_provider import GeminiMomentProvider
+    from src.infrastructure.ai.gemini_providers import DEFAULT_VISION_MODEL, GeminiVisionProvider
+    from src.infrastructure.ai.routing.profiles import ProviderTier, load_profiles
+    from src.infrastructure.secrets import get_secret_provider
+
+    profile = load_profiles().get(("gemini", "vision"))
+    if profile is None or profile.tier is not ProviderTier.FREE:
+        raise ValueError(
+            "daily media blocks Gemini accounts not explicitly configured as FREE; paid usage has no metered adapter"
+        )
+    secret = get_secret_provider()
+    if not asyncio.run(secret.exists("gemini_api_key")):
+        raise ValueError(
+            "Gemini vision requested but gemini_api_key is unavailable in SecretProvider"
+        )
+    model = os.getenv("GEMINI_VISION_MODEL", DEFAULT_VISION_MODEL)
+    return (
+        _GeminiDailyAdapter(GeminiMomentProvider(GeminiVisionProvider(secret, model=model))),
+        "gemini",
+        model,
+    )
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def select_daily_source(sources: Sequence[Path]) -> dict[str, Any]:
+    """Probe authorized local files and select the best native-quality source.
+
+    Ranking favors pixel area, then FPS and duration; every input is probed and
+    fingerprinted so callers can audit why the chosen source won.
+    """
+    valid: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for item in sources:
+        path = Path(item).expanduser().resolve()
+        if not path.is_file() or path.suffix.lower() not in _EXTENSIONS:
+            errors.append(f"not an authorized local video file: {path}")
+            continue
+        try:
+            probe = FFProbeWrapper.probe_video(str(path))
+            if min(probe.width, probe.height) <= 0 or probe.duration_seconds <= 0 or probe.fps <= 0:
+                errors.append(f"invalid FFprobe media properties: {path}")
+                continue
+            valid.append(
+                {
+                    "path": str(path),
+                    "sha256": _sha256(path),
+                    **asdict(probe),
+                    "size_bytes": path.stat().st_size,
+                    "native_quality": True,
+                }
+            )
+        except Exception as exc:
+            errors.append(f"FFprobe failed for {path}: {exc}")
+    if not valid:
+        detail = "; ".join(errors) or "no sources supplied"
+        raise ValueError(f"no valid local video source: {detail}")
+    valid.sort(
+        key=lambda x: (x["width"] * x["height"], x["fps"], x["duration_seconds"], x["sha256"]),
+        reverse=True,
+    )
+    selected = valid[0]
+    selected["selection"] = "highest pixel area, then fps, then duration"
+    selected["rejected_sources"] = errors
+    return selected
+
+
+def _plain(value: Any) -> Any:
+    if hasattr(value, "milliseconds"):
+        return {"milliseconds": int(value.milliseconds)}
+    if is_dataclass(value):
+        return {key: _plain(item) for key, item in asdict(value).items()}
+    if hasattr(value, "__dict__"):
+        return {key: _plain(item) for key, item in vars(value).items()}
+    if isinstance(value, dict):
+        return {str(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+
+def _analysis(source: dict[str, Any], work_dir: Path, context: dict[str, Any]) -> dict[str, Any]:
+    path = Path(source["path"]).resolve()
+    digest = str(source["sha256"])
+    provider, provider_name, model = _analysis_engine()
+    context_digest = hashlib.sha256(
+        json.dumps(context, sort_keys=True, ensure_ascii=False, default=str).encode()
+    ).hexdigest()
+    analysis_dir = work_dir / "analysis" / digest
+    cache = analysis_dir / "analysis.json"
+    analysis_dir.mkdir(parents=True, exist_ok=True)
+    from src.application.services.daily_session_store import file_lock
+
+    # Hold across cache read, expensive analysis, and atomic publication so
+    # parallel format workers observe one complete result, never a shared temp.
+    with file_lock(analysis_dir / ".analysis.lock"):
+        if cache.is_file():
+            try:
+                payload = json.loads(cache.read_text(encoding="utf-8"))
+                if (
+                    payload.get("schema") == _ANALYSIS_SCHEMA
+                    and payload.get("source_sha256") == digest
+                    and payload.get("context_sha256") == context_digest
+                    and payload.get("provider") == provider_name
+                    and payload.get("model") == model
+                ):
+                    return payload["analysis"]
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        if provider_name != "local":
+            import datetime
+
+            from src.application.services.daily_session_store import file_lock
+
+            daily_limit = int(os.environ["DAILY_VISION_DAILY_CALL_LIMIT"])
+            shared_budget_root = work_dir.parent.parent if work_dir.name == "media" else work_dir
+            budget_path = shared_budget_root / ".daily-vision-budget.json"
+            with file_lock(budget_path.with_suffix(".lock")):
+                today = datetime.datetime.now(datetime.UTC).date().isoformat()
+                budget = {}
+                if budget_path.is_file():
+                    try:
+                        budget = json.loads(budget_path.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        budget = {}
+                used = int(budget.get("date") == today and budget.get("calls", 0) or 0)
+                if used >= daily_limit:
+                    raise RuntimeError("daily vision call budget exhausted")
+                write_json_atomic(
+                    budget_path,
+                    {
+                        "date": today,
+                        "calls": used + 1,
+                        "provider": provider_name,
+                        "model": model,
+                        "role": "daily_media_analysis",
+                    },
+                )
+        result = asyncio.run(
+            run_local_content_analysis(
+                str(path),
+                str(work_dir),
+                digest,
+                {
+                    **context,
+                    "duration_seconds": source["duration_seconds"],
+                    "enable_whisper": bool(context.get("enable_whisper", False)),
+                },
+                provider,
+            )
+        )
+        raw = {
+            "transcript": result.transcript,
+            "transcript_status": result.transcript_status,
+            "transcript_segments": result.transcript_segments,
+            "ai_analysis": {
+                "key_moments": [_plain(item) for item in result.ai_analysis.key_moments],
+                "value_signals": [
+                    _plain(item) for item in getattr(result.ai_analysis, "value_signals", [])
+                ],
+                "scenes": _plain(result.ai_analysis.scenes),
+                "engagement_score": result.ai_analysis.engagement_score,
+                "capability": result.ai_analysis.capability,
+            },
+            "frame_samples": [_plain(sample) for sample in result.frame_samples],
+            "coverage_seconds": [sample.timestamp_seconds for sample in result.frame_samples],
+            "probe": asdict(result.probe_result),
+            "activity_windows": _detect_media_windows(
+                path, float(source["duration_seconds"]), result.probe_result.has_audio
+            ),
+        }
+        raw["semantic_events"] = _matched_semantic_events(raw)
+        write_json_atomic(
+            cache,
+            {
+                "schema": _ANALYSIS_SCHEMA,
+                "source_sha256": digest,
+                "context_sha256": context_digest,
+                "provider": provider_name,
+                "model": model,
+                "analysis": raw,
+            },
+        )
+        return raw
+
+
+def _detect_media_windows(path: Path, duration: float, has_audio: bool) -> list[dict[str, Any]]:
+    """Measure visual changes and audio levels; neither identifies game events."""
+
+    def measure(filters: str, stream: str, *, keyframes_only: bool = False) -> str:
+        decode_options = ["-skip_frame", "nokey"] if keyframes_only else []
+        run = subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-hide_banner",
+                *decode_options,
+                "-i",
+                str(path),
+                "-map",
+                stream,
+                "-vf" if stream == "0:v:0" else "-af",
+                filters,
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=max(900, int(duration * 4)),
+        )
+        if run.returncode:
+            raise RuntimeError(f"FFmpeg activity analysis failed: {run.stderr[-800:]}")
+        return run.stderr
+
+    windows: dict[int, dict[str, Any]] = {}
+
+    def parse(output: str, name: str, pattern: str, threshold: float) -> None:
+        timestamp = None
+        for line in output.splitlines():
+            match = re.search(r"pts_time:([0-9.]+)", line)
+            if match:
+                timestamp = float(match.group(1))
+            match = re.search(pattern, line)
+            if match and timestamp is not None and 0 <= timestamp < duration:
+                value = float(match.group(1))
+                if value < threshold:
+                    continue
+                index = int(timestamp // 5)
+                row = windows.setdefault(
+                    index, {"start": index * 5.0, "end": min(duration, (index + 1) * 5.0)}
+                )
+                row[name] = max(row.get(name, value), value)
+
+    long_recording = duration >= 900
+    visual_filters = "scale=160:-2,select='gte(scene,0.08)',metadata=print"
+    if not long_recording:
+        visual_filters = f"fps=2,{visual_filters}"
+    parse(
+        measure(visual_filters, "0:v:0", keyframes_only=long_recording),
+        "scene_score",
+        r"lavfi.scene_score=([0-9.]+)",
+        0.08,
+    )
+    if has_audio:
+        parse(
+            measure(
+                "aresample=8000,asetnsamples=n=40000:p=0,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level",
+                "0:a:0",
+            ),
+            "audio_rms_db",
+            r"lavfi.astats.Overall.RMS_level=(-?[0-9.]+)",
+            -35,
+        )
+    result = [windows[key] for key in sorted(windows)]
+    # A combined score ranks measured activity only. It does not identify an
+    # in-game event and never becomes a semantic label.
+    for row in result:
+        visual = max(0.0, min(1.0, float(row.get("scene_score", 0.0)) / 0.30))
+        audio = max(0.0, min(1.0, (float(row.get("audio_rms_db", -60.0)) + 60.0) / 40.0))
+        available = int("scene_score" in row) + int("audio_rms_db" in row)
+        row["activity_score"] = round((visual + audio) / max(available, 1), 3)
+        row["activity_basis"] = [key for key in ("scene_score", "audio_rms_db") if key in row]
+        if "scene_score" in row:
+            row["visual_sampling"] = "keyframes" if long_recording else "two_frames_per_second"
+    return result
+
+
+def _activity_moments(
+    windows: list[dict[str, Any]], duration: float, kind: str
+) -> list[dict[str, Any]]:
+    """Select chronological footage around measured activity, avoiding long inactive gaps."""
+    anchors = [
+        w
+        for w in windows
+        if not w.get("low_value")
+        and ("scene_score" in w or "audio_rms_db" in w)
+        and 0 <= w.get("start", -1) < w.get("end", 0) <= duration
+    ]
+    anchors.sort(key=lambda w: w["start"])
+    semantic_anchors = [w for w in anchors if w.get("semantic_events")]
+    if semantic_anchors and kind == "shorts":
+        anchors = semantic_anchors
+    maximum = {"shorts": 175.0, "cuts": 600.0, "gameplay": 1500.0}[kind]
+    groups: list[list[dict[str, Any]]] = []
+    for anchor in anchors:
+        if (
+            kind == "shorts"
+            or not groups
+            or anchor["start"] - groups[-1][-1]["end"] > 60
+            or anchor["end"] - groups[-1][0]["start"] > maximum - 35
+        ):
+            groups.append([])
+        groups[-1].append(anchor)
+    moments = []
+    for group in groups:
+        start = max(0.0, group[0]["start"] - (8 if kind == "shorts" else 15))
+        end = min(duration, group[-1]["end"] + (17 if kind == "shorts" else 20), start + maximum)
+        if end - start < 15:
+            start = max(0.0, end - 15)
+        if end - start < 15:
+            continue
+        selected = [w for w in group if w["start"] < end]
+        moments.append(
+            {
+                "start": start,
+                "end": end,
+                "event_timestamp": selected[0]["start"],
+                "transcript_evidence": [],
+                "visual_evidence": [],
+                "semantic_evidence": [
+                    event for window in selected for event in window.get("semantic_events", [])
+                ],
+                "activity_windows": selected,
+                "duration_exception": (
+                    "insufficient contiguous measured activity for target duration"
+                    if kind != "shorts" and end - start < (360 if kind == "cuts" else 1200)
+                    else None
+                ),
+            }
+        )
+
+    def energy(moment: dict) -> float:
+        return sum(
+            window.get("activity_score") or window.get("scene_score") or 0.0
+            for window in moment["activity_windows"]
+        )
+
+    if kind == "shorts":
+        shorts = []
+        for candidate in sorted(moments, key=energy, reverse=True):
+            if all(
+                candidate["end"] <= other["start"] or candidate["start"] >= other["end"]
+                for other in shorts
+            ):
+                shorts.append(candidate)
+            if len(shorts) == 5:
+                break
+        return sorted(shorts, key=lambda candidate: candidate["start"])
+
+    if kind == "cuts":
+        # For cuts: select 2-3 non-overlapping moments spread across the recording
+        sorted_moments = sorted(
+            moments,
+            key=lambda moment: (
+                moment["duration_exception"] is None,
+                bool(moment["semantic_evidence"]),
+                energy(moment),
+            ),
+            reverse=True,
+        )
+        selected_cuts = []
+        min_gap = 300.0  # Minimum 5 minutes between cuts
+        for candidate in sorted_moments:
+            # Check if this cut overlaps with or is too close to already-selected cuts
+            if all(
+                candidate["end"] + min_gap <= other["start"] or candidate["start"] >= other["end"] + min_gap
+                for other in selected_cuts
+            ):
+                selected_cuts.append(candidate)
+            if len(selected_cuts) == 3:
+                break
+        # Return at least 2 if available, record fallback reason otherwise
+        if len(selected_cuts) < 2:
+            fallback = sorted_moments[0] if sorted_moments else {}
+            if fallback:
+                fallback["duration_exception"] = "insufficient gap between high-energy moments; fell back to single cut"
+            return [fallback] if fallback else []
+        return sorted(selected_cuts, key=lambda m: m["start"])
+
+    # For gameplay: build montage from complete contiguous runs (moments),
+    # not from individual 5-second buckets. Each segment is a watchable 45-240s
+    # stretch. A single long run of near-continuous activity (common on a
+    # 3-hour live with constant background radio/footstep noise) must not
+    # collapse into one giant contiguous clip — split it into sub-segments so
+    # the greedy picker below can select only the highest-energy stretches,
+    # producing an actual highlight montage instead of one long window.
+    max_segment_len = 240.0
+    min_segment = 45.0
+    sliceable_moments = []
+    for moment in moments:
+        span = moment["end"] - moment["start"]
+        if span <= max_segment_len:
+            sliceable_moments.append(moment)
+            continue
+        slice_count = math.ceil(span / max_segment_len)
+        slice_len = span / slice_count
+        # Share one boundary list between adjacent slices so each slice's end
+        # is the exact same float as the next slice's start. Computing start
+        # and end independently (moment["start"] + i*slice_len vs slice_start
+        # + slice_len) accumulates floating-point error, making true-adjacent
+        # slices fail strict <=/>= overlap comparisons by a hair downstream.
+        boundaries = [moment["start"] + index * slice_len for index in range(slice_count)]
+        boundaries.append(moment["end"])
+        for index in range(slice_count):
+            slice_start = boundaries[index]
+            slice_end = boundaries[index + 1]
+            windows_in_slice = [
+                window
+                for window in moment["activity_windows"]
+                if slice_start <= window["start"] < slice_end
+            ]
+            sliceable_moments.append(
+                {
+                    **moment,
+                    "start": slice_start,
+                    "end": slice_end,
+                    "event_timestamp": slice_start,
+                    "activity_windows": windows_in_slice,
+                    "semantic_evidence": [
+                        event
+                        for window in windows_in_slice
+                        for event in window.get("semantic_events", [])
+                    ],
+                }
+            )
+
+    sorted_moments = sorted(
+        sliceable_moments,
+        key=lambda moment: (
+            moment["duration_exception"] is None,
+            bool(moment["semantic_evidence"]),
+            energy(moment),
+        ),
+        reverse=True,
+    )
+
+    # Filter moments: each must be at least 45s to qualify as a segment
+    candidate_moments = [m for m in sorted_moments if m["end"] - m["start"] >= min_segment]
+
+    if not candidate_moments:
+        return sorted_moments[:1] if sorted_moments else []
+
+    # Greedily select non-overlapping moments by energy until 1200-1500s
+    selected_segments = []
+    total_duration = 0.0
+    target_min = 1200.0
+    target_max = 1500.0
+
+    for candidate in candidate_moments:
+        segment_duration = candidate["end"] - candidate["start"]
+        # Non-overlap: candidate ends before segment starts OR candidate starts after segment ends
+        overlaps = any(
+            not (candidate["end"] <= seg["start"] or candidate["start"] >= seg["end"])
+            for seg in selected_segments
+        )
+        if overlaps:
+            continue
+        # Check if adding this segment would exceed the maximum
+        if total_duration + segment_duration > target_max:
+            continue
+        selected_segments.append(candidate)
+        total_duration += segment_duration
+        if total_duration >= target_min:
+            break
+
+    # If we don't have enough duration, fall back to best single moment
+    if total_duration < target_min:
+        return sorted_moments[:1] if sorted_moments else []
+
+    # Sort selected segments chronologically for rendering
+    selected_segments.sort(key=lambda x: x["start"])
+
+    # Build the moment with source-timeline start/end for evidence correlation,
+    # and explicit rendered_duration_seconds for QC validation.
+    if selected_segments:
+        source_start = selected_segments[0]["start"]
+        source_end = selected_segments[-1]["end"]
+        rendered_duration = sum(s["end"] - s["start"] for s in selected_segments)
+        all_windows = [w for s in selected_segments for w in s.get("activity_windows", [])]
+        all_semantic = [
+            event for s in selected_segments for event in s.get("semantic_evidence", [])
+        ]
+        return [
+            {
+                "start": source_start,
+                "end": source_end,
+                "event_timestamp": source_start,
+                "rendered_duration_seconds": rendered_duration,
+                "transcript_evidence": [],
+                "visual_evidence": [],
+                "semantic_evidence": all_semantic,
+                "activity_windows": all_windows,
+                "segments": selected_segments,
+                "duration_exception": None,
+            }
+        ]
+    return sorted_moments[:1] if sorted_moments else []
+
+
+def _segments(
+    analysis: dict[str, Any], duration: float, maximum: float, *, padding_after: float = 18.0
+) -> list[dict[str, Any]]:
+    """Build intervals from nearby visual activity and timestamped speech.
+
+    Generic visual detector labels describe scoring machinery, not an event,
+    and are deliberately excluded from editorial selection and metadata.
+    """
+    transcript = analysis.get("transcript_segments", [])
+    speech = []
+    for item in transcript:
+        if not isinstance(item, dict):
+            continue
+        text = " ".join(str(item.get("text") or "").split())
+        start, end = float(item.get("start", -1)), float(item.get("end", -1))
+        if len(text.split()) < 4 or start < 0 or end <= start or start >= duration:
+            continue
+        speech.append({"start": start, "end": min(end, duration), "text": text})
+    if not speech:
+        return []
+    visual_peaks = []
+    for moment in analysis.get("ai_analysis", {}).get("key_moments", []):
+        if not isinstance(moment, dict):
+            continue
+        timestamp = _moment_seconds(moment)
+        confidence = float(moment.get("confidence") or 0)
+        if timestamp is not None and 0 <= timestamp < duration and confidence >= 0.3:
+            visual_peaks.append({"timestamp": timestamp, "confidence": confidence})
+    if not visual_peaks:
+        return []
+    candidates: list[dict[str, Any]] = []
+    for utterance in speech:
+        nearby = [
+            peak
+            for peak in visual_peaks
+            if utterance["start"] - 30.0 <= peak["timestamp"] <= utterance["end"] + 30.0
+        ]
+        if not nearby:
+            continue
+        start = max(0.0, utterance["start"] - 8.0)
+        end = min(duration, utterance["end"] + padding_after)
+        if end - start > maximum:
+            end = start + maximum
+        candidates.append(
+            {
+                "start": start,
+                "end": end,
+                "description": utterance["text"],
+                "transcript_evidence": [utterance],
+                "confidence": 1.0,
+                "event_timestamp": (utterance["start"] + utterance["end"]) / 2,
+                "visual_evidence": nearby,
+            }
+        )
+    # Keep chronological order and merge overlaps to preserve action chronology.
+    candidates.sort(key=lambda item: (item["start"], -item["confidence"]))
+    merged: list[dict[str, Any]] = []
+    for item in candidates:
+        if merged and item["start"] <= merged[-1]["end"] + 30.0:
+            merged[-1]["end"] = min(
+                maximum + merged[-1]["start"], max(merged[-1]["end"], item["end"])
+            )
+            if item["description"] not in merged[-1]["description"]:
+                merged[-1]["description"] += " — " + item["description"]
+            merged[-1]["transcript_evidence"].extend(item["transcript_evidence"])
+            merged[-1]["visual_evidence"].extend(item["visual_evidence"])
+        else:
+            merged.append(item)
+    return merged
+
+
+def _longform_groups(
+    segments: list[dict[str, Any]], *, target_min: float, maximum: float, max_gap: float
+) -> list[dict[str, Any]]:
+    """Select one chronological group with enough speech-backed footage."""
+    group: list[dict[str, Any]] = []
+    total = 0.0
+    previous_end: float | None = None
+    for segment in segments:
+        length = segment["end"] - segment["start"]
+        if previous_end is not None and segment["start"] - previous_end > max_gap:
+            if total >= target_min:
+                break
+            group, total = [], 0.0
+        if total + length > maximum:
+            break
+        group.append(segment)
+        total += length
+        previous_end = segment["end"]
+        if total >= target_min:
+            break
+    if total < target_min:
+        return []
+    evidence = [item for segment in group for item in segment["transcript_evidence"]]
+    visual_evidence = [item for segment in group for item in segment["visual_evidence"]]
+    return [
+        {
+            "start": group[0]["start"],
+            "end": group[-1]["end"],
+            "description": " ".join(item["text"] for item in evidence),
+            "transcript_evidence": evidence,
+            "visual_evidence": visual_evidence,
+            "confidence": 1.0,
+            "event_timestamp": group[0]["event_timestamp"],
+            "segments": group,
+            "duration_seconds": total,
+        }
+    ]
+
+
+def _moment_seconds(moment: dict[str, Any]) -> float | None:
+    value = moment.get("timestamp")
+    if isinstance(value, dict):
+        if value.get("milliseconds") is not None:
+            return float(value["milliseconds"]) / 1000
+        if value.get("seconds") is not None:
+            return float(value["seconds"])
+        return None
+    if value is None:
+        return None
+    return float(value) / 1000 if float(value) > 10000 else float(value)
+
+
+def _matched_semantic_events(analysis: dict[str, Any]) -> list[dict[str, Any]]:
+    """Accept vision labels only when their timestamp maps to an extracted frame."""
+    samples = analysis.get("frame_samples", [])
+    frame_times = []
+    for sample in samples:
+        try:
+            stamp = (
+                float(sample.get("timestamp_seconds"))
+                if isinstance(sample, dict)
+                else float(sample.timestamp_seconds)
+            )
+            if stamp >= 0:
+                frame_times.append(stamp)
+        except (AttributeError, TypeError, ValueError):
+            continue
+    events = []
+    for item in analysis.get("ai_analysis", {}).get("key_moments", []):
+        if not isinstance(item, dict):
+            continue
+        try:
+            timestamp = _moment_seconds(item)
+            confidence = float(item.get("confidence") or 0)
+        except (TypeError, ValueError):
+            continue
+        description = " ".join(str(item.get("description") or "").split())
+        kind = str(item.get("moment_type") or "").upper()
+        if (
+            timestamp is None
+            or not description
+            or confidence < 0.5
+            or kind in {"", "VISUAL_HIGHLIGHT"}
+        ):
+            continue
+        matched = min(frame_times, key=lambda frame: abs(frame - timestamp), default=None)
+        if matched is None or abs(matched - timestamp) > 1.5:
+            continue
+        events.append(
+            {
+                "timestamp": timestamp,
+                "frame_timestamp": matched,
+                "moment_type": kind,
+                "description": description,
+                "confidence": confidence,
+            }
+        )
+    return events
+
+
+def _attach_semantics(
+    windows: list[dict[str, Any]], events: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    if not events:
+        return [dict(window) for window in windows]
+    result = []
+    for window in windows:
+        row = dict(window)
+        row["semantic_events"] = [
+            event
+            for event in events
+            if float(row.get("start", -1)) <= event["timestamp"] < float(row.get("end", -1))
+        ]
+        result.append(row)
+    return result
+
+
+def _keep_around_exclusions(start: float, end: float, windows: list[dict]) -> list[dict]:
+    kept = []
+    cursor = start
+    for window in sorted(windows, key=lambda row: row["start"]):
+        stop = min(end, window["start"])
+        if cursor < stop:
+            kept.append({"start": cursor, "end": stop})
+        cursor = max(cursor, window["end"])
+        if cursor >= end:
+            break
+    if cursor < end:
+        kept.append({"start": cursor, "end": end})
+    return kept
+
+
+def _render_linear(
+    source_path: Path, output: Path, segments: list[dict[str, Any]]
+) -> dict[str, Any]:
+    if not segments:
+        raise ValueError("at least one evidence-backed segment is required")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    filters = []
+    for index, _segment in enumerate(segments):
+        filters.extend(
+            (
+                f"[{index}:v]setpts=PTS-STARTPTS[v{index}]",
+                f"[{index}:a]asetpts=PTS-STARTPTS[a{index}]",
+            )
+        )
+    filters.append(
+        "".join(f"[v{i}][a{i}]" for i in range(len(segments)))
+        + f"concat=n={len(segments)}:v=1:a=1[v][a]"
+    )
+    command = ["ffmpeg", "-y"]
+    for segment in segments:
+        command += [
+            "-ss",
+            f"{segment['start']:.3f}",
+            "-t",
+            f"{segment['end'] - segment['start']:.3f}",
+            "-i",
+            str(source_path),
+        ]
+    command += [
+        "-filter_complex",
+        ";".join(filters),
+        "-map",
+        "[v]",
+        "-map",
+        "[a]",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "18",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        str(output),
+    ]
+    run = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        timeout=max(900, int(sum(s["end"] - s["start"] for s in segments) * 30)),
+    )
+    if run.returncode:
+        raise RuntimeError(f"local FFmpeg render failed: {run.stderr[-800:]}")
+    probe = FFProbeWrapper.probe_video(str(output))
+    if not probe.has_audio or probe.duration_seconds <= 0:
+        raise RuntimeError("rendered candidate failed local FFprobe/audio QC")
+    return asdict(probe)
+
+
+def _render_locked(
+    *,
+    source_path: Path,
+    source: dict[str, Any],
+    output: Path,
+    kind: str,
+    segments: list[dict[str, Any]],
+    maximum: float,
+    minimum: float,
+    source_probe: Any,
+) -> tuple[dict[str, Any], str]:
+    """Serialize same-candidate renders and reuse only an intact immutable artifact."""
+    from src.application.services.daily_session_store import file_lock
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = output.with_suffix(output.suffix + ".lock")
+    manifest_path = output.with_suffix(output.suffix + ".manifest.json")
+    fingerprint_input = {
+        "schema": _ANALYSIS_SCHEMA,
+        "source_sha256": source["sha256"],
+        "kind": kind,
+        "segments": [{"start": item["start"], "end": item["end"]} for item in segments],
+        "renderer": "daily-media-v3",
+        "min_duration": minimum,
+        "max_duration": maximum,
+    }
+    fingerprint = hashlib.sha256(json.dumps(fingerprint_input, sort_keys=True).encode()).hexdigest()
+    with file_lock(lock_path):
+        for abandoned in output.parent.glob(f".{output.stem}.*.partial{output.suffix}"):
+            abandoned.unlink(missing_ok=True)
+        if output.exists() or manifest_path.exists():
+            if not output.exists() and manifest_path.is_file():
+                # Atomic protocol publishes provenance first, then the complete
+                # media file; a missing file means the interrupted render never
+                # committed and is safe to retry while holding this lock.
+                manifest_path.unlink()
+            else:
+                try:
+                    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    digest = _sha256(output)
+                    probe = FFProbeWrapper.probe_video(str(output))
+                    if (
+                        manifest.get("fingerprint") == fingerprint
+                        and manifest.get("video_sha256") == digest
+                        and _valid_render_probe(probe, source_probe, kind, minimum, maximum)
+                    ):
+                        return asdict(probe), digest
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
+                # A deterministic candidate path is immutable. Never clobber a
+                # prior artifact whose provenance or bytes no longer verify.
+                raise RuntimeError(
+                    f"existing candidate artifact failed immutable reuse validation: {output}"
+                )
+
+        staging = output.with_name(f".{output.stem}.{os.getpid()}.partial{output.suffix}")
+        staging_manifest = staging.with_suffix(staging.suffix + ".manifest.json")
+        try:
+            if kind == "shorts":
+                rendered = ShortsRenderer().render(
+                    source_path,
+                    staging,
+                    start_seconds=segments[0]["start"],
+                    end_seconds=segments[0]["end"],
+                    dry_run=False,
+                    max_duration_seconds=maximum,
+                    layout_mode="honest_graphic",
+                    min_source_height=720,
+                )
+                probe = FFProbeWrapper.probe_video(str(staging))
+                if not rendered.probe or rendered.probe.get("width") != probe.width:
+                    raise RuntimeError("Short renderer readback did not match final FFprobe")
+                render_manifest = json.loads(
+                    Path(rendered.manifest_path).read_text(encoding="utf-8")
+                )
+                if (
+                    render_manifest.get("layout_mode") != "honest_graphic"
+                    or render_manifest.get("no_crop") is not True
+                    or render_manifest.get("retained_fov_percent") != 100.0
+                    or render_manifest.get("format", {}).get("upscaled") is not False
+                    or render_manifest.get("source_sha256") != source["sha256"]
+                ):
+                    raise RuntimeError("Short framing manifest failed honest no-upscale QC")
+            else:
+                _render_linear(source_path, staging, segments)
+                probe = FFProbeWrapper.probe_video(str(staging))
+            if not _valid_render_probe(probe, source_probe, kind, minimum, maximum):
+                raise RuntimeError("rendered media failed native-resolution/FPS/duration/audio QC")
+            digest = _sha256(staging)
+            write_json_atomic(
+                manifest_path,
+                {
+                    **fingerprint_input,
+                    "fingerprint": fingerprint,
+                    "video_sha256": digest,
+                    "probe": asdict(probe),
+                    "published": False,
+                    "local_only": True,
+                },
+            )
+            os.replace(staging, output)
+            staging_manifest.unlink(missing_ok=True)
+            return asdict(probe), digest
+        finally:
+            staging.unlink(missing_ok=True)
+            staging_manifest.unlink(missing_ok=True)
+
+
+def _valid_render_probe(
+    probe: Any, source_probe: Any, kind: str, minimum: float, maximum: float
+) -> bool:
+    if (
+        not probe.has_audio
+        or probe.duration_seconds < minimum - 1
+        or probe.duration_seconds > maximum
+    ):
+        return False
+    if probe.fps > source_probe.fps + 0.05:
+        return False
+    if kind != "shorts":
+        return probe.width <= source_probe.width and probe.height <= source_probe.height
+    width = min(1080, min(source_probe.width, source_probe.height))
+    width -= width % 2
+    height = round(width * 16 / 9)
+    height -= height % 2
+    return (
+        min(source_probe.width, source_probe.height) >= 720
+        and (probe.width, probe.height) == (width, height)
+        and probe.fps <= 60.0
+    )
+
+
+def _metadata(
+    *, game: str, moment: dict[str, Any], research: dict[str, Any], kind: str
+) -> tuple[str, str, list[str]]:
+    evidence = moment.get("transcript_evidence") or []
+    # daily_seo owns consistent, format-aware metadata. Supply only source
+    # transcription as speech evidence; market research cannot create events.
+    semantic = moment.get("semantic_evidence") or []
+    summary = "; ".join(
+        dict.fromkeys(
+            str(item.get("description", "")).strip()
+            for item in semantic
+            if isinstance(item, dict) and item.get("description")
+        )
+    )
+    title, description, tags = build_media_metadata(
+        game=game,
+        moment={"transcript_evidence": evidence, "factual_summary": summary},
+        research=research,
+        kind=kind,
+    )
+    start = int(moment["start"])
+    end = int(moment["end"])
+    if not title and moment.get("activity_windows"):
+        format_name = {"shorts": "Short", "cuts": "Corte", "gameplay": "Gameplay"}[kind]
+        stamp = f"{start // 60:02d}:{start % 60:02d}"
+        title = f"{game} | {format_name}: atividade registrada ({stamp})"[:100]
+        description = (
+            f"{format_name} de {game}, entre {start // 60:02d}:{start % 60:02d} e "
+            f"{end // 60:02d}:{end % 60:02d}. Selecionado por atividade audiovisual medida; "
+            "os sinais não identificam um evento específico."
+        )
+        if kind == "shorts":
+            description += "\n\n#shorts"
+        tags = [game] if game else []
+    if not title:
+        return "", "", []
+    # Include timing for SEO-generated speech descriptions without rewriting
+    # their factual content, and preserve format-specific Short marker.
+    if title and evidence:
+        description += f"\n\nTrecho selecionado: {start // 60:02d}:{start % 60:02d}–{end // 60:02d}:{end % 60:02d}."
+    return title, description, tags
+
+
+def prepare_daily_media(
+    *,
+    source: dict[str, Any],
+    context: dict[str, Any],
+    kind: str,
+    work_dir: Path,
+    research: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Analyze and render local daily candidates. No network or channel writes."""
+    if kind not in {"shorts", "cuts", "gameplay"}:
+        raise ValueError("kind must be shorts, cuts, or gameplay")
+    source_path = Path(source["path"]).expanduser().resolve()
+    if not source_path.is_file() or _sha256(source_path) != source.get("sha256"):
+        raise ValueError("source missing or SHA-256 changed since selection")
+    source_probe = FFProbeWrapper.probe_video(str(source_path))
+    if min(source_probe.width, source_probe.height) < 720:
+        raise ValueError("source resolution is below existing 720p minimum")
+    work_dir = Path(work_dir).expanduser().resolve()
+    analysis = _analysis(source, work_dir, context)
+    semantic_events = analysis.get("semantic_events") or _matched_semantic_events(analysis)
+    game_events = analyze_game_events(source, analysis, work_dir, context)
+    write_chapters(
+        work_dir / "chapters.txt",
+        source_sha256=source["sha256"],
+        media_sha256=source["sha256"],
+        media_duration=float(source_probe.duration_seconds),
+        analysis=analysis,
+        semantic_events=semantic_events,
+    )
+    maximum = {"shorts": 175.0, "cuts": 600.0, "gameplay": 1500.0}[kind]
+    padding = 15.0 if kind == "shorts" else 90.0
+    detected = _segments(
+        analysis, float(source_probe.duration_seconds), maximum, padding_after=padding
+    )
+    activity_windows = _attach_semantics(analysis.get("activity_windows", []), semantic_events)
+    from src.application.ports.ai_provider import ValueSignal
+
+    negative = set(ValueSignal.NEGATIVE_SIGNALS) - {"SILENCE"}
+    sampled_times = analysis.get("coverage_seconds") or []
+    low_value_times = []
+    for signal in analysis.get("ai_analysis", {}).get("value_signals", []):
+        if isinstance(signal, dict) and str(signal.get("signal_type", "")).upper() in negative:
+            timestamp = _moment_seconds(signal)
+            if (
+                timestamp is not None
+                and 0 <= timestamp < source_probe.duration_seconds
+                and float(signal.get("confidence") or 0) >= 0.7
+                and any(abs(timestamp - sample) <= 1.5 for sample in sampled_times)
+            ):
+                low_value_times.append(timestamp)
+    exclusions = []
+    for stamp in low_value_times:
+        start = int(stamp // 5) * 5
+        exclusions.append({"start": start, "end": min(start + 5, source_probe.duration_seconds)})
+    for window in activity_windows:
+        if any(window["start"] <= ts < window["end"] for ts in low_value_times):
+            window["low_value"] = True
+    if activity_windows:
+        moments = _activity_moments(activity_windows, float(source_probe.duration_seconds), kind)
+    elif kind == "cuts":
+        moments = _longform_groups(detected, target_min=360.0, maximum=600.0, max_gap=60.0)
+    elif kind == "gameplay":
+        moments = _longform_groups(detected, target_min=1200.0, maximum=1500.0, max_gap=90.0)
+    else:
+        moments = [item for item in detected if 15.0 <= item["end"] - item["start"] <= maximum][:5]
+    if kind == "shorts":
+        moments = [item for item in moments if 15.0 <= item["end"] - item["start"] <= maximum][:5]
+    for moment in moments:
+        if moment.get("activity_windows"):
+            moment["transcript_evidence"] = [
+                row
+                for row in analysis.get("transcript_segments", [])
+                if isinstance(row, dict)
+                and row.get("text")
+                and float(row.get("start", -1)) >= moment["start"]
+                and float(row.get("end", -1)) <= moment["end"]
+            ]
+        if not moment.get("semantic_evidence"):
+            moment["semantic_evidence"] = [
+                event
+                for event in semantic_events
+                if moment["start"] <= event["timestamp"] < moment["end"]
+            ]
+        # Exclude explicitly low-value sampled episodes only when semantic
+        # evidence positively identifies them; generic activity stays intact.
+        moment["activity_windows"] = [
+            w
+            for w in moment.get("activity_windows", [])
+            if not any(w["start"] <= ts < w["end"] for ts in low_value_times)
+        ]
+        moment["semantic_evidence"] = [
+            e
+            for e in moment.get("semantic_evidence", [])
+            if moment["start"] <= e["timestamp"] < moment["end"]
+        ]
+    results: list[dict[str, Any]] = []
+    game = str(context.get("game") or "Gameplay")
+    for moment in moments:
+        render_segments = moment.get("segments", [moment])
+        if exclusions and kind != "shorts":
+            render_segments = [
+                part
+                for segment in render_segments
+                for part in _keep_around_exclusions(segment["start"], segment["end"], exclusions)
+            ]
+        kept_duration = sum(item["end"] - item["start"] for item in render_segments)
+        if kept_duration < 15:
+            continue
+        target_min = {"shorts": 15.0, "cuts": 360.0, "gameplay": 1200.0}[kind]
+        if kept_duration < target_min and exclusions:
+            moment["duration_exception"] = (
+                "trechos de baixo valor removidos conforme evidência visual"
+            )
+        moment["semantic_evidence"] = [
+            event
+            for event in moment.get("semantic_evidence", [])
+            if any(part["start"] <= event["timestamp"] < part["end"] for part in render_segments)
+        ]
+        moment["transcript_evidence"] = [
+            line
+            for line in moment.get("transcript_evidence", [])
+            if any(
+                part["start"] <= line.get("start", part["start"])
+                and line.get("end", part["end"]) <= part["end"]
+                for part in render_segments
+            )
+        ]
+        candidate_id = hashlib.sha256(
+            json.dumps(
+                {
+                    "source": source["sha256"],
+                    "kind": kind,
+                    "segments": [
+                        [round(x["start"], 3), round(x["end"], 3)] for x in render_segments
+                    ],
+                    "schema": _ANALYSIS_SCHEMA,
+                },
+                sort_keys=True,
+            ).encode()
+        ).hexdigest()[:20]
+        output = work_dir / "rendered" / kind / f"{candidate_id}.mp4"
+        minimum = (
+            15.0
+            if moment.get("duration_exception")
+            else {"shorts": 15.0, "cuts": 360.0, "gameplay": 1200.0}[kind]
+        )
+        qc, video_digest = _render_locked(
+            source_path=source_path,
+            source=source,
+            output=output,
+            kind=kind,
+            segments=render_segments,
+            minimum=minimum,
+            maximum=maximum,
+            source_probe=source_probe,
+        )
+        title, description, tags = _metadata(game=game, moment=moment, research=research, kind=kind)
+        if not title:
+            continue
+        chapters = {}
+        if kind in {"cuts", "gameplay"}:
+            chapters["chapters"] = write_chapters(
+                output.with_suffix(".chapters.txt"),
+                source_sha256=source["sha256"],
+                media_sha256=video_digest,
+                media_duration=float(qc["duration_seconds"]),
+                analysis=analysis,
+                semantic_events=semantic_events,
+                kept_segments=render_segments,
+            )
+        evidence = {
+            "source_sha256": source["sha256"],
+            "analysis_schema": _ANALYSIS_SCHEMA,
+            "analysis_coverage_seconds": analysis.get("coverage_seconds", []),
+            "transcript_status": analysis.get("transcript_status"),
+            "transcript_segments": moment.get("transcript_evidence", []),
+            "visual_activity_timestamps": moment.get("visual_evidence", []),
+            "semantic_events": moment.get("semantic_evidence", []),
+            "local_game_event_review": {
+                "status": game_events["status"],
+                "reason": game_events.get("reason"),
+                "windows": [
+                    review
+                    for review in game_events["windows"]
+                    if any(
+                        part["start"] < review["end"] and review["start"] < part["end"]
+                        for part in render_segments
+                    )
+                ],
+            },
+            "activity_windows": moment.get("activity_windows", []),
+            "pacing": _pacing_report(moment),
+            "cleanup_paths": {
+                "analysis_cache": str(work_dir / "analysis" / source["sha256"] / "analysis.json"),
+                "rendered_candidate": str(output),
+                "render_manifest": str(output.with_suffix(output.suffix + ".manifest.json")),
+                "cleanup_status": "retained; no cleanup performed",
+            },
+            "duration_exception": moment.get("duration_exception"),
+            "render_segments": [{"start": x["start"], "end": x["end"]} for x in render_segments],
+            "market_terms_used": [tag for tag in tags if tag not in {game, "gameplay"}],
+            "metadata_basis": (
+                "sampled-frame vision description and/or quoted source transcription"
+                if moment.get("semantic_evidence")
+                else "quoted source transcription with game label from session context"
+                if moment.get("transcript_evidence")
+                else "measured audiovisual activity and session game label"
+            ),
+        }
+        results.append(
+            {
+                "candidate_id": candidate_id,
+                "kind": kind,
+                "source_path": str(source_path),
+                "source_sha256": source["sha256"],
+                "video_path": str(output),
+                "video_sha256": video_digest,
+                "title": title,
+                "description": description,
+                "tags": tags,
+                **chapters,
+                "evidence": evidence,
+                "qc": {
+                    "passed": True,
+                    "ffprobe": qc,
+                    "local_only": True,
+                    "published": False,
+                    "source_resolution": [source_probe.width, source_probe.height],
+                    "source_fps": source_probe.fps,
+                    "upscaled": False,
+                },
+                "start_seconds": moment["start"],
+                "end_seconds": moment["end"],
+            }
+        )
+    return results
+
+
+def _pacing_report(moment: dict[str, Any]) -> dict[str, Any]:
+    """Summarize measured activity density for human review, without event claims."""
+    windows = sorted(
+        (row for row in moment.get("activity_windows", []) if isinstance(row, dict)),
+        key=lambda row: float(row.get("start", 0)),
+    )
+    duration = max(0.0, float(moment.get("end", 0)) - float(moment.get("start", 0)))
+    covered = sum(
+        max(
+            0.0,
+            min(float(row.get("end", 0)), float(moment.get("end", 0)))
+            - max(float(row.get("start", 0)), float(moment.get("start", 0))),
+        )
+        for row in windows
+    )
+    gaps = [
+        max(0.0, float(right.get("start", 0)) - float(left.get("end", 0)))
+        for left, right in zip(windows, windows[1:], strict=False)
+    ]
+    return {
+        "measured_activity_window_count": len(windows),
+        "measured_activity_coverage_seconds": round(min(duration, covered), 2),
+        "measured_activity_coverage_ratio": round(min(1.0, covered / duration), 3)
+        if duration
+        else 0.0,
+        "largest_gap_seconds": round(max(gaps, default=0.0), 2),
+        "review_gate": (
+            "PASS"
+            if windows and duration > 0
+            else "PASS_TRANSCRIPT_EVIDENCE"
+            if moment.get("transcript_evidence") and duration > 0
+            else "INSUFFICIENT_ACTIVITY_EVIDENCE"
+        ),
+    }

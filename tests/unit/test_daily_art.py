@@ -1,0 +1,86 @@
+import asyncio
+import io
+from types import SimpleNamespace
+
+from PIL import Image
+
+from src.application.services.daily_art import AXES, generate_daily_art, novelty_ok, pick_variation
+from src.infrastructure.imaging.metrics import dhash
+
+
+def _png(color, noise=False):
+    image = Image.new("RGB", (1280, 720), color)
+    if noise:
+        for x in range(0, 1280, 40):
+            for y in range(0, 720, 40):
+                image.putpixel((x, y), (255 - x % 255, y % 255, (x * y) % 255))
+        from PIL import ImageDraw
+        d = ImageDraw.Draw(image)
+        d.ellipse((100, 100, 700, 600), fill=(250, 10, 10))
+        d.rectangle((800, 50, 1200, 300), fill=(10, 10, 250))
+    buf = io.BytesIO()
+    image.save(buf, "PNG")
+    return buf.getvalue()
+
+
+class Provider:
+    name = "fake"
+
+    def __init__(self, outputs, available=True):
+        self.outputs, self.available, self.calls = list(outputs), available, 0
+
+    async def is_available(self):
+        return self.available
+
+    async def generate(self, prompt, **kw):
+        self.calls += 1
+        item = self.outputs.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return [SimpleNamespace(data=item)]
+
+
+def _run(provider, tmp_path, recent=()):
+    return asyncio.run(generate_daily_art(
+        prompt="PROMPT", references=[b"r"], providers=[provider], recent_hashes=recent,
+        out_path=tmp_path / "art.jpg", headline="Guerra urbana", game_label="ARMA REFORGER PS5", live=True,
+    ))
+
+
+def test_variation_is_deterministic_varies_by_day_and_avoids_recent():
+    a = pick_variation("2026-12-01", [])
+    assert a == pick_variation("2026-12-01", [])
+    assert a != pick_variation("2026-12-02", [])
+    assert pick_variation("2026-12-01", [a]) != a
+    assert all(a[k] in AXES[k] for k in AXES)
+
+
+def test_generates_composes_and_attests(tmp_path):
+    result = _run(Provider([_png((10, 20, 30), noise=True)]), tmp_path)
+    assert result["status"] == "GENERATED"
+    data = (tmp_path / "art.jpg").read_bytes()
+    assert len(data) <= 2_000_000
+    assert Image.open(tmp_path / "art.jpg").size == (1280, 720)
+    assert result["attestation"]["sha256"] == result["sha256"]
+    assert result["attestation"]["official_logos_verified"] is False
+
+
+def test_quota_error_falls_back_to_prompt_without_retrying(tmp_path):
+    provider = Provider([RuntimeError("429 RESOURCE_EXHAUSTED")])
+    result = _run(provider, tmp_path)
+    assert result["status"] == "FALLBACK_PROMPT" and result["prompt"] == "PROMPT"
+    assert provider.calls == 1 and "RESOURCE_EXHAUSTED" in result["reasons"][0]
+
+
+def test_too_similar_to_recent_cover_is_rejected_up_to_three_attempts(tmp_path):
+    same = _png((10, 20, 30), noise=True)
+    recent = [dhash(Image.open(io.BytesIO(same)))]
+    provider = Provider([same, same, same, same])
+    result = _run(provider, tmp_path, recent)
+    assert result["status"] == "FALLBACK_PROMPT" and provider.calls == 3
+    assert not novelty_ok(Image.open(io.BytesIO(same)), recent)
+
+
+def test_unavailable_provider_falls_back(tmp_path):
+    result = _run(Provider([], available=False), tmp_path)
+    assert result["status"] == "FALLBACK_PROMPT" and "indisponível" in result["reasons"][0]

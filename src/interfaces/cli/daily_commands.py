@@ -1,0 +1,585 @@
+"""Canonical owner commands for the daily YouTube workflow."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import sys
+import unicodedata
+from datetime import UTC, datetime
+from pathlib import Path
+
+import click
+import structlog
+
+from src.application.services.daily_session_store import (
+    SAO_PAULO,
+    VIDEO_ID,
+    DailySessionError,
+    DailySessionStore,
+    read_json,
+)
+from src.application.services.daily_workflow import DailyWorkflow
+
+DEFAULT_CHANNEL = "UC6nfEaEIdeBvJzt_jTfE0Dw"
+
+
+def _fold(phrase: str) -> str:
+    return "".join(
+        char
+        for char in unicodedata.normalize("NFD", phrase.casefold())
+        if not unicodedata.combining(char)
+    )
+
+
+_YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
+
+
+def extract_video_id(target: str) -> str | None:
+    """Return the 11-character video ID from an ID or a YouTube link, else None."""
+    from urllib.parse import parse_qs, urlparse
+
+    target = target.strip()
+    if VIDEO_ID.fullmatch(target):
+        return target
+    parsed = urlparse(target if "//" in target else f"https://{target}")
+    host = (parsed.hostname or "").casefold()
+    if host not in _YOUTUBE_HOSTS:
+        return None
+    parts = [part for part in parsed.path.split("/") if part]
+    candidate = None
+    if host == "youtu.be":
+        candidate = parts[0] if parts else None
+    elif parts and parts[0] in {"shorts", "live", "embed", "v"} and len(parts) > 1:
+        candidate = parts[1]
+    elif parts == ["watch"]:
+        candidate = (parse_qs(parsed.query).get("v") or [None])[0]
+    return candidate if candidate and VIDEO_ID.fullmatch(candidate) else None
+
+
+def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
+    original = " ".join(phrase.strip().rstrip(".!?").split())
+    normalized = _fold(original)
+    live = re.fullmatch(r"(?:prepara|prepare|preparar) a live(?: sobre (.+))?", normalized)
+    if live:
+        game = original.split(" ", 4)[4] if live[1] else None
+        return "prepare", (), {"game": game}
+    preparations = {
+        "os shorts": "shorts",
+        "shorts": "shorts",
+        "os cortes": "cuts",
+        "cortes": "cuts",
+        "as edicoes": "cuts",
+        "edicoes": "cuts",
+        "a gameplay": "gameplay",
+        "as gameplays": "gameplay",
+        "gameplay": "gameplay",
+        "o video de gameplay": "gameplay",
+    }
+    if media := re.fullmatch(r"(?:prepara|prepare|preparar) (.+)", normalized):
+        formats = re.split(r",\s*(?:e\s+)?|\s+e\s+", media[1])
+        if all(part in preparations for part in formats):
+            return "media", tuple(dict.fromkeys(preparations[part] for part in formats)), {}
+    if normalized == "live ativa":
+        return "activate", (), {}
+    if normalized in {
+        "live finalizou",
+        "a live finalizou",
+        "live finalizada",
+        "a live finalizada",
+        "finalizei a live",
+    }:
+        return "finish", (), {}
+    if optimize := re.fullmatch(
+        r"(?:otimizar o video|otimizacao maxima do video|otimize o video) (\S+)", normalized
+    ):
+        target = original.split(" ")[-1]
+        video_id = extract_video_id(target)
+        if not video_id or _fold(target) != optimize[1]:
+            raise DailySessionError(
+                "Informe o ID (11 caracteres) ou o link do YouTube do vídeo a otimizar."
+            )
+        return "optimize", (), {"video_id": video_id}
+    if normalized in {"usar o vidiq para otimizacao maxima", "use o vidiq para otimizacao maxima"}:
+        return "vidiq", (), {}
+    if normalized in {"status", "status da live"}:
+        return "status", (), {}
+    if normalized == "anexar thumbnail":
+        return "attach", (), {}
+    if normalized == "planejar corte no original":
+        return "trim", (), {}
+    if normalized in {"resetamos o mapa", "tivemos que resetar o mapa"}:
+        return "context", (), {"reset": True}
+    if normalized == "mudamos de mapa":
+        return "context", (), {"map_pending": True}
+    if normalized.startswith("mudamos de mapa para "):
+        return (
+            "context",
+            (),
+            {"map": original.split(" ", 4)[4], "reset": False, "map_pending": False},
+        )
+    if normalized == "comecamos outra campanha":
+        return "context", (), {"campaign_pending": True}
+    if normalized.startswith("comecamos outra campanha sobre "):
+        return "context", (), {"campaign": original.split(" ", 4)[4], "campaign_pending": False}
+    social_orders = {
+        "publicar nas redes": "social_publish",
+        "listar shorts para redes": "social_inventory",
+        "medir redes": "social_metrics",
+    }
+    if normalized in social_orders:
+        return social_orders[normalized], (), {}
+    if normalized == "publicar":
+        return "publish", (), {}
+    raise DailySessionError("Ordem diária não reconhecida. Consulte `daily --help`.")
+
+
+async def _read_client():
+    from src.interfaces.cli.live_commands import _build_youtube_client_async
+
+    return await _build_youtube_client_async()
+
+
+def _emit(payload: dict) -> None:
+    if payload.get("status") == "THUMBNAIL_PROMPTS":
+        click.echo(f"Prompts da thumbnail · {payload['session_id']}", err=True)
+        for variant in payload["prompts"].get("prompts", []):
+            click.echo(f"\n{variant['label']}\n{variant['prompt']}\n", err=True)
+        return
+    if payload.get("session_id"):
+        payload = {"run_id": payload["session_id"], **payload}
+    click.echo(json.dumps(payload, indent=2, ensure_ascii=False))
+
+
+def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
+    if not value:
+        return None
+    if privacy not in {None, "public"}:
+        raise DailySessionError("O agendamento requer visibilidade final pública.")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise DailySessionError(
+            "Use data e hora ISO em --publish-at, como 2026-12-01T21:00."
+        ) from exc
+    if "T" not in value and " " not in value:
+        raise DailySessionError("Informe data e hora em --publish-at.")
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=SAO_PAULO)
+    if parsed <= datetime.now(UTC):
+        raise DailySessionError("O horário de publicação precisa ser futuro.")
+    return parsed.astimezone(UTC).isoformat()
+
+
+@click.command("daily")
+@click.argument("order")
+@click.option("--session-id", help="Sessão quando houver mais de uma elegível.")
+@click.option("--platform", help="Plataforma confirmada da live.")
+@click.option("--game", help="Jogo do vídeo em `otimizar o vídeo` (padrão: detectado pelo título).")
+@click.option("--map", "map_name", help="Mapa confirmado da live.")
+@click.option("--campaign", help="Campanha confirmada da live.")
+@click.option("--mode", type=click.Choice(["PvE", "PvP", "PvPvE"], case_sensitive=False))
+@click.option(
+    "--detail", multiple=True, help="Fato confirmado para a descrição. Pode ser repetido."
+)
+@click.option("--server", help="Servidor confirmado da live.")
+@click.option("--hook", help="Objetivo ou contexto confirmado da transmissão.")
+@click.option("--reset-map", is_flag=True, help="Registra reset confirmado do mapa.")
+@click.option("--live-id", help="ID da live de origem ao encerrar, se necessário.")
+@click.option("--video-id", help="Vídeo de destino para a proposta de corte no original.")
+@click.option(
+    "--trim-start", type=click.FloatRange(min=0), help="Início do trecho a remover, em segundos."
+)
+@click.option(
+    "--trim-end", type=click.FloatRange(min=0), help="Fim do trecho a remover, em segundos."
+)
+@click.option(
+    "--reference", type=click.Path(exists=True, dir_okay=False, path_type=Path), multiple=True
+)
+@click.option(
+    "--source", type=click.Path(exists=True, dir_okay=False, path_type=Path), multiple=True
+)
+@click.option("--thumbnail", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--art-attestation", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option(
+    "--confirm-art",
+    is_flag=True,
+    help="Confirma a qualidade, os logos oficiais e a assinatura da arte que está anexando.",
+)
+@click.option("--kind", type=click.Choice(["live", "shorts", "cuts", "gameplay"]), default="live")
+@click.option("--candidate-id", help="Candidato exato para anexar arte ou publicar.")
+@click.option("--privacy", type=click.Choice(["public", "unlisted", "private"]))
+@click.option("--publish-at", help="Data e hora ISO. Horários locais usam America/Sao_Paulo.")
+@click.option("--social-review", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option(
+    "--no-publish",
+    is_flag=True,
+    help="Em `live finalizada`, para em READY_FOR_REVIEW sem escrever no YouTube.",
+)
+@click.option(
+    "--so-encerrar",
+    is_flag=True,
+    help="Em `live finalizada`, apenas encerra a sessão (sem VOD, derivados ou publicação).",
+)
+@click.option("--wait-seconds", default=120, type=click.IntRange(0, 900), show_default=True)
+def daily(
+    order,
+    session_id,
+    platform,
+    game,
+    map_name,
+    campaign,
+    mode,
+    detail,
+    server,
+    hook,
+    reset_map,
+    live_id,
+    video_id,
+    trim_start,
+    trim_end,
+    reference,
+    source,
+    thumbnail,
+    art_attestation,
+    confirm_art,
+    kind,
+    candidate_id,
+    privacy,
+    publish_at,
+    wait_seconds,
+    social_review,
+    no_publish,
+    so_encerrar,
+):
+    """Execute uma ordem do proprietário, como `daily 'preparar a live'`.
+
+    Ordens: preparar a live [sobre <jogo>], live ativa, live finalizada (encadeia VOD, derivados e publicação agendada),
+    preparar os shorts, preparar os cortes, preparar a gameplay, publicar,
+    publicar nas redes, usar o vidIQ para otimização máxima, anexar thumbnail e status.
+    """
+    if not structlog.is_configured():
+        structlog.configure(logger_factory=lambda *_: structlog.PrintLogger(file=sys.stderr))
+    storage = Path(os.getenv("STORAGE_PATH", "storage")).resolve()
+    channel = os.getenv("YOUTUBE_EXPECTED_CHANNEL_ID") or DEFAULT_CHANNEL
+    store = DailySessionStore(storage / "live_sessions", channel)
+    workflow = DailyWorkflow(store, _read_client, _emit)
+    try:
+        action, formats, updates = parse_order(order)
+        if social_review and action not in {"social_publish", "social_metrics"}:
+            raise DailySessionError("Use --social-review com `publicar nas redes` ou `medir redes`.")
+        if action in {"social_publish", "social_inventory", "social_metrics"}:
+            from src.interfaces.cli.social_commands import execute_social
+
+            _emit(asyncio.run(execute_social(action, store, _read_client, social_review)))
+            return
+        if (live_id and action != "finish") or (video_id and action != "trim"):
+            raise DailySessionError(
+                "Use --live-id ao encerrar a live e --video-id na proposta de corte."
+            )
+        if so_encerrar and action != "finish":
+            raise DailySessionError("Use --so-encerrar somente com `live finalizada`.")
+        if no_publish and action != "finish":
+            raise DailySessionError("Use --no-publish somente com `live finalizada`.")
+        if (privacy or publish_at) and action != "publish":
+            raise DailySessionError("Use --privacy e --publish-at com `publicar`.")
+        if candidate_id and action not in {"attach", "publish"}:
+            raise DailySessionError("Use --candidate-id ao anexar arte ou publicar um candidato.")
+        if action == "publish" and kind != "live":
+            if formats and kind not in formats:
+                raise DailySessionError("O formato da ordem difere de --kind.")
+            formats = (kind,)
+        if confirm_art and (
+            action not in {"prepare", "attach"} or not thumbnail or art_attestation
+        ):
+            raise DailySessionError(
+                "Use --confirm-art ao anexar a imagem, ou forneça --art-attestation."
+            )
+        if action in {"prepare", "context"}:
+            updates.update(
+                {
+                    "platform": platform,
+                    "map": map_name or updates.get("map"),
+                    "campaign": campaign or updates.get("campaign"),
+                    "mode": mode,
+                    "description_details": list(detail) if detail else None,
+                    "server": server,
+                    "hook": hook,
+                    "reset": True if reset_map else updates.get("reset"),
+                }
+            )
+        if action == "optimize":
+            result = _optimize(store, channel, updates["video_id"], game, source, wait_seconds)
+            _emit(result)
+            return
+        if action == "trim":
+            from src.application.services.daily_studio import plan_daily_studio
+
+            if (
+                not VIDEO_ID.fullmatch(video_id or "")
+                or trim_start is None
+                or trim_end is None
+                or not 0 <= trim_start < trim_end
+                or trim_end == float("inf")
+            ):
+                raise DailySessionError(
+                    "Informe --video-id, --trim-start e --trim-end válidos para gerar a proposta."
+                )
+            operations = plan_daily_studio(
+                kind="video",
+                live_id=None,
+                required=["trim"],
+                artifacts={
+                    "trim_start_seconds": trim_start,
+                    "trim_end_seconds": trim_end,
+                },
+            )
+            proposal = next(item for item in operations if item["operation"] == "trim")
+            proposal["target"] = {"channel_id": channel, "video_id": video_id}
+            offsets = proposal["payload"]
+            result = {
+                "status": "PROPOSTA_LOCAL",
+                "preview_url": f"https://studio.youtube.com/video/{video_id}/editor",
+                "operation": proposal,
+                "confirmation_after_preview": (
+                    f"CONFIRM_TRIM {video_id} {offsets['start_timecode']} {offsets['end_timecode']}"
+                ),
+            }
+        elif action == "prepare":
+            result = workflow.prepare(
+                session_id, context=updates, references=reference, sources=source
+            )
+            if not thumbnail and os.getenv("DAILY_ART_AI", "1") != "0":
+                result["art_auto"] = _auto_art(workflow, store, result["session_id"])
+                if package := store.load(result["session_id"]).get("live_package"):
+                    result["package"] = package
+            if thumbnail:
+                art = workflow.attach_art(
+                    result["session_id"],
+                    path=thumbnail,
+                    kind="live",
+                    candidate_id=None,
+                    attestation=read_json(art_attestation) if art_attestation else None,
+                    owner_confirmed=confirm_art,
+                )
+                result["art"] = art["art"]
+                if package := store.load(result["session_id"]).get("live_package"):
+                    result["package"] = package
+        elif (
+            action == "context"
+            and not session_id
+            and all(state.get("ended_at") for state in store.all())
+        ):
+            result = store.set_next_context(updates)
+        else:
+            selected = store.select(
+                session_id,
+                purpose="context"
+                if action in {"attach", "vidiq"}
+                and not session_id
+                and any(not state.get("ended_at") for state in store.all())
+                and kind == "live"
+                else action,
+            )
+            if action == "status":
+                result = store.load(selected)
+            elif action == "context":
+                result = workflow.update_context(selected, context=updates)
+            elif action == "attach":
+                if thumbnail is None:
+                    raise DailySessionError("Informe o arquivo em --thumbnail.")
+                result = workflow.attach_art(
+                    selected,
+                    path=thumbnail,
+                    kind=kind,
+                    candidate_id=candidate_id,
+                    attestation=read_json(art_attestation) if art_attestation else None,
+                    owner_confirmed=confirm_art,
+                )
+            elif action == "vidiq":
+                result = workflow.enrich(selected)
+            elif action == "finish" and so_encerrar:
+                result = workflow.finish(selected, sources=source, live_id=live_id)
+            elif action == "finish":
+                from src.application.graphs.daily_graph import run_post_live
+                from src.application.services.daily_publication import DailyPublication
+
+                result = run_post_live(
+                    workflow,
+                    session_id=selected,
+                    live_id=live_id,
+                    sources=source,
+                    no_publish=no_publish,
+                    wait_seconds=wait_seconds,
+                    publication_factory=lambda: _publication(DailyPublication, store),
+                )
+            elif action == "media":
+                result = workflow.prepare_media(
+                    selected, kinds=formats, sources=source, required_studio=()
+                )
+            else:
+                from src.application.services.daily_publication import DailyPublication
+
+                publication = _publication(DailyPublication, store)
+                if action == "activate":
+                    result = workflow.activate(
+                        selected, publication=publication, wait_seconds=wait_seconds
+                    )
+                else:
+                    result = workflow.publish(
+                        selected,
+                        publication=publication,
+                        kinds=formats,
+                        privacy=privacy,
+                        publish_at=_utc_schedule(publish_at, privacy),
+                        required_studio=(),
+                        wait_seconds=wait_seconds,
+                        candidate_id=candidate_id,
+                    )
+        if result.get("session_id") and action != "status":
+            current = store.load(result["session_id"])
+            result = {**result, "phase": current["phase"], "state": current["status"]}
+        _emit(result)
+    except (ValueError, RuntimeError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+def _auto_art(workflow, store, session_id: str) -> dict:
+    """Try to generate the live thumbnail by AI; never raises, falls back to the prompt."""
+    import io
+
+    from PIL import Image
+
+    from src.application.services import daily_art
+
+    try:
+        state = store.load(session_id)
+        directory = store.directory(session_id)
+        prompts = read_json(directory / "prompts-live.json").get("prompts", [])
+        if not prompts:
+            return {"status": "FALLBACK_PROMPT", "reasons": ["sem prompt de thumbnail"]}
+        recent_states = sorted(
+            (x for x in store.all() if x.get("session_id") != session_id),
+            key=lambda x: x.get("created_at", ""),
+        )[-5:]
+        recent_hashes, recent_variations = [], []
+        for other in recent_states:
+            art = (other.get("art") or {}).get("live") or {}
+            if art.get("path") and Path(art["path"]).is_file():
+                from src.infrastructure.imaging.metrics import dhash
+
+                recent_hashes.append(dhash(Image.open(art["path"])))
+            if other.get("art_variation"):
+                recent_variations.append(other["art_variation"])
+        variation = daily_art.pick_variation(state["date"] + session_id, recent_variations)
+        prompt = f"{prompts[0]['prompt']}\n{daily_art.variation_text(variation)}"
+        refs = [
+            path.read_bytes()
+            for path in sorted(Path("assets/thumbnail_references").glob("arma_reforger_*.png"))
+        ]
+
+        async def run():
+            from src.infrastructure.ai.registry import ProviderRegistry
+            from src.infrastructure.secrets import get_secret_provider
+
+            registry = ProviderRegistry(get_secret_provider())
+            providers = [
+                p for p in await registry.image_providers() if getattr(p, "name", "") == "gemini"
+            ]
+            context = state["context"]
+            return await daily_art.generate_daily_art(
+                prompt=prompt,
+                references=refs,
+                providers=providers,
+                recent_hashes=recent_hashes,
+                out_path=directory / "thumbnail-auto.jpg",
+                headline=context.get("hook") or context.get("map") or "Ao vivo",
+                game_label=f"{context.get('game', '')} {context.get('platform', '')}".strip(),
+                live=True,
+            )
+
+        result = asyncio.run(run())
+        if result["status"] == "GENERATED":
+            workflow.attach_art(
+                session_id,
+                path=Path(result["path"]),
+                kind="live",
+                candidate_id=None,
+                attestation=result["attestation"],
+                owner_confirmed=False,
+            )
+            state = store.load(session_id)
+            state["art_variation"] = variation
+            store.save(state)
+        return result
+    except Exception as exc:  # art must never break preparation
+        return {"status": "FALLBACK_PROMPT", "reasons": [f"{type(exc).__name__}: {str(exc)[:160]}"]}
+
+
+def _optimize(store, channel: str, video_id: str, game: str | None, sources, wait_seconds: int) -> dict:
+    """`otimizar o vídeo`: prepare from real content, then apply with readback (one order)."""
+    from src.application.services import daily_media, daily_optimize
+    from src.application.services.daily_publication import DailyPublication
+    from src.application.services.daily_vod import fetch_own_vod
+    from src.application.services.series_templates import SeriesTemplates
+
+    client = asyncio.run(_read_client())
+    own = asyncio.run(client.get_authenticated_channel())
+    if own.youtube_channel_id != channel:
+        raise DailySessionError("A conta conectada pertence a outro canal.")
+    details = asyncio.run(client.get_video_details(video_id))
+    detected = game or (
+        (SeriesTemplates.load().match(f"{details.get('title', '')} {' '.join(details.get('tags') or [])}") or {})
+        .get("display_name")
+    )
+    if not detected:
+        raise DailySessionError("Jogo não identificado pelo título; informe --game.")
+    workdir = store.root.parent / "optimizations" / video_id
+
+    def research(ctx: dict) -> dict:
+        try:
+            from src.application.services.daily_research import collect_daily_research
+
+            return asyncio.run(
+                collect_daily_research(client, channel_id=channel, game=detected, platform="PS5")
+            )
+        except Exception:  # research is best-effort evidence; content analysis is mandatory
+            return {}
+
+    prepared = daily_optimize.prepare_optimization(
+        video_id,
+        channel_id=channel,
+        client=client,
+        workdir=workdir,
+        game=detected,
+        source=sources[0] if sources else None,
+        fetch_source=lambda vid, wd: fetch_own_vod(
+            vid, wd, verify_owner=lambda _id: True, wait_seconds=wait_seconds
+        ),
+        analyze=daily_media._analysis,
+        research=research,
+    )
+    state = daily_optimize.synthetic_state(prepared["package"])
+    publication = _publication(DailyPublication, store)
+    order_id = publication.register_optimization(state=state, package_path=prepared["package_path"])
+    applied = publication.apply_optimization(order_id=order_id, state=state, video_id=video_id)
+    return {
+        "run_id": state["session_id"],
+        "status": applied["status"],
+        "video_id": video_id,
+        "order_id": order_id,
+        "package": prepared["package_path"],
+        "before": prepared["package"]["report"]["before"],
+        "after": {k: prepared["package"][k] for k in ("title", "description", "tags")},
+        "result": applied,
+    }
+
+
+def _publication(publication_class, store: DailySessionStore):
+    return publication_class(store=store)
+
+
+def register(cli: click.Group) -> None:
+    cli.add_command(daily)
