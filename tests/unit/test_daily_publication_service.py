@@ -646,3 +646,46 @@ def test_started_after_preparation_handles_midnight_and_stale_lives():
     legacy = {"created_at": "garbage", "date": created.date().isoformat()}
     assert _started_after_preparation(created, legacy)
     assert not _started_after_preparation(created + timedelta(days=1), legacy)
+
+
+def _publish_short_with_thumbnail(tmp_path, monkeypatch, *, refuse):
+    store, state = _make_store(tmp_path, ended=True, live_id=LIVE_ID)
+    client = FakeYouTubeClient(completed_broadcasts=[_owned_completed_live()])
+    service = _install_service(monkeypatch, store, client)
+    cover = tmp_path / "cover.jpg"
+    cover.write_bytes(b"short cover bytes")
+    package_path, _ = _write_candidate_package(
+        tmp_path, state, kind="shorts", thumbnail=cover, final_privacy="public"
+    )
+    package = json.loads(package_path.read_text())
+    package["report"]["quality"]["ffprobe"].update(width=1080, height=1920)
+    package_path.write_text(json.dumps(package))
+    if refuse:
+        original = RecordingGateway.apply
+
+        def refusing(self, intent, *, authorization):
+            if intent.operation == "set_thumbnail":
+                raise RuntimeError("HTTP 403: custom thumbnails not allowed for this Short")
+            return original(self, intent, authorization=authorization)
+
+        monkeypatch.setattr(RecordingGateway, "apply", refusing)
+    order_id = service.register_candidate(
+        channel_id=CHANNEL, session_id=SESSION, live_id=LIVE_ID, package_path=str(package_path)
+    )
+    return service.publish_candidate(order_id=order_id, session_id=SESSION)
+
+
+def test_short_cover_applied_when_api_accepts(tmp_path, monkeypatch):
+    """Spec 002 RF-09 / CA-07."""
+    result = _publish_short_with_thumbnail(tmp_path, monkeypatch, refuse=False)
+    assert result["status"] == "PUBLISHED"
+    assert result["short_cover"] == {"applied": True}
+
+
+def test_short_cover_refusal_never_blocks_the_short(tmp_path, monkeypatch):
+    """Spec 002 RF-09 / CA-07: the Short stays published; a Studio task is recorded."""
+    result = _publish_short_with_thumbnail(tmp_path, monkeypatch, refuse=True)
+    assert result["status"] == "PUBLISHED"
+    assert result["short_cover"]["applied"] is False
+    assert "403" in result["short_cover"]["error"]
+    assert "Studio" in result["short_cover"]["manual_task"]

@@ -60,13 +60,14 @@ Execute as ordens por `python -m src.interfaces.cli.main daily '<ordem>'`.
 
 | Ordem natural | Interface determinística | Efeito autorizado |
 |---|---|---|
-| `preparar a live [sobre <jogo>]` | `daily 'preparar a live'` | Abre ou retoma a sessão sem exigir ID de live, coleta pesquisa e prepara o pacote local mais prompts para as quatro famílias visuais. |
+| `preparar a live [sobre <jogo>]` | `daily 'preparar a live' [--cenario <texto>]` | Abre ou retoma a sessão sem exigir ID de live, coleta pesquisa e prepara o pacote local mais prompts para as quatro famílias visuais. Pesquisa incompleta é avisada em destaque, com a mensagem do erro. |
+| `o cenário de hoje é <texto>` | `daily 'o cenário de hoje é <texto>'` | Registra o cenário confirmado da live; ele vira fato na descrição e diferencial do título. Não escreve no canal. |
 | `live ativa` | `daily 'live ativa'` | Aplica o pacote preparado à única live válida do canal autorizado e exige readback. Quando falta arte válida, usa a capa atual. |
-| `live finalizada` (também `live finalizou`) | `daily 'live finalizada' [--no-publish] [--so-encerrar]` | Encerra a sessão, obtém a fonte (gravação local ou VOD do próprio canal), substitui a pesquisa bruta por resumo, prepara shorts, cortes e gameplay e, sem `--no-publish`, publica os itens da sessão de forma agendada e escalonada (`config/knowledge/publication_schedule.yaml`). Esta ordem autoriza somente os itens desta sessão. |
+| `live finalizada` (também `live finalizou`) | `daily 'live finalizada' [--no-publish] [--so-encerrar] [--trecho HH:MM:SS-HH:MM:SS ...]` | Encerra a sessão, obtém a fonte (gravação local ou VOD do próprio canal), substitui a pesquisa bruta por resumo, prepara shorts, cortes e gameplay e, sem `--no-publish`, publica os itens da sessão de forma agendada e escalonada (`config/knowledge/publication_schedule.yaml`: dois Shorts por dia às 12:00 e às 20:00, corte no dia seguinte às 17:00 e gameplay dois dias depois às 17:00). Os Shorts seguem a ordem: trechos do dono (`--trecho`, 15 s a 2min55s), depois momentos com fala e apoio visual, depois energia de cena e áudio. Também gera, só localmente, os arquivos de Instagram e TikTok em `social/`. Esta ordem autoriza somente os itens desta sessão. |
 | `preparar os shorts`, `preparar os cortes`, `preparar a gameplay` | `daily '<ordem>'` | Analisa e renderiza somente os formatos pedidos. Shorts em 9:16 até 2min55s, cortes até 10 minutos e gameplay até 25 minutos. |
 | `usar o vidIQ para otimização máxima` | `daily 'usar o vidIQ para otimização máxima'` | Consulta vidIQ para a sessão selecionada quando disponível e dentro do orçamento autorizado. |
 | `anexar thumbnail` | `daily 'anexar thumbnail' --thumbnail <arquivo>` | Valida a imagem devolvida pelo proprietário e associa a versão válida à live ou ao candidato exato. |
-| `otimizar o vídeo <id ou link>` | `daily 'otimizar o vídeo <id|link>' [--game <jogo>] [--source <arquivo>]` | Para vídeo próprio privado, não listado ou público: analisa o conteúdo real (fonte local ou download do próprio vídeo), pesquisa e prepara título, descrição com capítulos e tags; aplica somente metadados pela API com snapshot, `OrderLedger`, readback e rollback. Nunca altera a visibilidade nem a thumbnail. Exige evidência do conteúdo; sem ela, nada é escrito. |
+| `otimizar o vídeo <id ou link>` | `daily 'otimizar o vídeo <id|link>' [--game <jogo>] [--source <arquivo>]` | Para vídeo próprio privado, não listado ou público: analisa o conteúdo real (fonte local ou download do próprio vídeo), pesquisa e prepara título, descrição com capítulos e tags; aplica metadados e uma thumbnail nova no padrão das referências pela API, com snapshot, `OrderLedger`, readback e rollback dos metadados. Nunca altera a visibilidade. Se a arte não for gerada, mantém a capa atual e entrega o prompt; se a API recusar a capa, os metadados verificados permanecem e a recusa é relatada. Exige evidência do conteúdo; sem ela, nada é escrito. |
 | `status` | `daily status` | Exibe sessão, fontes, candidatos e bloqueios sem mudar estado. |
 | `\S` | comando do console da sessão | Analisa exatamente `[agora - 300s, agora]` e cria candidatos factuais. |
 | `publicar` | `daily publicar` | Publica os candidatos elegíveis já preparados, com staging privado, readback e capa padrão se faltar arte válida. |
@@ -121,6 +122,13 @@ continua condicionada à ordem autorizadora exata descrita abaixo.
   texto determinístico são aplicados na composição final. A capa atual da live
   é mantida se não houver arte válida. Cortes e gameplay sem arte válida ficam
   privados e sem agendamento até `anexar thumbnail`; Shorts não dependem de capa.
+  O Short recebe uma capa simples feita do quadro mais nítido do próprio Short,
+  com a manchete do título e a assinatura; se a API recusar, o Short segue
+  publicado e a capa vira tarefa manual do Studio. A composição da live segue o
+  gabarito `config/knowledge/thumbnail_layout.yaml`, medido nas duas referências;
+  os logos oficiais vêm de `assets/branding/logo_ps5.png` e
+  `logo_arma_reforger.png` e, sem eles, a arte sai com
+  `official_logos_verified=false`.
   A arte diária é gerada por IA com variação diária e checagem de novidade contra
   as últimas cinco capas; se a geração falhar, o prompt exato é entregue ao proprietário.
 - A fonte de vídeo do fluxo diário é gravação própria, exportação local
@@ -185,6 +193,12 @@ write real. Uma escrita remota exige a ordem explícita correspondente e termina
 somente após readback verificável.
 
 ## Reaproveitamento de Shorts em redes sociais
+
+Por decisão do proprietário (2026-12-01, spec 002), o fluxo diário só prepara
+os arquivos das redes (`storage/live_sessions/<sessão>/social/`: MP4 9:16
+recodificado no FPS da fonte e legendas de Instagram e TikTok); o envio é feito
+pelo proprietário nos aplicativos. A ordem abaixo continua disponível quando
+os perfis estiverem configurados.
 
 `publicar nas redes` autoriza um lote de até três Shorts públicos próprios para
 os perfis vinculados de Instagram e TikTok. O primeiro lote tem um Short. O

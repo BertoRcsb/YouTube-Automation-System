@@ -148,3 +148,49 @@ def test_cli_order_prepares_and_applies_end_to_end(tmp_path, monkeypatch):
     payload = _json.loads(out.output[out.output.index("{"):])
     assert payload["status"] == "VERIFIED" and payload["video_id"] == LIVE_ID
     assert payload["before"]["title"] == "Existing live" and payload["after"]["title"] != "Existing live"
+
+
+def _optimize_with_cover(tmp_path, monkeypatch, *, refuse):
+    import hashlib
+
+    client = FakeYouTubeClient()
+    result = _prep(tmp_path, client)
+    cover = tmp_path / "cover.jpg"
+    cover.write_bytes(b"new cover")
+    package = {**result["package"], "thumbnail_path": str(cover),
+               "thumbnail_sha256": hashlib.sha256(cover.read_bytes()).hexdigest()}
+    path = tmp_path / "work" / "package-with-cover.json"
+    path.write_text(json.dumps(package))
+    monkeypatch.setattr(
+        "src.application.services.daily_publication.PublicationGateway", RecordingGateway
+    )
+    if refuse:
+        original = RecordingGateway.apply
+
+        def refusing(self, intent, *, authorization):
+            if intent.operation == "set_thumbnail":
+                raise RuntimeError("HTTP 403 forbidden")
+            return original(self, intent, authorization=authorization)
+
+        monkeypatch.setattr(RecordingGateway, "apply", refusing)
+    service = DailyPublication(
+        store=DailySessionStore(tmp_path / "live_sessions", CHANNEL),
+        ledger=OrderLedger(tmp_path / "orders"), client_factory=lambda: client,
+    )
+    state = synthetic_state(package)
+    order_id = service.register_optimization(state=state, package_path=str(path))
+    return client, service.apply_optimization(order_id=order_id, state=state, video_id=LIVE_ID)
+
+
+def test_optimization_replaces_the_cover_with_readback(tmp_path, monkeypatch):
+    """Spec 002 RF-13 / D-05 (CA-11): metadata and new cover, visibility untouched."""
+    client, out = _optimize_with_cover(tmp_path, monkeypatch, refuse=False)
+    assert out["status"] == "VERIFIED" and out["thumbnail"]["applied"] is True
+    assert any(e[0] == "set_thumbnail" for e in client.events)
+    assert not any(e[0] in {"update_video_privacy", "schedule_video"} for e in client.events)
+
+
+def test_cover_refusal_keeps_verified_metadata_and_reports(tmp_path, monkeypatch):
+    client, out = _optimize_with_cover(tmp_path, monkeypatch, refuse=True)
+    assert out["status"] == "VERIFIED"
+    assert out["thumbnail"]["applied"] is False and "403" in out["thumbnail"]["error"]

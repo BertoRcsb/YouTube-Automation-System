@@ -52,6 +52,20 @@ def _package(directory: Path, prefix: str, content: dict) -> Path:
 
 
 LONG_FORMATS_NEED_ART = frozenset({"cuts", "gameplay"})
+RESEARCH_ATTEMPTS = 2
+
+
+def _error_message(exc: BaseException) -> str:
+    """Exception class plus message, trimmed (spec 002 RF-01 / spec 001 RF-08)."""
+    text = " ".join(str(exc).split())
+    return (f"{type(exc).__name__}: {text}" if text else type(exc).__name__)[:500]
+
+
+def _short_trace(exc: BaseException, lines: int = 5) -> list[str]:
+    import traceback
+
+    frames = traceback.format_exception(type(exc), exc, exc.__traceback__)
+    return [" ".join(frame.split())[:300] for frame in frames[-lines:]]
 
 
 def _prior_art(state: dict, kind: str, candidate_id: str | None = None) -> dict:
@@ -136,6 +150,8 @@ class DailyWorkflow:
             }
             if coverage:
                 result["coverage"] = coverage
+            if not research.get("complete"):
+                result["research_error"] = research.get("error_message") or research.get("error")
             self.store.record(
                 state,
                 "preparar a live",
@@ -187,6 +203,31 @@ class DailyWorkflow:
                 current.replace(archive)
                 self.store.register_temporary(state, archive)
                 state.pop("research_path", None)
+
+    def _short_cover(self, state: dict, key: str, row: dict) -> dict:
+        """Spec 002 RF-09: simple cover from the Short's own frame; never blocks."""
+        from src.application.services.daily_short_cover import make_short_cover
+
+        try:
+            cover = make_short_cover(
+                row["video_path"],
+                self.store.directory(state["session_id"]) / "covers" / f"{key}.jpg",
+                title=str(row.get("title") or ""),
+            )
+        except Exception as exc:
+            logger.warning("Capa do Short %s não gerada (%s)", key, _error_message(exc))
+            return {}
+        state.setdefault("art", {})[key] = cover
+        self.store.register_temporary(state, Path(cover["path"]))
+        self.store.save(state)
+        return cover
+
+    def set_owner_segments(self, session_id: str, segments: list[dict]) -> None:
+        """Record owner-chosen Short segments (spec 002 RF-06); no remote effect."""
+        with self.store.lock(session_id):
+            state = self.store.load(session_id)
+            state["context"]["owner_segments"] = [dict(item) for item in segments]
+            self.store.save(state)
 
     def update_context(self, session_id: str, *, context: dict) -> dict:
         with self.store.lock(session_id):
@@ -323,18 +364,36 @@ class DailyWorkflow:
                     write_json(summary_path, previous)
             return previous
 
+        attempts = 0
+
         async def collect() -> dict:
             from src.application.services.daily_agents import enrich_market_analysis
 
-            collected = await collect_daily_research(
-                await self.read_client(),
-                channel_id=state["channel_id"],
-                previous=previous,
-                game=state["context"]["game"],
-                platform=state["context"]["platform"],
-                context=state["context"],
-            )
+            nonlocal attempts
+            # Spec 002 RF-01: retry only the (free) collection once; the paid
+            # market analysis below runs at most once per preparation.
+            for attempt in range(1, RESEARCH_ATTEMPTS + 1):
+                attempts = attempt
+                try:
+                    collected = await collect_daily_research(
+                        await self.read_client(),
+                        channel_id=state["channel_id"],
+                        previous=previous,
+                        game=state["context"]["game"],
+                        platform=state["context"]["platform"],
+                        context=state["context"],
+                    )
+                    break
+                except Exception as exc:
+                    if attempt >= RESEARCH_ATTEMPTS:
+                        raise
+                    logger.warning(
+                        "Pesquisa diária falhou na tentativa %s (%s); tentando de novo",
+                        attempt,
+                        _error_message(exc),
+                    )
             collected["research_date"] = state["date"]
+            collected["attempts"] = attempts
             collected["market_advisory"], collected["live_packaging_advisory"] = (
                 await asyncio.gather(
                     enrich_market_analysis(collected, root=self.store.root),
@@ -346,8 +405,16 @@ class DailyWorkflow:
         try:
             research = asyncio.run(collect())
         except Exception as exc:
-            logger.warning("Pesquisa diária indisponível (%s)", type(exc).__name__)
-            return {**(previous or {}), "complete": False, "error": type(exc).__name__}
+            message = _error_message(exc)
+            logger.warning("Pesquisa diária indisponível (%s)", message)
+            return {
+                **(previous or {}),
+                "complete": False,
+                "error": type(exc).__name__,
+                "error_message": message,
+                "error_trace": _short_trace(exc),
+                "attempts": attempts,
+            }
         if previous and previous.get("visual_benchmarks"):
             research["visual_benchmarks"] = previous["visual_benchmarks"]
         research["visual_benchmarks"] = collect_thumbnail_benchmarks(
@@ -469,6 +536,11 @@ class DailyWorkflow:
                 "thumbnail_policy": "custom" if art.get("valid") else "keep_current",
                 "report": {
                     "status": "READY_FOR_REVIEW",
+                    "research_status": "COMPLETA" if research.get("complete") else "INCOMPLETA",
+                    "research_error": None
+                    if research.get("complete")
+                    else (research.get("error_message") or research.get("error")),
+                    "research_attempts": research.get("attempts"),
                     "evidence": evidence,
                     "packaging_review": review_packaging(
                         "live",
@@ -784,7 +856,8 @@ class DailyWorkflow:
                     executor.submit(
                         prepare_daily_media,
                         source=source,
-                        context=state["context"],
+                        # Spec 002 RF-05: speech evidence (local Whisper) ranks Shorts.
+                        context={**state["context"], "enable_whisper": True},
                         kind=kind,
                         work_dir=directory / "media",
                         research=research,
@@ -957,6 +1030,8 @@ class DailyWorkflow:
                     continue
                 try:
                     art = _prior_art(state, row["kind"], key)
+                    if row["kind"] == "shorts" and not art.get("valid"):
+                        art = self._short_cover(state, key, row)
                     intent = {
                         key: value
                         for key, value in row.items()
@@ -1032,12 +1107,11 @@ class DailyWorkflow:
                     orders[key] = order_id
                     self.store.save(state)
                 except Exception as exc:
-                    logger.warning(
-                        "Registro de publicação de %s falhou (%s)", key, type(exc).__name__
-                    )
+                    logger.warning("Registro de publicação de %s falhou (%s)", key, _error_message(exc))
                     results[key] = {
                         "status": "FAILED_BLOCKING" if isinstance(exc, ValueError) else "PENDENTE",
                         "reason": type(exc).__name__,
+                        "error_message": _error_message(exc),
                     }
             deadline = time.monotonic() + wait_seconds
             while orders:
@@ -1048,8 +1122,9 @@ class DailyWorkflow:
                             order_id=order_id, session_id=session_id
                         )
                     except Exception as exc:
-                        logger.warning("Publicação de %s pendente (%s)", key, type(exc).__name__)
+                        logger.warning("Publicação de %s pendente (%s)", key, _error_message(exc))
                         results[key] = {
+                            "error_message": _error_message(exc),
                             "status": "FAILED_BLOCKING"
                             if isinstance(exc, ValueError)
                             else "PENDENTE",

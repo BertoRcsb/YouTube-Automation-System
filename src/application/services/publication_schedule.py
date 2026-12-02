@@ -22,6 +22,11 @@ def _slot(day: date, hhmm: str, tz: ZoneInfo) -> datetime:
     return datetime.combine(day, time(hour, minute), tzinfo=tz).astimezone(UTC)
 
 
+def _times(rule: dict) -> list[str]:
+    raw = rule.get("times") or [rule["time"]]
+    return sorted(dict.fromkeys(str(value) for value in raw))
+
+
 def assign_slots(
     kinds: Iterable[str],
     *,
@@ -32,8 +37,10 @@ def assign_slots(
 ) -> list[tuple[int, str, datetime]]:
     """Return ``(index, kind, publish_at_utc)`` for each item, in input order.
 
-    Slots already occupied by other scheduled videos are skipped, and slots in the
-    past (or less than 15 minutes ahead) are moved to the next available day.
+    Each format walks an ordered sequence of ``(day, time)`` slots: ``times``
+    (or the single ``time``) on every ``step_days`` day from ``start_offset_days``.
+    A slot already occupied, in the past or less than 15 minutes ahead is
+    skipped in favour of the next slot of the sequence (12:00 taken -> 20:00).
     """
     schedule = schedule or load_schedule()
     tz = ZoneInfo(schedule.get("timezone", "America/Sao_Paulo"))
@@ -43,14 +50,17 @@ def assign_slots(
     cursor: dict[str, int] = {}
     for index, kind in enumerate(kinds):
         rule = schedule[kind]
-        step = int(rule.get("step_days", 1))
-        offset = int(rule.get("start_offset_days", 1)) + cursor.get(kind, 0)
+        times = _times(rule)
+        step = max(int(rule.get("step_days", 1)), 1)
+        start = int(rule.get("start_offset_days", 1))
+        position = cursor.get(kind, 0)
         while True:
-            when = _slot(live_day + timedelta(days=offset), rule["time"], tz)
+            day = live_day + timedelta(days=start + (position // len(times)) * step)
+            when = _slot(day, times[position % len(times)], tz)
             if when not in busy and when - now >= MIN_LEAD:
                 break
-            offset += 1
+            position += 1
         busy.add(when)
-        cursor[kind] = offset - int(rule.get("start_offset_days", 1)) + step
+        cursor[kind] = position + 1
         result.append((index, kind, when))
     return result

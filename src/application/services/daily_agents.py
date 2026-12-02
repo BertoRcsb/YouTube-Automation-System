@@ -839,6 +839,11 @@ def review_packaging(kind: str, metadata: dict, prompts: dict, advisory: dict) -
         and all("BERTO RCSB PLAYS | J4CKASS" in prompt for prompt in texts),
         "prompt_live_marker": bool(texts) and all(live_label in prompt for prompt in texts),
     }
+    # Spec 002 RF-02/RF-04: coherence and human-title gates travel with the review.
+    if "term_coverage" in metadata:
+        checks["term_coverage"] = bool((metadata.get("term_coverage") or {}).get("ok"))
+    if "title_gate" in metadata:
+        checks["title_gate"] = bool(metadata.get("title_gate"))
     fingerprint = hashlib.sha256(
         json.dumps(
             {"title": title, "description": description, "tags": tags, "prompts": prompts},

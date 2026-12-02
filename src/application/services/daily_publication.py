@@ -639,16 +639,43 @@ class DailyPublication:
         receipt = gateway.apply(intent, authorization=auth)
         if not receipt.readback_matches:
             return {"status": "PENDING", "video_id": video_id, "reason": "REMOTE_METADATA_MISMATCH"}
+        thumbnail = None
+        if package.get("thumbnail_path"):
+            if _sha256(package["thumbnail_path"]) != package.get("thumbnail_sha256"):
+                raise ValueError("thumbnail changed after review")
+            thumb = PublicationIntent(
+                record["owner_order_hash"],
+                state["channel_id"],
+                video_id,
+                video_id,
+                "set_thumbnail",
+                (video_id,),
+                thumbnail_sha256=package["thumbnail_sha256"],
+                thumbnail_path=package["thumbnail_path"],
+                order_id=order_id,
+            )
+            gateway.seed_existing_video(thumb, video_id=video_id)
+            try:
+                applied = gateway.apply(thumb, authorization=auth).readback_matches
+                error = None if applied else "readback divergente"
+            except Exception as exc:  # the verified metadata stays; the cover is reported
+                applied, error = False, " ".join(f"{type(exc).__name__}: {exc}".split())[:300]
+            thumbnail = {"applied": applied, "sha256": package["thumbnail_sha256"]}
+            if error:
+                thumbnail["error"] = error
         after = api.get_video(video_id)
         if after.get("privacy_status") != remote.get("privacy_status"):
             raise ValueError("optimization must not change the video visibility")
         self.ledger.finalize(order_id)
-        return {
+        result = {
             "status": "VERIFIED",
             "video_id": video_id,
             "metadata_readback_matches": True,
             "privacy_status": after.get("privacy_status"),
         }
+        if thumbnail is not None:
+            result["thumbnail"] = thumbnail
+        return result
 
     def register_optimization(self, *, state: dict[str, Any], package_path: str) -> str:
         path, package, digest = self._package(package_path)
@@ -658,10 +685,17 @@ class DailyPublication:
         for key in ("title", "description"):
             if not str(package.get(key) or "").strip():
                 raise ValueError(f"{key} is required")
+        operations = {"metadata"}
+        if package.get("thumbnail_path"):
+            # Spec 002 RF-13 (D-05): `otimização máxima` always replaces the cover
+            # when a hash-bound art exists in the reviewed package.
+            if _sha256(package["thumbnail_path"]) != package.get("thumbnail_sha256"):
+                raise ValueError("thumbnail changed after review")
+            operations.add("thumbnail")
         return self._register(
             state=state,
             target=package["existing_video_id"],
-            operations={"metadata"},
+            operations=operations,
             path=path,
             digest=digest,
         )
@@ -804,6 +838,7 @@ class DailyPublication:
                     "video_id": video_id,
                     "reason": "REMOTE_METADATA_MISMATCH",
                 }
+        short_cover = None
         if thumbnail_policy == "custom":
             if _sha256(package["thumbnail_path"]) != package.get("thumbnail_sha256"):
                 raise ValueError("thumbnail changed after review")
@@ -818,7 +853,21 @@ class DailyPublication:
                 thumbnail_path=package["thumbnail_path"],
                 order_id=order_id,
             )
-            if not gateway.apply(thumb, authorization=auth).readback_matches:
+            if package["kind"] == "shorts":
+                # Spec 002 RF-09: a Short never depends on its cover (origins.md).
+                # A refusal becomes a manual Studio task and publication goes on.
+                try:
+                    applied = gateway.apply(thumb, authorization=auth).readback_matches
+                    error = None if applied else "readback divergente"
+                except Exception as exc:  # API refusal (e.g. 403 on unverified channels)
+                    applied, error = False, " ".join(f"{type(exc).__name__}: {exc}".split())[:300]
+                short_cover = {"applied": True} if applied else {
+                    "applied": False,
+                    "error": error,
+                    "manual_task": "Definir a capa do Short no YouTube Studio "
+                    f"(https://studio.youtube.com/video/{video_id}/edit) com {package['thumbnail_path']}.",
+                }
+            elif not gateway.apply(thumb, authorization=auth).readback_matches:
                 return {"status": "PENDING", "video_id": video_id}
         studio_results = []
         if package.get("studio_policy") != "manual":
@@ -879,6 +928,8 @@ class DailyPublication:
             "format": package["kind"],
             "remote_duration_seconds": remote["duration_seconds"],
         }
+        if short_cover is not None:
+            result["short_cover"] = short_cover
         if package.get("studio_policy") == "manual":
             result["manual_studio"] = {
                 "edit_url": f"https://studio.youtube.com/video/{video_id}/edit",

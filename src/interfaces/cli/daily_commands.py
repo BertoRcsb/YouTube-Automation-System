@@ -59,6 +59,38 @@ def extract_video_id(target: str) -> str | None:
     return candidate if candidate and VIDEO_ID.fullmatch(candidate) else None
 
 
+_SCENARIO = re.compile(r"(?:o\s+)?cen[aá]rio\s+de\s+hoje\s+[eé]:?\s+(.+)", re.IGNORECASE)
+SEGMENT_MIN_SECONDS = 15.0  # mínimo do QC de Short
+SEGMENT_MAX_SECONDS = 175.0  # Shorts até 2min55s (origins.md)
+
+
+def _timestamp(value: str) -> float:
+    parts = value.strip().split(":")
+    if not 1 <= len(parts) <= 3 or not all(re.fullmatch(r"\d+(?:\.\d+)?", p) for p in parts):
+        raise DailySessionError(f"Horário inválido no trecho: {value!r}. Use HH:MM:SS.")
+    seconds = 0.0
+    for part in parts:
+        seconds = seconds * 60 + float(part)
+    return seconds
+
+
+def parse_segments(values) -> list[dict]:
+    """Owner-chosen Short segments (`--trecho HH:MM:SS-HH:MM:SS`), spec 002 RF-06."""
+    segments = []
+    for raw in values:
+        if raw.count("-") != 1:
+            raise DailySessionError(f"Trecho inválido: {raw!r}. Use HH:MM:SS-HH:MM:SS.")
+        start, end = (_timestamp(part) for part in raw.split("-"))
+        length = end - start
+        if not SEGMENT_MIN_SECONDS <= length <= SEGMENT_MAX_SECONDS:
+            raise DailySessionError(
+                f"Trecho {raw!r} precisa ter entre {SEGMENT_MIN_SECONDS:.0f}s e "
+                f"{SEGMENT_MAX_SECONDS:.0f}s (Short até 2min55s)."
+            )
+        segments.append({"start_s": start, "end_s": end})
+    return segments
+
+
 def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
     original = " ".join(phrase.strip().rstrip(".!?").split())
     normalized = _fold(original)
@@ -124,6 +156,8 @@ def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
         return "context", (), {"campaign_pending": True}
     if normalized.startswith("comecamos outra campanha sobre "):
         return "context", (), {"campaign": original.split(" ", 4)[4], "campaign_pending": False}
+    if scenario := _SCENARIO.fullmatch(original):
+        return "context", (), {"scenario": scenario[1].strip()}
     social_orders = {
         "publicar nas redes": "social_publish",
         "listar shorts para redes": "social_inventory",
@@ -148,6 +182,14 @@ def _emit(payload: dict) -> None:
         for variant in payload["prompts"].get("prompts", []):
             click.echo(f"\n{variant['label']}\n{variant['prompt']}\n", err=True)
         return
+    if payload.get("research_status") == "INCOMPLETA":
+        reason = payload.get("research_error") or "motivo não registrado"
+        click.echo(
+            f"⚠ PESQUISA INCOMPLETA: {reason}\n"
+            "  O pacote saiu sem referências suficientes; rode `preparar a live` de novo "
+            "antes de `live ativa`.",
+            err=True,
+        )
     if payload.get("session_id"):
         payload = {"run_id": payload["session_id"], **payload}
     click.echo(json.dumps(payload, indent=2, ensure_ascii=False))
@@ -186,6 +228,15 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
 )
 @click.option("--server", help="Servidor confirmado da live.")
 @click.option("--hook", help="Objetivo ou contexto confirmado da transmissão.")
+@click.option(
+    "--cenario", "scenario", help="Cenário confirmado da live (vira fato na descrição)."
+)
+@click.option(
+    "--trecho",
+    "segments",
+    multiple=True,
+    help="Trecho para Short em `live finalizada`/`preparar os shorts`: HH:MM:SS-HH:MM:SS.",
+)
 @click.option("--reset-map", is_flag=True, help="Registra reset confirmado do mapa.")
 @click.option("--live-id", help="ID da live de origem ao encerrar, se necessário.")
 @click.option("--video-id", help="Vídeo de destino para a proposta de corte no original.")
@@ -235,6 +286,8 @@ def daily(
     detail,
     server,
     hook,
+    scenario,
+    segments,
     reset_map,
     live_id,
     video_id,
@@ -256,7 +309,7 @@ def daily(
 ):
     """Execute uma ordem do proprietário, como `daily 'preparar a live'`.
 
-    Ordens: preparar a live [sobre <jogo>], live ativa, live finalizada (encadeia VOD, derivados e publicação agendada),
+    Ordens: preparar a live [sobre <jogo>], o cenário de hoje é <texto>, live ativa, live finalizada (encadeia VOD, derivados e publicação agendada),
     preparar os shorts, preparar os cortes, preparar a gameplay, publicar,
     publicar nas redes, usar o vidIQ para otimização máxima, anexar thumbnail e status.
     """
@@ -283,6 +336,13 @@ def daily(
             raise DailySessionError("Use --so-encerrar somente com `live finalizada`.")
         if no_publish and action != "finish":
             raise DailySessionError("Use --no-publish somente com `live finalizada`.")
+        if segments and not (
+            action == "finish" or (action == "media" and "shorts" in formats)
+        ):
+            raise DailySessionError(
+                "Use --trecho com `live finalizada` ou `preparar os shorts`."
+            )
+        owner_segments = parse_segments(segments)
         if (privacy or publish_at) and action != "publish":
             raise DailySessionError("Use --privacy e --publish-at com `publicar`.")
         if candidate_id and action not in {"attach", "publish"}:
@@ -307,6 +367,7 @@ def daily(
                     "description_details": list(detail) if detail else None,
                     "server": server,
                     "hook": hook,
+                    "scenario": scenario or updates.get("scenario"),
                     "reset": True if reset_map else updates.get("reset"),
                 }
             )
@@ -383,6 +444,8 @@ def daily(
                 and kind == "live"
                 else action,
             )
+            if owner_segments:
+                workflow.set_owner_segments(selected, owner_segments)
             if action == "status":
                 result = store.load(selected)
             elif action == "context":
@@ -446,10 +509,17 @@ def daily(
         raise click.ClickException(str(exc)) from exc
 
 
+def _art_headline(context: dict) -> str:
+    from src.application.services.daily_title import _short_clause
+
+    for field in ("hook", "scenario", "campaign"):
+        if value := _short_clause(context.get(field) or "", limit=28):
+            return value
+    return "Ao vivo" if not context.get("map") else "Operação em"
+
+
 def _auto_art(workflow, store, session_id: str) -> dict:
     """Try to generate the live thumbnail by AI; never raises, falls back to the prompt."""
-    import io
-
     from PIL import Image
 
     from src.application.services import daily_art
@@ -495,8 +565,13 @@ def _auto_art(workflow, store, session_id: str) -> dict:
                 providers=providers,
                 recent_hashes=recent_hashes,
                 out_path=directory / "thumbnail-auto.jpg",
-                headline=context.get("hook") or context.get("map") or "Ao vivo",
-                game_label=f"{context.get('game', '')} {context.get('platform', '')}".strip(),
+                # Reference layout (spec 002 RF-08): small line = confirmed hook,
+                # scenario or campaign; big worn word = the map.
+                headline=_art_headline(context),
+                focus=context.get("map") or None,
+                game_label=" | ".join(
+                    part for part in (context.get("platform"), context.get("game")) if part
+                ),
                 live=True,
             )
 
@@ -561,6 +636,7 @@ def _optimize(store, channel: str, video_id: str, game: str | None, sources, wai
         analyze=daily_media._analysis,
         research=research,
     )
+    art = _optimize_art(prepared, detected, workdir)
     state = daily_optimize.synthetic_state(prepared["package"])
     publication = _publication(DailyPublication, store)
     order_id = publication.register_optimization(state=state, package_path=prepared["package_path"])
@@ -573,8 +649,69 @@ def _optimize(store, channel: str, video_id: str, game: str | None, sources, wai
         "package": prepared["package_path"],
         "before": prepared["package"]["report"]["before"],
         "after": {k: prepared["package"][k] for k in ("title", "description", "tags")},
+        "art": art,
         "result": applied,
     }
+
+
+def _optimize_art(prepared: dict, game: str, workdir: Path) -> dict:
+    """Spec 002 RF-13 (D-05): a new cover in the references' pattern for the video.
+
+    On success the art is bound by hash into a new package file (so the ledger
+    authorizes `set_thumbnail`); on failure the current cover stays and the exact
+    prompt is returned. Never raises.
+    """
+    import hashlib as _hashlib
+
+    from src.application.services import daily_art
+    from src.application.services.daily_research import _title_hook
+    from src.application.services.daily_visuals import build_daily_prompts
+
+    if os.getenv("DAILY_ART_AI", "1") == "0":
+        return {"status": "SKIPPED", "reasons": ["DAILY_ART_AI=0"]}
+    package = prepared["package"]
+    title = str(package.get("title") or "")
+    headline = _title_hook(title, game) or title
+    try:
+        refs = sorted(Path("assets/thumbnail_references").glob("arma_reforger_*.png"))
+        prompt = build_daily_prompts(
+            {"game": game, "platform": "PS5", "hook": headline}, refs, kind="video"
+        )["prompts"][0]["prompt"]
+    except Exception as exc:
+        return {"status": "FALLBACK_PROMPT", "reasons": [f"prompt: {type(exc).__name__}: {exc}"[:200]]}
+
+    async def run():
+        from src.infrastructure.ai.registry import ProviderRegistry
+        from src.infrastructure.secrets import get_secret_provider
+
+        registry = ProviderRegistry(get_secret_provider())
+        providers = [p for p in await registry.image_providers() if getattr(p, "name", "") == "gemini"]
+        return await daily_art.generate_daily_art(
+            prompt=prompt,
+            references=[path.read_bytes() for path in refs],
+            providers=providers,
+            recent_hashes=[],
+            out_path=workdir / "thumbnail-optimize.jpg",
+            headline=headline,
+            game_label=f"PS5 | {game}",
+            live=False,
+        )
+
+    result: dict
+    try:
+        result = asyncio.run(run())
+    except Exception as exc:
+        result = {"status": "FALLBACK_PROMPT", "reasons": [f"{type(exc).__name__}: {exc}"[:200]], "prompt": prompt}
+    if result.get("status") != "GENERATED":
+        result.setdefault("prompt", prompt)
+        return result
+    package = {**package, "thumbnail_path": result["path"], "thumbnail_sha256": result["sha256"],
+               "thumbnail_policy": "custom"}
+    body = json.dumps(package, ensure_ascii=False, indent=2)
+    path = workdir / f"package-{_hashlib.sha256(body.encode()).hexdigest()[:16]}.json"
+    path.write_text(body, encoding="utf-8")
+    prepared.update(package=package, package_path=str(path))
+    return result
 
 
 def _publication(publication_class, store: DailySessionStore):

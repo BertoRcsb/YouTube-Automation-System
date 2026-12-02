@@ -6,13 +6,14 @@ vidIQ is a separate opt-in operation and is never called by collection.
 
 from __future__ import annotations
 
-from src.application.services.daily_editorial import build_editorial_description, pick_own_videos
 import asyncio
 import re
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
+from src.application.services.daily_editorial import build_editorial_description, pick_own_videos
 from src.application.services.shorts_metadata_generator import tag_list_cost as _tag_cost
 
 MAX_REFERENCE_AGE_DAYS = 365
@@ -851,6 +852,65 @@ def _keyword_priority(entry: dict) -> int:
         return 1
 
 
+def _fold_terms(value: str) -> str:
+    import unicodedata
+
+    text = unicodedata.normalize("NFKD", _clean_text(value).casefold())
+    return " ".join("".join(ch for ch in text if not unicodedata.combining(ch)).split())
+
+
+def _title_hook(title: str, game: str) -> str:
+    """The title part that is not the series boilerplate (before/after `|`)."""
+    parts = [part.strip(" 🇧🇷") for part in title.split("|")]
+    for part in parts:
+        if part and _fold_terms(game) not in _fold_terms(part):
+            return _clean_text(part)
+    return ""
+
+
+def _niche_terms(platform: str) -> list[str]:
+    """Spec 002 RF-02: genre-neutral gaming/geek terms plus the platform's own layer.
+
+    They assert nothing about the session (no mode, no genre) and are appended
+    only after the game's terms, when the 500-character budget still allows.
+    """
+    import yaml
+
+    path = Path("config/knowledge/youtube_seo.yaml")
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except OSError:
+        return []
+    layers = data.get("niche_layers") or {}
+    by_platform = layers.get("platform") or {}
+    return [
+        *(str(term) for term in by_platform.get(_clean_text(platform).casefold(), []) or []),
+        *(str(term) for term in layers.get("universal") or []),
+    ]
+
+
+def _term_core(*, title: str, terms) -> list[str]:
+    """Confirmed terms that appear in the title: they must also be in tags and description."""
+    folded_title = _fold_terms(title)
+    core = []
+    for term in terms:
+        key = _fold_terms(term or "")
+        if key and key in folded_title and key not in core:
+            core.append(key)
+    return core
+
+
+def _term_coverage(core: list[str], *, tags: list[str], description: str) -> dict:
+    folded_tags = [_fold_terms(tag) for tag in tags]
+    folded_description = _fold_terms(description)
+    missing = [
+        term
+        for term in core
+        if not any(term in tag for tag in folded_tags) or term not in folded_description
+    ]
+    return {"ok": not missing, "missing": missing}
+
+
 def build_live_metadata(*, context: dict, research: dict) -> dict:
     """Build contextual metadata; configuration supplies conventions, context supplies claims."""
     from src.application.services.series_templates import SeriesTemplates
@@ -871,31 +931,22 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     language = _clean_text(context.get("language") or profile.get("language") or "pt-BR")
     audio_language = _clean_text(context.get("audio_language") or language)
     explicit_title = _clean_text(context.get("title"))
-    differentiator = hook or map_name or campaign
-    patterns = profile.get("live_title_patterns") or []
-    title = ""
-    if explicit_title:
-        title = explicit_title
-    elif (
-        patterns
-        and differentiator
-        and platform
-        and platform.casefold() == str(profile.get("platform") or "").casefold()
-    ):
-        try:
-            title = str(patterns[0]).format(
-                game=display_game,
-                platform=platform,
-                hook=differentiator,
-                context=map_name,
-                server=server,
-            )
-        except (KeyError, ValueError):
-            title = ""
-    if not title:
-        title = " ".join(part for part in (display_game, platform, "AO VIVO") if part)
-        if differentiator:
-            title += f" | {differentiator}"
+    # Spec 002 RF-04: human titles from confirmed facts, ranked by the channel's
+    # own winning title shapes, behind a gate (no bare template, no repeats).
+    from src.application.services.daily_title import build_live_title
+
+    title_info = (
+        {"title": explicit_title, "title_source": "owner", "title_gate": True, "title_rejected": []}
+        if explicit_title
+        else build_live_title(
+            context=context,
+            display_game=display_game,
+            platform=platform,
+            series_patterns=list(profile.get("live_title_patterns") or []),
+            own_history=list(research.get("own_history") or []),
+        )
+    )
+    title = title_info["title"]
     title = _utf8_limit(_clean_text(title), YOUTUBE_TITLE_LIMIT)
 
     # Build description using layers and yaml template if available.
@@ -960,6 +1011,9 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     details = context.get("description_details") or ()
     if isinstance(details, str):
         details = details.split("\n\n")
+    # Spec 002 RF-03: the owner's scenario of the day is a confirmed fact.
+    if scenario := _clean_text(context.get("scenario") or ""):
+        details = [f"O cenário de hoje: {scenario.rstrip('.')}.", *details]
     paragraphs = [opening_call, context_block]
     paragraphs.extend(dict.fromkeys(_clean_text(detail) for detail in details if detail))
 
@@ -1135,8 +1189,12 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         f"{game} {platform} ao vivo" if game and platform else "",
         *(f"{game} {place}" for place in (map_name, server) if game and platform and place),
         f"mapa {map_name}" if map_name else "",
+        # The title's differentiator is also searched for (RF-02 coherence),
+        # unless the owner typed the whole title (then it is not a vetted term).
+        "" if explicit_title else _title_hook(title, display_game),
         *strong,
         *base,
+        *_niche_terms(platform),
         *weak,
     ]
     tags: list[str] = []
@@ -1148,8 +1206,24 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         if _tag_cost([*tags, tag]) <= YOUTUBE_TAGS_LIMIT:
             tags.append(tag)
             seen.add(tag.casefold())
+    term_core = _term_core(
+        title=title,
+        terms=(
+            display_game,
+            platform,
+            map_name,
+            server,
+            campaign,
+            "" if explicit_title else _title_hook(title, display_game),
+        ),
+    )
     return {
         "title": title,
+        "title_source": title_info["title_source"],
+        "title_gate": title_info["title_gate"],
+        "title_rejected": title_info.get("title_rejected", []),
+        "term_core": term_core,
+        "term_coverage": _term_coverage(term_core, tags=tags, description=description),
         "description": description,
         "tags": tags,
         "keywords": tags.copy(),

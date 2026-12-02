@@ -767,3 +767,74 @@ def test_gameplay_montage_preserves_evidence_from_late_recording():
     assert "rendered_duration_seconds" in moment
     assert moment["rendered_duration_seconds"] != moment["end"] - moment["start"], \
         "rendered_duration_seconds should differ from source span (segments are non-contiguous)"
+
+
+def test_long_render_uses_quality_encode_settings(tmp_path: Path, monkeypatch) -> None:
+    """Spec 002 RF-11: cuts/gameplay keep source FPS and encode at slow/CRF 16."""
+    from types import SimpleNamespace
+
+    from src.application.services import daily_media
+
+    captured = {}
+
+    def fake_run(command, **_kwargs):
+        captured["command"] = command
+        Path(command[-1]).write_bytes(b"x")
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(daily_media.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        daily_media.FFProbeWrapper,
+        "probe_video",
+        lambda _path: SimpleNamespace(has_audio=True, duration_seconds=30.0),
+    )
+    monkeypatch.setattr(daily_media, "asdict", lambda probe: vars(probe))
+    daily_media._render_linear(
+        tmp_path / "source.mp4", tmp_path / "out.mp4", [{"start": 0.0, "end": 30.0}]
+    )
+    command = captured["command"]
+    pairs = dict(zip(command, command[1:], strict=False))
+    assert pairs["-preset"] == "slow"
+    assert pairs["-crf"] == "16"
+    assert pairs["-profile:v"] == "high"
+    assert pairs["-b:a"] == "256k"
+    assert pairs["-ar"] == "48000"
+    assert "veryfast" not in command
+
+
+def test_short_moments_rank_owner_then_speech_then_activity() -> None:
+    """Spec 002 RF-05/RF-06 (CA-14): owner segments first, overlap >= 50% dropped."""
+    from src.application.services.daily_media import _rank_short_moments
+
+    owner = [{"start_s": 100.0, "end_s": 140.0}, {"start_s": 500.0, "end_s": 545.0}]
+    speech = [
+        {"start": 110.0, "end": 140.0, "transcript_evidence": [{"text": "x"}]},  # 100% inside
+        {"start": 900.0, "end": 930.0, "transcript_evidence": [{"text": "y"}]},
+        {"start": 1200.0, "end": 1240.0, "transcript_evidence": [{"text": "z"}]},
+    ]
+    activity = [
+        {"start": 510.0, "end": 540.0},  # overlaps owner 2
+        {"start": 2000.0, "end": 2030.0},
+        {"start": 3000.0, "end": 3030.0},
+    ]
+    transcript = [{"start": 105.0, "end": 110.0, "text": "olha o tanque ali"}]
+    out = _rank_short_moments(
+        owner, speech, activity, duration=3600.0, maximum=175.0, transcript=transcript, limit=5
+    )
+    assert [(m["start"], m["moment_source"]) for m in out] == [
+        (100.0, "owner"), (500.0, "owner"), (900.0, "speech"), (1200.0, "speech"),
+        (2000.0, "activity"),
+    ]
+    assert out[0]["transcript_evidence"] == transcript
+
+
+def test_owner_segment_beyond_source_is_rejected() -> None:
+    import pytest
+
+    from src.application.services.daily_media import _rank_short_moments
+
+    with pytest.raises(ValueError, match="trecho"):
+        _rank_short_moments(
+            [{"start_s": 50.0, "end_s": 90.0}], [], [], duration=60.0, maximum=175.0,
+            transcript=[], limit=5,
+        )

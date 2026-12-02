@@ -381,7 +381,11 @@ def test_live_metadata_sparse_fallback_has_no_competitor_title_or_padding():
     # own curated tags_base (config/knowledge/series_templates.yaml) always
     # does — those assert no session fact, so sparse context doesn't block them.
     assert metadata["tags"][0] == "Gran Turismo 7"
-    assert set(metadata["tags"]) == {"Gran Turismo 7", "gt7", "ps5 racing", "gran turismo gameplay"}
+    # Spec 002 RF-02: genre-neutral niche terms (config niche_layers) are allowed.
+    assert set(metadata["tags"]) == {
+        "Gran Turismo 7", "gt7", "ps5 racing", "gran turismo gameplay",
+        "gameplay brasil", "games", "geek", "nerd",
+    }
     assert "Other Game" not in metadata["tags"]
     assert "Other Game" not in metadata["description"]
 

@@ -7,3 +7,10 @@ thumbnail:
   max_text_words: 4
   high_contrast: true
   face_or_action: true
+# Spec 002 RF-02: camadas de nicho (gaming/geek) acrescentadas às tags da live
+# somente quando cabem no orçamento de 500 caracteres, depois dos termos do jogo.
+# Neutras de gênero e de modo: não afirmam PvP/PvE nem tipo de jogo.
+niche_layers:
+  platform:
+    ps5: ["jogos ps5"]
+  universal: ["gameplay brasil", "games", "geek", "nerd"]

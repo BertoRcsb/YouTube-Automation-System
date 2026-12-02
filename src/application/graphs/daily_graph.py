@@ -1,6 +1,6 @@
 """LangGraph orchestration of the post-live chain (`live finalizada`).
 
-finish -> fetch_vod -> media -> schedule_and_publish -> END
+finish -> fetch_vod -> media -> social_pack -> schedule_and_publish -> END
 
 Nodes wrap the existing daily services (strangler pattern) and are idempotent:
 re-running the order resumes from the persisted DailySessionStore artifacts.
@@ -31,6 +31,7 @@ class PostLiveState(TypedDict, total=False):
     finish: dict
     vod: dict
     media: dict
+    social: dict
     publish: dict
     slots: dict[str, str]
     status: str
@@ -113,6 +114,25 @@ def build_post_live_graph(
             )
         }
 
+    def node_social(state: PostLiveState) -> dict:
+        """Spec 002 RF-10: local Instagram/TikTok files per ready Short; never blocks."""
+        from src.application.services.daily_social_pack import build_social_pack
+
+        data = store.load(state["session_id"])
+        out_dir = store.directory(state["session_id"]) / "social"
+        packs: dict[str, Any] = {}
+        for key, row in data.get("candidates", {}).items():
+            if row.get("kind") != "shorts" or row.get("report", {}).get("status") != "READY_FOR_REVIEW":
+                continue
+            if (out_dir / f"{key}.json").is_file():
+                packs[key] = str(out_dir / f"{key}.json")
+                continue
+            try:
+                packs[key] = build_social_pack({**row, "candidate_id": key}, out_dir)["mp4"]
+            except Exception as exc:  # the social files never block YouTube publication
+                packs[key] = {"error": " ".join(f"{type(exc).__name__}: {exc}".split())[:300]}
+        return {"social": {"dir": str(out_dir), "items": packs}}
+
     def after_media(state: PostLiveState) -> str:
         return "end" if state.get("no_publish") else "publish"
 
@@ -152,6 +172,7 @@ def build_post_live_graph(
     graph.add_node("finish", node_finish)
     graph.add_node("fetch_vod", node_fetch_vod)
     graph.add_node("media", node_media)
+    graph.add_node("social", node_social)
     graph.add_node("publish", node_publish)
     graph.add_node("blocked", node_blocked)
     graph.add_edge(START, "finish")
@@ -159,7 +180,8 @@ def build_post_live_graph(
         "finish", after_finish, {"media": "media", "fetch_vod": "fetch_vod", "blocked": "blocked"}
     )
     graph.add_conditional_edges("fetch_vod", after_vod, {"media": "media", "blocked": "blocked"})
-    graph.add_conditional_edges("media", after_media, {"publish": "publish", "end": END})
+    graph.add_edge("media", "social")
+    graph.add_conditional_edges("social", after_media, {"publish": "publish", "end": END})
     graph.add_edge("publish", END)
     graph.add_edge("blocked", END)
     return graph.compile()
@@ -195,6 +217,7 @@ def run_post_live(
         "vod": final.get("vod"),
         "blockers": final.get("blockers", []),
         "media": final.get("media"),
+        "social": final.get("social"),
         "slots": final.get("slots"),
         "publish": final.get("publish"),
     }

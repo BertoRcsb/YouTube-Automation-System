@@ -266,8 +266,16 @@ def test_daily_provider_absence_returns_incomplete_without_package(tmp_path, mon
     # Even when research fails, package is always built with shortfall recorded
     assert payload["status"] == "READY_FOR_REVIEW"
     assert payload["research_status"] == "INCOMPLETA"
-    assert len(calls) == 1
+    # Spec 002 RF-01: one retry of the collection only, message kept, loud warning.
+    assert len(calls) == 2
+    assert payload["research_error"] == "RuntimeError: research provider unavailable"
+    assert "PESQUISA INCOMPLETA" in result.stderr
+    assert "research provider unavailable" in result.stderr
     session_dir = storage / "live_sessions" / "provider-absent"
+    package = read_json(next((session_dir / "packages").glob("live-*.json")))
+    assert package["report"]["research_status"] == "INCOMPLETA"
+    assert package["report"]["research_error"] == payload["research_error"]
+    assert package["report"]["research_attempts"] == 2
     # Package should exist even when research is incomplete
     assert len(list((session_dir / "packages").glob("live-*.json"))) == 1
     assert not (session_dir / "research.json").exists()
@@ -517,3 +525,33 @@ def test_finish_seals_research_and_batch_failures_are_independent(tmp_path, monk
         read_json(storage / "live_sessions" / "batch-session" / "daily.json")["phase"] == "CLEANED"
     )
     assert len(list((storage / "learning").glob("*.json"))) == 6
+
+
+def test_scenario_becomes_description_fact_and_segments_are_recorded(tmp_path, monkeypatch):
+    storage = _set_storage(monkeypatch, tmp_path)
+    _install_research(monkeypatch)
+
+    result = _invoke(
+        "preparar a live", "--session-id", "scenario-session", "--map", "Nova York",
+        "--cenario", "Guerra urbana em Manhattan, tomando o porto",
+    )
+    assert result.exit_code == 0, result.output
+    package = read_json(Path(_payload(result)["package"]))
+    assert "O cenário de hoje: Guerra urbana em Manhattan, tomando o porto." in (
+        package["metadata"]["description"]
+    )
+    assert package["context"]["scenario"] == "Guerra urbana em Manhattan, tomando o porto"
+
+    workflow = daily_commands.DailyWorkflow(
+        DailySessionStore(storage / "live_sessions", CHANNEL_ID), None, lambda _: None
+    )
+    workflow.set_owner_segments("scenario-session", [{"start_s": 90.0, "end_s": 130.0}])
+    state = DailySessionStore(storage / "live_sessions", CHANNEL_ID).load("scenario-session")
+    assert state["context"]["owner_segments"] == [{"start_s": 90.0, "end_s": 130.0}]
+
+
+def test_segments_rejected_outside_finish_or_shorts(tmp_path, monkeypatch):
+    _set_storage(monkeypatch, tmp_path)
+    result = _invoke("preparar os cortes", "--trecho", "00:10-00:40")
+    assert result.exit_code != 0
+    assert "--trecho" in result.output

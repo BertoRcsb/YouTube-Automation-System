@@ -165,7 +165,13 @@ def _plain(value: Any) -> Any:
     return str(value)
 
 
+# Selection-only context: changing these must not invalidate the cached analysis
+# (re-transcribing a three-hour live because the owner added a segment).
+_SELECTION_ONLY_CONTEXT = frozenset({"owner_segments"})
+
+
 def _analysis(source: dict[str, Any], work_dir: Path, context: dict[str, Any]) -> dict[str, Any]:
+    context = {k: v for k, v in context.items() if k not in _SELECTION_ONLY_CONTEXT}
     path = Path(source["path"]).resolve()
     digest = str(source["sha256"])
     provider, provider_name, model = _analysis_engine()
@@ -645,6 +651,66 @@ def _segments(
     return merged
 
 
+SHORTS_LIMIT = 5
+
+
+def _overlap_ratio(a: dict[str, Any], b: dict[str, Any]) -> float:
+    shared = min(a["end"], b["end"]) - max(a["start"], b["start"])
+    shortest = min(a["end"] - a["start"], b["end"] - b["start"])
+    return max(shared, 0.0) / shortest if shortest > 0 else 0.0
+
+
+def _rank_short_moments(
+    owner: list[dict[str, Any]],
+    speech: list[dict[str, Any]],
+    activity: list[dict[str, Any]],
+    *,
+    duration: float,
+    maximum: float,
+    transcript: list[dict[str, Any]],
+    limit: int = SHORTS_LIMIT,
+) -> list[dict[str, Any]]:
+    """Spec 002 RF-05/RF-06: owner segments, then speech+visual, then activity.
+
+    A later candidate overlapping an already chosen one by 50% or more (of the
+    shorter) is dropped. Owner segments are never dropped and never trimmed.
+    """
+    chosen: list[dict[str, Any]] = []
+    for row in owner:
+        start, end = float(row["start_s"]), float(row["end_s"])
+        if not 0 <= start < end <= duration:
+            raise ValueError(
+                f"trecho {start:.0f}-{end:.0f}s fora da duração da fonte ({duration:.0f}s)"
+            )
+        chosen.append(
+            {
+                "start": start,
+                "end": end,
+                "moment_source": "owner",
+                "description": "trecho escolhido pelo dono",
+                "transcript_evidence": [
+                    line
+                    for line in transcript
+                    if isinstance(line, dict)
+                    and line.get("text")
+                    and float(line.get("start", -1)) >= start
+                    and float(line.get("end", -1)) <= end
+                ],
+            }
+        )
+    target = max(limit, len(chosen))
+    for source_name, rows in (("speech", speech), ("activity", activity)):
+        for row in rows:
+            if len(chosen) >= target:
+                return chosen
+            if not 15.0 <= row["end"] - row["start"] <= maximum:
+                continue
+            if any(_overlap_ratio(row, taken) >= 0.5 for taken in chosen):
+                continue
+            chosen.append({**row, "moment_source": source_name})
+    return chosen
+
+
 def _longform_groups(
     segments: list[dict[str, Any]], *, target_min: float, maximum: float, max_gap: float
 ) -> list[dict[str, Any]]:
@@ -812,16 +878,22 @@ def _render_linear(
         "[v]",
         "-map",
         "[a]",
+        # Spec 002 RF-11: quality-first encode; FPS and resolution follow the source
+        # (no scale/fps filter), and the CRF keeps detail through YouTube's re-encode.
         "-c:v",
         "libx264",
         "-preset",
-        "veryfast",
+        "slow",
         "-crf",
-        "18",
+        "16",
+        "-profile:v",
+        "high",
         "-c:a",
         "aac",
         "-b:a",
-        "192k",
+        "256k",
+        "-ar",
+        "48000",
         "-pix_fmt",
         "yuv420p",
         "-movflags",
@@ -832,7 +904,7 @@ def _render_linear(
         command,
         capture_output=True,
         text=True,
-        timeout=max(900, int(sum(s["end"] - s["start"] for s in segments) * 30)),
+        timeout=max(900, int(sum(s["end"] - s["start"] for s in segments) * 60)),
     )
     if run.returncode:
         raise RuntimeError(f"local FFmpeg render failed: {run.stderr[-800:]}")
@@ -1074,7 +1146,18 @@ def prepare_daily_media(
     for window in activity_windows:
         if any(window["start"] <= ts < window["end"] for ts in low_value_times):
             window["low_value"] = True
-    if activity_windows:
+    if kind == "shorts":
+        moments = _rank_short_moments(
+            list(context.get("owner_segments") or []),
+            detected,
+            _activity_moments(activity_windows, float(source_probe.duration_seconds), kind)
+            if activity_windows
+            else [],
+            duration=float(source_probe.duration_seconds),
+            maximum=maximum,
+            transcript=list(analysis.get("transcript_segments") or []),
+        )
+    elif activity_windows:
         moments = _activity_moments(activity_windows, float(source_probe.duration_seconds), kind)
     elif kind == "cuts":
         moments = _longform_groups(detected, target_min=360.0, maximum=600.0, max_gap=60.0)
@@ -1082,8 +1165,6 @@ def prepare_daily_media(
         moments = _longform_groups(detected, target_min=1200.0, maximum=1500.0, max_gap=90.0)
     else:
         moments = [item for item in detected if 15.0 <= item["end"] - item["start"] <= maximum][:5]
-    if kind == "shorts":
-        moments = [item for item in moments if 15.0 <= item["end"] - item["start"] <= maximum][:5]
     for moment in moments:
         if moment.get("activity_windows"):
             moment["transcript_evidence"] = [
@@ -1250,6 +1331,7 @@ def prepare_daily_media(
                 },
                 "start_seconds": moment["start"],
                 "end_seconds": moment["end"],
+                "moment_source": moment.get("moment_source", "activity"),
             }
         )
     return results
