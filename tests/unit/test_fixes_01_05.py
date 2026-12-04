@@ -14,6 +14,15 @@ from src.domain.value_objects.timestamp import Timestamp
 from src.domain.value_objects.title import Title
 from src.infrastructure.video.ffmpeg_processor import FFMpegProcessor
 
+# Minimal JPEG (SOI + EOI markers): non-empty bytes that a real ffmpeg frame write would produce.
+_MINIMAL_JPEG = b"\xff\xd8\xff\xd9"
+
+
+def _ffmpeg_writes_output(cmd, *args, **kwargs):
+    """Simulate ffmpeg: the output path is the last argument; write a non-empty artifact there."""
+    Path(cmd[-1]).write_bytes(_MINIMAL_JPEG)
+    return MagicMock(returncode=0, stderr="")
+
 
 @pytest.mark.unit
 class TestFix01FrameCoverage:
@@ -73,7 +82,7 @@ class TestFix01FrameCoverage:
             height=1080,
         )
         mock_probe.return_value = mock_probe_result
-        mock_run.return_value = MagicMock(returncode=0)
+        mock_run.side_effect = _ffmpeg_writes_output
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_path = Path(tmp_dir)
@@ -101,7 +110,8 @@ class TestFix01FrameCoverage:
             samples, interval = result
             assert interval == pytest.approx(1800 / 99)
             assert samples[0].timestamp_seconds == 0
-            assert samples[-1].timestamp_seconds == pytest.approx(1800)
+            # extract_frames clamps the last seek to duration - 0.05 s (EOF guard).
+        assert samples[-1].timestamp_seconds == pytest.approx(1800 - 0.05)
 
 
 @pytest.mark.unit
@@ -259,10 +269,13 @@ class TestFix03RealWhisper:
 class TestFix04ProxyForHighResolution:
     """FIX 04: 4K videos → proxy ≤1280x720 for analysis; preserve source reference."""
 
+    @patch("src.infrastructure.video.ffprobe.FFProbeWrapper.probe_video")
     @patch("subprocess.run")
-    def test_4k_video_creates_proxy(self, mock_run):
+    def test_4k_video_creates_proxy(self, mock_run, mock_probe):
         """Test 4K video triggers proxy creation."""
-        mock_run.return_value = MagicMock(returncode=0)
+        mock_run.side_effect = _ffmpeg_writes_output
+        # The proxy is validated by probing it: report a 720p proxy with the source duration.
+        mock_probe.return_value = MagicMock(duration_seconds=300.0, width=1280, height=720)
 
         # Create mock for 4K video
         mock_probe_result = MagicMock(
@@ -299,7 +312,7 @@ class TestFix04ProxyForHighResolution:
     @patch("subprocess.run")
     def test_non_4k_video_skips_proxy(self, mock_run):
         """Test non-4K video does not create proxy."""
-        mock_run.return_value = MagicMock(returncode=0)
+        mock_run.side_effect = _ffmpeg_writes_output
 
         # Create mock for 1080p video
         mock_probe_result = MagicMock(

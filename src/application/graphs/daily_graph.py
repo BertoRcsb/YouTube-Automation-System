@@ -11,13 +11,14 @@ Only ``schedule_and_publish`` can reach YouTube, and it does so through
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from src.application.services.publication_schedule import assign_slots
+from src.application.services.publication_schedule import assign_slots, channel_schedule
 
 DERIVATIVE_FORMATS = ("shorts", "cuts", "gameplay")
 
@@ -51,6 +52,82 @@ def _taken_slots(store: Any, session_id: str) -> list:
                 except ValueError:
                     continue
     return taken
+
+
+def publish_in_slots(workflow, session_id, publication, *, kinds, wait_seconds,
+                     candidate_id=None, schedule=None, resume_delay=15.0):
+    from src.application.services.daily_session_store import file_lock
+
+    with file_lock(workflow.store.directory(session_id).parent / ".publication-schedule.lock"):
+        return _publish_in_slots(workflow, session_id, publication, kinds, wait_seconds,
+                                 candidate_id, schedule,
+                                 resume_delay)
+
+
+RETRYABLE_STATUSES = frozenset({"PENDENTE", "PENDING"})
+
+
+def _publish_in_slots(
+    workflow, session_id, publication, kinds, wait_seconds, candidate_id, schedule,
+    resume_delay=15.0,
+):
+    store = workflow.store
+    data = store.load(session_id)
+    ready = [
+        (key, row["kind"])
+        for key, row in data["candidates"].items()
+        if (not kinds or row["kind"] in kinds) and (not candidate_id or key == candidate_id)
+        and row.get("report", {}).get("status") == "READY_FOR_REVIEW"
+        and (row.get("existing_package_path") or row.get("result", {}).get("status")
+             not in {"VERIFIED", "PUBLISHED", "SCHEDULED"})
+    ]
+    from datetime import date
+
+    async def occupied():
+        return await channel_schedule(await workflow.read_client(), data["channel_id"])
+
+    from datetime import UTC, datetime
+
+    remote = asyncio.run(occupied()) if ready else {}
+    slots = {}
+    pending = []
+    for key, kind in ready:
+        row = data["candidates"][key]
+        existing_id = row.get("existing_video_id") or row.get("result", {}).get("video_id")
+        existing_time = remote.get(existing_id)
+        previous = (row.get("release") or {}).get("publish_at")
+        if existing_time and existing_time > datetime.now(UTC):
+            slots[key] = existing_time.isoformat()
+        elif previous and row.get("order_id"):
+            slots[key] = previous
+        else:
+            pending.append((key, kind))
+    assigned = assign_slots(
+        [kind for _, kind in pending],
+        live_day=date.fromisoformat(data["date"]),
+        taken=[*_taken_slots(store, session_id), *remote.values()],
+        schedule=schedule,
+    )
+    slots.update({pending[i][0]: when.isoformat() for i, _, when in assigned})
+    def run(only: str | None) -> dict:
+        return workflow.publish(
+            session_id, publication=publication, kinds=kinds, privacy=None, publish_at=None,
+            required_studio=(), wait_seconds=wait_seconds, slots=slots, candidate_id=only,
+        )
+
+    result = run(candidate_id)
+    # A candidate that stopped on a recoverable error (timeout, readback race) is
+    # resumed once on the same video ID; the gateway is idempotent, so this never
+    # uploads twice. FAILED_BLOCKING is a decision, not a glitch, and is not retried.
+    retryable = [
+        key for key, row in (result.get("results") or {}).items()
+        if isinstance(row, dict) and row.get("status") in RETRYABLE_STATUSES
+    ]
+    for key in retryable:
+        time.sleep(resume_delay)
+        again = run(key)
+        result["results"][key] = (again.get("results") or {}).get(key, result["results"][key])
+    return {"publish": result, "slots": slots}
 
 
 def build_post_live_graph(
@@ -137,33 +214,9 @@ def build_post_live_graph(
         return "end" if state.get("no_publish") else "publish"
 
     def node_publish(state: PostLiveState) -> dict:
-        data = store.load(state["session_id"])
-        ready = [
-            (key, row["kind"])
-            for key, row in data["candidates"].items()
-            if row.get("report", {}).get("status") == "READY_FOR_REVIEW"
-            and row.get("result", {}).get("status") not in {"VERIFIED", "PUBLISHED", "SCHEDULED"}
-        ]
-        from datetime import date
-
-        assigned = assign_slots(
-            [kind for _, kind in ready],
-            live_day=date.fromisoformat(data["date"]),
-            taken=_taken_slots(store, state["session_id"]),
-            schedule=schedule,
-        )
-        slots = {ready[i][0]: when.isoformat() for i, _, when in assigned}
-        result = workflow.publish(
-            state["session_id"],
-            publication=publication_factory(),
-            kinds=DERIVATIVE_FORMATS,
-            privacy=None,
-            publish_at=None,
-            required_studio=(),
-            wait_seconds=state.get("wait_seconds", 120),
-            slots=slots,
-        )
-        return {"publish": result, "slots": slots}
+        return publish_in_slots(workflow, state["session_id"], publication_factory(),
+                                kinds=DERIVATIVE_FORMATS, wait_seconds=state.get("wait_seconds", 120),
+                                schedule=schedule)
 
     def node_blocked(state: PostLiveState) -> dict:
         return {"status": state.get("status") or "BLOQUEADO"}

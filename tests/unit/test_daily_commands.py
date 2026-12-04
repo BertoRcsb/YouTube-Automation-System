@@ -69,6 +69,29 @@ def test_owner_segments_parse_and_validate():
         {"start_s": 300.0, "end_s": 345.0},
         {"start_s": 90.0, "end_s": 130.0},
     ]
-    for bad in ("01:00-00:59", "10-12", "00:00-03:00", "1:2:3:4-5", "abc"):
+    for bad in ("01:00-00:59", "10-12", "00:00-03:01", "1:2:3:4-5", "abc"):
         with pytest.raises(DailySessionError):
             parse_segments((bad,))
+
+
+def test_owner_cuts_parse_montages_and_enforce_bounds():
+    from src.interfaces.cli.daily_commands import parse_cuts
+
+    assert parse_cuts(("10:00-16:00", "20:00-22:00,30:00-32:00")) == [
+        [{"start_s": 600.0, "end_s": 960.0}],
+        [{"start_s": 1200.0, "end_s": 1320.0}, {"start_s": 1800.0, "end_s": 1920.0}],
+    ]
+    for bad in ("10:00-12:00", "10:00-30:00", "10:00-16:00,12:00-18:00", "16:00-10:00", ",", "abc"):
+        with pytest.raises(DailySessionError):
+            parse_cuts((bad,))
+
+
+def test_owner_gameplay_montage_needs_twenty_to_twenty_five_minutes():
+    from src.application.services.daily_media_limits import GAMEPLAY_MAX, GAMEPLAY_MIN
+    from src.interfaces.cli.daily_commands import parse_cuts
+
+    ok = "10:00-20:00,30:00-42:00"  # 22 minutes
+    assert len(parse_cuts((ok,), minimum=GAMEPLAY_MIN, maximum=GAMEPLAY_MAX, label="gameplay")[0]) == 2
+    for bad in ("10:00-20:00", "10:00-40:00"):
+        with pytest.raises(DailySessionError):
+            parse_cuts((bad,), minimum=GAMEPLAY_MIN, maximum=GAMEPLAY_MAX, label="gameplay")

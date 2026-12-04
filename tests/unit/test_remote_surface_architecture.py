@@ -1,7 +1,10 @@
 """Architecture ratchet for direct YouTube remote writes.
 
-The canonical CLI is the sole production caller of PublicationGateway. Legacy
-scripts may retain their historical implementation for audit, but their
+Only the authorized production callers may import PublicationGateway: the live
+session CLI, the daily publication service and the pipeline CLI, whose remote
+writes are gated by OrderLedger authorization and readback (origins.md,
+"Escrita remota e publicação"). Any new caller must be added here deliberately.
+Legacy scripts may retain their historical implementation for audit, but their
 entrypoints must stop through the shared fail-closed handoff before running.
 """
 
@@ -18,6 +21,14 @@ READ_ONLY_REMOTE_SCRIPTS = {
     "scripts/audit_channel_playlists_readonly.py",
     # Collects public/Analytics metrics and updates only the local experiment ledger.
     "scripts/monitor_shorts_experiment.py",
+}
+# Production modules allowed to import PublicationGateway. Each one routes remote
+# writes through OrderLedger authorization (live ativa / publicar / live finalizada)
+# and readback. A new module importing the gateway fails the ratchet below.
+ALLOWED_PUBLICATION_GATEWAY_CALLERS = {
+    "src/interfaces/cli/live_session_commands.py",
+    "src/interfaces/cli/pipeline_commands.py",
+    "src/application/services/daily_publication.py",
 }
 
 
@@ -103,7 +114,7 @@ def test_scripts_with_direct_youtube_clients_fail_closed_before_execution() -> N
 
 
 def test_gateway_write_cli_is_the_only_production_gateway_caller() -> None:
-    callers = []
+    callers = set()
     for base in (ROOT / "src",):
         for path in base.rglob("*.py"):
             if "tests" in path.parts:
@@ -115,12 +126,13 @@ def test_gateway_write_cli_is_the_only_production_gateway_caller() -> None:
                     and node.module
                     == "src.application.services.publication.publication_gateway"
                     and any(alias.name == "PublicationGateway" for alias in node.names)
-                    and path.relative_to(ROOT).as_posix()
-                    != "src/interfaces/cli/live_session_commands.py"
                 ):
-                    callers.append(path.relative_to(ROOT).as_posix())
+                    callers.add(path.relative_to(ROOT).as_posix())
 
-    assert not callers, f"Unexpected production PublicationGateway callers: {callers}"
+    unexpected = sorted(callers - ALLOWED_PUBLICATION_GATEWAY_CALLERS)
+    assert not unexpected, (
+        f"Unexpected production PublicationGateway callers: {unexpected}"
+    )
 
 
 def test_legacy_script_entrypoints_do_not_invoke_their_write_body() -> None:

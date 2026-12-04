@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -277,7 +278,7 @@ async def test_tier_selection_defaults_to_cheap():
 
 
 @pytest.mark.asyncio
-async def test_premium_tier_never_selected_automatically():
+async def test_premium_tier_never_selected_automatically(monkeypatch):
     """Premium tier requires explicit configuration, never automatic."""
     from src.application.services.daily_agents import _advisory_adapter
 
@@ -287,31 +288,42 @@ async def test_premium_tier_never_selected_automatically():
 
     # Test that cheap tier is selected by default
     for provider in ["codex", "claude", "gemini"]:
-        # Mock the client to avoid actual API calls
+        # Mock the client to avoid actual API calls.
+        # monkeypatch.setitem restores sys.modules at teardown, so the fake SDK
+        # modules do not leak into later tests (e.g. test_error_classifier).
         if provider == "codex":
-            import sys
-            sys.modules["openai"] = type(
-                "MockOpenAI",
-                (),
-                {"AsyncOpenAI": lambda **kw: type("Client", (), {"responses": None})()},
+            monkeypatch.setitem(
+                sys.modules,
+                "openai",
+                type(
+                    "MockOpenAI",
+                    (),
+                    {"AsyncOpenAI": lambda **kw: type("Client", (), {"responses": None})()},
+                ),
             )
         elif provider == "claude":
-            import sys
-            sys.modules["anthropic"] = type(
-                "MockAnthropic",
-                (),
-                {"AsyncAnthropic": lambda **kw: type("Client", (), {"messages": None})()},
+            monkeypatch.setitem(
+                sys.modules,
+                "anthropic",
+                type(
+                    "MockAnthropic",
+                    (),
+                    {"AsyncAnthropic": lambda **kw: type("Client", (), {"messages": None})()},
+                ),
             )
         elif provider == "gemini":
-            import sys
-            sys.modules["google"] = type(
-                "MockGoogle",
-                (),
-                {
-                    "genai": type(
-                        "GenAI", (), {"Client": lambda api_key=None: type("Client", (), {})()}
-                    )
-                },
+            monkeypatch.setitem(
+                sys.modules,
+                "google",
+                type(
+                    "MockGoogle",
+                    (),
+                    {
+                        "genai": type(
+                            "GenAI", (), {"Client": lambda api_key=None: type("Client", (), {})()}
+                        )
+                    },
+                ),
             )
 
         # Default is cheap

@@ -154,31 +154,32 @@ def _remote_gate_run(tmp_path, monkeypatch, run_id: str, publication_score: floa
     return fake_client, result, PipelineRunStore(run_id)
 
 
+def _assert_remote_legacy_blocked(fake_client, result, store) -> None:
+    """Contrato atual: `resume-run` sem OwnerOrder é bloqueado antes de qualquer
+    chamada ao canal. Nenhum evento remoto, nenhum SCORE_GATE, nenhum PUBLISH."""
+    assert result.exit_code != 0, result.output
+    assert "Remote publication requires --order-id" in result.output
+    assert fake_client.events == []
+    assert not store.done("SCORE_GATE")
+    assert not store.done("PUBLISH")
+
+
 def test_remote_gate_blocks_public_below_threshold(tmp_path, monkeypatch):
+    """Score abaixo do limiar: o público não sai. Hoje o bloqueio legado vem antes
+    do SCORE_GATE, então nada é escrito, nem a visibilidade muda."""
     fake_client, result, store = _remote_gate_run(tmp_path, monkeypatch, "score-gate-low", 42.0)
-    assert result.exit_code == 0, result.output
-    assert "set_public" not in fake_client.events
-    assert store.state.get("final_privacy") == "private"
-    gate = store.state["steps"]["SCORE_GATE"]
-    assert gate["status"] == "BLOCKED"
-    assert gate["score"] == 42.0
-    assert gate["threshold"] == 90
-    assert gate["weakest_components"] == ["engagement", "title"]
-    assert "SCORE_GATE blocked" in result.output
-    assert "42.0" in result.output and "90" in result.output
+    _assert_remote_legacy_blocked(fake_client, result, store)
 
 
 def test_remote_gate_allows_public_at_or_above_threshold(tmp_path, monkeypatch):
+    """Score acima do limiar: o score não é atalho. O comando legado segue bloqueado
+    e nada é publicado, mesmo com score 95."""
     fake_client, result, store = _remote_gate_run(tmp_path, monkeypatch, "score-gate-high", 95.0)
-    assert result.exit_code == 0, result.output
-    assert "set_public" in fake_client.events
-    assert store.state.get("final_privacy") == "public"
-    assert store.state["steps"]["SCORE_GATE"]["status"] == "DONE"
+    _assert_remote_legacy_blocked(fake_client, result, store)
 
 
 def test_remote_gate_respects_env_threshold(tmp_path, monkeypatch):
+    """Limiar via env (90) com score 88: bloqueado pelo legado, sem escrita no canal."""
     monkeypatch.setenv("PUBLICATION_SCORE_THRESHOLD", "90")
     fake_client, result, store = _remote_gate_run(tmp_path, monkeypatch, "score-gate-env", 88.0)
-    assert result.exit_code == 0, result.output
-    assert "set_public" not in fake_client.events
-    assert store.state["steps"]["SCORE_GATE"]["status"] == "BLOCKED"
+    _assert_remote_legacy_blocked(fake_client, result, store)

@@ -19,6 +19,13 @@ from pathlib import Path
 from typing import Any
 
 from src.application.services.authority.order_ledger import OrderLedger
+from src.application.services.daily_media_limits import (
+    CUT_MAX,
+    CUT_MIN,
+    SHORT_MAX,
+    SHORT_MIN,
+    is_provisional_title,
+)
 from src.application.services.daily_session_store import (
     SAO_PAULO,
     VIDEO_ID,
@@ -32,6 +39,12 @@ from src.application.services.publication.publication_gateway import (
 from src.domain.value_objects.owner_order import OwnerOrder
 from src.domain.value_objects.publication_intent import PublicationIntent
 from src.infrastructure.youtube.remote_write_api import YouTubeRemoteWriteApi
+
+
+SHORT_COVER_NOT_APPLIED = (
+    "o YouTube aceitou o envio, mas o Short segue com outra imagem (a API não aplica "
+    "capa personalizada a Shorts); defina a capa no Studio"
+)
 
 
 def _sha256(path: str | Path) -> str:
@@ -416,6 +429,8 @@ class DailyPublication:
             for key in ("video_path", "video_sha256", "title", "description", "category_id")
         ):
             raise ValueError("candidate package is missing rendered media or metadata")
+        if is_provisional_title(package["title"]):
+            raise ValueError("O título provisório exige revisão individual do conteúdo.")
         if _sha256(package["video_path"]) != package["video_sha256"]:
             raise ValueError("video_sha256 does not match rendered video bytes")
         if package.get("source_sha256") and not re.fullmatch(
@@ -657,7 +672,7 @@ class DailyPublication:
             gateway.seed_existing_video(thumb, video_id=video_id)
             try:
                 applied = gateway.apply(thumb, authorization=auth).readback_matches
-                error = None if applied else "readback divergente"
+                error = None if applied else SHORT_COVER_NOT_APPLIED
             except Exception as exc:  # the verified metadata stays; the cover is reported
                 applied, error = False, " ".join(f"{type(exc).__name__}: {exc}".split())[:300]
             thumbnail = {"applied": applied, "sha256": package["thumbnail_sha256"]}
@@ -858,7 +873,7 @@ class DailyPublication:
                 # A refusal becomes a manual Studio task and publication goes on.
                 try:
                     applied = gateway.apply(thumb, authorization=auth).readback_matches
-                    error = None if applied else "readback divergente"
+                    error = None if applied else SHORT_COVER_NOT_APPLIED
                 except Exception as exc:  # API refusal (e.g. 403 on unverified channels)
                     applied, error = False, " ".join(f"{type(exc).__name__}: {exc}".split())[:300]
                 short_cover = {"applied": True} if applied else {
@@ -1059,15 +1074,9 @@ class DailyPublication:
             qc.get("passed") is not True
             or not isinstance(duration, (int, float))
             or not 0 < duration < float("inf")
-            or (package["kind"] == "shorts" and duration > 175)
-            or (
-                package["kind"] != "shorts"
-                and duration > {"cuts": 600, "gameplay": 1500}[package["kind"]]
-                and not (
-                    qc.get("duration_exception")
-                    or package.get("evidence", {}).get("duration_exception")
-                )
-            )
+            or (package["kind"] == "shorts" and not SHORT_MIN <= duration <= SHORT_MAX)
+            or (package["kind"] == "cuts" and not CUT_MIN <= duration <= CUT_MAX)
+            or (package["kind"] == "gameplay" and duration > 1500)
             or not probe.get("has_audio")
         ):
             raise ValueError("A mídia preparada não passou na verificação de áudio e duração.")

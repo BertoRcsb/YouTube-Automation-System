@@ -11,6 +11,7 @@ import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
@@ -64,6 +65,19 @@ def _research(*, complete: bool = True) -> dict:
     }
 
 
+class _ScheduleClient:
+    """Read-only channel stub: an empty upload list means no occupied slots."""
+
+    async def get_authenticated_channel(self):
+        return SimpleNamespace(youtube_channel_id=CHANNEL_ID, uploads_playlist_id="UUplaylist")
+
+    async def list_channel_videos(self, _playlist_id):
+        return [], None
+
+    async def enrich_video_metadata(self, _ids):
+        return {}
+
+
 def _invoke(order: str, *args: str):
     return CliRunner().invoke(daily_commands.daily, [order, *args])
 
@@ -100,7 +114,7 @@ def _install_research(monkeypatch, result: dict | None = None):
         return result if result is not None else _research()
 
     monkeypatch.setattr(daily_research, "collect_daily_research", collect)
-    monkeypatch.setattr(daily_commands, "_read_client", lambda: _async_value(object()))
+    monkeypatch.setattr(daily_commands, "_read_client", lambda: _async_value(_ScheduleClient()))
     return calls
 
 
@@ -517,7 +531,10 @@ def test_finish_seals_research_and_batch_failures_are_independent(tmp_path, monk
     assert completed.exit_code == 0, completed.output
     assert _payload(completed)["phase"] == "CLEANED"
     repeated = _invoke("publicar", "--session-id", "batch-session")
-    assert _payload(repeated) == _payload(completed)
+    # `slots` only lists slots assigned in that call; nothing is left to schedule.
+    assert {k: v for k, v in _payload(repeated).items() if k != "slots"} == {
+        k: v for k, v in _payload(completed).items() if k != "slots"
+    }
     assert publication.published == ["order-short-candidate-01", "order-cut-candidate-01"]
     assert not summary_path.exists()
     assert source.is_file()
@@ -525,6 +542,38 @@ def test_finish_seals_research_and_batch_failures_are_independent(tmp_path, monk
         read_json(storage / "live_sessions" / "batch-session" / "daily.json")["phase"] == "CLEANED"
     )
     assert len(list((storage / "learning").glob("*.json"))) == 6
+
+    # Spec 003: a cleaned session only takes new derivatives when explicitly reopened.
+    def later_cut(*, source, context, kind, work_dir, research):
+        return [
+            {
+                "candidate_id": "cut-candidate-02",
+                "video_sha256": "c" * 64,
+                "video_path": str(tmp_path / "cut2.mp4"),
+                "title": "Segundo trecho da partida",
+                "description": "Sequência verificada",
+                "tags": ["arma reforger"],
+                "category_id": "20",
+                "evidence": {"source": "mock"},
+                "qc": {"passed": True},
+            }
+        ]
+
+    monkeypatch.setattr(daily_media, "prepare_daily_media", later_cut)
+    closed = _invoke("preparar os cortes", "--session-id", "batch-session")
+    assert closed.exit_code == 0, closed.output
+    assert _payload(closed)["status"] == "CLEANED"
+    assert _invoke("preparar os shorts", "--session-id", "batch-session", "--reabrir").exit_code == 0
+    reopened = _invoke("preparar os cortes", "--session-id", "batch-session", "--reabrir")
+    assert reopened.exit_code == 0, reopened.output
+    assert _payload(reopened)["formats"]["cuts"]["status"] == "READY_FOR_REVIEW"
+    state = DailySessionStore(storage / "live_sessions", CHANNEL_ID).load("batch-session")
+    assert state["phase"] == "POST_PROCESSING"
+    assert {"short-candidate-01", "cut-candidate-01", "cut-candidate-02"} <= set(state["candidates"])
+    again = _invoke("publicar", "--session-id", "batch-session")
+    assert again.exit_code == 0, again.output
+    assert publication.published[-1] == "order-cut-candidate-02"
+    assert publication.published.count("order-cut-candidate-01") == 1
 
 
 def test_scenario_becomes_description_fact_and_segments_are_recorded(tmp_path, monkeypatch):

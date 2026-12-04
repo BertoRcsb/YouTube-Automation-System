@@ -204,29 +204,29 @@ class DailyWorkflow:
                 self.store.register_temporary(state, archive)
                 state.pop("research_path", None)
 
-    def _short_cover(self, state: dict, key: str, row: dict) -> dict:
-        """Spec 002 RF-09: simple cover from the Short's own frame; never blocks."""
-        from src.application.services.daily_short_cover import make_short_cover
+    def _derivative_cover(self, state: dict, kind: str) -> dict:
+        from src.application.services.daily_derivative_cover import make_derivative_cover
 
         try:
-            cover = make_short_cover(
-                row["video_path"],
-                self.store.directory(state["session_id"]) / "covers" / f"{key}.jpg",
-                title=str(row.get("title") or ""),
-            )
-        except Exception as exc:
-            logger.warning("Capa do Short %s não gerada (%s)", key, _error_message(exc))
+            return make_derivative_cover(self.store.directory(state["session_id"]), state, kind)
+        except (KeyError, ValueError, OSError) as exc:
+            logger.warning("Capa da live indisponível para %s (%s)", kind, _error_message(exc))
             return {}
-        state.setdefault("art", {})[key] = cover
-        self.store.register_temporary(state, Path(cover["path"]))
-        self.store.save(state)
-        return cover
 
     def set_owner_segments(self, session_id: str, segments: list[dict]) -> None:
         """Record owner-chosen Short segments (spec 002 RF-06); no remote effect."""
         with self.store.lock(session_id):
             state = self.store.load(session_id)
             state["context"]["owner_segments"] = [dict(item) for item in segments]
+            self.store.save(state)
+
+    def set_owner_cuts(
+        self, session_id: str, cuts: list[list[dict]], *, key: str = "owner_cuts"
+    ) -> None:
+        """Record owner-chosen montages, one list of source intervals each (spec 003)."""
+        with self.store.lock(session_id):
+            state = self.store.load(session_id)
+            state["context"][key] = [[dict(row) for row in cut] for cut in cuts]
             self.store.save(state)
 
     def update_context(self, session_id: str, *, context: dict) -> dict:
@@ -799,6 +799,7 @@ class DailyWorkflow:
         kinds: Sequence[str],
         sources: Sequence[Path],
         required_studio: Sequence[str],
+        reopen: bool = False,
     ) -> dict:
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -809,7 +810,15 @@ class DailyWorkflow:
         with self.store.lock(session_id):
             state = self.store.load(session_id)
             if state["phase"] in TERMINAL_STATES:
-                return {"session_id": session_id, "status": state["phase"], "formats": {}}
+                if not (reopen and state.get("ended_at")):
+                    return {"session_id": session_id, "status": state["phase"], "formats": {}}
+                # Owner-ordered: published/cleaned candidates and their results stay.
+                self.store.record(
+                    state,
+                    "reabrir derivados",
+                    "POST_PROCESSING",
+                    result={"reopened_from": state["phase"]},
+                )
             if not state.get("ended_at"):
                 # Keep blocking preparar os cortes before live finalizou, but record as status not exception
                 self.store.record(
@@ -857,7 +866,7 @@ class DailyWorkflow:
                         prepare_daily_media,
                         source=source,
                         # Spec 002 RF-05: speech evidence (local Whisper) ranks Shorts.
-                        context={**state["context"], "enable_whisper": True},
+                        context={**state["context"], "enable_whisper": True, "live_id": state.get("live_id")},
                         kind=kind,
                         work_dir=directory / "media",
                         research=research,
@@ -886,6 +895,10 @@ class DailyWorkflow:
                                     results.append(prior)
                                     continue
                             item["kind"] = kind
+                            item["live_id"] = state.get("live_id")
+                            cover = self._derivative_cover(state, kind)
+                            if cover:
+                                state.setdefault("art", {})[key] = cover
                             item["studio"] = []
                             item["report"] = {
                                 "status": "READY_FOR_REVIEW",
@@ -922,6 +935,8 @@ class DailyWorkflow:
                             "status": "READY_FOR_REVIEW" if results else "SEM_TRECHOS_ELEGÍVEIS",
                             "candidates": [self._candidate_summary(item) for item in results],
                         }
+                        if kind == "shorts":
+                            outcomes[kind]["shortfall"] = max(0, 3 - len(results))
                     except Exception as exc:
                         logger.warning("Preparação de %s falhou (%s)", kind, type(exc).__name__)
                         outcomes[kind] = {"status": "PENDENTE", "reason": type(exc).__name__}
@@ -986,18 +1001,29 @@ class DailyWorkflow:
             raise DailySessionError("O Studio é manual no ciclo diário.")
         with self.store.lock(session_id):
             state = self.store.load(session_id)
-            if state["phase"] == "CLEANED" and candidate_id:
-                row = state.get("candidates", {}).get(candidate_id, {})
-                existing_id = row.get("existing_video_id") or row.get("result", {}).get("video_id")
-                package_path = row.get("existing_package_path") or row.get("release", {}).get("path")
-                if existing_id and package_path and Path(package_path).is_file():
-                    return self._publish_existing_candidate(
-                        state,
-                        publication=publication,
-                        candidate_id=candidate_id,
-                        package_path=package_path,
-                        video_id=existing_id,
-                    )
+            if state["phase"] == "CLEANED":
+                results = {}
+                for key, row in state.get("candidates", {}).items():
+                    if (candidate_id and key != candidate_id) or (kinds and row["kind"] not in kinds):
+                        continue
+                    existing_id = row.get("existing_video_id") or row.get("result", {}).get("video_id")
+                    path = row.get("existing_package_path")
+                    if not existing_id or not path:
+                        continue
+                    try:
+                        reviewed = read_json(Path(path))
+                        when = publish_at or (slots or {}).get(key) or reviewed.get("publish_at")
+                        if when != reviewed.get("publish_at"):
+                            path = _package(self.store.directory(session_id), key,
+                                            {**reviewed, "publish_at": when})
+                        applied = self._publish_existing_candidate(
+                            state, publication=publication, candidate_id=key,
+                            package_path=str(path), video_id=existing_id)
+                        results.update(applied["results"])
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        results[key] = {"status": "PENDENTE", "error_message": _error_message(exc)}
+                if results:
+                    return {"session_id": session_id, "status": "LOTE_PROCESSADO", "results": results}
             if state["phase"] == "PUBLISHED":
                 self._consolidate(state)
             if state["phase"] == "CLEANED":
@@ -1030,8 +1056,8 @@ class DailyWorkflow:
                     continue
                 try:
                     art = _prior_art(state, row["kind"], key)
-                    if row["kind"] == "shorts" and not art.get("valid"):
-                        art = self._short_cover(state, key, row)
+                    if not art.get("valid"):
+                        art = self._derivative_cover(state, row["kind"])
                     intent = {
                         key: value
                         for key, value in row.items()
@@ -1118,9 +1144,14 @@ class DailyWorkflow:
                 processing = {}
                 for key, order_id in orders.items():
                     try:
-                        results[key] = publication.publish_candidate(
-                            order_id=order_id, session_id=session_id
-                        )
+                        existing = state["candidates"][key].get("existing_video_id")
+                        if existing:
+                            results[key] = publication.publish_existing_candidate(
+                                order_id=order_id, session_id=session_id, video_id=existing)
+                        else:
+                            results[key] = publication.publish_candidate(
+                                order_id=order_id, session_id=session_id)
+
                     except Exception as exc:
                         logger.warning("Publicação de %s pendente (%s)", key, _error_message(exc))
                         results[key] = {

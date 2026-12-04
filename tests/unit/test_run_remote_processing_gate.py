@@ -91,9 +91,12 @@ class _FakeYouTubeClient:
         self.privacy_status = "private"
         self.upload_calls = 0
         self.update_video_privacy_calls: list[str] = []
+        # Every mutating call is recorded here so tests can prove nothing was written.
+        self.writes: list[str] = []
 
     async def upload_video(self, **kwargs: Any) -> str:
         self.upload_calls += 1
+        self.writes.append("upload")
         self.description = kwargs.get("description", "")
         self.tags = list(kwargs.get("tags") or [])
         self.category_id = kwargs.get("category_id", "20")
@@ -126,6 +129,7 @@ class _FakeYouTubeClient:
         }
 
     async def set_thumbnail(self, video_id: str, image_path: str) -> dict[str, Any]:
+        self.writes.append("thumbnail")
         return {}
 
     async def update_video_metadata(
@@ -138,6 +142,7 @@ class _FakeYouTubeClient:
         default_language: str | None = None,
         default_audio_language: str | None = None,
     ) -> dict[str, Any]:
+        self.writes.append("metadata")
         self.title = title
         self.description = description
         self.tags = list(tags)
@@ -152,15 +157,21 @@ class _FakeYouTubeClient:
         }
 
     async def update_video_privacy(self, video_id: str, privacy_status: str) -> dict[str, Any]:
+        self.writes.append("privacy")
         self.update_video_privacy_calls.append(privacy_status)
         self.privacy_status = privacy_status
         return {}
 
 
+LEGACY_BLOCK_MATCH = "Legacy remote pipeline upload/metadata/thumbnail/privacy is blocked"
+
+
 @pytest.mark.asyncio
 async def test_run_remote_blocks_public_when_processing_failed(tmp_path, monkeypatch):
-    """ERR-WS07-002 regression: processing_status=failed must keep the video
-    PRIVATE, even though the run requested final_privacy=public."""
+    """ERR-WS07-002 regression, contrato atual: o `_run_remote` legado é bloqueado
+    antes de qualquer chamada ao canal. Mesmo com processing_status=failed e
+    final_privacy=public, nada é enviado, nada é publicado e o WAIT_PROCESSING
+    nem chega a rodar. O público não sai porque nenhuma escrita acontece."""
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
 
     run_id = "err-ws07-002"
@@ -193,26 +204,28 @@ async def test_run_remote_blocks_public_when_processing_failed(tmp_path, monkeyp
         mock_oauth_instance.get_authenticated_service = AsyncMock(return_value=object())
         mock_yt_cls.return_value = fake_client
 
-        result_store = await _run_remote(run_id)
+        with pytest.raises(RuntimeError, match=LEGACY_BLOCK_MATCH):
+            await _run_remote(run_id)
 
-    # The core assertion: update_video_privacy("public") must NEVER be called.
+    # Nada foi escrito no canal: sem upload, metadata, thumbnail ou privacidade.
+    assert fake_client.writes == []
+    assert fake_client.upload_calls == 0
+    assert fake_client.update_video_privacy_calls == []
     assert "public" not in fake_client.update_video_privacy_calls
     assert fake_client.privacy_status == "private"
 
-    # The pipeline must record that processing failed and privacy was forced
-    # back to private instead of silently publishing.
-    assert result_store.step_status("WAIT_PROCESSING") == "FAILED"
-    assert result_store.state["final_privacy"] == "private"
-    assert result_store.step_status("PUBLISH") == "SKIPPED"
-
-    # VERIFY_PUBLIC should pass because it now expects "private" and the
-    # remote video is indeed still private.
-    assert result_store.step_status("VERIFY_PUBLIC") == "DONE"
+    # O run também não avançou: WAIT_PROCESSING, PUBLISH e VERIFY_PUBLIC ficam intocados.
+    store = PipelineRunStore(run_id)
+    assert store.step_status("WAIT_PROCESSING") == "PENDING"
+    assert store.step_status("PUBLISH") == "PENDING"
+    assert store.step_status("VERIFY_PUBLIC") == "PENDING"
 
 
 @pytest.mark.asyncio
 async def test_run_remote_allows_public_when_processing_succeeded(tmp_path, monkeypatch):
-    """Sanity check: when processing succeeds, public IS applied."""
+    """Contrato atual: mesmo com processing succeeded, o `_run_remote` legado
+    continua bloqueado. O sucesso de processamento não é atalho para publicar;
+    nenhuma escrita acontece e a visibilidade não muda."""
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
 
     run_id = "err-ws07-002-ok"
@@ -255,12 +268,14 @@ async def test_run_remote_allows_public_when_processing_succeeded(tmp_path, monk
         mock_oauth_instance.get_authenticated_service = AsyncMock(return_value=object())
         mock_yt_cls.return_value = fake_client
 
-        result_store = await _run_remote(run_id)
+        with pytest.raises(RuntimeError, match=LEGACY_BLOCK_MATCH):
+            await _run_remote(run_id)
 
-    assert fake_client.update_video_privacy_calls == ["public"]
-    assert fake_client.privacy_status == "public"
-    assert result_store.step_status("WAIT_PROCESSING") == "DONE"
-    assert result_store.step_status("PUBLISH") == "DONE"
+    assert fake_client.writes == []
+    assert fake_client.update_video_privacy_calls == []
+    assert fake_client.privacy_status == "private"
+    store = PipelineRunStore(run_id)
+    assert store.step_status("PUBLISH") == "PENDING"
 
 
 @pytest.mark.asyncio
@@ -277,8 +292,16 @@ async def test_run_remote_blocks_artifact_mutation_after_approval(tmp_path, monk
 
     (tmp_path / "final.mp4").write_bytes(b"mutated-after-human-approval")
 
-    with pytest.raises(Exception, match="release artifacts changed"):
+    # Contrato atual: o `_run_remote` legado bloqueia antes de qualquer checagem remota.
+    with pytest.raises(RuntimeError, match=LEGACY_BLOCK_MATCH):
         await _run_remote("manifest-mutation")
+
+    # A proteção de integridade continua valendo no caminho que escreve (gateway):
+    # o artefato alterado após a aprovação é rejeitado por _verify_release.
+    from src.interfaces.cli.pipeline_commands import _verify_release
+
+    with pytest.raises(Exception, match="release artifacts changed"):
+        _verify_release(PipelineRunStore("manifest-mutation"))
 
 
 @pytest.mark.asyncio
@@ -308,9 +331,14 @@ async def test_run_remote_updates_approved_existing_video_without_duplicate_uplo
     ):
         mock_oauth_cls.return_value.get_authenticated_service = AsyncMock(return_value=object())
         mock_yt_cls.return_value = fake_client
-        result_store = await _run_remote(run_id)
+        with pytest.raises(RuntimeError, match=LEGACY_BLOCK_MATCH):
+            await _run_remote(run_id)
 
+    # Nenhum upload, nenhuma atualização de metadata: o vídeo existente segue como estava.
+    assert fake_client.writes == []
     assert fake_client.upload_calls == 0
-    assert fake_client.title == "Approved replacement title"
-    assert result_store.get("youtube_video_id") == "yt_existing_123"
-    assert result_store.step_status("VERIFY_METADATA") == "DONE"
+    assert fake_client.title == "Old title"
+    assert fake_client.description == ""
+    store = PipelineRunStore(run_id)
+    assert store.get("youtube_video_id") == "yt_existing_123"
+    assert store.step_status("VERIFY_METADATA") == "PENDING"

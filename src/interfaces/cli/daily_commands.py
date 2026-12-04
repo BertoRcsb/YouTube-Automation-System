@@ -14,6 +14,14 @@ from pathlib import Path
 import click
 import structlog
 
+from src.application.services.daily_media_limits import (
+    CUT_MAX,
+    CUT_MIN,
+    GAMEPLAY_MAX,
+    GAMEPLAY_MIN,
+    SHORT_MAX,
+    SHORT_MIN,
+)
 from src.application.services.daily_session_store import (
     SAO_PAULO,
     VIDEO_ID,
@@ -60,8 +68,9 @@ def extract_video_id(target: str) -> str | None:
 
 
 _SCENARIO = re.compile(r"(?:o\s+)?cen[aá]rio\s+de\s+hoje\s+[eé]:?\s+(.+)", re.IGNORECASE)
-SEGMENT_MIN_SECONDS = 15.0  # mínimo do QC de Short
-SEGMENT_MAX_SECONDS = 175.0  # Shorts até 2min55s (origins.md)
+
+SEGMENT_MIN_SECONDS = SHORT_MIN
+SEGMENT_MAX_SECONDS = SHORT_MAX
 
 
 def _timestamp(value: str) -> float:
@@ -85,10 +94,44 @@ def parse_segments(values) -> list[dict]:
         if not SEGMENT_MIN_SECONDS <= length <= SEGMENT_MAX_SECONDS:
             raise DailySessionError(
                 f"Trecho {raw!r} precisa ter entre {SEGMENT_MIN_SECONDS:.0f}s e "
-                f"{SEGMENT_MAX_SECONDS:.0f}s (Short até 2min55s)."
+                f"{SEGMENT_MAX_SECONDS:.0f}s (Short até 3 minutos)."
             )
         segments.append({"start_s": start, "end_s": end})
     return segments
+
+
+def parse_cuts(
+    values, *, minimum: float = CUT_MIN, maximum: float = CUT_MAX, label: str = "corte"
+) -> list[list[dict]]:
+    """Owner-chosen montages (`--corte`/`--gameplay A-B[,C-D...]`, spec 003).
+
+    One flag is one video; commas join source intervals into a single montage.
+    The edited total must fit the format bounds; the media layer validates the source.
+    """
+    cuts = []
+    for raw in values:
+        parts = [item for item in str(raw).split(",") if item.strip()]
+        if not parts:
+            raise DailySessionError(f"Valor inválido em {label}: {raw!r}. Use HH:MM:SS-HH:MM:SS[,...].")
+        intervals = []
+        for part in parts:
+            if part.count("-") != 1:
+                raise DailySessionError(f"Trecho inválido no corte: {part!r}.")
+            start, end = (_timestamp(value) for value in part.split("-"))
+            if not 0 <= start < end:
+                raise DailySessionError(f"Trecho {part!r} tem início depois do fim.")
+            intervals.append({"start_s": start, "end_s": end})
+        ordered = sorted(intervals, key=lambda row: row["start_s"])
+        if any(a["end_s"] > b["start_s"] for a, b in zip(ordered, ordered[1:], strict=False)):
+            raise DailySessionError(f"Os trechos de {label} {raw!r} se sobrepõem.")
+        total = sum(row["end_s"] - row["start_s"] for row in intervals)
+        if not minimum <= total <= maximum:
+            raise DailySessionError(
+                f"{label.capitalize()} {raw!r} soma {total:.0f}s; precisa ficar entre "
+                f"{minimum:.0f}s e {maximum:.0f}s."
+            )
+        cuts.append(intervals)
+    return cuts
 
 
 def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
@@ -237,6 +280,24 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
     multiple=True,
     help="Trecho para Short em `live finalizada`/`preparar os shorts`: HH:MM:SS-HH:MM:SS.",
 )
+@click.option(
+    "--corte",
+    "cuts_spec",
+    multiple=True,
+    help="Corte escolhido em `preparar os cortes`: HH:MM:SS-HH:MM:SS[,...]; um flag por corte.",
+)
+@click.option(
+    "--gameplay",
+    "gameplay_spec",
+    multiple=True,
+    help="Gameplay escolhida em `preparar a gameplay`: HH:MM:SS-HH:MM:SS[,...] (20 a 25 min).",
+)
+@click.option(
+    "--reabrir",
+    "reopen",
+    is_flag=True,
+    help="Em `preparar os ...`, reabre uma sessão publicada ou limpa para novos derivados.",
+)
 @click.option("--reset-map", is_flag=True, help="Registra reset confirmado do mapa.")
 @click.option("--live-id", help="ID da live de origem ao encerrar, se necessário.")
 @click.option("--video-id", help="Vídeo de destino para a proposta de corte no original.")
@@ -288,6 +349,9 @@ def daily(
     hook,
     scenario,
     segments,
+    cuts_spec,
+    gameplay_spec,
+    reopen,
     reset_map,
     live_id,
     video_id,
@@ -342,7 +406,17 @@ def daily(
             raise DailySessionError(
                 "Use --trecho com `live finalizada` ou `preparar os shorts`."
             )
+        if reopen and action != "media":
+            raise DailySessionError("Use --reabrir somente com `preparar os shorts/cortes/gameplay`.")
+        if cuts_spec and not (action == "media" and "cuts" in formats):
+            raise DailySessionError("Use --corte somente com `preparar os cortes`.")
         owner_segments = parse_segments(segments)
+        owner_cuts = parse_cuts(cuts_spec)
+        if gameplay_spec and not (action == "media" and "gameplay" in formats):
+            raise DailySessionError("Use --gameplay somente com `preparar a gameplay`.")
+        owner_gameplay = parse_cuts(
+            gameplay_spec, minimum=GAMEPLAY_MIN, maximum=GAMEPLAY_MAX, label="gameplay"
+        )
         if (privacy or publish_at) and action != "publish":
             raise DailySessionError("Use --privacy e --publish-at com `publicar`.")
         if candidate_id and action not in {"attach", "publish"}:
@@ -446,6 +520,10 @@ def daily(
             )
             if owner_segments:
                 workflow.set_owner_segments(selected, owner_segments)
+            if owner_cuts:
+                workflow.set_owner_cuts(selected, owner_cuts)
+            if owner_gameplay:
+                workflow.set_owner_cuts(selected, owner_gameplay, key="owner_gameplay")
             if action == "status":
                 result = store.load(selected)
             elif action == "context":
@@ -480,7 +558,7 @@ def daily(
                 )
             elif action == "media":
                 result = workflow.prepare_media(
-                    selected, kinds=formats, sources=source, required_studio=()
+                    selected, kinds=formats, sources=source, required_studio=(), reopen=reopen
                 )
             else:
                 from src.application.services.daily_publication import DailyPublication
@@ -490,6 +568,12 @@ def daily(
                     result = workflow.activate(
                         selected, publication=publication, wait_seconds=wait_seconds
                     )
+                elif privacy is None and publish_at is None:
+                    from src.application.graphs.daily_graph import publish_in_slots
+
+                    scheduled = publish_in_slots(workflow, selected, publication, kinds=formats,
+                                                 wait_seconds=wait_seconds, candidate_id=candidate_id)
+                    result = {**scheduled["publish"], "slots": scheduled["slots"]}
                 else:
                     result = workflow.publish(
                         selected,

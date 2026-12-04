@@ -38,7 +38,14 @@ class FakeWorkflow:
         self.published = None
 
     async def read_client(self):
-        raise AssertionError("client must not be used when fetch is injected")
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        client = AsyncMock()
+        client.get_authenticated_channel.return_value = SimpleNamespace(
+            youtube_channel_id="UCx", uploads_playlist_id="uploads")
+        client.list_channel_videos.return_value = ([], 1)
+        client.enrich_video_metadata.return_value = {}
+        return client
 
     def finish(self, sid, *, sources, live_id):
         self.calls.append(("finish", [str(s) for s in sources]))
@@ -100,3 +107,23 @@ def test_vod_failure_blocks_with_message(tmp_path):
     assert result["status"] == "AGUARDANDO_MÍDIA_ORIGINAL_OU_EXPORTAÇÃO"
     assert "HD" in result["blockers"][0]
     assert [c[0] for c in wf.calls] == ["finish"]
+
+
+def test_recoverable_publication_stop_is_resumed_once_on_the_same_candidate(tmp_path):
+    from src.application.graphs.daily_graph import publish_in_slots
+
+    wf = FakeWorkflow(tmp_path, with_source=True)
+    calls = []
+
+    def publish(sid, **kw):
+        calls.append(kw["candidate_id"])
+        if kw["candidate_id"] is None:
+            return {"results": {"s0": {"status": "PENDENTE"}, "s1": {"status": "SCHEDULED"},
+                                "c": {"status": "FAILED_BLOCKING"}}}
+        return {"results": {kw["candidate_id"]: {"status": "SCHEDULED", "video_id": "AAAAAAAAAAA"}}}
+
+    wf.publish = publish
+    out = publish_in_slots(wf, "S", object(), kinds=(), wait_seconds=0, schedule=SCHEDULE, resume_delay=0)
+    assert calls == [None, "s0"]
+    assert out["publish"]["results"]["s0"]["status"] == "SCHEDULED"
+    assert out["publish"]["results"]["c"]["status"] == "FAILED_BLOCKING"

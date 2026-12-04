@@ -66,6 +66,30 @@ def _running_under_wsl() -> bool:
         return False
 
 
+_TRANSIENT_DELAYS = (2.0, 5.0, 10.0, 20.0)
+
+
+async def _refresh_with_retry(credentials, delays=_TRANSIENT_DELAYS) -> None:
+    """Refresh the token, waiting out transient network failures.
+
+    Only transport errors are retried (DNS, reset, timeout). A rejected token
+    (`RefreshError`, e.g. invalid_grant) fails at once: retrying cannot fix it.
+    """
+    import asyncio
+
+    from google.auth.exceptions import TransportError
+
+    for attempt in range(len(delays) + 1):
+        try:
+            credentials.refresh(Request())
+            return
+        except TransportError as exc:
+            if attempt == len(delays):
+                raise
+            logger.warning("oauth_transient_retry", attempt=attempt + 1, error=str(exc)[:120])
+            await asyncio.sleep(delays[attempt])
+
+
 class YouTubeOAuthClient:
     """Handle YouTube OAuth authentication."""
 
@@ -89,7 +113,7 @@ class YouTubeOAuthClient:
             )
 
             if not credentials.valid and credentials.refresh_token:
-                credentials.refresh(Request())
+                await _refresh_with_retry(credentials)
 
             return credentials
         except Exception as e:

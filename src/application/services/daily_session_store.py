@@ -28,8 +28,9 @@ NEXT_STATES = {
     "LIVE_ACTIVE": ["LIVE_FINISHED"],
     "LIVE_FINISHED": ["POST_PROCESSING"],
     "POST_PROCESSING": ["PUBLISHED"],
-    "PUBLISHED": ["CLEANED"],
-    "CLEANED": [],
+    # Owner-ordered reopening (`--reabrir`, spec 003) for derivatives added later.
+    "PUBLISHED": ["CLEANED", "POST_PROCESSING"],
+    "CLEANED": ["POST_PROCESSING"],
 }
 
 

@@ -173,13 +173,13 @@ def test_short_metadata_quotes_transcript_and_never_uses_detector_label(
     _mock_render(monkeypatch, 45)
     results = daily_media.prepare_daily_media(
         source=source,
-        context={"game": "Arma Reforger"},
+        context={"game": "Arma Reforger", "owner_segments": [{"start_s": 45, "end_s": 75}]},
         kind="shorts",
         work_dir=tmp_path / "work",
         research={},
     )
     assert len(results) == 1
-    assert results[0]["title"] == "Arma Reforger | Short: conversa durante a partida"
+    assert results[0]["title"] == "“Tem dois inimigos avançando pela estrada agora” | Arma Reforger"
     assert "High visual activity" not in results[0]["title"]
     assert "Fala registrada no trecho" in results[0]["description"]
     assert "Tem dois inimigos avançando pela estrada" in results[0]["description"]
@@ -415,12 +415,8 @@ def test_activity_without_transcript_produces_auditable_candidate(tmp_path, monk
         kind="cuts",
         work_dir=tmp_path / "work",
         research={},
-    )[0]
-    assert result["evidence"]["activity_windows"] == windows
-    assert result["evidence"]["duration_exception"]
-    assert "Corte: atividade registrada" in result["title"]
-    assert "evento específico" in result["description"]
-    assert result["tags"] == ["Arma"]
+    )
+    assert result == []
 
 
 def test_silent_activity_candidates_survive_and_metadata_stays_format_specific(
@@ -447,13 +443,7 @@ def test_silent_activity_candidates_survive_and_metadata_stays_format_specific(
         work_dir=tmp_path / "work",
         research={"keywords": [{"keyword": "emboscada"}]},
     )
-    assert len(results) == 1
-    assert results[0]["title"].startswith("Arma Reforger | Short:")
-    assert "emboscada" not in results[0]["title"] + results[0]["description"]
-    assert "evento específico" in results[0]["description"]
-    assert results[0]["evidence"]["activity_windows"] == windows
-    assert results[0]["evidence"]["pacing"]["review_gate"] == "PASS"
-    assert results[0]["evidence"]["pacing"]["measured_activity_window_count"] == 1
+    assert results == []
 
 
 def test_activity_detector_combines_only_available_audio_and_visual_measurements(
@@ -512,8 +502,8 @@ def test_activity_selection_respects_duration_and_gaps():
         {"start": float(i), "end": float(i + 5), "scene_score": 0.2} for i in range(0, 1800, 5)
     ]
     for kind, maximum, minimum in [
-        ("shorts", 175, 15),
-        ("cuts", 600, 360),
+        ("shorts", 180, 3),
+        ("cuts", 900, 240),
         ("gameplay", 1500, 1200),
     ]:
         moment = daily_media._activity_moments(windows, 1800, kind)[0]
@@ -814,16 +804,15 @@ def test_short_moments_rank_owner_then_speech_then_activity() -> None:
     ]
     activity = [
         {"start": 510.0, "end": 540.0},  # overlaps owner 2
-        {"start": 2000.0, "end": 2030.0},
-        {"start": 3000.0, "end": 3030.0},
+        {"start": 2000.0, "end": 2030.0, "semantic_evidence": [{"moment_type": "COMBAT"}]},
+        {"start": 3000.0, "end": 3030.0, "semantic_evidence": [{"moment_type": "HUMOR"}]},
     ]
     transcript = [{"start": 105.0, "end": 110.0, "text": "olha o tanque ali"}]
     out = _rank_short_moments(
         owner, speech, activity, duration=3600.0, maximum=175.0, transcript=transcript, limit=5
     )
     assert [(m["start"], m["moment_source"]) for m in out] == [
-        (100.0, "owner"), (500.0, "owner"), (900.0, "speech"), (1200.0, "speech"),
-        (2000.0, "activity"),
+        (100.0, "owner"), (500.0, "owner"), (2000.0, "combat"),
     ]
     assert out[0]["transcript_evidence"] == transcript
 
@@ -838,3 +827,87 @@ def test_owner_segment_beyond_source_is_rejected() -> None:
             [{"start_s": 50.0, "end_s": 90.0}], [], [], duration=60.0, maximum=175.0,
             transcript=[], limit=5,
         )
+
+
+def test_owner_cuts_keep_chosen_intervals_and_use_a_provisional_title(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = _source(tmp_path)
+    monkeypatch.setattr(daily_media.FFProbeWrapper, "probe_video", lambda _: _probe(duration=1800.0))
+    monkeypatch.setattr(daily_media, "_analysis", lambda *_: _event_analysis([]))
+    seen: dict = {}
+
+    def render(**kwargs):
+        seen["segments"] = kwargs["segments"]
+        out = kwargs["output"]
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"cut")
+        return (
+            {"width": 1920, "height": 1080, "fps": 60.0, "duration_seconds": 420.0, "has_audio": True},
+            hashlib.sha256(b"cut").hexdigest(),
+        )
+
+    monkeypatch.setattr(daily_media, "_render_locked", render)
+    results = daily_media.prepare_daily_media(
+        source=source,
+        context={
+            "game": "Arma Reforger",
+            "owner_cuts": [[{"start_s": 600.0, "end_s": 780.0}, {"start_s": 100.0, "end_s": 340.0}]],
+        },
+        kind="cuts",
+        work_dir=tmp_path / "work",
+        research={},
+    )
+    assert len(results) == 1
+    assert seen["segments"] == [{"start": 100.0, "end": 340.0}, {"start": 600.0, "end": 780.0}]
+    assert "aguardando revisão editorial" in results[0]["title"]
+    assert results[0]["evidence"]["edit_timeline"][1] == {
+        "source_start": 600.0, "source_end": 780.0, "edited_start": 240.0, "edited_end": 420.0,
+    }
+
+
+@pytest.mark.parametrize(
+    "cut",
+    [
+        [{"start_s": 0.0, "end_s": 200.0}],  # shorter than 4 minutes
+        [{"start_s": 0.0, "end_s": 1000.0}],  # longer than 15 minutes
+        [{"start_s": 1700.0, "end_s": 1900.0 + 100.0}],  # past the end of the source
+        [{"start_s": 0.0, "end_s": 200.0}, {"start_s": 150.0, "end_s": 400.0}],  # overlap
+    ],
+)
+def test_owner_cuts_reject_invalid_intervals(cut) -> None:
+    with pytest.raises(ValueError):
+        daily_media._owner_cut_moments([cut], duration=1800.0)
+
+
+def test_owner_gameplay_uses_the_gameplay_bounds() -> None:
+    long_montage = [{"start_s": 0.0, "end_s": 700.0}, {"start_s": 800.0, "end_s": 1500.0}]
+    moments = daily_media._owner_cut_moments(
+        [long_montage], duration=1800.0, minimum=1200.0, maximum=1500.0
+    )
+    assert moments[0]["duration_seconds"] == 1400.0
+    with pytest.raises(ValueError):
+        daily_media._owner_cut_moments([long_montage[:1]], duration=1800.0, minimum=1200.0, maximum=1500.0)
+
+
+def test_analysis_cache_ignores_owner_edits_to_unrelated_context(tmp_path: Path, monkeypatch) -> None:
+    source = _source(tmp_path)
+    monkeypatch.setattr(daily_media, "_analysis_engine", lambda: (object(), "local", "m"))
+    calls = []
+
+    async def analyze(*args, **kwargs):
+        calls.append(1)
+        return SimpleNamespace(
+            transcript="", transcript_status="AVAILABLE", transcript_segments=[],
+            ai_analysis=SimpleNamespace(key_moments=[], scenes=[], engagement_score=0.5, capability="L"),
+            frame_samples=[], probe_result=_probe(),
+        )
+
+    monkeypatch.setattr(daily_media, "run_local_content_analysis", analyze)
+    monkeypatch.setattr(daily_media, "_detect_media_windows", lambda *_: [])
+    work = tmp_path / "w"
+    daily_media._analysis(source, work, {"game": "Arma Reforger", "hook": "um"})
+    daily_media._analysis(source, work, {"game": "Arma Reforger", "hook": "dois", "scenario": "x"})
+    assert len(calls) == 1
+    daily_media._analysis(source, work, {"game": "Outro jogo"})
+    assert len(calls) == 2

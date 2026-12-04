@@ -16,6 +16,14 @@ from typing import Any
 
 from src.application.services.daily_chapters import write_chapters
 from src.application.services.daily_game_events import analyze_game_events
+from src.application.services.daily_media_limits import (
+    CUT_MAX,
+    CUT_MIN,
+    GAMEPLAY_MAX,
+    GAMEPLAY_MIN,
+    SHORT_MAX,
+    SHORT_MIN,
+)
 from src.application.services.daily_seo import build_media_metadata
 from src.application.services.learning.ledger_store import write_json_atomic
 from src.application.services.local_content_analysis import run_local_content_analysis
@@ -167,7 +175,11 @@ def _plain(value: Any) -> Any:
 
 # Selection-only context: changing these must not invalidate the cached analysis
 # (re-transcribing a three-hour live because the owner added a segment).
-_SELECTION_ONLY_CONTEXT = frozenset({"owner_segments"})
+_SELECTION_ONLY_CONTEXT = frozenset(
+    {"owner_segments", "owner_cuts", "owner_gameplay", "live_id"}
+)
+
+_ANALYSIS_KEY_FIELDS = ("game", "platform", "enable_whisper")
 
 
 def _analysis(source: dict[str, Any], work_dir: Path, context: dict[str, Any]) -> dict[str, Any]:
@@ -175,8 +187,12 @@ def _analysis(source: dict[str, Any], work_dir: Path, context: dict[str, Any]) -
     path = Path(source["path"]).resolve()
     digest = str(source["sha256"])
     provider, provider_name, model = _analysis_engine()
+    reviewed_only = context.pop("use_reviewed_scenes", False)
+    # Only fields that change what the analysis computes belong in the key; owner
+    # edits to hook, details or scenario must not re-transcribe a long live.
+    keyed = {k: context.get(k) for k in _ANALYSIS_KEY_FIELDS if context.get(k) is not None}
     context_digest = hashlib.sha256(
-        json.dumps(context, sort_keys=True, ensure_ascii=False, default=str).encode()
+        json.dumps(keyed, sort_keys=True, ensure_ascii=False, default=str).encode()
     ).hexdigest()
     analysis_dir = work_dir / "analysis" / digest
     cache = analysis_dir / "analysis.json"
@@ -190,7 +206,9 @@ def _analysis(source: dict[str, Any], work_dir: Path, context: dict[str, Any]) -
             try:
                 payload = json.loads(cache.read_text(encoding="utf-8"))
                 if (
-                    payload.get("schema") == _ANALYSIS_SCHEMA
+                    (payload.get("analysis_revision") == 2 or (
+                        reviewed_only and payload.get("schema") == 4))
+                    and payload.get("schema") == _ANALYSIS_SCHEMA
                     and payload.get("source_sha256") == digest
                     and payload.get("context_sha256") == context_digest
                     and payload.get("provider") == provider_name
@@ -244,6 +262,7 @@ def _analysis(source: dict[str, Any], work_dir: Path, context: dict[str, Any]) -
         raw = {
             "transcript": result.transcript,
             "transcript_status": result.transcript_status,
+            "transcript_error": getattr(result, "transcript_error", None),
             "transcript_segments": result.transcript_segments,
             "ai_analysis": {
                 "key_moments": [_plain(item) for item in result.ai_analysis.key_moments],
@@ -265,6 +284,7 @@ def _analysis(source: dict[str, Any], work_dir: Path, context: dict[str, Any]) -
         write_json_atomic(
             cache,
             {
+                "analysis_revision": 2,
                 "schema": _ANALYSIS_SCHEMA,
                 "source_sha256": digest,
                 "context_sha256": context_digest,
@@ -335,12 +355,13 @@ def _detect_media_windows(path: Path, duration: float, has_audio: bool) -> list[
         0.08,
     )
     if has_audio:
-        parse(
-            measure(
-                "aresample=8000,asetnsamples=n=40000:p=0,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level",
+        audio_report = measure(
+                "aresample=8000,asetnsamples=n=40000:p=0,astats=metadata=1:reset=1,ametadata=print",
                 "0:a:0",
-            ),
-            "audio_rms_db",
+            )
+        parse(audio_report, "peak_db", r"lavfi.astats.Overall.Peak_level=(-?[0-9.]+)", -30)
+        parse(
+            audio_report, "audio_rms_db",
             r"lavfi.astats.Overall.RMS_level=(-?[0-9.]+)",
             -35,
         )
@@ -351,6 +372,8 @@ def _detect_media_windows(path: Path, duration: float, has_audio: bool) -> list[
         visual = max(0.0, min(1.0, float(row.get("scene_score", 0.0)) / 0.30))
         audio = max(0.0, min(1.0, (float(row.get("audio_rms_db", -60.0)) + 60.0) / 40.0))
         available = int("scene_score" in row) + int("audio_rms_db" in row)
+        if "peak_db" in row and "audio_rms_db" in row:
+            row["crest_db"] = row["peak_db"] - row["audio_rms_db"]
         row["activity_score"] = round((visual + audio) / max(available, 1), 3)
         row["activity_basis"] = [key for key in ("scene_score", "audio_rms_db") if key in row]
         if "scene_score" in row:
@@ -370,15 +393,18 @@ def _activity_moments(
         and 0 <= w.get("start", -1) < w.get("end", 0) <= duration
     ]
     anchors.sort(key=lambda w: w["start"])
-    semantic_anchors = [w for w in anchors if w.get("semantic_events")]
+    semantic_anchors = [w for w in anchors if any(
+        e.get("moment_type") in {"COMBAT", "DEATH", "EXPLOSION", "HUMOR", "FUNNY"}
+        for e in w.get("semantic_events", [])
+    )]
     if semantic_anchors and kind == "shorts":
         anchors = semantic_anchors
-    maximum = {"shorts": 175.0, "cuts": 600.0, "gameplay": 1500.0}[kind]
+    maximum = {"shorts": SHORT_MAX, "cuts": CUT_MAX, "gameplay": 1500.0}[kind]
     groups: list[list[dict[str, Any]]] = []
     for anchor in anchors:
         if (
-            kind == "shorts"
-            or not groups
+            not groups
+            or (kind == "shorts" and anchor["start"] - groups[-1][-1]["end"] > 6)
             or anchor["start"] - groups[-1][-1]["end"] > 60
             or anchor["end"] - groups[-1][0]["start"] > maximum - 35
         ):
@@ -386,11 +412,9 @@ def _activity_moments(
         groups[-1].append(anchor)
     moments = []
     for group in groups:
-        start = max(0.0, group[0]["start"] - (8 if kind == "shorts" else 15))
-        end = min(duration, group[-1]["end"] + (17 if kind == "shorts" else 20), start + maximum)
-        if end - start < 15:
-            start = max(0.0, end - 15)
-        if end - start < 15:
+        start = max(0.0, group[0]["start"] - (3 if kind == "shorts" else 15))
+        end = min(duration, group[-1]["end"] + (4 if kind == "shorts" else 20), start + maximum)
+        if end - start < (SHORT_MIN if kind == "shorts" else 15):
             continue
         selected = [w for w in group if w["start"] < end]
         moments.append(
@@ -406,7 +430,7 @@ def _activity_moments(
                 "activity_windows": selected,
                 "duration_exception": (
                     "insufficient contiguous measured activity for target duration"
-                    if kind != "shorts" and end - start < (360 if kind == "cuts" else 1200)
+                    if kind != "shorts" and end - start < (CUT_MIN if kind == "cuts" else 1200)
                     else None
                 ),
             }
@@ -420,7 +444,10 @@ def _activity_moments(
 
     if kind == "shorts":
         shorts = []
-        for candidate in sorted(moments, key=energy, reverse=True):
+        for candidate in sorted(moments, key=lambda m: (
+            any(e.get("moment_type") in {"COMBAT", "EXPLOSION", "DEATH"} for e in m["semantic_evidence"]),
+            energy(m),
+        ), reverse=True):
             if all(
                 candidate["end"] <= other["start"] or candidate["start"] >= other["end"]
                 for other in shorts
@@ -670,7 +697,7 @@ def _rank_short_moments(
     transcript: list[dict[str, Any]],
     limit: int = SHORTS_LIMIT,
 ) -> list[dict[str, Any]]:
-    """Spec 002 RF-05/RF-06: owner segments, then speech+visual, then activity.
+    """Keep owner intervals and rank corroborated combat before reviewed humor.
 
     A later candidate overlapping an already chosen one by 50% or more (of the
     shorter) is dropped. Owner segments are never dropped and never trimmed.
@@ -678,7 +705,7 @@ def _rank_short_moments(
     chosen: list[dict[str, Any]] = []
     for row in owner:
         start, end = float(row["start_s"]), float(row["end_s"])
-        if not 0 <= start < end <= duration:
+        if not 0 <= start < end <= duration or not SHORT_MIN <= end - start <= maximum:
             raise ValueError(
                 f"trecho {start:.0f}-{end:.0f}s fora da duração da fonte ({duration:.0f}s)"
             )
@@ -699,16 +726,69 @@ def _rank_short_moments(
             }
         )
     target = max(limit, len(chosen))
-    for source_name, rows in (("speech", speech), ("activity", activity)):
+    combat = [row for row in activity if any(
+        e.get("moment_type") in {"COMBAT", "EXPLOSION", "DEATH"}
+        for e in row.get("semantic_evidence", [])
+    )]
+    humor = [row for row in [*activity, *speech] if any(
+        e.get("moment_type") in {"HUMOR", "FUNNY"} for e in row.get("semantic_evidence", [])
+    )]
+    for source_name, rows in (("combat", combat), ("humor", humor)):
         for row in rows:
-            if len(chosen) >= target:
+            if len(chosen) >= target or (source_name == "humor" and len(chosen) >= 3):
                 return chosen
-            if not 15.0 <= row["end"] - row["start"] <= maximum:
+            if not SHORT_MIN <= row["end"] - row["start"] <= maximum:
                 continue
-            if any(_overlap_ratio(row, taken) >= 0.5 for taken in chosen):
+            episode = row.get("episode_id")
+            if any(_overlap_ratio(row, taken) >= 0.5 or (episode and episode == taken.get("episode_id"))
+                   for taken in chosen):
                 continue
             chosen.append({**row, "moment_source": source_name})
     return chosen
+
+
+def _owner_cut_moments(
+    cuts: list[list[dict[str, Any]]],
+    *,
+    duration: float,
+    minimum: float = CUT_MIN,
+    maximum: float = CUT_MAX,
+) -> list[dict[str, Any]]:
+    """One moment per owner montage; intervals are kept exactly as chosen (spec 003)."""
+    moments = []
+    for group in cuts:
+        parts = sorted(
+            ({"start": float(row["start_s"]), "end": float(row["end_s"])} for row in group),
+            key=lambda row: row["start"],
+        )
+        total = sum(row["end"] - row["start"] for row in parts)
+        if (
+            not parts
+            or parts[0]["start"] < 0
+            or parts[-1]["end"] > duration
+            or any(a["end"] > b["start"] for a, b in zip(parts, parts[1:], strict=False))
+            or not minimum <= total <= maximum
+        ):
+            raise ValueError(
+                f"montagem fora da fonte ({duration:.0f}s) ou fora de "
+                f"{minimum:.0f}-{maximum:.0f}s: {parts}"
+            )
+        moments.append(
+            {
+                "start": parts[0]["start"],
+                "end": parts[-1]["end"],
+                "event_timestamp": parts[0]["start"],
+                "moment_source": "owner",
+                "description": "corte escolhido pelo dono",
+                "segments": parts,
+                "duration_seconds": total,
+                "transcript_evidence": [],
+                "visual_evidence": [],
+                "semantic_evidence": [],
+                "activity_windows": [],
+            }
+        )
+    return moments
 
 
 def _longform_groups(
@@ -956,7 +1036,11 @@ def _render_locked(
                     digest = _sha256(output)
                     probe = FFProbeWrapper.probe_video(str(output))
                     if (
-                        manifest.get("fingerprint") == fingerprint
+                        manifest.get("fingerprint") == hashlib.sha256(json.dumps({
+                            **fingerprint_input,
+                            "min_duration": manifest.get("min_duration"),
+                            "max_duration": manifest.get("max_duration"),
+                        }, sort_keys=True).encode()).hexdigest()
                         and manifest.get("video_sha256") == digest
                         and _valid_render_probe(probe, source_probe, kind, minimum, maximum)
                     ):
@@ -1027,7 +1111,7 @@ def _valid_render_probe(
 ) -> bool:
     if (
         not probe.has_audio
-        or probe.duration_seconds < minimum - 1
+        or probe.duration_seconds < minimum
         or probe.duration_seconds > maximum
     ):
         return False
@@ -1068,18 +1152,6 @@ def _metadata(
     )
     start = int(moment["start"])
     end = int(moment["end"])
-    if not title and moment.get("activity_windows"):
-        format_name = {"shorts": "Short", "cuts": "Corte", "gameplay": "Gameplay"}[kind]
-        stamp = f"{start // 60:02d}:{start % 60:02d}"
-        title = f"{game} | {format_name}: atividade registrada ({stamp})"[:100]
-        description = (
-            f"{format_name} de {game}, entre {start // 60:02d}:{start % 60:02d} e "
-            f"{end // 60:02d}:{end % 60:02d}. Selecionado por atividade audiovisual medida; "
-            "os sinais não identificam um evento específico."
-        )
-        if kind == "shorts":
-            description += "\n\n#shorts"
-        tags = [game] if game else []
     if not title:
         return "", "", []
     # Include timing for SEO-generated speech descriptions without rewriting
@@ -1107,9 +1179,14 @@ def prepare_daily_media(
     if min(source_probe.width, source_probe.height) < 720:
         raise ValueError("source resolution is below existing 720p minimum")
     work_dir = Path(work_dir).expanduser().resolve()
-    analysis = _analysis(source, work_dir, context)
+    reviewed = work_dir / "analysis" / source["sha256"] / "reviewed-scenes.json"
+    analysis = _analysis(source, work_dir, {**context, "use_reviewed_scenes": reviewed.is_file() and kind == "shorts"})
     semantic_events = analysis.get("semantic_events") or _matched_semantic_events(analysis)
     game_events = analyze_game_events(source, analysis, work_dir, context)
+    semantic_events = [*semantic_events, *(
+        row["event"] for row in game_events["windows"]
+        if row.get("status") == "CORROBORATED" and row.get("event")
+    )]
     write_chapters(
         work_dir / "chapters.txt",
         source_sha256=source["sha256"],
@@ -1118,7 +1195,7 @@ def prepare_daily_media(
         analysis=analysis,
         semantic_events=semantic_events,
     )
-    maximum = {"shorts": 175.0, "cuts": 600.0, "gameplay": 1500.0}[kind]
+    maximum = {"shorts": SHORT_MAX, "cuts": CUT_MAX, "gameplay": 1500.0}[kind]
     padding = 15.0 if kind == "shorts" else 90.0
     detected = _segments(
         analysis, float(source_probe.duration_seconds), maximum, padding_after=padding
@@ -1146,21 +1223,44 @@ def prepare_daily_media(
     for window in activity_windows:
         if any(window["start"] <= ts < window["end"] for ts in low_value_times):
             window["low_value"] = True
+    reviewed_shorts = []
+    if kind == "shorts" and reviewed.is_file():
+        report = json.loads(reviewed.read_text(encoding="utf-8"))
+        if report["source_sha256"] != source["sha256"]:
+            raise ValueError("Revisão pertence a outra fonte.")
+        for scene in report["scenes"]:
+            start, end, stamp = scene["start"], scene["end"], scene["timestamp"]
+            if not (0 <= start <= stamp < end <= source_probe.duration_seconds
+                    and SHORT_MIN <= end - start <= SHORT_MAX):
+                raise ValueError("Intervalo de cena revisada inválido.")
+            reviewed_shorts.append({
+                "start": start, "end": end, "event_timestamp": stamp, "episode_id": scene.get("episode_id"),
+                "semantic_evidence": [scene], "transcript_evidence": [],
+            })
     if kind == "shorts":
         moments = _rank_short_moments(
             list(context.get("owner_segments") or []),
             detected,
-            _activity_moments(activity_windows, float(source_probe.duration_seconds), kind)
-            if activity_windows
-            else [],
+            reviewed_shorts + _activity_moments(activity_windows, float(source_probe.duration_seconds), kind),
             duration=float(source_probe.duration_seconds),
             maximum=maximum,
             transcript=list(analysis.get("transcript_segments") or []),
         )
+    elif kind == "cuts" and context.get("owner_cuts"):
+        moments = _owner_cut_moments(
+            list(context["owner_cuts"]), duration=float(source_probe.duration_seconds)
+        )
+    elif kind == "gameplay" and context.get("owner_gameplay"):
+        moments = _owner_cut_moments(
+            list(context["owner_gameplay"]),
+            duration=float(source_probe.duration_seconds),
+            minimum=GAMEPLAY_MIN,
+            maximum=GAMEPLAY_MAX,
+        )
     elif activity_windows:
         moments = _activity_moments(activity_windows, float(source_probe.duration_seconds), kind)
     elif kind == "cuts":
-        moments = _longform_groups(detected, target_min=360.0, maximum=600.0, max_gap=60.0)
+        moments = _longform_groups(detected, target_min=CUT_MIN, maximum=CUT_MAX, max_gap=60.0)
     elif kind == "gameplay":
         moments = _longform_groups(detected, target_min=1200.0, maximum=1500.0, max_gap=90.0)
     else:
@@ -1197,16 +1297,16 @@ def prepare_daily_media(
     game = str(context.get("game") or "Gameplay")
     for moment in moments:
         render_segments = moment.get("segments", [moment])
-        if exclusions and kind != "shorts":
+        if exclusions and kind != "shorts" and moment.get("moment_source") != "owner":
             render_segments = [
                 part
                 for segment in render_segments
                 for part in _keep_around_exclusions(segment["start"], segment["end"], exclusions)
             ]
         kept_duration = sum(item["end"] - item["start"] for item in render_segments)
-        if kept_duration < 15:
+        if kept_duration < {"shorts": SHORT_MIN, "cuts": CUT_MIN, "gameplay": 15.0}[kind]:
             continue
-        target_min = {"shorts": 15.0, "cuts": 360.0, "gameplay": 1200.0}[kind]
+        target_min = {"shorts": SHORT_MIN, "cuts": CUT_MIN, "gameplay": 1200.0}[kind]
         if kept_duration < target_min and exclusions:
             moment["duration_exception"] = (
                 "trechos de baixo valor removidos conforme evidência visual"
@@ -1241,9 +1341,18 @@ def prepare_daily_media(
         output = work_dir / "rendered" / kind / f"{candidate_id}.mp4"
         minimum = (
             15.0
-            if moment.get("duration_exception")
-            else {"shorts": 15.0, "cuts": 360.0, "gameplay": 1200.0}[kind]
+            if kind == "gameplay" and moment.get("duration_exception")
+            else {"shorts": SHORT_MIN, "cuts": CUT_MIN, "gameplay": 1200.0}[kind]
         )
+        title, description, tags = _metadata(game=game, moment=moment, research=research, kind=kind)
+        if not title and moment.get("moment_source") == "owner":
+            stamp = int(moment["start"])
+            label = "Gameplay" if kind == "gameplay" else "Corte"
+            title = f"{game} | {label}: aguardando revisão editorial ({stamp // 60:02d}:{stamp % 60:02d})"
+            description = f"{label} escolhido pelo dono; título e descrição aguardam revisão editorial."
+            tags = [game]
+        if not title:
+            continue
         qc, video_digest = _render_locked(
             source_path=source_path,
             source=source,
@@ -1254,9 +1363,6 @@ def prepare_daily_media(
             maximum=maximum,
             source_probe=source_probe,
         )
-        title, description, tags = _metadata(game=game, moment=moment, research=research, kind=kind)
-        if not title:
-            continue
         chapters = {}
         if kind in {"cuts", "gameplay"}:
             chapters["chapters"] = write_chapters(
@@ -1268,7 +1374,28 @@ def prepare_daily_media(
                 semantic_events=semantic_events,
                 kept_segments=render_segments,
             )
+        from src.application.services.daily_research import _utf8_limit
+
+        tail = []
+        place = " · ".join(str(context[key]) for key in ("platform", "map") if context.get(key))
+        if place:
+            tail.append(place)
+        if context.get("live_id"):
+            tail.append(f"Live de origem: https://youtu.be/{context['live_id']}")
+        chapter_file = chapters.get("chapters", {}).get("text_path")
+        if chapter_file:
+            tail.append(Path(chapter_file).read_text(encoding="utf-8").strip())
+        suffix = "".join("\n\n" + line for line in tail)
+        description = _utf8_limit(description, max(0, 5000-len(suffix.encode()))) + suffix
+        offset = 0.0
+        timeline = []
+        for part in render_segments:
+            length = part["end"] - part["start"]
+            timeline.append({"source_start": part["start"], "source_end": part["end"],
+                             "edited_start": offset, "edited_end": offset + length})
+            offset += length
         evidence = {
+            "edit_timeline": timeline,
             "source_sha256": source["sha256"],
             "analysis_schema": _ANALYSIS_SCHEMA,
             "analysis_coverage_seconds": analysis.get("coverage_seconds", []),
