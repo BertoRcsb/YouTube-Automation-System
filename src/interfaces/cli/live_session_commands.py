@@ -240,16 +240,18 @@ def live_session_order_cmd(session_id: str, verb: str, package: str, ttl_hours: 
         "live-ativa": ("live_video_id", "title", "description"),
         "publicar": ("video_path", "title", "description"),
     }[verb]
-    missing = [key for key in required if not payload.get(key)]
+    is_release_manifest = verb == "publicar" and payload.get("release_id") and payload.get("run_id")
+    missing = [] if is_release_manifest else [key for key in required if not payload.get(key)]
     if missing:
         click.echo(f"ERROR: pacote incompleto, faltam campos: {missing}")
         return
 
     operations = {
         "live-ativa": frozenset({"metadata", "thumbnail"}),
-        "publicar": frozenset({"publish", "thumbnail"}),
+        "publicar": (frozenset({"publish", "metadata", "thumbnail", "schedule" if payload.get("publish_at") else "set_privacy"})
+                     if is_release_manifest else frozenset({"publish", "thumbnail"})),
     }[verb]
-    target = payload["live_video_id"] if verb == "live-ativa" else "next_live_once"
+    target = payload["live_video_id"] if verb == "live-ativa" else str(payload.get("run_id") or "next_live_once")
 
     order = OwnerOrder(
         channel_id=manifest.channel_id,
@@ -308,8 +310,16 @@ def live_session_apply_cmd(session_id: str, order_id: str, yes: bool) -> None:
         click.echo(f"sessão não encontrada: {session_id}")
         return
 
-    if manifest.state != SessionState.LIVE_DETECTED:
-        click.echo(f"apply requer sessão em LIVE_DETECTED (estado atual: {manifest.state.value})")
+    # CLAIMED is a resumable state, not a dead end: it is where a run lands when
+    # the write went out but the readback did not confirm it. The gateway writes
+    # are idempotent and claim-protected, so re-running re-reads the remote state
+    # and can still reach VERIFIED honestly. Without this, a single transient
+    # readback miss stranded the session with no in-contract way forward.
+    if manifest.state not in (SessionState.LIVE_DETECTED, SessionState.CLAIMED):
+        click.echo(
+            "apply requer sessão em LIVE_DETECTED ou CLAIMED "
+            f"(estado atual: {manifest.state.value})"
+        )
         return
 
     ledger = OrderLedger()
@@ -365,7 +375,8 @@ def live_session_apply_cmd(session_id: str, order_id: str, yes: bool) -> None:
         metadata_payload={"title": title, "description": description, "tags": tags},
     )
     gateway.seed_existing_video(metadata_intent, video_id=live_video_id)
-    store.transition(session_id, SessionState.CLAIMED, live_id=live_video_id)
+    if manifest.state != SessionState.CLAIMED:
+        store.transition(session_id, SessionState.CLAIMED, live_id=live_video_id)
 
     try:
         metadata_receipt = gateway.apply(metadata_intent, authorization=authorization)

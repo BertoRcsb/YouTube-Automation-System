@@ -32,7 +32,7 @@ class FakeYouTubeClient:
         channel_id: str = CHANNEL,
         active_batches=None,
         completed_broadcasts=None,
-        remote_duration: float = 42.0,
+        remote_duration: float = 420.0,
         remote_video_channel: str | None = None,
         processing=None,
     ):
@@ -347,7 +347,7 @@ def _write_candidate_package(
             "quality": {
                 "passed": True,
                 "ffprobe": {
-                    "duration_seconds": 42,
+                    "duration_seconds": 42 if kind == "shorts" else 420,
                     "has_audio": True,
                     "width": 1920,
                     "height": 1080,
@@ -650,7 +650,7 @@ def test_started_after_preparation_handles_midnight_and_stale_lives():
 
 def _publish_short_with_thumbnail(tmp_path, monkeypatch, *, refuse):
     store, state = _make_store(tmp_path, ended=True, live_id=LIVE_ID)
-    client = FakeYouTubeClient(completed_broadcasts=[_owned_completed_live()])
+    client = FakeYouTubeClient(remote_duration=42, completed_broadcasts=[_owned_completed_live()])
     service = _install_service(monkeypatch, store, client)
     cover = tmp_path / "cover.jpg"
     cover.write_bytes(b"short cover bytes")

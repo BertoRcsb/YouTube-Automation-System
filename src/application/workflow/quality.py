@@ -90,7 +90,10 @@ def validate_timeline(payload: dict[str, Any], duration_ms: int) -> tuple[bool, 
     for item in mappings:
         start = int(item.get("start_ms", item.get("start", 0)))
         end = int(item.get("end_ms", item.get("end", 0)))
-        if start < 0 or end <= start or end > duration_ms:
+        # Timeline timestamps are rounded to integer milliseconds during
+        # persistence. Allow the same one-second rounding tolerance used by
+        # transcript validation when the final source endpoint is fractional.
+        if start < 0 or end <= start or end > duration_ms + 1000:
             reasons.append("TIMELINE_INTERVAL_INVALID")
         if start < previous:
             reasons.append("TIMELINE_NOT_ORDERED")

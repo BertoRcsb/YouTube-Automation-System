@@ -123,6 +123,31 @@ services:
       timeout: 5s
       retries: 5
 
+  social-scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      SECRET_PROVIDER: keyring
+      STORAGE_PATH: /app/storage
+      SOCIAL_OWNER_EMAIL: ${SOCIAL_OWNER_EMAIL:-}
+      SOCIAL_INSTAGRAM_ID: ${SOCIAL_INSTAGRAM_ID:-}
+      SOCIAL_INSTAGRAM_HANDLE: ${SOCIAL_INSTAGRAM_HANDLE:-}
+      SOCIAL_TIKTOK_ID: ${SOCIAL_TIKTOK_ID:-}
+      SOCIAL_TIKTOK_HANDLE: ${SOCIAL_TIKTOK_HANDLE:-}
+      SOCIAL_DELIVERY_BUCKET: ${SOCIAL_DELIVERY_BUCKET:-}
+      TIKTOK_PUBLIC_PUBLISHING_AUDITED: ${TIKTOK_PUBLIC_PUBLISHING_AUDITED:-false}
+    volumes:
+      - .:/app
+      - ./storage:/app/storage
+      - ${YT_CONFIG_DIR}:/root/.config/youtube-automation
+      - youtube_keyring_data:/root/.local/share/python_keyring
+    command: >
+      /bin/sh -c 'while true; do python -m src.interfaces.cli.main daily "publicar nas redes" || true; sleep 300; done'
+    depends_on:
+      worker:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   redis_data:

@@ -47,15 +47,13 @@ def build_media_metadata(
     # An observed summary is a stronger title than spoken words, which may
     # contain speculation or describe something outside the recorded scene.
     title = (
-        f"{game} | {summary}" if summary else f"{game} | {format_name}: conversa durante a partida"
+        f"{game} | {summary}" if summary else f"“{quotes[0]}” | {game}"
     )
     title = _utf8_limit(title, YOUTUBE_TITLE_LIMIT)
     intro = f"{format_name} de {game} no Berto RCSB Plays | J4CKASS."
-    parts = [intro]
+    parts = [summary or f"“{quotes[0]}”", intro]
     cta = "Qual foi sua impressão deste trecho? Deixe seu comentário e inscreva-se para acompanhar mais vídeos do canal."
     body_limit = YOUTUBE_DESCRIPTION_LIMIT - len(("\n\n" + cta).encode("utf-8"))
-    if summary:
-        parts.append("Neste trecho: " + _utf8_limit(summary, 1000))
     # Include only complete, distinct excerpts and reserve room for the CTA.
     for quote in quotes:
         paragraph = f"Fala registrada no trecho: “{quote}”"

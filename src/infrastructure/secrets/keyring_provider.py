@@ -54,7 +54,6 @@ class KeyringSecretProvider:
                     "For production, set SECRET_PROVIDER=gcp or configure secure backend.",
                 )
             else:
-                KeyringSecretProvider._backend_checked = True
                 raise KeyringBackendError(
                     f"Keyring backend '{backend_name}' is insecure (plaintext storage). "
                     "Set SECRET_PROVIDER=gcp or configure a secure backend. "

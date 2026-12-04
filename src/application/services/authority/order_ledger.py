@@ -61,6 +61,7 @@ _OPERATION_MAP: dict[str, set[str]] = {
     "schedule": {"schedule_publish"},
     "set_privacy": {"set_privacy"},
     "add_to_playlist": {"add_to_playlist"},
+    "studio_extras": {"studio_extras"},
 }
 
 

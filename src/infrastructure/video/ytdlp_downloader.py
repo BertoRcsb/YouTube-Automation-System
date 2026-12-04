@@ -103,6 +103,7 @@ class YtDlpDownloader:
             *self._base_args(),
             "--continue",
             "--no-playlist",
+            "--keep-video",  # keep the streams until the merged file is proven decodable
             "-f",
             f"bv*[height>={min_height}]+ba",
             "--merge-output-format",
@@ -116,7 +117,40 @@ class YtDlpDownloader:
             raise YtDlpError(f"yt-dlp VOD download failed for {video_id}: {result.stderr[-500:]}")
         if not target.exists() or target.stat().st_size == 0:
             raise YtDlpError(f"yt-dlp reported success but {target} is missing or empty")
+        self.verify_decodable(target)
+        for leftover in target.parent.glob(f"{target.stem}.f*.*"):
+            leftover.unlink(missing_ok=True)  # proven good: drop the intermediate streams
         return target
+
+    @staticmethod
+    def verify_decodable(path: str | Path, fractions: tuple[float, ...] = (0.05, 0.25, 0.5, 0.75, 0.95)) -> None:
+        """Fail unless a video frame decodes at several points of the declared duration.
+
+        A merged VOD can claim hours of duration while holding minutes of video (the
+        HD rendition was still processing when it was fetched); ffprobe's duration
+        alone accepts that. Sampling frames across the timeline does not.
+        """
+        import tempfile
+
+        from src.infrastructure.video.ffprobe import FFProbeWrapper
+
+        path = Path(path)
+        duration = float(FFProbeWrapper.probe_video(str(path)).duration_seconds or 0)
+        if duration <= 0:
+            raise YtDlpError(f"{path} has non-positive duration")
+        with tempfile.TemporaryDirectory() as tmp:
+            for index, fraction in enumerate(fractions):
+                frame = Path(tmp) / f"{index}.jpg"
+                subprocess.run(
+                    ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{duration * fraction:.2f}",
+                     "-i", str(path), "-frames:v", "1", str(frame)],
+                    capture_output=True, timeout=300, check=False,
+                )
+                if not frame.exists() or frame.stat().st_size == 0:
+                    raise YtDlpError(
+                        f"{path} is incomplete: no video frame at {fraction:.0%} of its "
+                        f"{duration:.0f}s duration (the VOD may still be processing)"
+                    )
 
     def download_sections(
         self,

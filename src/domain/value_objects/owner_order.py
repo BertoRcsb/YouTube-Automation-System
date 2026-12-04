@@ -21,7 +21,7 @@ VALID_OPERATIONS = frozenset({
     "publish"
 })
 
-_OPERATION_ALIASES = frozenset({"set_privacy", "add_to_playlist"})
+_OPERATION_ALIASES = frozenset({"set_privacy", "add_to_playlist", "studio_extras"})
 
 # Valid selection policies
 VALID_SELECTION_POLICIES = frozenset({

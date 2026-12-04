@@ -34,6 +34,10 @@ class YouTubeVideoData:
     view_count: int | None = None
     like_count: int | None = None
     comment_count: int | None = None
+    tags: list[str] | None = None
+    thumbnails: dict | None = None
+    live_broadcast_content: str | None = None
+    scheduled_publish_at: str | None = None
 
     def __getitem__(self, key: str):
         return getattr(self, key)
@@ -55,6 +59,18 @@ class YouTubeGatewayPort(ABC):
         self, *, broadcast_status: str = "active", max_results: int = 10
     ) -> list[dict]:
         """Optional: list the authenticated user's live broadcasts."""
+        raise NotImplementedError
+
+    async def update_live_broadcast_snippet(
+        self, broadcast_id: str, *, title: str, description: str
+    ) -> dict:
+        """Optional: update title/description on an active liveBroadcasts resource.
+
+        Required in addition to update_video_metadata while a broadcast is
+        live — YouTube binds the displayed title/description to the
+        liveBroadcasts resource during the live lifecycle, not the plain
+        video snippet.
+        """
         raise NotImplementedError
 
     async def list_playlists(self) -> list[dict]:

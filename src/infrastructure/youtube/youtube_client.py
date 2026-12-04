@@ -203,12 +203,16 @@ class YouTubeClient(YouTubeGatewayPort):
                         published_at=snippet.get("publishedAt"),
                         duration_seconds=duration,
                         privacy_status=status.get("privacyStatus"),
+                        scheduled_publish_at=status.get("publishAt"),
                         category_id=snippet.get("categoryId"),
                         default_language=snippet.get("defaultLanguage"),
                         default_audio_language=snippet.get("defaultAudioLanguage"),
                         view_count=int(stats.get("viewCount", 0)) if stats.get("viewCount") else None,
                         like_count=int(stats.get("likeCount", 0)) if stats.get("likeCount") else None,
                         comment_count=int(stats.get("commentCount", 0)) if stats.get("commentCount") else None,
+                        tags=snippet.get("tags"),
+                        thumbnails=snippet.get("thumbnails"),
+                        live_broadcast_content=snippet.get("liveBroadcastContent"),
                     )
 
             logger.info("metadata_enrichment_complete", videos_enriched=len(enriched))
@@ -250,6 +254,7 @@ class YouTubeClient(YouTubeGatewayPort):
                 "tags": snippet.get("tags"),
                 "category_id": snippet.get("categoryId"),
                 "published_at": snippet.get("publishedAt"),
+                "scheduled_publish_at_utc": status.get("publishAt"),
                 "default_language": snippet.get("defaultLanguage"),
                 "default_audio_language": snippet.get("defaultAudioLanguage"),
                 "privacy_status": status.get("privacyStatus"),
@@ -305,16 +310,24 @@ class YouTubeClient(YouTubeGatewayPort):
         try:
             current = await self.get_video_resource(video_id)
             current_snippet = current.get("snippet", {})
-            # videos.update replaces the supplied snippet. Preserve every
-            # field returned by YouTube and overlay only caller-specified values.
-            snippet = dict(current_snippet)
-            snippet.update({"title": title, "description": description, "tags": tags})
-            if category_id is not None:
-                snippet["categoryId"] = category_id
-            if default_language is not None:
-                snippet["defaultLanguage"] = default_language
-            if default_audio_language is not None:
-                snippet["defaultAudioLanguage"] = default_audio_language
+            # videos.update replaces the supplied snippet. Keep only writable
+            # snippet fields. Read-only fields such as channelId, publishedAt,
+            # and thumbnails can cause YouTube to accept tags while silently
+            # ignoring title and description.
+            snippet = {
+                "title": title,
+                "description": description,
+                "tags": tags,
+                "categoryId": category_id or current_snippet.get("categoryId") or "20",
+            }
+            preserved_language = default_language or current_snippet.get("defaultLanguage")
+            preserved_audio_language = (
+                default_audio_language or current_snippet.get("defaultAudioLanguage")
+            )
+            if preserved_language:
+                snippet["defaultLanguage"] = preserved_language
+            if preserved_audio_language:
+                snippet["defaultAudioLanguage"] = preserved_audio_language
 
             request = self.service.videos().update(
                 part="snippet",
@@ -576,14 +589,16 @@ class YouTubeClient(YouTubeGatewayPort):
             raise YouTubeApiError(f"Failed to get video duration: {e}") from e
 
     async def list_live_broadcasts(
-        self, *, broadcast_status: str = "active", max_results: int = 10
+        self, *, broadcast_status: str = "active", max_results: int = 10,
+        broadcast_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """List the authenticated user's live broadcasts matching a status."""
         try:
+            target_filter = {"id": broadcast_id} if broadcast_id else {"broadcastStatus": broadcast_status}
             request = self.service.liveBroadcasts().list(
                 part="id,snippet,status,contentDetails",
-                broadcastStatus=broadcast_status,
                 maxResults=max_results,
+                **target_filter,
             )
             response = await asyncio.to_thread(request.execute)
             broadcasts = []
@@ -599,6 +614,8 @@ class YouTubeClient(YouTubeGatewayPort):
                         "privacy_status": status.get("privacyStatus"),
                         "scheduled_start": snippet.get("scheduledStartTime"),
                         "actual_start": snippet.get("actualStartTime"),
+                        **({"channel_id": snippet["channelId"]} if snippet.get("channelId") else {}),
+                        **({"actual_end": snippet["actualEndTime"]} if snippet.get("actualEndTime") else {}),
                     }
                 )
             return broadcasts
@@ -611,6 +628,43 @@ class YouTubeClient(YouTubeGatewayPort):
         except Exception as e:
             logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to list live broadcasts: {e}") from e
+
+    async def update_live_broadcast_snippet(
+        self, broadcast_id: str, *, title: str, description: str,
+    ) -> dict[str, Any]:
+        """Update title/description on the liveBroadcasts resource.
+
+        While a broadcast is live, YouTube binds the displayed title and
+        description to the liveBroadcasts resource, not the plain video
+        snippet. Writing only via videos.update silently has no visible
+        effect on an active broadcast's title/description (tags, category
+        and other video-only fields are unaffected and still work through
+        videos.update). This call is required in addition to that one.
+        """
+        try:
+            request = self.service.liveBroadcasts().list(part="snippet", id=broadcast_id)
+            response = await asyncio.to_thread(request.execute)
+            items = response.get("items", [])
+            if not items:
+                raise YouTubeApiError(f"Live broadcast not found: {broadcast_id}")
+            snippet = dict(items[0].get("snippet", {}))
+            snippet["title"] = title
+            snippet["description"] = description
+            request = self.service.liveBroadcasts().update(
+                part="snippet",
+                body={"id": broadcast_id, "snippet": snippet},
+            )
+            response = await asyncio.to_thread(request.execute)
+            return dict(response)
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
+            raise YouTubeApiError(f"Failed to update live broadcast snippet: {e}") from e
 
     async def list_playlists(self) -> list[dict[str, Any]]:
         """List all playlists owned by the authenticated user, paginated."""

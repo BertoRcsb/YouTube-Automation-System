@@ -29,7 +29,11 @@ class YouTubeAnalyticsClient(AnalyticsPort):
         self, video_ids: list[str], start: date, end: date
     ) -> list[dict]:
         """
-        Fetch video metrics (views, watch time, engagement, impressions, CTR).
+        Fetch video metrics (views, watch time, retention, engagement).
+
+        ``impressions``/``impressionsClickThroughRate`` are not valid identifiers
+        for this report (the API answers ``400 Unknown identifier``), so they are
+        not requested here and stay absent instead of being reported as zero.
 
         Args:
             video_ids: List of video IDs to fetch metrics for
@@ -48,7 +52,10 @@ class YouTubeAnalyticsClient(AnalyticsPort):
             endDate=end.isoformat(),
             dimensions="video",
             filters="video==" + ",".join(video_ids),
-            metrics="views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,impressions,impressionsClickThroughRate,subscribersGained",
+            metrics=(
+                "views,estimatedMinutesWatched,averageViewDuration,"
+                "averageViewPercentage,subscribersGained,likes,comments,shares"
+            ),
         ).execute()
 
         # Map column headers to row values
@@ -61,6 +68,21 @@ class YouTubeAnalyticsClient(AnalyticsPort):
             result.append(row_dict)
 
         return result
+
+    async def get_short_social_metrics(self, video_id: str, start: date, end: date) -> dict:
+        """Return early retention and sharing evidence for a confirmed Short."""
+        response = self._service.reports().query(
+            ids="channel==MINE",
+            startDate=start.isoformat(),
+            endDate=end.isoformat(),
+            dimensions="video",
+            filters=f"video=={video_id};creatorContentType==SHORTS",
+            metrics="views,engagedViews,averageViewDuration,averageViewPercentage,shares",
+        ).execute()
+        rows = response.get("rows") or []
+        if not rows:
+            return {}
+        return dict(zip((column["name"] for column in response["columnHeaders"]), rows[0], strict=True))
 
     async def get_search_terms(
         self, start: date, end: date, *, max_results: int = 25

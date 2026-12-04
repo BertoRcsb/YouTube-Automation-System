@@ -20,7 +20,7 @@ See `origins.md` for the complete command contract, workflow, and invariants.
 
 ## Stack
 
-- **Runtime**: Python 3.13+
+- **Runtime diário**: Python 3.14 em `.venv` (o código declara Python 3.13+)
 - **API**: FastAPI
 - **Database**: PostgreSQL + SQLAlchemy + Alembic
 - **Cache/Queue**: Redis + Dramatiq
@@ -138,12 +138,116 @@ make approve        # Mark video for publication
 make publish        # Publish to YouTube
 ```
 
-### Safe local-to-public workflow
+### Ciclo diário do canal
 
-The requested final privacy defaults to `public`. Preparation never writes to
-YouTube and automatic approval is disabled. A real publication requires a real
-local video, valid write-scoped OAuth for the expected channel, a reviewed
-`READY_FOR_REVIEW` report, and two deliberate commands:
+Use o ambiente local Python 3.14. `make setup` cria `.venv` e instala o
+projeto; nos comandos abaixo, substitua `python` por `.venv/bin/python` para
+garantir que a execução use esse ambiente.
+
+```bash
+.venv/bin/python -m src.interfaces.cli.main daily 'preparar a live' --map Anizay
+.venv/bin/python -m src.interfaces.cli.main daily 'live ativa'
+.venv/bin/python -m src.interfaces.cli.main daily 'live finalizou' --source /caminho/exportacao-autorizada.mp4
+.venv/bin/python -m src.interfaces.cli.main daily 'o cenário de hoje é Guerra urbana em Manhattan'
+.venv/bin/python -m src.interfaces.cli.main daily 'live finalizada' --no-publish --trecho 01:12:30-01:13:20
+.venv/bin/python -m src.interfaces.cli.main daily 'otimização máxima do vídeo https://youtu.be/<id>'
+.venv/bin/python -m src.interfaces.cli.main daily 'preparar os shorts, os cortes e a gameplay'
+.venv/bin/python -m src.interfaces.cli.main daily publicar
+```
+
+Cada live busca pelo menos três Shorts de confrontos distintos, com humor para completar
+a seleção quando houver evidência da brincadeira e reação. Os Shorts duram de 3 a
+180 segundos e os cortes de 4 a 15 minutos. A revisão local pode registrar
+intervalos e acontecimentos em `media/analysis/<sha256>/reviewed-scenes.json`.
+
+O estado diário fica em `storage/live_sessions/<session_id>/`; os pacotes,
+artefatos e resultados mantêm `session_id`, `package_id` e IDs dos candidatos
+para rastrear a mesma sessão de ponta a ponta. `preparar a live` registra o
+estado e a pesquisa e entrega prompts para quatro famílias de thumbnail:
+live, Short, cortes e gameplay. Para Arma Reforger, use em conjunto as duas
+referências aprovadas: [Anizay em chamas](assets/thumbnail_references/arma_reforger_anizay_incendio.png)
+e [operador na tempestade de poeira](assets/thumbnail_references/arma_reforger_operador_tempestade_poeira.png).
+São mapas de composição; detalhes visuais não afirmam fatos da partida. Para
+outro jogo, use `preparar a live sobre <jogo>`. Atualize contexto confirmado
+com `mudamos de mapa para <mapa>` ou `resetamos o mapa`. Passe `--session-id`
+quando houver mais de uma sessão elegível.
+
+Use somente gravação própria ou exportação local autorizada como fonte, via
+`--source` ou em `storage/live_sessions/<session_id>/source/`. Para importar
+exportações autorizadas pela localização, configure `DAILY_RECORDINGS_ROOT`
+com subpastas por sessão ou ID da transmissão. Se a transmissão de
+origem for ambígua, informe `--live-id` ao encerrar. A arte final deve ser
+associada ao item correto; use `--kind` e `--candidate-id` quando houver mais
+de um candidato. A assinatura da marca e logos oficiais são aplicados na
+composição final.
+
+Use `--campaign`, `--mode` e `--detail` para registrar contexto e detalhes
+confirmados da live. `--detail` pode ser repetido.
+
+Pesquisa de mercado registra a região usada na busca separadamente do país
+declarado pelo canal; a região de busca não comprova a localização do criador.
+Cobertura e falhas parciais ficam associadas à sessão e aos IDs das evidências.
+
+`publicar` usa visibilidade pública por padrão, após staging privado,
+processamento e readback pela API do YouTube. `--publish-at` aceita horário ISO
+e assume `America/Sao_Paulo` quando o fuso for omitido. Operações do YouTube
+Studio, como vídeo relacionado, cards, telas finais, capa e comentário fixado,
+são feitas manualmente no Studio. Escritas automatizadas são somente pela API
+oficial; não use automação de navegador. Não há confirmação intermediária
+entre etapas locais: o gate para escrita remota continua sendo a ordem exata
+`live ativa` para o pacote da live ou `publicar` para os itens preparados.
+Consulte `origins.md` para o contrato completo.
+
+O resultado lista as tarefas manuais pendentes do Studio com o vídeo de destino
+e os valores preparados. A publicação não aguarda automação do Studio.
+[Termos do YouTube](https://br.youtube.com/t/terms)
+
+A análise de mídia roda localmente por padrão. A opção de visão por Gemini
+usa `DAILY_VISION_PROVIDER=gemini`, `DAILY_VISION_ROLE=daily_media_analysis`
+e um limite de análises em `DAILY_VISION_DAILY_CALL_LIMIT`. Use uma conta
+configurada como `FREE`. Para pesquisa com vidIQ, use a ordem explícita
+`usar o vidIQ para otimização máxima` e o orçamento configurado no projeto.
+
+Configure `DAILY_MARKET_ADVISORY_PROVIDERS=codex,claude` para habilitar a
+classificação de títulos públicos do Brasil e de outros países, a análise do
+histórico público do canal, sugestões de SEO e critérios de revisão para os
+quatro formatos. Os serviços recebem somente títulos selecionados de vídeos
+públicos. O fluxo local avalia os metadados e prompts efetivamente preparados.
+
+O executor reserva o custo máximo antes de cada tentativa e compartilha o
+limite de US$ 0,10 por dia em `America/Sao_Paulo` entre os comandos, inclusive
+quando troca de provedor. Respostas validadas são reutilizadas para o mesmo
+provedor, modelo e entrada.
+
+As credenciais `openai_api_key` e `anthropic_api_key` ficam no SecretProvider.
+Instale o extra `studio-ai` para usar o adaptador OpenAI. Os modelos padrão
+são `gpt-5-mini` e `claude-haiku-4-5`. O perfil aceita modelos com preço
+configurado no código via `DAILY_MARKET_CODEX_MODEL` e
+`DAILY_MARKET_CLAUDE_MODEL`. A consolidação opcional via
+`DAILY_MARKET_CONSOLIDATOR=codex` ou `claude` usa o mesmo teto diário e
+o modelo definido em `DAILY_MARKET_CODEX_MEDIUM_MODEL` ou
+`DAILY_MARKET_CLAUDE_MEDIUM_MODEL`.
+
+O teste local abaixo usa uma gravação de verdade e simula as etapas de escrita
+do YouTube para conferir renderização, repetição de ordens e limpeza.
+
+```bash
+DAILY_REAL_SMOKE_RECORDING=/caminho/gravacao.mp4 .venv/bin/python -m pytest \
+  -o addopts= tests/integration/test_daily_workflow.py -k real_recording
+```
+
+### Shorts no Instagram e no TikTok
+
+Use `publicar nas redes` no chat do projeto para reaproveitar Shorts já públicos.
+A configuração inicial e o acompanhamento ficam no
+[runbook de publicação nas redes](docs/shorts_autoposting_future.md).
+
+### Fluxo técnico legado de publicação local
+
+Os comandos abaixo pertencem ao pipeline legado e continuam documentados para
+runs que ainda dependem dele. O fluxo começa em privado e exige OAuth de escrita
+para o canal esperado e um relatório `READY_FOR_REVIEW`. Para a rotina diária,
+use os comandos da seção anterior e o gate de `origins.md`.
 
 ```bash
 make publish-local VIDEO_PATH=/path/to/real-video.mp4 FINAL_PRIVACY=public
@@ -190,9 +294,12 @@ make clean          # Remove Python cache files
 
 ### Referência visual das lives de Arma Reforger
 
-A [thumbnail de Anizay com a cidade em chamas](assets/thumbnail_references/arma_reforger_anizay_incendio.png)
-é a referência de composição aprovada para as lives de Arma Reforger PS5 do
-Berto RCSB Plays com o J4CKASS.
+As duas referências aprovadas para as thumbnails de Arma Reforger PS5 do
+Berto RCSB Plays com o J4CKASS são [Anizay com a cidade em chamas](assets/thumbnail_references/arma_reforger_anizay_incendio.png)
+e o [operador na tempestade de poeira](assets/thumbnail_references/arma_reforger_operador_tempestade_poeira.png).
+Use-as em conjunto como mapas de composição para as quatro famílias do fluxo:
+live, Short, cortes e gameplay. A rotina oferece três direções criativas por
+família: ação, tensão e objetivo.
 
 - Em 16:9, coloque o título branco condensado à esquerda e um operador com o
   patch do Brasil à direita, em uma ação legível. A silhueta pode passar à
@@ -203,7 +310,7 @@ Berto RCSB Plays com o J4CKASS.
 - Mantenha os logos oficiais do PS5 e do Arma Reforger no topo e a assinatura
   `BERTO RCSB PLAYS | J4CKASS` no rodapé. Aplique textos e logos na composição
   final e use `AO VIVO` nas peças de live.
-- Em cada preparação, crie três variações da composição conforme o
+- Para cada família, crie três variações da composição conforme o
   [fluxo de thumbnails](.agents/06-thumbnail-max.md): ação, tensão e objetivo.
   Varie o gesto do operador, o enquadramento e a atmosfera conforme o conteúdo
   da live. Use o nome do mapa confirmado e trate o incêndio como um recurso

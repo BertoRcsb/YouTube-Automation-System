@@ -3,11 +3,13 @@
 # Interpretador do host. `python3` nesta máquina resolve para 3.15 sem as
 # dependências do projeto; o ambiente real é o 3.14. Mesmo critério que
 # scripts/monitor_channel_live.sh já usa.
-PY ?= $(shell command -v python3.14 2>/dev/null || command -v python3)
+PY ?= $(shell if .venv/bin/python -c 'import click' >/dev/null 2>&1; then echo .venv/bin/python; else command -v python3.14; fi)
+PY_BOOTSTRAP ?= python3.14
 
 setup:
-	pip install -e ".[dev]"
-	$(PY) scripts/setup.py
+	$(PY_BOOTSTRAP) -m venv .venv
+	.venv/bin/python -m pip install -e ".[dev]"
+	.venv/bin/python -m src.interfaces.cli.main daily --help
 
 dev:
 	docker compose up -d
@@ -26,16 +28,17 @@ logs-worker:
 
 # Suíte padrão: hermética, sem Redis/Postgres/rede reais (T01). Para rodar
 # tudo, inclusive integração/e2e/api com serviços reais, use `make test-all`.
+# A integração usa a distribuição instalada do Alembic via `python -P`.
 test: test-unit
 
 test-all:
-	$(PY) -m pytest tests/ -v --cov=src --cov-report=term-missing
+	$(PY) -P -m pytest tests/ -v --cov=src --cov-report=term-missing
 
 test-unit:
 	$(PY) -m pytest tests/unit -v -m unit --cov=src --cov-report=term-missing
 
 test-integration:
-	$(PY) -m pytest tests/integration -v -m integration --cov=src --cov-report=term-missing
+	$(PY) -P -m pytest tests/integration -v -m integration --cov=src --cov-report=term-missing
 
 test-api:
 	$(PY) -m pytest tests/api -v -m api --cov=src --cov-report=term-missing

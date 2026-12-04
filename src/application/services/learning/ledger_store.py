@@ -68,7 +68,11 @@ def save_ledger(name: str, data: dict, *, base_dir: Path | str | None = None) ->
     Returns:
         Path where the ledger was written.
     """
-    path = ledger_path(name, base_dir=base_dir)
+    return write_json_atomic(ledger_path(name, base_dir=base_dir), data)
+
+
+def write_json_atomic(path: Path, data: dict) -> Path:
+    """Write a durable JSON replacement for ledgers and session records."""
     path.parent.mkdir(parents=True, exist_ok=True)
 
     fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)

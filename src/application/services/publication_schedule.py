@@ -64,3 +64,14 @@ def assign_slots(
         cursor[kind] = position + 1
         result.append((index, kind, when))
     return result
+
+async def channel_schedule(client, channel_id: str) -> dict[str, datetime]:
+    channel = await client.get_authenticated_channel()
+    if channel.youtube_channel_id != channel_id or not channel.uploads_playlist_id:
+        raise ValueError("Não foi possível verificar o canal da agenda.")
+    videos, _ = await client.list_channel_videos(channel.uploads_playlist_id)
+    details = await client.enrich_video_metadata([video.youtube_video_id for video in videos])
+    return {
+        video_id: datetime.fromisoformat(video.scheduled_publish_at)
+        for video_id, video in details.items() if video.scheduled_publish_at
+    }

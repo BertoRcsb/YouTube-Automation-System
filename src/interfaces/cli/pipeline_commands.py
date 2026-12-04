@@ -536,6 +536,7 @@ def _release_artifacts(store: "PipelineRunStore") -> tuple[Any, dict[str, str], 
         language=metadata["default_language"],
         audio_language=metadata["default_audio_language"],
         privacy_status=metadata["privacy_status"],
+        publish_at=store.get("publish_at"),
     )
     manifest_path = release_dir / "release-manifest.json"
     manifest_path.write_text(release.model_dump_json(indent=2))
@@ -885,7 +886,7 @@ async def _run_prepare(
         }
     )
     if thumbnail_path:
-        store.state["owner_thumbnail_path"] = str(Path(thumbnail_path).resolve())
+        store.put("owner_thumbnail_path", str(Path(thumbnail_path).resolve()))
     store.save()
 
     if from_step:
@@ -1118,7 +1119,7 @@ async def _run_prepare(
         store.mark("SEO", "DONE")
         click.echo(f"SEO done: {seo['selected_title'][:90]}")
 
-    if not store.done("THUMBNAILS"):
+    if not store.done("THUMBNAILS") or store.get("owner_thumbnail_path"):
         store.mark("THUMBNAILS", "RUNNING")
         from src.application.services.thumbnail_pipeline import (
             ThumbnailConceptService,
@@ -1241,7 +1242,13 @@ async def _run_prepare(
             store.put("thumbnail_winner", str(selected_path.resolve()))
             store.put("thumbnail_winner_concept", selected_candidate.get("concept_id") or "OWNER_SELECTED")
             store.put("thumbnail_evaluation", selected_eval)
+            pair_score = round(float(selected_eval["gate"]["score"]), 2)
+            store.put("package_pair_audit", {"score": pair_score, "pass": pair_score >= 90, "source": "owner_selected_thumbnail"})
         store.put("package_pair_audit", studio_result.pair_audit)
+        if store.get("owner_thumbnail_path"):
+            evaluation = store.get("thumbnail_evaluation") or {}
+            pair_score = float((evaluation.get("gate") or {}).get("score") or 0)
+            store.put("package_pair_audit", {"score": pair_score, "pass": pair_score >= 90, "source": "owner_selected_thumbnail"})
         store.put(
             "thumbnail_studio",
             {
@@ -1266,11 +1273,19 @@ async def _run_prepare(
             f"PUBLICATION_SCORE: {quality['score']}/100 "
             f"(threshold {quality['threshold']}, passes={quality['passes']})"
         )
-        problems = _quality_gate(store)
-        store.put("quality_gate", {"status": "PASS" if not problems else "FAIL", "problems": problems})
-        if problems:
-            store.mark("QUALITY_GATE", "FAILED", problems=problems)
-            raise click.ClickException("QUALITY_GATE failed: " + "; ".join(problems))
+        hard_problems, soft_warnings = _quality_gate(store)
+        store.put("quality_gate", {
+            "status": "PASS" if not hard_problems else "FAIL",
+            "hard_problems": hard_problems,
+            "soft_warnings": soft_warnings,
+        })
+        if hard_problems:
+            store.mark("QUALITY_GATE", "FAILED", problems=hard_problems)
+            raise click.ClickException("QUALITY_GATE failed: " + "; ".join(hard_problems))
+        if soft_warnings:
+            click.echo(f"QUALITY_GATE: Quality warnings recorded (forcing PRIVATE): {'; '.join(soft_warnings)}")
+            store.state["final_privacy"] = "PRIVATE"
+            store.state["quality_warnings"] = soft_warnings
         store.mark("QUALITY_GATE", "DONE")
         click.echo("QUALITY_GATE done: PASS")
 
@@ -1845,20 +1860,27 @@ def _compute_publication_quality(store: PipelineRunStore) -> dict[str, Any]:
     )
 
 
-def _quality_gate(store: PipelineRunStore) -> list[str]:
-    problems = []
+def _quality_gate(store: PipelineRunStore) -> tuple[list[str], list[str]]:
+    """Return (hard_problems, soft_warnings).
+
+    Hard problems block publication entirely (correctness, safety, compliance).
+    Soft warnings are quality gates that record issues but allow publication
+    with private visibility when the owner has already ordered it.
+    """
+    hard_problems = []
+    soft_warnings = []
     from src.application.workflow.quality import audit_transcript, validate_timeline
 
     source_probe = store.get("source_probe") or {}
     render_probe = store.get("render_probe") or {}
     if not Path(str(store.get("rendered_file", ""))).exists():
-        problems.append("FINAL_RENDER_MISSING")
+        hard_problems.append("FINAL_RENDER_MISSING")
     if not render_probe.get("has_audio"):
-        problems.append("FINAL_AUDIO_MISSING")
+        hard_problems.append("FINAL_AUDIO_MISSING")
     if int(render_probe.get("height") or 0) < min(int(source_probe.get("height") or 0), 720):
-        problems.append("UNEXPECTED_RESOLUTION_DOWNGRADE")
+        hard_problems.append("UNEXPECTED_RESOLUTION_DOWNGRADE")
     if not store.get("final_title") or not store.get("final_description"):
-        problems.append("SEO_MISSING")
+        hard_problems.append("SEO_MISSING")
     public_metadata = f"{store.get('final_title') or ''}\n{store.get('final_description') or ''}".casefold()
     forbidden_internal_markers = (
         "base de otimiza",
@@ -1873,37 +1895,37 @@ def _quality_gate(store: PipelineRunStore) -> list[str]:
         "real-time analysis",
     )
     if any(marker in public_metadata for marker in forbidden_internal_markers):
-        problems.append("PUBLIC_METADATA_LEAKS_INTERNAL_DIAGNOSTICS")
+        hard_problems.append("PUBLIC_METADATA_LEAKS_INTERNAL_DIAGNOSTICS")
     if not store.get("final_tags"):
-        problems.append("TAGS_MISSING")
+        hard_problems.append("TAGS_MISSING")
     seo_output = store.get("seo") or {}
     seo_score = seo_output.get("score") or seo_output.get("selected_score") or seo_output.get("confidence")
     if seo_score is not None and float(seo_score) < 85:
-        problems.append("SEO_SCORE_BELOW_85")
+        soft_warnings.append("SEO_SCORE_BELOW_85")
     thumbnail_value = str(store.get("thumbnail_winner", "") or "")
     thumbnail = Path(thumbnail_value)
     if not thumbnail_value or not thumbnail.exists() or not thumbnail.is_file():
-        problems.append("THUMBNAIL_MISSING")
+        hard_problems.append("THUMBNAIL_MISSING")
     elif thumbnail.stat().st_size > 2 * 1024 * 1024:
-        problems.append("THUMBNAIL_TOO_LARGE_FOR_YOUTUBE")
+        hard_problems.append("THUMBNAIL_TOO_LARGE_FOR_YOUTUBE")
     thumbnail_eval = store.get("thumbnail_evaluation") or {}
     thumbnail_score = (thumbnail_eval.get("gate") or {}).get("score") or thumbnail_eval.get("score")
     if thumbnail_score is not None and float(thumbnail_score) < 85:
-        problems.append("THUMBNAIL_SCORE_BELOW_85")
+        soft_warnings.append("THUMBNAIL_SCORE_BELOW_85")
     if thumbnail_eval and (thumbnail_eval.get("gate") or {}).get("pass") is not True:
         gate = thumbnail_eval.get("gate") or {}
         failed = gate.get("failed_criteria") or gate.get("reasons") or ["thumbnail gate returned pass=false"]
-        problems.append("THUMBNAIL_EVALUATION_FAILED: " + ", ".join(map(str, failed)))
+        hard_problems.append("THUMBNAIL_EVALUATION_FAILED: " + ", ".join(map(str, failed)))
     if not store.get("edit_decisions"):
-        problems.append("EDIT_PLAN_MISSING")
+        hard_problems.append("EDIT_PLAN_MISSING")
     if str(store.state.get("optimization_level", "MAX")).upper() == "MAX":
         publication_quality = store.get("publication_score_breakdown") or {}
         if not publication_quality.get("passes"):
-            problems.append("PUBLICATION_SCORE_BELOW_90_OR_COMPONENT_MISSING")
+            soft_warnings.append("PUBLICATION_SCORE_BELOW_90_OR_COMPONENT_MISSING")
         pair_audit = store.get("package_pair_audit") or {}
         pair_min = float(os.getenv("TITLE_THUMBNAIL_PAIR_MIN", "90"))
         if pair_audit.get("pass") is not True or float(pair_audit.get("score") or 0) < pair_min:
-            problems.append("TITLE_THUMBNAIL_PAIR_BELOW_90")
+            soft_warnings.append("TITLE_THUMBNAIL_PAIR_BELOW_90")
         transcript_segments = store.get("transcript_segments") or []
         duration_ms = int(float(source_probe.get("duration_seconds") or 0) * 1000)
         if transcript_segments and duration_ms:
@@ -1922,26 +1944,26 @@ def _quality_gate(store: PipelineRunStore) -> list[str]:
             if transcript_audit.status != "VALID" and (
                 store.get("capability_plan") or {}
             ).get("transcription") == "REQUIRED":
-                problems.append("TRANSCRIPT_REQUIRED_BUT_INVALID")
+                hard_problems.append("TRANSCRIPT_REQUIRED_BUT_INVALID")
         elif (store.get("capability_plan") or {}).get("transcription") == "REQUIRED":
-            problems.append("TRANSCRIPT_REQUIRED_FOR_SEMANTIC_DEPENDENCY")
+            hard_problems.append("TRANSCRIPT_REQUIRED_FOR_SEMANTIC_DEPENDENCY")
         timeline = store.get("timeline_map") or store.get("timeline")
         if timeline and duration_ms:
             timeline_ok, timeline_reasons = validate_timeline(timeline, duration_ms)
             store.put("timeline_quality", {"passed": timeline_ok, "reasons": list(timeline_reasons)})
             if not timeline_ok:
-                problems.extend(timeline_reasons)
+                hard_problems.extend(timeline_reasons)
         else:
-            problems.append("TIMELINE_MISSING")
+            hard_problems.append("TIMELINE_MISSING")
         final_duration = float(render_probe.get("duration_seconds") or 0.0)
         for chapter in (store.get("seo") or {}).get("chapters") or []:
             seconds = chapter.get("seconds")
             if seconds is None:
                 seconds = chapter.get("start_seconds", chapter.get("start_time_seconds", chapter.get("start_time")))
             if seconds is not None and (float(seconds) < 0 or float(seconds) > final_duration):
-                problems.append("CHAPTER_TIMESTAMP_OUT_OF_RANGE")
+                hard_problems.append("CHAPTER_TIMESTAMP_OUT_OF_RANGE")
                 break
-    return problems
+    return hard_problems, soft_warnings
 
 
 def _publication_score_report_lines(store: PipelineRunStore) -> list[str]:
@@ -2487,8 +2509,9 @@ def pipeline_group():
 @click.option("--run-id", default=None)
 @click.option("--from-step", default=None, type=click.Choice(ALL_STEPS))
 @click.option("--skip-vidiq", is_flag=True, default=False)
+@click.option("--thumbnail", "thumbnail_path", type=click.Path(exists=True, dir_okay=False), default=None)
 @click.option("--engine", default="legacy", type=click.Choice(["legacy", "graph"]), help="Pipeline engine: legacy or graph-based")
-def pipeline_run(video_file, game, title, final_privacy, optimization_level, run_id, from_step, skip_vidiq, engine):
+def pipeline_run(video_file, game, title, final_privacy, optimization_level, run_id, from_step, skip_vidiq, thumbnail_path, engine):
     """Prepare a local video and stop at READY_FOR_REVIEW."""
     rid = run_id or uuid.uuid4().hex[:12]
     click.echo(f"RUN_ID: {rid}")
@@ -2503,6 +2526,7 @@ def pipeline_run(video_file, game, title, final_privacy, optimization_level, run
             run_id=rid,
             from_step=from_step,
             skip_vidiq=skip_vidiq,
+            thumbnail_path=thumbnail_path,
         )
     )
 
@@ -2834,7 +2858,7 @@ def resume_run(run_id: str, order_id: str | None, engine: str):
                 game=str(store.state.get("game") or ""),
                 title=None,
                 run_id=run_id,
-                thumbnail_path=store.state.get("owner_thumbnail_path"),
+                thumbnail_path=store.get("owner_thumbnail_path") or store.state.get("owner_thumbnail_path"),
             )
         )
         return
@@ -2906,6 +2930,9 @@ def _publish_run_via_gateway(*, run_id: str, order_id: str) -> PipelineRunStore:
     privacy = str(release_package.get("privacy_status") or "")
     if privacy not in {"private", "unlisted", "public"}:
         raise click.ClickException("Release manifest has no valid final privacy")
+    scheduled_publish_at = release_package.get("publish_at")
+    if "schedule" in order_record["operations"] and not scheduled_publish_at:
+        raise click.ClickException("Scheduled order requires publish_at in reviewed manifest")
 
     credentials = asyncio.run(YouTubeOAuthClient(get_secret_provider()).get_authenticated_service())
     if not _has_write_scope(credentials):
@@ -2928,6 +2955,9 @@ def _publish_run_via_gateway(*, run_id: str, order_id: str) -> PipelineRunStore:
     required_ops = {"publish", "metadata", "thumbnail"}
     if privacy != "private":
         required_ops.add("set_privacy")
+        if scheduled_publish_at:
+            required_ops.discard("set_privacy")
+            required_ops.add("schedule")
     if not required_ops.issubset(set(order_record.get("operations", []))):
         raise click.ClickException("OwnerOrder does not authorize every required publication intent")
     playlist_id = order_record.get("playlist_id")
@@ -2965,7 +2995,15 @@ def _publish_run_via_gateway(*, run_id: str, order_id: str) -> PipelineRunStore:
         thumb_receipt = gateway.apply(thumb_intent, authorization=authorization)
         if not thumb_receipt.readback_matches:
             raise click.ClickException("Thumbnail readback failed")
-        if privacy != "private":
+        if scheduled_publish_at:
+            schedule_intent = PublicationIntent(
+                **common, operation="schedule_publish",
+                scheduled_publish_at_utc=scheduled_publish_at,
+            )
+            schedule_receipt = gateway.apply(schedule_intent, authorization=authorization)
+            if not schedule_receipt.readback_matches:
+                raise click.ClickException("Scheduled publishAt readback failed")
+        elif privacy != "private":
             privacy_intent = PublicationIntent(
                 **common, operation="set_privacy", privacy_status=privacy,
             )

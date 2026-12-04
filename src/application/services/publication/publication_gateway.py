@@ -21,10 +21,12 @@ Key guarantees enforced here, matching 00_LEIA_PRIMEIRO_PLANO_MESTRE.md T07:
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import tempfile
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -78,6 +80,76 @@ class UploadNotFoundError(PublicationGatewayError):
     """
 
 
+def _thumbnail_urls_match(set_urls: set, current_urls: set) -> bool:
+    """Compare thumbnails.set's response URLs against videos.list's readback
+    URLs by path, ignoring query strings.
+
+    `videos.list` always appends a `?v=<cache-bust>` query parameter to every
+    thumbnail URL; `thumbnails.set` never does. Comparing the two verbatim
+    means a correct, verified thumbnail write can never satisfy a subset
+    check -- the path is identical, only YouTube's own cache-busting query
+    differs. URL equality does not prove image contents; real adapters also
+    implement ``verify_thumbnail`` for perceptual image readback.
+    """
+    from urllib.parse import urlsplit
+
+    def strip_query(url: str) -> str:
+        parts = urlsplit(url)
+        return f"{parts.scheme}://{parts.netloc}{parts.path}"
+
+    stripped_current = {strip_query(url) for url in current_urls}
+    return bool(set_urls) and all(strip_query(url) in stripped_current for url in set_urls)
+
+
+def _verify_thumbnail_content(api: object, video_id: str, image_path: str, *, attempts: int) -> bool:
+    verifier = getattr(api, "verify_thumbnail", None)
+    if not callable(verifier):
+        return False
+    for attempt in range(max(1, attempts)):
+        try:
+            if verifier(video_id, image_path) is True:
+                return True
+        except Exception:
+            pass  # Fail closed; a bounded retry can bridge CDN propagation.
+        if attempt + 1 < max(1, attempts):
+            time.sleep(0.25 * (attempt + 1))
+    return False
+
+
+def _metadata_readback_matches(
+    api: object, video_id: str, expected: dict, *, attempts: int
+) -> bool:
+    """Poll the metadata readback until every expected field matches."""
+    total = max(1, attempts)
+    for attempt in range(total):
+        after = api.get_video(video_id)
+        remote = after.get("metadata", {})
+        if all(_readback_field_matches(remote.get(k), v) for k, v in expected.items()):
+            return True
+        if attempt + 1 < total:
+            time.sleep(0.5 * (attempt + 1))
+    return False
+
+
+def _readback_field_matches(remote: object, sent: object) -> bool:
+    """Compare one field against its remote readback, absorbing only the
+    normalizations YouTube itself performs on an otherwise faithful write.
+
+    YouTube trims trailing whitespace from the description and returns `tags`
+    sorted alphabetically rather than in the order they were sent. Comparing
+    those two shapes byte-for-byte reports a correct write as a failure. Every
+    other difference -- a missing tag, an extra tag, changed text -- still
+    fails, so this narrows false negatives without weakening the gate.
+    """
+    if isinstance(sent, str) and isinstance(remote, str):
+        return remote.rstrip() == sent.rstrip()
+    if isinstance(sent, (list, tuple)) and isinstance(remote, (list, tuple)):
+        if len(remote) != len(sent):
+            return False
+        return sorted(str(x) for x in remote) == sorted(str(x) for x in sent)
+    return remote == sent
+
+
 @dataclass
 class PublicationGateway:
     api: RemoteWriteApi
@@ -93,6 +165,13 @@ class PublicationGateway:
     receipt_root: Path = field(
         default_factory=lambda: Path(os.getenv("STORAGE_PATH", "storage")) / "publication" / "receipts"
     )
+    thumbnail_verify_attempts: int = 3
+    # A live broadcast serves title/description readback from a cache that
+    # trails the write by seconds, so a single immediate comparison reports a
+    # correct write as a failure. The gate still demands a verified match;
+    # these attempts only give propagation time before concluding.
+    metadata_verify_attempts: int = 4
+    require_thumbnail_content: bool = False
     _receipts: dict[str, PublicationReceipt] = field(default_factory=dict, init=False, repr=False)
     _video_id_by_candidate: dict[tuple[str, str, str], str] = field(
         default_factory=dict, init=False, repr=False
@@ -155,7 +234,14 @@ class PublicationGateway:
             return existing
 
         if intent.operation == "upload_private":
-            receipt = self._apply_upload(intent, key)
+            if self.order_ledger is None:
+                receipt = self._apply_upload(intent, key)
+            else:
+                stable_key = hashlib.sha256(json.dumps(self._candidate_key(intent)).encode()).hexdigest()
+                self.receipt_root.mkdir(parents=True, exist_ok=True)
+                with (self.receipt_root / f"{stable_key}.lock").open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    receipt = self._apply_upload(intent, stable_key)
         elif intent.operation == "update_metadata":
             receipt = self._apply_update_metadata(intent, key)
         elif intent.operation == "set_thumbnail":
@@ -282,17 +368,36 @@ class PublicationGateway:
 
     def _apply_upload(self, intent: PublicationIntent, key: str) -> PublicationReceipt:
         attempt = self._load_attempt(key) if self.order_ledger is not None else None
+        if self.order_ledger is not None and attempt is None:
+            from dataclasses import replace
+
+            historical = []
+            for path in self.receipt_root.glob("*.attempt.json"):
+                record = self._load_attempt(path.name.removesuffix(".attempt.json"))
+                if record and record.get("idempotency_key") == idempotency_key(
+                    replace(intent, order_id=record.get("order_id"))
+                ):
+                    historical.append(record)
+            if len(historical) > 1:
+                raise PublicationGatewayError("multiple historical uploads; reconcile remote IDs before retrying")
+            if historical:
+                attempt = historical[0]
         if attempt:
             if (
-                attempt.get("order_id") != intent.order_id
-                or attempt.get("channel_id") != intent.channel_id
+                attempt.get("channel_id") != intent.channel_id
                 or attempt.get("source_hashes") != list(intent.source_hashes)
             ):
                 raise PublicationGatewayError("stored upload attempt does not match the approved intent")
             if attempt.get("state") == "started" and not attempt.get("remote_video_id"):
-                raise PublicationGatewayError(
-                    "upload attempt outcome is ambiguous and has no remote ID; reconcile before retrying"
-                )
+                reconcile = getattr(self.api, "find_private_upload", None)
+                marker = attempt.get("staging_tag")
+                recovered = reconcile(marker, intent.source_hashes[0]) if marker and reconcile else None
+                if not recovered:
+                    raise PublicationGatewayError(
+                        "upload attempt outcome is ambiguous and has no remote ID; reconcile before retrying"
+                    )
+                attempt.update(state="uploaded", remote_video_id=recovered)
+                self._persist_attempt(key, attempt)
             if attempt.get("remote_video_id"):
                 video_id = str(attempt["remote_video_id"])
                 self._video_id_by_candidate[self._candidate_key(intent)] = video_id
@@ -301,8 +406,15 @@ class PublicationGateway:
         else:
             video_id = ""
         if not video_id:
+            upload_metadata = dict(intent.metadata_payload)
             if self.order_ledger is not None:
+                from uuid import uuid4
+
+                marker = "stage-" + uuid4().hex
+                if hasattr(self.api, "find_private_upload"):
+                    upload_metadata["staging_tag"] = marker
                 self._persist_attempt(key, {
+                    "staging_tag": marker,
                     "idempotency_key": key,
                     "order_id": intent.order_id,
                     "channel_id": intent.channel_id,
@@ -311,7 +423,7 @@ class PublicationGateway:
                     "started_at_utc": datetime.now(UTC).isoformat(),
                 })
             video_id = self.api.insert_private_video(
-                metadata=dict(intent.metadata_payload), source_sha256=intent.source_hashes[0]
+                metadata=upload_metadata, source_sha256=intent.source_hashes[0]
             )
             self._video_id_by_candidate[self._candidate_key(intent)] = video_id
             if self.order_ledger is not None:
@@ -360,10 +472,26 @@ class PublicationGateway:
         merged = {**before.get("metadata", {}), **dict(intent.metadata_payload)}
         self.api.update_metadata(video_id, metadata=merged)
 
-        after = self.api.get_video(video_id)
-        readback_matches = all(
-            after.get("metadata", {}).get(k) == v for k, v in intent.metadata_payload.items()
+        readback_matches = _metadata_readback_matches(
+            self.api,
+            video_id,
+            dict(intent.metadata_payload),
+            attempts=self.metadata_verify_attempts,
         )
+        if not readback_matches:
+            # Restore the complete pre-write metadata snapshot, including
+            # fields outside the requested patch (language fields included).
+            self.api.update_metadata(video_id, metadata=dict(before.get("metadata", {})))
+            rollback_matches = _metadata_readback_matches(
+                self.api,
+                video_id,
+                dict(before.get("metadata", {})),
+                attempts=self.metadata_verify_attempts,
+            )
+            if not rollback_matches:
+                raise PublicationGatewayError(
+                    f"metadata readback failed and snapshot rollback could not be verified for {video_id}"
+                )
         return PublicationReceipt(
             idempotency_key=key,
             remote_video_id=video_id,
@@ -382,8 +510,11 @@ class PublicationGateway:
         current_urls = set(before.get("thumbnail_remote_urls", []))
         if (
             before.get("thumbnail_sha256") == intent.thumbnail_sha256
-            and prior_set_urls
-            and prior_set_urls.issubset(current_urls)
+            and _thumbnail_urls_match(prior_set_urls, current_urls)
+            and (not self.require_thumbnail_content or _verify_thumbnail_content(
+                self.api, video_id, intent.thumbnail_path or "", attempts=1
+            )
+            )
         ):
             return PublicationReceipt(
                 idempotency_key=key,
@@ -396,13 +527,21 @@ class PublicationGateway:
         self.api.stage_thumbnail(video_id, intent.thumbnail_path or "")
         self.api.set_thumbnail(video_id, thumbnail_sha256=intent.thumbnail_sha256)
 
-        after = self.api.get_video(video_id)
-        set_urls = set(after.get("thumbnail_set_remote_urls", []))
-        current_urls = set(after.get("thumbnail_remote_urls", []))
-        # The Data API does not expose a content digest. Confirm the thumbnail
-        # response's remote URLs are present in a subsequent video readback;
-        # the SHA remains a local record of which reviewed file was sent.
-        readback_matches = bool(set_urls) and set_urls.issubset(current_urls)
+        readback_matches = False
+        verify_attempts = max(1, self.thumbnail_verify_attempts)
+        for attempt in range(verify_attempts):
+            after = self.api.get_video(video_id)
+            set_urls = set(after.get("thumbnail_set_remote_urls", []))
+            current_urls = set(after.get("thumbnail_remote_urls", []))
+            urls_match = _thumbnail_urls_match(set_urls, current_urls)
+            content_matches = not self.require_thumbnail_content or _verify_thumbnail_content(
+                self.api, video_id, intent.thumbnail_path or "", attempts=1
+            )
+            if urls_match and content_matches:
+                readback_matches = True
+                break
+            if attempt + 1 < verify_attempts:
+                time.sleep(0.25 * (attempt + 1))
         return PublicationReceipt(
             idempotency_key=key,
             remote_video_id=video_id,
@@ -419,7 +558,17 @@ class PublicationGateway:
             matches = True
         else:
             self.api.set_privacy(video_id, privacy_status=intent.privacy_status)
-            matches = self.api.get_video(video_id).get("privacy_status") == intent.privacy_status
+            after = self.api.get_video(video_id)
+            matches = after.get("privacy_status") == intent.privacy_status
+            if not matches:
+                prior_privacy = before.get("privacy_status")
+                if prior_privacy in {"private", "unlisted", "public"}:
+                    self.api.set_privacy(video_id, privacy_status=prior_privacy)
+                    rollback = self.api.get_video(video_id)
+                    if rollback.get("privacy_status") != prior_privacy:
+                        raise PublicationGatewayError(
+                            f"privacy readback failed and snapshot rollback could not be verified for {video_id}"
+                        )
         return PublicationReceipt(
             idempotency_key=key,
             remote_video_id=video_id,
@@ -457,6 +606,26 @@ class PublicationGateway:
             raise PublicationGatewayError(
                 f"cannot schedule publishAt for an already-public video: {video_id}"
             )
+        prior_schedule = before.get("scheduled_publish_at_utc")
+        if prior_schedule:
+            try:
+                already_matches = (
+                    datetime.fromisoformat(prior_schedule.replace("Z", "+00:00"))
+                    == datetime.fromisoformat(
+                        intent.scheduled_publish_at_utc.replace("Z", "+00:00")
+                    )
+                )
+            except (AttributeError, TypeError, ValueError):
+                already_matches = False
+            if already_matches:
+                return PublicationReceipt(
+                    idempotency_key=key,
+                    remote_video_id=video_id,
+                    applied_at_utc=datetime.now(UTC),
+                    sent_hashes=intent.source_hashes,
+                    processing_status="succeeded",
+                    readback_matches=True,
+                )
 
         occupied = self._occupied_slots.setdefault(intent.channel_id, set())
         if intent.scheduled_publish_at_utc in occupied:
@@ -469,7 +638,14 @@ class PublicationGateway:
         occupied.add(intent.scheduled_publish_at_utc)
 
         after = self.api.get_video(video_id)
-        readback_matches = after.get("scheduled_publish_at_utc") == intent.scheduled_publish_at_utc
+        actual = after.get("scheduled_publish_at_utc")
+        try:
+            readback_matches = (
+                datetime.fromisoformat(actual.replace("Z", "+00:00"))
+                == datetime.fromisoformat(intent.scheduled_publish_at_utc.replace("Z", "+00:00"))
+            )
+        except (AttributeError, TypeError, ValueError):
+            readback_matches = False
         return PublicationReceipt(
             idempotency_key=key,
             remote_video_id=video_id,

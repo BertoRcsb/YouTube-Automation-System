@@ -109,8 +109,8 @@ class TestKeyringSecureBackendAssertion:
             # Should not raise
             provider._assert_secure_backend()
 
-    def test_backend_check_only_runs_once(self, monkeypatch):
-        """_backend_checked flag should prevent re-checking."""
+    def test_denied_backend_does_not_allow_subsequent_secret_access(self, monkeypatch):
+        """Reject plaintext access on every call unless explicitly enabled."""
         monkeypatch.delenv("ALLOW_INSECURE_KEYRING", raising=False)
 
         mock_backend_call_count = {"count": 0}
@@ -129,10 +129,12 @@ class TestKeyringSecureBackendAssertion:
                 provider._assert_secure_backend()
             assert mock_backend_call_count["count"] == 1
 
-            # Second call should return early (flag already set), no more calls, no exception
-            provider._assert_secure_backend()  # Should not raise
-            # Verify get_keyring was only called once
-            assert mock_backend_call_count["count"] == 1
+            # Second call must still raise; a denied backend never becomes
+            # cached as allowed, otherwise one failed check would silently
+            # permit plaintext secret access for the rest of the process.
+            with pytest.raises(KeyringBackendError):
+                provider._assert_secure_backend()
+            assert mock_backend_call_count["count"] == 2
 
 
 class TestKeyringOperationsWithInsecureBackend:

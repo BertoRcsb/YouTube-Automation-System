@@ -1,13 +1,14 @@
 # Agenda escalonada dos derivados da live (America/Sao_Paulo).
-# Spec 002 (RF-07): 2 Shorts por dia, vídeo editado D+1 17:00, gameplay D+2 17:00.
+# Decisão do dono (2026-12-04): Shorts 2 por dia (12h e 19h, os melhores horários);
+# vídeos longos (cortes e gameplay) 2 por dia, às 16h e 21h30, a partir do dia seguinte à live.
 timezone: America/Sao_Paulo
 shorts:
-  times: ["12:00", "20:00"]
-  start_offset_days: 1   # primeiro Short no dia seguinte à live
+  times: ["12:00", "19:00"]
+  start_offset_days: 1
   step_days: 1
 cuts:
-  time: "17:00"
+  times: ["16:00", "21:30"]
   start_offset_days: 1
 gameplay:
-  time: "17:00"
-  start_offset_days: 2
+  times: ["16:00", "21:30"]
+  start_offset_days: 1

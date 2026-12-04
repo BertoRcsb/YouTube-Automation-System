@@ -20,12 +20,39 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from src.infrastructure.youtube.thumbnail_fetch import (
+    fetch_official_thumbnail,
+    is_official_thumbnail_url,
+)
 from src.infrastructure.youtube.youtube_client import YouTubeClient
+
+_MAX_THUMBNAIL_PIXELS = 40_000_000
+_THUMBNAIL_FETCH_TIMEOUT_SECONDS = 5
+_THUMBNAIL_VERIFY_ATTEMPTS = 4
+_THUMBNAIL_RETRY_DELAYS = (1.0, 3.0, 6.0)
+_THUMBNAIL_DHASH_MAX_DISTANCE = 48
+_THUMBNAIL_VERIFY_BUDGET_SECONDS = 20
+_THUMBNAIL_VERIFY_MAX_FETCHES = 8
+_THUMBNAIL_VERIFY_MAX_TOTAL_BYTES = 20 * 1024 * 1024
+
+
+def _image_dhash(payload: bytes) -> int:
+    from PIL import Image
+
+    from src.infrastructure.imaging.metrics import dhash
+
+    with Image.open(io.BytesIO(payload)) as image:
+        width, height = image.size
+        if width <= 0 or height <= 0 or width * height > _MAX_THUMBNAIL_PIXELS:
+            raise ValueError("thumbnail dimensions exceed the image limit")
+        return dhash(image)
 
 
 @dataclass
@@ -65,7 +92,7 @@ class YouTubeRemoteWriteApi:
                 file_path,
                 str(metadata.get("title", "")),
                 str(metadata.get("description", "")),
-                list(metadata.get("tags", [])),
+                [metadata["staging_tag"]] if metadata.get("staging_tag") else list(metadata.get("tags", [])),
                 category_id=str(metadata.get("category_id", "20")),
                 privacy_status="private",
                 default_language=metadata.get("default_language"),
@@ -75,6 +102,23 @@ class YouTubeRemoteWriteApi:
         self._attestations[video_id] = {"source_sha256": source_sha256, "thumbnail_sha256": None}
         self._save_attestations()
         return video_id
+
+    def find_private_upload(self, marker: str, source_sha256: str) -> str | None:
+        """Reconcile a lost insert response against the authenticated uploads playlist."""
+        async def lookup():
+            channel = await self.client.get_authenticated_channel()
+            if channel.youtube_channel_id != self.channel_id or not channel.uploads_playlist_id:
+                raise ValueError("Unexpected channel while reconciling a private upload")
+            rows, _ = await self.client.list_channel_videos(channel.uploads_playlist_id)
+            videos = await self.client.enrich_video_metadata([row.youtube_video_id for row in rows])
+            return [key for key, row in videos.items()
+                    if row.privacy_status == "private" and marker in (row.tags or [])]
+
+        matches = asyncio.run(lookup())
+        if len(matches) != 1:
+            return None
+        self.attest_existing_video(matches[0], source_sha256=source_sha256)
+        return matches[0]
 
     def get_video(self, video_id: str) -> dict:
         resource = asyncio.run(self.client.get_video_details(video_id))
@@ -88,6 +132,8 @@ class YouTubeRemoteWriteApi:
                 "default_language": resource.get("default_language"),
                 "default_audio_language": resource.get("default_audio_language"),
             },
+            "channel_id": resource.get("channel_id"),
+            "duration_seconds": resource.get("duration_seconds"),
             "privacy_status": resource.get("privacy_status"),
             "source_sha256": attested.get("source_sha256"),
             "thumbnail_sha256": attested.get("thumbnail_sha256"),
@@ -103,11 +149,13 @@ class YouTubeRemoteWriteApi:
 
     def update_metadata(self, video_id: str, *, metadata: dict) -> None:
         current = asyncio.run(self.client.get_video_details(video_id))
+        title = str(metadata.get("title", current.get("title") or ""))
+        description = str(metadata.get("description", current.get("description") or ""))
         asyncio.run(
             self.client.update_video_metadata(
                 video_id,
-                title=str(metadata.get("title", current.get("title") or "")),
-                description=str(metadata.get("description", current.get("description") or "")),
+                title=title,
+                description=description,
                 tags=list(metadata.get("tags", current.get("tags") or [])),
                 category_id=metadata.get("category_id", current.get("category_id")),
                 default_language=metadata.get("default_language", current.get("default_language")),
@@ -116,6 +164,27 @@ class YouTubeRemoteWriteApi:
                 ),
             )
         )
+        # While a broadcast is live, YouTube binds the displayed title and
+        # description to the liveBroadcasts resource, not the video snippet
+        # written above. videos.update alone has no visible effect on title/
+        # description for an active broadcast (tags and other video-only
+        # fields are unaffected and already applied by the call above).
+        try:
+            broadcasts = asyncio.run(
+                self.client.list_live_broadcasts(broadcast_id=video_id)
+            )
+        except Exception:
+            broadcasts = []
+        active = next(
+            (b for b in broadcasts if b.get("life_cycle_status") in {"live", "liveStarting", "testing"}),
+            None,
+        )
+        if active is not None:
+            asyncio.run(
+                self.client.update_live_broadcast_snippet(
+                    video_id, title=title, description=description,
+                )
+            )
 
     def set_thumbnail(self, video_id: str, *, thumbnail_sha256: str) -> None:
         image_path = self._attestations.get(video_id, {}).get("_pending_thumbnail_path")
@@ -130,7 +199,10 @@ class YouTubeRemoteWriteApi:
         record = self._attestations.setdefault(video_id, {"source_sha256": None})
         record["thumbnail_sha256"] = thumbnail_sha256
         record["thumbnail_set_remote_urls"] = sorted(
-            value.get("url") for value in response.get("items", []) if value.get("url")
+            variant["url"]
+            for item in response.get("items", [])
+            for variant in (item, *item.values())
+            if isinstance(variant, dict) and variant.get("url")
         )
         record.pop("_pending_thumbnail_path", None)
         self._save_attestations()
@@ -153,9 +225,83 @@ class YouTubeRemoteWriteApi:
     def get_video_status(self, video_id: str) -> str:
         status = asyncio.run(self.client.get_video_status(video_id))
         processing_status = status.get("processing_status")
-        if processing_status in {"succeeded", "failed"}:
-            return processing_status
+        upload_status = status.get("upload_status")
+        if processing_status == "succeeded" and upload_status in {None, "processed"}:
+            return "succeeded"
+        if (
+            processing_status in {"failed", "terminated"}
+            or upload_status in {"failed", "rejected", "deleted"}
+            or status.get("failure_reason")
+        ):
+            return "failed"
         return "processing"
+
+    def verify_thumbnail(self, video_id: str, image_path: str) -> bool:
+        """Verify the actual CDN image against the reviewed local image.
+
+        Only HTTPS URLs on YouTube's official i*.ytimg.com image hosts are
+        fetched. Each response has a strict byte and pixel cap, and retries
+        are bounded to handle CDN propagation delay after thumbnails.set.
+        No OAuth credentials or cookies are sent to the image host.
+        """
+        path = Path(image_path)
+        try:
+            from PIL import Image
+
+            from src.infrastructure.imaging.metrics import dhash, hash_distance
+
+            with Image.open(path) as local_image:
+                local_hash = dhash(local_image)
+                portrait = local_image.height > local_image.width
+        except Exception:
+            return False
+
+        deadline = time.monotonic() + _THUMBNAIL_VERIFY_BUDGET_SECONDS
+        fetch_count = 0
+        downloaded_bytes = 0
+        for attempt in range(_THUMBNAIL_VERIFY_ATTEMPTS):
+            try:
+                details = asyncio.run(self.client.get_video_details(video_id))
+                thumbnails = details.get("thumbnails") or {}
+                # A vertical (Short) cover only shows up in the Shorts-ratio variant.
+                ordered = sorted(
+                    thumbnails.items(),
+                    key=lambda pair: pair[0] != "shortsAspectRatio" or not portrait,
+                )
+                urls = list(dict.fromkeys(
+                    str(item.get("url"))
+                    for _key, item in ordered
+                    if isinstance(item, dict) and item.get("url")
+                    and is_official_thumbnail_url(str(item["url"]))
+                ))
+                for url in urls[:2]:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or fetch_count >= _THUMBNAIL_VERIFY_MAX_FETCHES:
+                        return False
+                    try:
+                        payload = fetch_official_thumbnail(
+                            url, timeout=min(_THUMBNAIL_FETCH_TIMEOUT_SECONDS, remaining)
+                        )
+                        fetch_count += 1
+                        downloaded_bytes += len(payload)
+                        if downloaded_bytes > _THUMBNAIL_VERIFY_MAX_TOTAL_BYTES:
+                            return False
+                        remote_hash = _image_dhash(payload)
+                    except Exception:
+                        fetch_count += 1
+                        continue
+                    if hash_distance(local_hash, remote_hash) <= _THUMBNAIL_DHASH_MAX_DISTANCE:
+                        return True
+            except Exception:
+                # Readback/CDN errors remain a failed verification; bounded
+                # retry below gives the upload edge time to converge.
+                pass
+            if attempt < len(_THUMBNAIL_RETRY_DELAYS):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                time.sleep(min(_THUMBNAIL_RETRY_DELAYS[attempt], remaining))
+        return False
 
     def stage_thumbnail(self, video_id: str, image_path: str) -> None:
         """Stage a path only when invoked by PublicationGateway."""

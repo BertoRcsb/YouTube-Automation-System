@@ -34,3 +34,19 @@ Use `.skills/youtube-max-optimizer/SKILL.md` for every real YouTube video optimi
 YouTubeMaxOptimizer is mandatory before changing title, description, tags, thumbnail, edit plan, or publishing strategy for a real video. Do not optimize from metadata alone. The workflow must use real content analysis, YouTube Data, YouTube Analytics when available, channel/history evidence, a persisted changeset, and a human approval gate. vidIQ is opt-in only when the owner's current order requests it; its absence never blocks the workflow.
 
 No remote YouTube write is allowed unless a `READY_FOR_REVIEW` report exists and the owner gives the exact approval defined in `origins.md`: `live ativa` for the prepared live package or `publicar` for prepared session items.
+
+## Publicar Shorts nas redes
+
+No fluxo diário (spec 002), `live finalizada` só gera os arquivos locais das
+redes em `social/` da sessão; não chame APIs de Instagram ou TikTok sem a ordem
+exata abaixo.
+
+Quando o proprietário disser exatamente `publicar nas redes` nesta conversa,
+execute o fluxo de Instagram Reels e TikTok. Rode `daily 'listar shorts para redes'`
+para consultar os Shorts públicos e os resultados anteriores. Assista ao clipe
+inteiro a partir do render local, confira áudio e fatos da cena, pesquise termos
+e referências atuais das redes sem vidIQ, e escreva o arquivo interno de revisão
+conforme o runbook. Use `daily 'publicar nas redes' --social-review <arquivo>`
+na mesma ordem do proprietário. O arquivo de revisão é uma etapa do assistente.
+Reporte horários em Brasília, motivo, estado e links confirmados. A publicação
+no YouTube segue as ordens próprias de `origins.md`.

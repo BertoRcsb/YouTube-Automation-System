@@ -142,33 +142,52 @@ class FFMpegProcessor:
                 # inside the media and verify the artifact before publishing
                 # it to downstream analysis.
                 safe_end = max(video_duration - 0.05, 0.0)
-                timestamp_seconds = min(index * interval_seconds, safe_end)
+                requested_timestamp = min(index * interval_seconds, safe_end)
                 frame = output_path / f"frame_{index + 1:04d}.jpg"
                 # Input-side seeking lets FFmpeg jump to a nearby keyframe and
                 # decode only the short GOP around each requested sample. This
                 # avoids decoding hours of 60 fps footage to emit sparse frames.
-                cmd = [
-                    "ffmpeg", "-y", "-ss", f"{timestamp_seconds:.6f}",
-                    "-i", analysis_source, "-frames:v", "1", "-vf", "scale=320:-1",
-                    str(frame),
-                ]
-                result = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
-                if result.returncode != 0:
-                    logger.error("ffmpeg_failed", error=result.stderr)
-                    raise FFMpegError(f"FFmpeg failed: {result.stderr}")
-                if not frame.is_file() or frame.stat().st_size == 0:
-                    raise FFMpegError(
-                        f"FFmpeg produced no frame at {timestamp_seconds:.3f}s"
-                    )
-                frame_samples.append(
-                    FrameSample(
-                        path=str(frame),
+                # A single sample can still fail near a damaged GOP or right at
+                # the tail of a long recording (container footer, truncated
+                # last group of pictures). One missing sample out of up to 100
+                # must never abort the whole analysis, so back off and retry a
+                # couple of nearby offsets before skipping this sample only.
+                extracted = False
+                for backoff in (0.0, 0.5, 2.0):
+                    timestamp_seconds = max(requested_timestamp - backoff, 0.0)
+                    cmd = [
+                        "ffmpeg", "-y", "-ss", f"{timestamp_seconds:.6f}",
+                        "-i", analysis_source, "-frames:v", "1", "-vf", "scale=320:-1",
+                        str(frame),
+                    ]
+                    result = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+                    if result.returncode == 0 and frame.is_file() and frame.stat().st_size > 0:
+                        frame_samples.append(
+                            FrameSample(
+                                path=str(frame),
+                                timestamp_seconds=timestamp_seconds,
+                                source_width=getattr(probe_result, "width", None),
+                                source_height=getattr(probe_result, "height", None),
+                            )
+                        )
+                        extracted = True
+                        break
+                    logger.warning(
+                        "ffmpeg_sample_retry",
                         timestamp_seconds=timestamp_seconds,
-                        source_width=getattr(probe_result, "width", None),
-                        source_height=getattr(probe_result, "height", None),
+                        returncode=result.returncode,
+                        error=result.stderr[-400:] if result.returncode != 0 else "no_frame_written",
                     )
-                )
+                if not extracted:
+                    logger.error(
+                        "ffmpeg_sample_skipped",
+                        requested_timestamp_seconds=requested_timestamp,
+                    )
 
+            if not frame_samples:
+                raise FFMpegError(
+                    f"FFmpeg produced no usable frame across {sample_count} requested samples"
+                )
             logger.info("frames_extracted", count=len(frame_samples), output_dir=output_dir)
             return frame_samples, interval_seconds
 

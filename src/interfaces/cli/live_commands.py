@@ -463,6 +463,14 @@ async def _score_title_optionally(
 @click.option("--game", required=True)
 @click.option("--hook", default=None, help="Short phrase for the title template's {hook} slot.")
 @click.option(
+    "--intro",
+    default=None,
+    help=(
+        "Day-specific opening paragraph for the description template's {context} slot. "
+        "Keeps consecutive lives from shipping an identical description."
+    ),
+)
+@click.option(
     "--server", default=None, help="Server name for the title/description template's {server} slot."
 )
 @click.option(
@@ -502,6 +510,7 @@ def live_prepare_cmd(
     broadcast_id: str | None,
     game: str,
     hook: str | None,
+    intro: str | None,
     server: str | None,
     privacy_status_after: str | None,
     thumbnail: bool,
@@ -549,15 +558,15 @@ def live_prepare_cmd(
         if entry:
             live_entry = _live_template_entry(entry)
             title_after = templates.render_title(live_entry, hook=hook or "", server=server or "")
-            # `context` is left empty on purpose: the live description
-            # template already hardcodes the real server name/mode (see
+            # `context` carries the day-specific opening paragraph (`--intro`),
+            # not the server: the live description template already hardcodes
+            # the real server name/mode (see
             # config/knowledge/series_templates.yaml live_description_template),
-            # so repeating it here via `server` would just duplicate the
-            # "Servidor:" line in the rendered description.
+            # so passing `server` here would just duplicate the "Servidor:" line.
             description_after = templates.render_description(
                 live_entry,
                 payoff=hook or "",
-                context="",
+                context=intro or "",
                 cta=entry.get("comment_cta", ""),
                 hashtags=" ".join(entry.get("hashtags", [])),
             )
