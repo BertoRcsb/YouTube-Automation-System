@@ -1,9 +1,8 @@
 import asyncio
 import io
-from types import SimpleNamespace
-
 from PIL import Image
 
+from src.application.ports.providers import GeneratedImage
 from src.application.services.daily_art import AXES, generate_daily_art, novelty_ok, pick_variation
 from src.infrastructure.imaging.metrics import dhash
 
@@ -37,7 +36,10 @@ class Provider:
         item = self.outputs.pop(0)
         if isinstance(item, Exception):
             raise item
-        return [SimpleNamespace(data=item)]
+        return [GeneratedImage(
+            image_bytes=item, mime="image/png", provider="fake", model="fake", prompt=prompt,
+            negative_prompt=None, width=1280, height=720, cost_usd_estimate=None,
+        )]
 
 
 def _run(provider, tmp_path, recent=()):
@@ -84,3 +86,24 @@ def test_too_similar_to_recent_cover_is_rejected_up_to_three_attempts(tmp_path):
 def test_unavailable_provider_falls_back(tmp_path):
     result = _run(Provider([], available=False), tmp_path)
     assert result["status"] == "FALLBACK_PROMPT" and "indisponível" in result["reasons"][0]
+
+
+def test_crop_to_canvas_sizes():
+    from src.application.services.daily_art import crop_to_canvas
+
+    for size in ((1600, 900), (1000, 1000), (2000, 900)):
+        assert crop_to_canvas(Image.new("RGB", size, (1, 2, 3))).size == (1280, 720)
+
+
+def test_epic_generation_marks_text_by_ai(tmp_path):
+    from src.application.services.daily_art import crop_to_canvas
+
+    result = asyncio.run(generate_daily_art(
+        prompt="P", references=[], providers=[Provider([_png((200, 30, 30), noise=True)])],
+        recent_hashes=[], out_path=tmp_path / "art.jpg", headline="X", game_label="", live=True,
+        compose=crop_to_canvas, text_by_ai=True,
+    ))
+    assert result["status"] == "GENERATED"
+    assert result["attestation"]["official_logos_verified"] is False
+    assert result["attestation"]["text_by_ai"] is True
+    assert Image.open(result["path"]).size == (1280, 720)

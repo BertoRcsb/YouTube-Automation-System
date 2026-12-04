@@ -61,7 +61,7 @@ Ronan (dono do canal Berto RCSB Plays | J4CKASS) e o público PT-BR de games, ge
   - Tudo é configurável no YAML.
 - **RF-08 — Thumbnail fiel às referências.**
   - A composição final reproduz o layout das duas referências: logos PS5 | ARMA REFORGER no canto superior esquerdo, manchete branca condensada e desgastada à esquerda, linha "AO VIVO" (só na live) e rodapé "BERTO RCSB PLAYS | J4CKASS".
-  - A IA gera só a cena.
+  - A IA gera só a cena. **Emenda de 2026-12-04 (spec 004):** na capa da live, a IA também desenha texto e logos dentro da imagem; esta regra vale para Shorts, cortes e gameplay.
   - Os logos vêm de PNGs oficiais em `assets/branding`; sem eles, a arte fica marcada `official_logos_verified=false`.
   - Se a geração falhar, o dono recebe o prompt (regra da spec 001).
 - **RF-09 — Thumbnail de Short.**

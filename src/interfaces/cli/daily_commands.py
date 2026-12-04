@@ -603,35 +603,34 @@ def _art_headline(context: dict) -> str:
 
 
 def _auto_art(workflow, store, session_id: str) -> dict:
-    """Try to generate the live thumbnail by AI; never raises, falls back to the prompt."""
+    """Try to generate the epic live cover by AI (spec 004); never raises, falls back to the prompt."""
     from PIL import Image
 
-    from src.application.services import daily_art
+    from src.application.services import daily_art, daily_epic_prompt, daily_thumbnail_ledger
+    from src.infrastructure.imaging.metrics import dhash
 
     try:
         state = store.load(session_id)
         directory = store.directory(session_id)
-        prompts = read_json(directory / "prompts-live.json").get("prompts", [])
-        if not prompts:
-            return {"status": "FALLBACK_PROMPT", "reasons": ["sem prompt de thumbnail"]}
-        recent_states = sorted(
-            (x for x in store.all() if x.get("session_id") != session_id),
-            key=lambda x: x.get("created_at", ""),
-        )[-5:]
-        recent_hashes, recent_variations = [], []
-        for other in recent_states:
-            art = (other.get("art") or {}).get("live") or {}
-            if art.get("path") and Path(art["path"]).is_file():
-                from src.infrastructure.imaging.metrics import dhash
+        context = state["context"]
+        storage = Path(os.getenv("STORAGE_PATH", "storage")).resolve()
+        try:
+            from src.application.services.daily_title import is_live_title
+            from src.infrastructure.youtube.thumbnail_fetch import fetch_official_thumbnail
 
-                recent_hashes.append(dhash(Image.open(art["path"])))
-            if other.get("art_variation"):
-                recent_variations.append(other["art_variation"])
-        variation = daily_art.pick_variation(state["date"] + session_id, recent_variations)
-        prompt = f"{prompts[0]['prompt']}\n{daily_art.variation_text(variation)}"
+            summary_path = directory / "research-summary.json"
+            own_history = read_json(summary_path).get("own_history", []) if summary_path.is_file() else []
+            daily_thumbnail_ledger.seed_from_channel(
+                storage, own_history, fetch=fetch_official_thumbnail, hasher=dhash,
+                is_live_title=is_live_title,
+            )
+        except Exception:  # seeding is best-effort memory
+            pass
+        avoid = daily_thumbnail_ledger.recent_entries(storage, 5)
+        recent_hashes = [int(row["dhash"]) for row in avoid if row.get("dhash") is not None]
         refs = [
             path.read_bytes()
-            for path in sorted(Path("assets/thumbnail_references").glob("arma_reforger_*.png"))
+            for path in sorted(Path("assets/thumbnail_references").glob("epic_*.png"))
         ]
 
         async def run():
@@ -639,27 +638,45 @@ def _auto_art(workflow, store, session_id: str) -> dict:
             from src.infrastructure.secrets import get_secret_provider
 
             registry = ProviderRegistry(get_secret_provider())
-            providers = [
-                p for p in await registry.image_providers() if getattr(p, "name", "") == "gemini"
-            ]
-            context = state["context"]
-            return await daily_art.generate_daily_art(
+            try:
+                llm = await registry.primary_text()
+            except Exception:
+                llm = None
+            copy, source = await daily_epic_prompt.write_daily_copy(
+                llm, context, avoid, seed_key=state["date"] + session_id
+            )
+            prompt = daily_epic_prompt.build_epic_prompt(copy, context, with_reference=bool(refs))
+            providers = await registry.image_providers()
+            result = await daily_art.generate_daily_art(
                 prompt=prompt,
                 references=refs,
                 providers=providers,
                 recent_hashes=recent_hashes,
                 out_path=directory / "thumbnail-auto.jpg",
-                # Reference layout (spec 002 RF-08): small line = confirmed hook,
-                # scenario or campaign; big worn word = the map.
-                headline=_art_headline(context),
-                focus=context.get("map") or None,
-                game_label=" | ".join(
-                    part for part in (context.get("platform"), context.get("game")) if part
-                ),
+                headline=copy["linha2"],
+                game_label="",
                 live=True,
+                compose=daily_art.crop_to_canvas,
+                text_by_ai=True,
             )
+            return copy, source, prompt, result
 
-        result = asyncio.run(run())
+        copy, source, prompt, result = asyncio.run(run())
+        (directory / "thumbnail-prompt.md").write_text(
+            "# Prompt da capa épica do dia\n\n"
+            f"Fonte da copy: {source}\n\n"
+            f"Cena: {copy['cena']}\nClima: {copy['clima']}\n"
+            f"Linha 1: {copy['linha1']}\nLinha 2: {copy['linha2']}\nLinha 3: {copy['linha3']}\n\n"
+            f"## Prompt\n\n{prompt}\n",
+            encoding="utf-8",
+        )
+        result = {**result, "prompt": prompt, "copy": copy, "copy_source": source}
+        entry = {
+            "key": f"generated:{session_id}", "source": "generated", "date": state["date"],
+            "session_id": session_id, "cena": copy["cena"], "clima": copy["clima"],
+            "linha1": copy["linha1"], "linha2": copy["linha2"], "linha3": copy["linha3"],
+            "prompt": prompt, "provider": None,
+        }
         if result["status"] == "GENERATED":
             workflow.attach_art(
                 session_id,
@@ -669,9 +686,9 @@ def _auto_art(workflow, store, session_id: str) -> dict:
                 attestation=result["attestation"],
                 owner_confirmed=False,
             )
-            state = store.load(session_id)
-            state["art_variation"] = variation
-            store.save(state)
+            entry["provider"] = result["provider"]
+            entry["dhash"] = dhash(Image.open(result["path"]))
+        daily_thumbnail_ledger.record(storage, entry)
         return result
     except Exception as exc:  # art must never break preparation
         return {"status": "FALLBACK_PROMPT", "reasons": [f"{type(exc).__name__}: {str(exc)[:160]}"]}

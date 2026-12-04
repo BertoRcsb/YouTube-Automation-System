@@ -119,7 +119,11 @@ continua condicionada à ordem autorizadora exata descrita abaixo.
   `arma_reforger_operador_tempestade_poeira.png`, identificadas por hash; são
   referências de composição, não fatos da sessão. IA pode gerar personagem,
   veículo ou cenário, mas não texto ou logos. Logos oficiais sem deformação e
-  texto determinístico são aplicados na composição final. A capa atual da live
+  texto determinístico são aplicados na composição final. Exceção, por ordem do
+  dono de 2026-12-04 (spec 004): na capa da **live**, a IA desenha cena de
+  combate/heroica, texto pincelado e logos PS5 e ARMA REFORGER dentro da
+  imagem, com prompt escrito por dia; a atestação marca `text_by_ai=true` e
+  `official_logos_verified=false` até o dono conferir. A capa atual da live
   é mantida se não houver arte válida. Cortes e gameplay sem arte válida ficam
   privados e sem agendamento até `anexar thumbnail`; Shorts não dependem de capa.
   Cada derivado recebe a capa verificada da live de origem com o selo SHORT,

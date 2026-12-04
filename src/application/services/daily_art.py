@@ -229,6 +229,25 @@ def compose_final(
     return _draw_text(canvas, text, box, _fit_font(text, layout["footer"]["font"], box[2] - box[0], box[3] - box[1]))
 
 
+def crop_to_canvas(art: Image.Image, **_ignored) -> Image.Image:
+    """Epic live cover (spec 004): the AI image already carries text and logos.
+
+    Only center-crops to 16:9 and resizes to 1280x720; nothing is drawn on top.
+    """
+    art = art.convert("RGB")
+    width, height = art.size
+    target = 16 / 9
+    if width / height > target:
+        new_width = int(height * target)
+        left = (width - new_width) // 2
+        art = art.crop((left, 0, left + new_width, height))
+    elif width / height < target:
+        new_height = int(width / target)
+        top = (height - new_height) // 2
+        art = art.crop((0, top, width, top + new_height))
+    return art.resize((1280, 720), Image.Resampling.LANCZOS)
+
+
 def _jpeg_under_limit(image: Image.Image) -> bytes:
     for quality in (92, 88, 84, 80, 74, 68):
         buffer = io.BytesIO()
@@ -251,6 +270,7 @@ async def generate_daily_art(
     compose: Callable[..., Image.Image] = compose_final,
     max_attempts: int = MAX_ATTEMPTS,
     focus: str | None = None,
+    text_by_ai: bool = False,
 ) -> dict:
     """Try up to ``max_attempts`` generations; always returns a result dict (never raises)."""
     reasons: list[str] = []
@@ -276,7 +296,7 @@ async def generate_daily_art(
                 reasons.append(f"{provider.name}: sem imagem")
                 continue
             try:
-                raw = Image.open(io.BytesIO(images[0].data)).convert("RGB")
+                raw = Image.open(io.BytesIO(images[0].image_bytes)).convert("RGB")
             except Exception:
                 reasons.append(f"{provider.name}: imagem ilegível")
                 continue
@@ -299,9 +319,12 @@ async def generate_daily_art(
                 "attestation": {
                     "sha256": digest, "reviewer": "daily_art_machine_checks",
                     "quality_verified": True,
-                    # True only when the hash-bound official logo files were composed.
-                    "official_logos_verified": bool(logo_assets()),
+                    # True only when the hash-bound official logo files were composed;
+                    # never when the AI drew the logos itself (spec 004).
+                    "official_logos_verified": bool(logo_assets()) and not text_by_ai,
                     "signature_verified": True,
+                    "text_by_ai": text_by_ai,
                 },
+                "text_by_ai": text_by_ai,
             }
     return {"status": "FALLBACK_PROMPT", "attempts": attempts, "reasons": reasons, "prompt": prompt}

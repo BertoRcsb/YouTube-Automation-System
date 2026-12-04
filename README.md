@@ -172,6 +172,14 @@ outro jogo, use `preparar a live sobre <jogo>`. Atualize contexto confirmado
 com `mudamos de mapa para <mapa>` ou `resetamos o mapa`. Passe `--session-id`
 quando houver mais de uma sessão elegível.
 
+A capa da live é a capa épica diária (spec 004): um LLM de texto escreve por dia
+a cena, o clima e as três linhas do texto, com banco de reserva quando falha ou
+repete. O prompt completo fica em `thumbnail-prompt.md` na pasta da sessão, mesmo
+quando a imagem não é gerada. A IA desenha texto e logos; nada é composto por
+cima e o dono confere letras e logos na revisão. A memória das capas
+(geradas e das lives do canal) fica em `storage/learning/live_thumbnails.json`
+e evita repetir cena, headline e imagem parecida.
+
 Use somente gravação própria ou exportação local autorizada como fonte, via
 `--source` ou em `storage/live_sessions/<session_id>/source/`. Para importar
 exportações autorizadas pela localização, configure `DAILY_RECORDINGS_ROOT`
