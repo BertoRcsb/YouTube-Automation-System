@@ -214,7 +214,7 @@ async def write_daily_copy(
         try:
             response = await llm.generate(
                 _instruction(context, avoid),
-                metadata={"system": _SYSTEM, "max_tokens": 500, "temperature": 0.9},
+                metadata={"system": _SYSTEM, "max_tokens": 500},
             )
             copy = validate_copy(_parse_json(response))
             used = {headline_key(row) for row in avoid} | {_fold(str(row.get("cena", ""))) for row in avoid}

@@ -77,3 +77,16 @@ def test_build_live_metadata_uses_editorial_when_history_exists_and_legacy_other
     assert "DE ONDE A GENTE VEIO" not in legacy["description"]
     no_history = build_live_metadata(context=context, research={"keywords": []})
     assert "DE ONDE A GENTE VEIO" not in no_history["description"]
+
+
+def test_question_hook_keeps_single_punctuation_in_the_opening():
+    from src.application.services.daily_editorial import build_editorial_description
+
+    text = build_editorial_description(
+        display_game="Arma Reforger", platform="PS5", map_name="Texas", campaign="", mode="",
+        server="", hook="O que nos espera na fronteira do Texas?", details=["Fato confirmado."],
+        own_videos=[], search_terms=["arma reforger ps5"], hashtags=["#armareforger"],
+        channel_id="UC123", community_call="Curtiu a live?", limit=5000,
+    )
+    assert "O que nos espera na fronteira do Texas?" in text
+    assert "?." not in text

@@ -31,7 +31,9 @@ def _fold(value: str) -> str:
 
 def _short_clause(text: str, limit: int = 48) -> str:
     """First clause of a confirmed sentence, never cut mid-word."""
-    clause = re.split(r"[.;:!?]|,\s", _clean(text), maxsplit=1)[0].strip()
+    clause = re.split(r"[.;:!]|,\s", _clean(text), maxsplit=1)[0].strip()
+    if "?" in clause:  # a question hook keeps its question mark
+        clause = clause[: clause.index("?") + 1]
     if len(clause) <= limit:
         return clause
     return clause[:limit].rsplit(" ", 1)[0]

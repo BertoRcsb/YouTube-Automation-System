@@ -64,3 +64,12 @@ def test_scenario_clause_and_fallback_warning():
         context={}, display_game=GAME, platform="PS5", series_patterns=PATTERN, own_history=OWN
     )
     assert none["title_gate"] is False and none["title_source"] == "template"
+
+
+def test_question_hook_keeps_its_question_mark_in_the_title():
+    out = build_live_title(
+        context={"hook": "O que nos espera na fronteira do Texas?", "map": "Texas"},
+        display_game=GAME, platform="PS5", series_patterns=PATTERN, own_history=OWN,
+    )
+    assert out["title"] == "O que nos espera na fronteira do Texas? | Arma Reforger PS5 AO VIVO"
+    assert out["title_gate"] is True

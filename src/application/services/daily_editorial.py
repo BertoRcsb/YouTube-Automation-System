@@ -75,7 +75,7 @@ def build_editorial_description(
              f"Servidor: {server}." if server else ""]
     opening = [f"Vem acompanhar {where} ao vivo!"]
     if hook:
-        opening.append(hook.rstrip(".") + ".")
+        opening.append(hook if hook.endswith(("?", "!", ".")) else hook + ".")
     if any(facts):
         opening.append(" ".join(f for f in facts if f))
     opening.append(
