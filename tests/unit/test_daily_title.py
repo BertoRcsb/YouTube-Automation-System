@@ -73,3 +73,19 @@ def test_question_hook_keeps_its_question_mark_in_the_title():
     )
     assert out["title"] == "O que nos espera na fronteira do Texas? | Arma Reforger PS5 AO VIVO"
     assert out["title_gate"] is True
+
+
+def test_niche_title_check_is_advisory_and_names_what_is_missing():
+    from src.application.services.daily_title import niche_title_check
+
+    assert niche_title_check("Defendi a base SOZINHO | Arma Reforger", game=GAME, kind="cuts") == []
+    reasons = niche_title_check("Arma Reforger | A mira acompanha um inimigo", game=GAME, kind="cuts")
+    assert reasons == ["sem primeira pessoa", "sem palavra em caixa alta", "sem o jogo no fim"]
+    assert niche_title_check(
+        "Essa explosão ESTOUROU do meu lado! #armareforger #gaming", game=GAME, kind="shorts"
+    ) == []
+    assert "sem a hashtag do jogo" in niche_title_check("Corri MUITO", game=GAME, kind="shorts")
+    assert "mais de 70 caracteres" in niche_title_check(
+        "Entramos na vila de noite e ninguém esperava o que veio DEPOIS disso | Arma Reforger",
+        game=GAME, kind="gameplay",
+    )

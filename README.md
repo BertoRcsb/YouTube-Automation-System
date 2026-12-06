@@ -160,6 +160,18 @@ a seleção quando houver evidência da brincadeira e reação. Os Shorts duram 
 180 segundos e os cortes de 4 a 15 minutos. A revisão local pode registrar
 intervalos e acontecimentos em `media/analysis/<sha256>/reviewed-scenes.json`.
 
+Para uma live que saiu em partes, `daily 'preparar a gameplay gigante' --partes
+<sessão>,<sessão>,...` (spec 005) monta uma gameplay única com os melhores trechos de
+todas as partes, em ordem cronológica. `--partes` é obrigatório e segue a ordem das
+partes; `--alvo-min` define o alvo em minutos (45 a 75, padrão 60) e `--reabrir` refaz
+uma compilação já publicada. Cada parte usa a gravação local ou o VOD do próprio canal;
+a parte cujo VOD ainda não está pronto (`post_live`, truncado, sem 720p) vira um aviso
+com o motivo e não bloqueia as outras. Sem nenhuma parte pronta, o status é
+`AGUARDANDO_VOD`. O resultado é um candidato `gameplay` na sessão
+`compilacao-AAAA-MM-DD-N`, com capítulos por parte e por trecho, links das lives de
+origem e capa da live (ou privado e sem agenda até `anexar thumbnail`). Rodar de novo
+reaproveita renders íntegros. A ordem é só local: publicar continua com `publicar`.
+
 O estado diário fica em `storage/live_sessions/<session_id>/`; os pacotes,
 artefatos e resultados mantêm `session_id`, `package_id` e IDs dos candidatos
 para rastrear a mesma sessão de ponta a ponta. `preparar a live` registra o
@@ -215,6 +227,13 @@ usa `DAILY_VISION_PROVIDER=gemini`, `DAILY_VISION_ROLE=daily_media_analysis`
 e um limite de análises em `DAILY_VISION_DAILY_CALL_LIMIT`. Use uma conta
 configurada como `FREE`. Para pesquisa com vidIQ, use a ordem explícita
 `usar o vidIQ para otimização máxima` e o orçamento configurado no projeto.
+
+As tags e hashtags medidas no nicho (spec 006) ficam no perfil do jogo em
+`config/knowledge/series_templates.yaml`: `tags_market` (ordem = prioridade no
+orçamento de 500 caracteres), `hashtags_market` e `shorts_title_hashtags`. A live
+e os derivados usam a lista sem código novo quando ela for atualizada. O campo
+`title_niche_check` de cada candidato lista o que falta no título para o padrão
+dos líderes do nicho; é só um aviso.
 
 Configure `DAILY_MARKET_ADVISORY_PROVIDERS=codex,claude` para habilitar a
 classificação de títulos públicos do Brasil e de outros países, a análise do

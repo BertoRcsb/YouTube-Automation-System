@@ -65,6 +65,7 @@ Execute as ordens por `python -m src.interfaces.cli.main daily '<ordem>'`.
 | `live ativa` | `daily 'live ativa'` | Aplica o pacote preparado à única live válida do canal autorizado e exige readback. Quando falta arte válida, usa a capa atual. |
 | `live finalizada` (também `live finalizou`) | `daily 'live finalizada' [--no-publish] [--so-encerrar] [--trecho HH:MM:SS-HH:MM:SS ...]` | Encerra a sessão, obtém a fonte (gravação local ou VOD do próprio canal), substitui a pesquisa bruta por resumo, prepara shorts, cortes e gameplay e, sem `--no-publish`, publica os itens da sessão de forma agendada e escalonada (`config/knowledge/publication_schedule.yaml`: dois Shorts por dia às 12:00 e às 20:00, corte no dia seguinte às 17:00 e gameplay dois dias depois às 17:00). Os Shorts seguem a ordem: trechos do dono (`--trecho`, 3 s a 3 minutos), depois confrontos distintos confirmados em sequência e brincadeiras com reação para completar três. Registrar o saldo quando faltar evidência. Também gera, só localmente, os arquivos de Instagram e TikTok em `social/`. Esta ordem autoriza somente os itens desta sessão. |
 | `preparar os shorts`, `preparar os cortes`, `preparar a gameplay` | `daily '<ordem>'` | Analisa e renderiza somente os formatos pedidos. Shorts em 9:16 de 3 segundos a 3 minutos, cortes de 4 a 15 minutos e gameplay até 25 minutos. |
+| `preparar a gameplay gigante` | `daily 'preparar a gameplay gigante' --partes <sessão>,<sessão> [--alvo-min 45-75] [--foco intensidade|combate] [--reabrir]` | Junta os melhores trechos de várias partes de uma live num vídeo só, em ordem cronológica, com capítulos por parte. Parte sem VOD pronto fica pendente e não trava as outras. Local: não escreve no canal; publicar continua com `publicar`. O gate de publicação aceita gameplay de no máximo 1500 s. |
 | `usar o vidIQ para otimização máxima` | `daily 'usar o vidIQ para otimização máxima'` | Consulta vidIQ para a sessão selecionada quando disponível e dentro do orçamento autorizado. |
 | `anexar thumbnail` | `daily 'anexar thumbnail' --thumbnail <arquivo>` | Valida a imagem devolvida pelo proprietário e associa a versão válida à live ou ao candidato exato. |
 | `otimizar o vídeo <id ou link>` | `daily 'otimizar o vídeo <id|link>' [--game <jogo>] [--source <arquivo>]` | Para vídeo próprio privado, não listado ou público: analisa o conteúdo real (fonte local ou download do próprio vídeo), pesquisa e prepara título, descrição com capítulos e tags; aplica metadados e uma thumbnail nova no padrão das referências pela API, com snapshot, `OrderLedger`, readback e rollback dos metadados. Nunca altera a visibilidade. Se a arte não for gerada, mantém a capa atual e entrega o prompt; se a API recusar a capa, os metadados verificados permanecem e a recusa é relatada. Exige evidência do conteúdo; sem ela, nada é escrito. |
@@ -99,6 +100,15 @@ continua condicionada à ordem autorizadora exata descrita abaixo.
   nunca bloqueia a esteira quando estiver ausente ou sem crédito.
 - Títulos, descrições, tags, thumbnails e cortes devem ser rastreáveis às
   evidências do conteúdo ou da pesquisa.
+- Por ordem do dono de 2026-12-05 (spec 006), a lista fixa `tags_market` do
+  perfil do jogo (`config/knowledge/series_templates.yaml`), medida na pesquisa
+  pública do nicho, entra nas tags da live e dos derivados sem depender de
+  evidência no conteúdo, e as hashtags de alcance de jogos vizinhos (`#arma3`,
+  `#squad`, `#arma4`) entram na descrição da live. Títulos e descrições continuam
+  sem afirmar o que o conteúdo não entrega. Títulos de cortes e gameplay saem como
+  `<gancho> | <jogo>`; os de Shorts terminam com as hashtags do nicho. Cada
+  derivado registra em `title_niche_check` o que falta para o padrão dos líderes;
+  é aviso para a revisão editorial e não bloqueia.
 - Na preparação de cada live, use os detalhes editoriais da sessão para chegar
   o mais perto possível de 5.000 bytes na descrição. Apresente o jogo e o
   contexto confirmado logo na abertura, incorpore os termos de busca na

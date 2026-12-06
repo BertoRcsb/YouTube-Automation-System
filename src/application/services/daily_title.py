@@ -176,3 +176,38 @@ def build_live_title(
         "title_gate": False,
         "title_rejected": rejected,
     }
+
+
+_FIRST_PERSON = re.compile(
+    r"\b(eu|me|meu|minha|meus|minhas|nos|nós|nosso|nossa|nossos|nossas|a gente|fui|fiz|vi|tive|"
+    r"estou|to|tô|estava|vamos|fomos|fizemos|vimos|tivemos|defendi|perdi|consegui|sobrevivi|"
+    r"corri|saí|caí|venci|morri|invadi|assumi|descobri|"
+    r"[a-zà-ú]{3,}(?:ei|amos|emos|imos))\b"
+)
+NICHE_TITLE_LIMIT = 70
+
+
+def niche_title_check(title: str, *, game: str, kind: str) -> list[str]:
+    """Spec 006: how far a derivative title is from the niche leaders' pattern.
+
+    Advisory only (never blocks preparing or publishing): the reasons guide the
+    editorial review, which is where the first-person wording is written.
+    """
+    title = _clean(title)
+    folded = _fold(title)
+    game_fold = _fold(game)
+    reasons = []
+    if not _FIRST_PERSON.search(re.sub(r"[^\w\s]", " ", folded)):
+        reasons.append("sem primeira pessoa")
+    hook = re.sub(r"#\w+", " ", title.rsplit("|", 1)[0] if "|" in title else title)
+    if not any(word.isupper() and len(word) >= 4 for word in re.findall(r"[^\W\d_]+", hook)):
+        reasons.append("sem palavra em caixa alta")
+    if kind.casefold() in {"shorts", "short"}:
+        if f"#{re.sub(r'[^a-z0-9]', '', game_fold)}" not in folded:
+            reasons.append("sem a hashtag do jogo")
+    else:
+        if "|" not in title or game_fold not in _fold(title.rsplit("|", 1)[1]):
+            reasons.append("sem o jogo no fim")
+        if len(title) > NICHE_TITLE_LIMIT:
+            reasons.append("mais de 70 caracteres")
+    return reasons

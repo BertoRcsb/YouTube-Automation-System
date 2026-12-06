@@ -550,3 +550,49 @@ async def test_vidiq_enrichment_keeps_partial_evidence_and_uses_schema_balance(m
     assert result["vidiq_research"]["outliers"]["status"] == "ERROR"
     assert result["vidiq"]["cost_receipts"][0]["tool"] == "keywords"
     assert result["vidiq"]["status"] == "AVAILABLE"
+
+
+def test_live_hashtags_follow_the_niche_in_lowercase_regardless_of_mode():
+    result = service.build_live_metadata(
+        context={"game": "Arma Reforger", "platform": "PS5", "mode": "PvE"}, research={}
+    )
+    for tag in ("#armareforger", "#arma", "#armareforgergameplay", "#milsim", "#gaming"):
+        assert tag in result["hashtags"]
+    assert all(tag == tag.lower() for tag in result["hashtags"])
+    # Spec 006 (owner order 2026-12-05): reach hashtags of neighbouring games enter.
+    assert {"#arma3", "#squad", "#arma4"} <= set(result["hashtags"])
+    assert "#hellletloose" not in result["hashtags"]
+    assert len(result["hashtags"]) <= 15
+
+
+def test_live_tags_carry_the_fixed_niche_list_without_dropping_the_map_names():
+    result = service.build_live_metadata(
+        context={"game": "Arma Reforger", "platform": "PS5", "map": "Texas"}, research={}
+    )
+    for tag in ("simulação de guerra", "arma 3", "squad", "arma reforger gameplay"):
+        assert tag in result["tags"]
+    for tag in ("texas border", "arma reforger texas border", "arma reforger ps5"):
+        assert tag in result["tags"]
+    cost = sum(len(t) + (2 if " " in t else 0) for t in result["tags"]) + len(result["tags"]) - 1
+    assert cost <= service.YOUTUBE_TAGS_LIMIT
+
+
+def test_live_tags_use_community_names_of_the_map_and_stay_in_budget():
+    result = service.build_live_metadata(
+        context={"game": "Arma Reforger", "platform": "PS5", "map": "Texas"}, research={}
+    )
+    for tag in ("texas border", "arma reforger texas border", "texas border map"):
+        assert tag in result["tags"]
+    cost = sum(len(t) + (2 if " " in t else 0) for t in result["tags"]) + len(result["tags"]) - 1
+    assert cost <= service.YOUTUBE_TAGS_LIMIT
+
+
+def test_question_hook_is_not_a_tag_and_has_no_double_punctuation():
+    result = service.build_live_metadata(
+        context={"game": "Arma Reforger", "platform": "PS5", "map": "Texas",
+                 "hook": "O que nos espera na fronteira do Texas?"},
+        research={},
+    )
+    assert result["title"].startswith("O que nos espera na fronteira do Texas? |")
+    assert not any("?" in tag for tag in result["tags"])
+    assert "?." not in result["description"]

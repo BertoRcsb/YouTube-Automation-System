@@ -153,6 +153,8 @@ def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
         "gameplay": "gameplay",
         "o video de gameplay": "gameplay",
     }
+    if re.fullmatch(r"(?:prepara|prepare|preparar) a gameplay gigante", normalized):
+        return "gigante", (), {}
     if media := re.fullmatch(r"(?:prepara|prepare|preparar) (.+)", normalized):
         formats = re.split(r",\s*(?:e\s+)?|\s+e\s+", media[1])
         if all(part in preparations for part in formats):
@@ -233,6 +235,8 @@ def _emit(payload: dict) -> None:
             "antes de `live ativa`.",
             err=True,
         )
+    for warning in payload.get("avisos") or []:
+        click.echo(f"⚠ {warning}", err=True)
     if payload.get("session_id"):
         payload = {"run_id": payload["session_id"], **payload}
     click.echo(json.dumps(payload, indent=2, ensure_ascii=False))
@@ -271,6 +275,7 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
 )
 @click.option("--server", help="Servidor confirmado da live.")
 @click.option("--hook", help="Objetivo ou contexto confirmado da transmissão.")
+@click.option("--title", "live_title", help="Título exato da live, escolhido pelo dono (vale no lugar do título gerado).")
 @click.option(
     "--cenario", "scenario", help="Cenário confirmado da live (vira fato na descrição)."
 )
@@ -297,6 +302,24 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
     "reopen",
     is_flag=True,
     help="Em `preparar os ...`, reabre uma sessão publicada ou limpa para novos derivados.",
+)
+@click.option(
+    "--partes",
+    help="Em `preparar a gameplay gigante`: sessões de origem separadas por vírgula, na ordem das partes.",
+)
+@click.option(
+    "--alvo-min",
+    "target_min",
+    type=int,
+    help="Em `preparar a gameplay gigante`: duração-alvo em minutos, de 45 a 75 (padrão 60).",
+)
+@click.option(
+    "--foco",
+    "foco",
+    type=click.Choice(["intensidade", "combate"]),
+    default="intensidade",
+    show_default=True,
+    help="Em `preparar a gameplay gigante`: `combate` prioriza tiros e explosões (áudio impulsivo).",
 )
 @click.option("--reset-map", is_flag=True, help="Registra reset confirmado do mapa.")
 @click.option("--live-id", help="ID da live de origem ao encerrar, se necessário.")
@@ -347,11 +370,15 @@ def daily(
     detail,
     server,
     hook,
+    live_title,
     scenario,
     segments,
     cuts_spec,
     gameplay_spec,
     reopen,
+    foco,
+    partes,
+    target_min,
     reset_map,
     live_id,
     video_id,
@@ -374,7 +401,8 @@ def daily(
     """Execute uma ordem do proprietário, como `daily 'preparar a live'`.
 
     Ordens: preparar a live [sobre <jogo>], o cenário de hoje é <texto>, live ativa, live finalizada (encadeia VOD, derivados e publicação agendada),
-    preparar os shorts, preparar os cortes, preparar a gameplay, publicar,
+    preparar os shorts, preparar os cortes, preparar a gameplay,
+    preparar a gameplay gigante --partes <sessão>,<sessão>, publicar,
     publicar nas redes, usar o vidIQ para otimização máxima, anexar thumbnail e status.
     """
     if not structlog.is_configured():
@@ -406,8 +434,17 @@ def daily(
             raise DailySessionError(
                 "Use --trecho com `live finalizada` ou `preparar os shorts`."
             )
-        if reopen and action != "media":
+        if reopen and action not in {"media", "gigante"}:
             raise DailySessionError("Use --reabrir somente com `preparar os shorts/cortes/gameplay`.")
+        if (partes or target_min is not None) and action != "gigante":
+            raise DailySessionError(
+                "Use --partes e --alvo-min somente com `preparar a gameplay gigante`."
+            )
+        if action == "gigante" and (not partes or session_id):
+            raise DailySessionError(
+                "Informe as sessões de origem em --partes (separadas por vírgula); "
+                "--session-id não vale nesta ordem."
+            )
         if cuts_spec and not (action == "media" and "cuts" in formats):
             raise DailySessionError("Use --corte somente com `preparar os cortes`.")
         owner_segments = parse_segments(segments)
@@ -441,6 +478,7 @@ def daily(
                     "description_details": list(detail) if detail else None,
                     "server": server,
                     "hook": hook,
+                    "title": live_title,
                     "scenario": scenario or updates.get("scenario"),
                     "reset": True if reset_map else updates.get("reset"),
                 }
@@ -482,6 +520,8 @@ def daily(
                     f"CONFIRM_TRIM {video_id} {offsets['start_timecode']} {offsets['end_timecode']}"
                 ),
             }
+        elif action == "gigante":
+            result = _gigante(store, partes, target_min, reopen, foco)
         elif action == "prepare":
             result = workflow.prepare(
                 session_id, context=updates, references=reference, sources=source
@@ -591,6 +631,40 @@ def daily(
         _emit(result)
     except (ValueError, RuntimeError, OSError) as exc:
         raise click.ClickException(str(exc)) from exc
+
+
+def _gigante(
+    store: DailySessionStore, partes: str, target_min: int | None, reopen: bool, focus: str = "intensidade"
+) -> dict:
+    """`preparar a gameplay gigante`: local compilation of every part; no remote write.
+
+    The only remote calls are read-only (own-channel check before downloading a part's
+    VOD). A part whose VOD is not ready is reported and does not block the others.
+    """
+    from src.application.services.daily_gameplay_gigante import (
+        prepare_gameplay_gigante,
+        validate_target_minutes,
+    )
+    from src.application.services.daily_vod import fetch_own_vod
+
+    ids = [item.strip() for item in partes.split(",") if item.strip()]
+    minutes = validate_target_minutes(target_min)
+
+    def fetch(live_id: str, session_dir: Path) -> dict:
+        async def own(target: str) -> bool:
+            client = await _read_client()
+            channel = await client.get_authenticated_channel()
+            rows = await client.list_live_broadcasts(broadcast_id=target)
+            return bool(rows and channel.youtube_channel_id == store.channel_id)
+
+        return fetch_own_vod(
+            live_id, session_dir, verify_owner=lambda target: asyncio.run(own(target)),
+            wait_seconds=0,
+        )
+
+    return prepare_gameplay_gigante(
+        store, ids, target_minutes=minutes, reopen=reopen, fetch_vod=fetch, focus=focus
+    )
 
 
 def _art_headline(context: dict) -> str:

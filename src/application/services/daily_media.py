@@ -25,6 +25,7 @@ from src.application.services.daily_media_limits import (
     SHORT_MIN,
 )
 from src.application.services.daily_seo import build_media_metadata
+from src.application.services.daily_title import niche_title_check
 from src.application.services.learning.ledger_store import write_json_atomic
 from src.application.services.local_content_analysis import run_local_content_analysis
 from src.application.services.shorts_renderer import ShortsRenderer
@@ -1161,6 +1162,41 @@ def _metadata(
     return title, description, tags
 
 
+def _low_value_marks(
+    analysis: dict[str, Any], duration: float
+) -> tuple[list[float], list[dict[str, float]]]:
+    """High-confidence negative value signals (menu, loading, dead time...) that sit on a sampled frame.
+
+    Returns the signal timestamps and the 5-second exclusion buckets around them.
+    """
+    from src.application.ports.ai_provider import ValueSignal
+
+    negative = set(ValueSignal.NEGATIVE_SIGNALS) - {"SILENCE"}
+    sampled_times = analysis.get("coverage_seconds") or []
+    low_value_times: list[float] = []
+    for signal in analysis.get("ai_analysis", {}).get("value_signals", []):
+        if isinstance(signal, dict) and str(signal.get("signal_type", "")).upper() in negative:
+            timestamp = _moment_seconds(signal)
+            if (
+                timestamp is not None
+                and 0 <= timestamp < duration
+                and float(signal.get("confidence") or 0) >= 0.7
+                and any(abs(timestamp - sample) <= 1.5 for sample in sampled_times)
+            ):
+                low_value_times.append(timestamp)
+    exclusions = []
+    for stamp in low_value_times:
+        start = int(stamp // 5) * 5
+        exclusions.append({"start": start, "end": min(start + 5, duration)})
+    return low_value_times, exclusions
+
+
+def _mark_low_value(windows: list[dict[str, Any]], low_value_times: list[float]) -> None:
+    for window in windows:
+        if any(window["start"] <= ts < window["end"] for ts in low_value_times):
+            window["low_value"] = True
+
+
 def prepare_daily_media(
     *,
     source: dict[str, Any],
@@ -1201,28 +1237,8 @@ def prepare_daily_media(
         analysis, float(source_probe.duration_seconds), maximum, padding_after=padding
     )
     activity_windows = _attach_semantics(analysis.get("activity_windows", []), semantic_events)
-    from src.application.ports.ai_provider import ValueSignal
-
-    negative = set(ValueSignal.NEGATIVE_SIGNALS) - {"SILENCE"}
-    sampled_times = analysis.get("coverage_seconds") or []
-    low_value_times = []
-    for signal in analysis.get("ai_analysis", {}).get("value_signals", []):
-        if isinstance(signal, dict) and str(signal.get("signal_type", "")).upper() in negative:
-            timestamp = _moment_seconds(signal)
-            if (
-                timestamp is not None
-                and 0 <= timestamp < source_probe.duration_seconds
-                and float(signal.get("confidence") or 0) >= 0.7
-                and any(abs(timestamp - sample) <= 1.5 for sample in sampled_times)
-            ):
-                low_value_times.append(timestamp)
-    exclusions = []
-    for stamp in low_value_times:
-        start = int(stamp // 5) * 5
-        exclusions.append({"start": start, "end": min(start + 5, source_probe.duration_seconds)})
-    for window in activity_windows:
-        if any(window["start"] <= ts < window["end"] for ts in low_value_times):
-            window["low_value"] = True
+    low_value_times, exclusions = _low_value_marks(analysis, float(source_probe.duration_seconds))
+    _mark_low_value(activity_windows, low_value_times)
     reviewed_shorts = []
     if kind == "shorts" and reviewed.is_file():
         report = json.loads(reviewed.read_text(encoding="utf-8"))
@@ -1443,6 +1459,7 @@ def prepare_daily_media(
                 "video_path": str(output),
                 "video_sha256": video_digest,
                 "title": title,
+                "title_niche_check": niche_title_check(title, game=game, kind=kind),
                 "description": description,
                 "tags": tags,
                 **chapters,

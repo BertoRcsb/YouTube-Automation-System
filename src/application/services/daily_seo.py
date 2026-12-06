@@ -16,6 +16,15 @@ from src.application.services.daily_research import (
 )
 
 
+def _profile(game: str) -> dict[str, Any]:
+    from src.application.services.series_templates import SeriesTemplates
+
+    try:
+        return SeriesTemplates.load().match(game) or {}
+    except (OSError, ValueError):
+        return {}
+
+
 def build_media_metadata(
     *, game: str, moment: dict[str, Any], research: dict[str, Any], kind: str
 ) -> tuple[str, str, list[str]]:
@@ -46,10 +55,22 @@ def build_media_metadata(
     }.get(kind.casefold(), "Vídeo")
     # An observed summary is a stronger title than spoken words, which may
     # contain speculation or describe something outside the recorded scene.
-    title = (
-        f"{game} | {summary}" if summary else f"“{quotes[0]}” | {game}"
-    )
-    title = _utf8_limit(title, YOUTUBE_TITLE_LIMIT)
+    hook = summary or f"“{quotes[0]}”"
+    profile = _profile(game)
+    title_tags = [
+        str(tag).lower()
+        for tag in profile.get("shorts_title_hashtags") or []
+        if isinstance(tag, str) and tag.startswith("#")
+    ]
+    if format_name == "Short" and title_tags:
+        # Spec 006: niche Shorts carry the game as hashtags; the game's own one never drops.
+        title = _utf8_limit(hook, YOUTUBE_TITLE_LIMIT - len(f" {title_tags[0]}".encode()))
+        for tag in title_tags:
+            if len(f"{title} {tag}".encode("utf-8")) <= YOUTUBE_TITLE_LIMIT:
+                title = f"{title} {tag}"
+    else:
+        # Spec 006: hook first, game last, as the niche leaders do.
+        title = _utf8_limit(f"{hook} | {game}", YOUTUBE_TITLE_LIMIT)
     intro = f"{format_name} de {game} no Berto RCSB Plays | J4CKASS."
     parts = [summary or f"“{quotes[0]}”", intro]
     cta = "Qual foi sua impressão deste trecho? Deixe seu comentário e inscreva-se para acompanhar mais vídeos do canal."
@@ -81,6 +102,13 @@ def build_media_metadata(
             continue
         tag = _utf8_limit(tag, 100)
         if tag.casefold() not in seen and _tag_cost([*tags, tag]) <= YOUTUBE_TAGS_LIMIT:
+            tags.append(tag)
+            seen.add(tag.casefold())
+    # Spec 006 (owner order 2026-12-05): the fixed niche list is measured on the
+    # market, so it enters without the evidence filter, while the budget allows.
+    for raw in profile.get("tags_market") or []:
+        tag = _utf8_limit(_clean_text(raw), 100)
+        if tag and tag.casefold() not in seen and _tag_cost([*tags, tag]) <= YOUTUBE_TAGS_LIMIT:
             tags.append(tag)
             seen.add(tag.casefold())
     return title, description, tags

@@ -179,7 +179,10 @@ def test_short_metadata_quotes_transcript_and_never_uses_detector_label(
         research={},
     )
     assert len(results) == 1
-    assert results[0]["title"] == "“Tem dois inimigos avançando pela estrada agora” | Arma Reforger"
+    assert results[0]["title"] == (
+        "“Tem dois inimigos avançando pela estrada agora” #armareforger #gaming #milsim #ps5"
+    )
+    assert "sem primeira pessoa" in results[0]["title_niche_check"]
     assert "High visual activity" not in results[0]["title"]
     assert "Fala registrada no trecho" in results[0]["description"]
     assert "Tem dois inimigos avançando pela estrada" in results[0]["description"]

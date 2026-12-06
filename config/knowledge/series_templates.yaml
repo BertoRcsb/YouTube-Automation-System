@@ -84,12 +84,29 @@ games:
     tags_core: ["arma reforger ps5", "arma reforger brasil", "arma reforger ao vivo", "arma reforger pve", "j4ckass", "servidor j4ckass", "Berto RCSB Plays", "servidor brasileiro", "milsim", "simulador militar", "gameplay ps5", "gameplay em português"]
     tags_base: ["arma reforger", "arma reforger ps5", "arma reforger brasil", "arma reforger ao vivo", "arma reforger gameplay", "arma reforger pve", "arma reforger pvp", "arma reforger milsim", "arma reforger anizay", "anizay", "j4ckass", "servidor j4ckass", "servidor brasileiro", "ps5", "playstation 5", "gameplay ps5", "milsim", "milsim brasil", "simulador militar", "fps tatico", "tactical shooter", "combate realista", "jogos de guerra", "hardcore gaming", "live gameplay", "cultura geek", "comunidade gamer", "lifestyle gamer", "gaming", "videogames"]
     hashtags: ["#ArmaReforger", "#ArmaReforgerPS5", "#PS5", "#MilSim", "#Anizay", "#Everon", "#J4CKASS", "#AoVivo", "#GameplayPS5"]
+    # Hashtags measured on the 20 reference videos of the niche (2026-12-04): #armareforger
+    # in 10/10 channels with hashtags, then #arma, #armareforgergameplay, #milsim, #gaming.
+    # Always added, in lowercase, regardless of PVP/PVE (owner order). Reach hashtags of
+    # neighbouring games (#arma3, #squad, #arma4) entered by owner order on 2026-12-05
+    # (spec 006); #hellletloose stays out (not measured in the niche sample).
+    hashtags_market: ["#arma", "#armareforgergameplay", "#gaming", "#armareforgerbrasil", "#arma3", "#squad", "#arma4"]
+    # Fixed niche tags (spec 006), measured on 95 Arma Reforger videos of the last 90 days
+    # (YouTube Data API, 2026-12-05; specs/006-nicho-titulos-tags/research-youtube-2026-12-05.json).
+    # Order is priority inside the 500-character budget: the tail is dropped first.
+    # They enter after the day's ranked research terms and before `tags_base`.
+    tags_market: ["arma reforger gameplay", "arma reforger pvp", "arma 3", "squad", "arma 4", "simulação de guerra", "jogos de guerra", "arma reforger mods", "arma reforger conflito moderno", "arma reforger realismo", "arma reforger server br", "arma reforger jogo", "arma reforger dicas", "arma reforger update", "arma reforger realistic gameplay", "arma reforger cinematic"]
+    # Community names for a map, taken from competitor tags (e.g. "texas border" on 5 channels).
+    map_tag_aliases:
+      texas: ["texas border", "arma reforger texas border", "texas border map", "arma texas border", "fronteira texas méxico"]
     # Shorts-specific packaging (src/application/services/shorts_metadata_generator.py).
     # Kept distinct from the generic `hashtags`/`title_patterns` above (those feed
     # longform/live titles and descriptions, a different gate and budget) and set to
     # the exact values this module hardcoded before it became config-driven, so
     # Arma Reforger Shorts output is unchanged byte-for-byte.
     shorts_title_prefix: "ARMA REFORGER PS5: "
+    # Daily-flow Shorts titles end with the niche hashtags (spec 006): measured on 64 Shorts,
+    # #armareforger 69, #gaming 47, #milsim 22, #ps5 22. The first one is never dropped.
+    shorts_title_hashtags: ["#armareforger", "#gaming", "#milsim", "#ps5"]
     shorts_title_strip_prefixes: ["arma reforger ps5:", "arma reforger ps5", "arma reforger:", "arma reforger"]
     shorts_hashtags: ["#armareforger", "#armareforgerps5", "#ps5", "#shorts", "#fps", "#milsim", "#gameplay", "#games", "#gaming", "#guerra", "#squad"]
     shorts_recording_objective: "Demonstrar uma ação de Arma Reforger com resultado legível"

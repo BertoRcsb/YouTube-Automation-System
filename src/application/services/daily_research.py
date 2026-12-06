@@ -1005,7 +1005,12 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         for raw in profile.get("hashtags", [])
         if isinstance(raw, str) and raw.startswith("#") and raw[1:].casefold() in hashtag_keys
     )
-    hashtags = list(dict.fromkeys(selected_hashtags))
+    market_hashtags = (
+        raw.lower()
+        for raw in profile.get("hashtags_market", [])
+        if isinstance(raw, str) and raw.startswith("#")
+    )
+    hashtags = list(dict.fromkeys([*selected_hashtags, *market_hashtags]))
 
     opening_call = f"Vem acompanhar {payoff} ao vivo!"
     details = context.get("description_details") or ()
@@ -1183,16 +1188,25 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     }
     strong = [term for *_, term in ranked if term.casefold() not in weak_terms]
     weak = [term for *_, term in ranked if term.casefold() in weak_terms]
+    map_aliases = [
+        _clean_text(alias)
+        for alias in (profile.get("map_tag_aliases") or {}).get(map_name.casefold(), [])
+    ] if map_name else []
+    # Spec 006: fixed niche tags measured on the market, right after the day's ranked terms.
+    market = configured_tags("tags_market")
     candidates = [
         *(term for term in (game, platform, map_name, server, mode) if term),
         *core,
         f"{game} {platform} ao vivo" if game and platform else "",
         *(f"{game} {place}" for place in (map_name, server) if game and platform and place),
         f"mapa {map_name}" if map_name else "",
+        *map_aliases,
         # The title's differentiator is also searched for (RF-02 coherence),
         # unless the owner typed the whole title (then it is not a vetted term).
-        "" if explicit_title else _title_hook(title, display_game),
+        # A question hook is copy, not a search term: keep it out of the tag field.
+        "" if explicit_title or "?" in _title_hook(title, display_game) else _title_hook(title, display_game),
         *strong,
+        *market,
         *base,
         *_niche_terms(platform),
         *weak,
