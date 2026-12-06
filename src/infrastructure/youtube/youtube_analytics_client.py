@@ -84,6 +84,33 @@ class YouTubeAnalyticsClient(AnalyticsPort):
             return {}
         return dict(zip((column["name"] for column in response["columnHeaders"]), rows[0], strict=True))
 
+    async def get_channel_totals(self, start: date, end: date) -> dict:
+        """
+        Fetch channel-wide totals for a period: views, minutes and subscribers gained/lost.
+
+        No dimension is requested, so the API answers with a single row.
+
+        Args:
+            start: Start date (inclusive)
+            end: End date (inclusive)
+
+        Returns:
+            Dict mapping column names to values; empty when the API returns no row
+
+        Raises:
+            Exception: If API call fails (exceptions propagate)
+        """
+        response = self._service.reports().query(
+            ids="channel==MINE",
+            startDate=start.isoformat(),
+            endDate=end.isoformat(),
+            metrics="views,estimatedMinutesWatched,subscribersGained,subscribersLost",
+        ).execute()
+        rows = response.get("rows") or []
+        if not rows:
+            return {}
+        return dict(zip((column["name"] for column in response["columnHeaders"]), rows[0], strict=True))
+
     async def get_search_terms(
         self, start: date, end: date, *, max_results: int = 25
     ) -> list[dict]:

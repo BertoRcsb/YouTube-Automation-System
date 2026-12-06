@@ -914,3 +914,455 @@ def test_analysis_cache_ignores_owner_edits_to_unrelated_context(tmp_path: Path,
     assert len(calls) == 1
     daily_media._analysis(source, work, {"game": "Outro jogo"})
     assert len(calls) == 2
+
+
+def _record_analyzer(monkeypatch) -> list[dict]:
+    """Replace the local analyzer; return the metadata of every call it receives."""
+    seen: list[dict] = []
+
+    async def analyze(_path, _work, _digest, metadata, _provider):
+        seen.append(metadata)
+        return SimpleNamespace(
+            transcript="",
+            transcript_status="AVAILABLE",
+            transcript_segments=[],
+            ai_analysis=SimpleNamespace(
+                key_moments=[], scenes=[], engagement_score=0.5, capability="L"
+            ),
+            frame_samples=[],
+            probe_result=_probe(),
+        )
+
+    monkeypatch.setattr(daily_media, "_analysis_engine", lambda: (object(), "local", "m"))
+    monkeypatch.setattr(daily_media, "run_local_content_analysis", analyze)
+    monkeypatch.setattr(daily_media, "_detect_media_windows", lambda *_: [])
+    return seen
+
+
+def test_daily_analysis_transcribes_in_profile_language(tmp_path: Path, monkeypatch) -> None:
+    """Spec 007 RF-05 (CA-05): Whisper gets the profile language and that cache is reused."""
+    source = _source(tmp_path)
+    seen = _record_analyzer(monkeypatch)
+    context = {"game": "Arma Reforger", "platform": "PS5", "enable_whisper": True}
+    daily_media._analysis(source, tmp_path / "w", dict(context))
+    daily_media._analysis(source, tmp_path / "w", dict(context))
+    assert [call["language"] for call in seen] == ["pt"]
+
+
+def test_analysis_cached_without_language_is_redone_once(tmp_path: Path, monkeypatch) -> None:
+    """A cache keyed before the language existed holds an auto-detected transcript."""
+    source = _source(tmp_path)
+    seen = _record_analyzer(monkeypatch)
+    context = {"game": "Arma Reforger", "platform": "PS5", "enable_whisper": True}
+    legacy_key = hashlib.sha256(
+        json.dumps(context, sort_keys=True, ensure_ascii=False, default=str).encode()
+    ).hexdigest()
+    cache = tmp_path / "w" / "analysis" / source["sha256"] / "analysis.json"
+    cache.parent.mkdir(parents=True)
+    cache.write_text(
+        json.dumps(
+            {
+                "analysis_revision": 2,
+                "schema": daily_media._ANALYSIS_SCHEMA,
+                "source_sha256": source["sha256"],
+                "context_sha256": legacy_key,
+                "provider": "local",
+                "model": "m",
+                "analysis": {"transcript": "det här är svenska"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    first = daily_media._analysis(source, tmp_path / "w", dict(context))
+    second = daily_media._analysis(source, tmp_path / "w", dict(context))
+
+    assert len(seen) == 1
+    assert first["transcript"] == second["transcript"] == ""
+
+
+@pytest.mark.parametrize(
+    ("context", "profile", "expected"),
+    [
+        ({"game": "Arma Reforger"}, {"language": "pt-BR"}, "pt"),
+        ({"game": "Arma Reforger"}, {"language": "es-419"}, "es"),
+        ({"game": "Jogo sem perfil"}, {}, "pt"),
+        ({"game": "Arma Reforger", "language": "en-US"}, {"language": "pt-BR"}, "en"),
+    ],
+)
+def test_transcript_language_is_the_profile_prefix_and_the_session_overrides(
+    monkeypatch, context, profile, expected
+) -> None:
+    monkeypatch.setattr(daily_media, "_profile", lambda _game: profile)
+    assert daily_media._transcript_language(context) == expected
+
+
+def _confirmed_window(start: float, stamp: float, score: float = 0.5) -> dict:
+    """A measured 5 s window carrying one confirmed combat event."""
+    return {
+        "start": start,
+        "end": start + 5.0,
+        "scene_score": 0.2,
+        "activity_score": score,
+        "semantic_events": [
+            {
+                "timestamp": stamp,
+                "frame_timestamp": stamp,
+                "moment_type": "COMBAT",
+                "description": f"Troca de tiros aos {stamp:.0f} segundos",
+                "confidence": 0.9,
+            }
+        ],
+    }
+
+
+def _prepare_confirmed_shorts(
+    tmp_path: Path, monkeypatch, fights: list[tuple[float, float]], **context
+) -> list[dict]:
+    """Prepare Shorts from one confirmed confrontation per (event second, measured score)."""
+    windows = [_confirmed_window(float(stamp // 5 * 5), stamp, score) for stamp, score in fights]
+    analysis = {
+        "transcript_status": "UNAVAILABLE",
+        "transcript_segments": [],
+        "ai_analysis": {},
+        "semantic_events": [event for row in windows for event in row.pop("semantic_events")],
+        "activity_windows": windows,
+    }
+    monkeypatch.setattr(daily_media.FFProbeWrapper, "probe_video", lambda _: _probe(duration=1800))
+    monkeypatch.setattr(daily_media, "_analysis", lambda *_: analysis)
+    monkeypatch.setattr(
+        daily_media, "analyze_game_events", lambda *_: {"status": "UNAVAILABLE", "windows": []}
+    )
+    _mock_render(monkeypatch, 15)
+    return daily_media.prepare_daily_media(
+        source=_source(tmp_path),
+        context={"game": "Arma Reforger", **context},
+        kind="shorts",
+        work_dir=tmp_path / "work",
+        research={},
+    )
+
+
+def _spans(results: list[dict]) -> list[tuple[float, float]]:
+    return [(row["start_seconds"], row["end_seconds"]) for row in results]
+
+
+def test_auto_short_takes_the_best_confirmed_moment_not_the_first(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Spec 007 RF-09 (CA-09): with limit 1 the best-scored confrontation wins, cut tight."""
+    results = _prepare_confirmed_shorts(
+        tmp_path, monkeypatch, [(102.0, 0.4), (603.5, 0.9)], shorts_limit=1
+    )
+    # One second before the event at 603.5 s, stretched to the 15 s floor.
+    assert _spans(results) == [(602.5, 617.5)]
+    assert results[0]["moment_source"] == "combat"
+
+
+def test_without_shorts_limit_up_to_five_auto_shorts_remain(tmp_path: Path, monkeypatch) -> None:
+    fights = [(102.0, 0.3), (402.0, 0.9), (702.0, 0.5), (1002.0, 0.7), (1302.0, 0.2), (1602.0, 0.6)]
+    results = _prepare_confirmed_shorts(tmp_path, monkeypatch, fights)
+    # Best score first; the weakest of the six stays out.
+    assert [row["start_seconds"] for row in results] == [401.0, 1001.0, 1601.0, 701.0, 101.0]
+
+
+def test_shorts_limit_above_five_is_honoured(tmp_path: Path, monkeypatch) -> None:
+    fights = [(102.0 + 200 * index, 0.9 - 0.1 * index) for index in range(7)]
+    results = _prepare_confirmed_shorts(tmp_path, monkeypatch, fights, shorts_limit=7)
+    assert len(results) == 7
+
+
+def test_owner_segments_stay_free_of_the_limit_and_of_the_auto_duration(
+    tmp_path: Path, monkeypatch
+) -> None:
+    owner = [{"start_s": 100.0, "end_s": 190.0}, {"start_s": 900.0, "end_s": 990.0}]
+    results = _prepare_confirmed_shorts(
+        tmp_path, monkeypatch, [(603.5, 0.9)], shorts_limit=1, owner_segments=owner
+    )
+    assert _spans(results) == [(100.0, 190.0), (900.0, 990.0)]
+    assert {row["moment_source"] for row in results} == {"owner"}
+
+
+def test_reviewed_scenes_come_before_auto_shorts_and_keep_their_own_bounds(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = _source(tmp_path)
+    reviewed = tmp_path / "work" / "analysis" / source["sha256"] / "reviewed-scenes.json"
+    reviewed.parent.mkdir(parents=True)
+    scene = {
+        "start": 1300.0,
+        "end": 1360.0,
+        "timestamp": 1310.0,
+        "episode_id": "ponte",
+        "moment_type": "COMBAT",
+        "description": "Emboscada revisada na ponte",
+        "confidence": 1.0,
+    }
+    reviewed.write_text(
+        json.dumps({"source_sha256": source["sha256"], "scenes": [scene]}), encoding="utf-8"
+    )
+    results = _prepare_confirmed_shorts(
+        tmp_path, monkeypatch, [(102.0, 0.4), (603.5, 0.9)], shorts_limit=2
+    )
+    # The reviewed minute enters first and untrimmed; one automatic Short completes the limit.
+    assert _spans(results) == [(1300.0, 1360.0), (602.5, 617.5)]
+
+
+@pytest.mark.parametrize(
+    ("windows", "expected"),
+    [
+        # A lone confirmed window: one second of lead-in, stretched to the 15 s floor.
+        ([_confirmed_window(100.0, 103.0)], (102.0, 117.0)),
+        # A natural length inside 15-45 s is kept: last confirmed window plus 4 s of tail.
+        ([_confirmed_window(100.0 + 5 * i, 101.0 + 5 * i) for i in range(4)], (100.0, 124.0)),
+        # A long firefight is capped at 45 s from its first confirmed event.
+        ([_confirmed_window(200.0 + 5 * i, 200.5 + 5 * i) for i in range(20)], (199.5, 244.5)),
+        # Action inside the first second starts at the beginning of the source.
+        ([_confirmed_window(0.0, 0.4)], (0.0, 15.0)),
+    ],
+)
+def test_auto_short_window_opens_one_second_before_the_event_and_lasts_15_to_45s(
+    windows, expected
+) -> None:
+    (moment,) = daily_media._activity_moments(windows, 1800.0, "shorts")
+    assert (moment["start"], moment["end"]) == expected
+    assert moment["event_timestamp"] == windows[0]["semantic_events"][0]["timestamp"]
+
+
+def test_auto_short_without_room_after_the_event_starts_earlier_to_keep_fifteen_seconds() -> None:
+    last_seconds = [_confirmed_window(1795.0, 1796.0)]
+    (moment,) = daily_media._activity_moments(last_seconds, 1800.0, "shorts")
+    assert (moment["start"], moment["end"]) == (1785.0, 1800.0)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("shorts_limit", 1), ("owner_gameplay_opening", [[{"start_s": 10.0, "end_s": 20.0}]])],
+)
+def test_selection_only_keys_never_reach_the_analyzer(
+    tmp_path: Path, monkeypatch, key, value
+) -> None:
+    seen = _record_analyzer(monkeypatch)
+    daily_media._analysis(_source(tmp_path), tmp_path / "w", {"game": "Arma Reforger", key: value})
+    assert key not in seen[0]
+
+
+_ARC = [{"start_s": 730.0, "end_s": 1180.0}, {"start_s": 1385.0, "end_s": 2300.0}]  # 1365 s
+_OPENING = {"start_s": 1862.0, "end_s": 1874.0}  # 12 s from inside the second arc interval
+
+
+def test_owner_gameplay_opening_leads_the_montage_and_may_repeat_it() -> None:
+    """Spec 007 RF-10: the opening is the first segment and stays out of the overlap check."""
+    (moment,) = daily_media._owner_cut_moments(
+        [_ARC], duration=3600.0, minimum=1200.0, maximum=1500.0, opening=_OPENING
+    )
+    assert moment["segments"] == [
+        {"start": 1862.0, "end": 1874.0},
+        {"start": 730.0, "end": 1180.0},
+        {"start": 1385.0, "end": 2300.0},
+    ]
+    assert moment["duration_seconds"] == 1377.0
+    assert (moment["start"], moment["end"]) == (730.0, 2300.0)
+
+
+def test_owner_gameplay_opening_from_outside_the_arc_leads_only_the_first_montage() -> None:
+    first, second = daily_media._owner_cut_moments(
+        [[{"start_s": 100.0, "end_s": 160.0}], [{"start_s": 200.0, "end_s": 260.0}]],
+        duration=600.0,
+        minimum=30.0,
+        maximum=90.0,
+        opening={"start_s": 40.0, "end_s": 50.0},
+    )
+    assert first["segments"] == [{"start": 40.0, "end": 50.0}, {"start": 100.0, "end": 160.0}]
+    # Evidence is correlated over everything rendered, the opening included.
+    assert (first["start"], first["end"]) == (40.0, 160.0)
+    assert second["segments"] == [{"start": 200.0, "end": 260.0}]
+    assert "opening" not in second
+
+
+def test_linear_render_puts_an_opening_that_repeats_arc_footage_first(tmp_path: Path) -> None:
+    """The renderer opens one input per segment, in the given order, so footage may repeat."""
+    import subprocess
+
+    source = tmp_path / "source.mp4"
+    colours = [
+        arg
+        for name in ("red", "green", "blue")
+        for arg in ("-f", "lavfi", "-i", f"color={name}:s=160x90:r=10:d=4")
+    ]
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", *colours,
+            "-f", "lavfi", "-i", "sine=frequency=1000:duration=12",
+            "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+            "-map", "[v]", "-map", "3:a", "-c:v", "libx264", "-c:a", "aac", "-shortest",
+            str(source),
+        ],
+        check=True,
+    )
+    output = tmp_path / "out.mp4"
+    probe = daily_media._render_linear(
+        source,
+        output,
+        [
+            {"start": 9.0, "end": 11.0},  # opening: blue, shown again by the last segment
+            {"start": 1.0, "end": 3.0},  # red
+            {"start": 5.0, "end": 7.0},  # green
+            {"start": 8.0, "end": 12.0},  # blue
+        ],
+    )
+
+    def colour_at(second: float) -> str:
+        pixel = subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-ss", str(second), "-i", str(output), "-frames:v", "1",
+                "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+            ],
+            check=True,
+            capture_output=True,
+        ).stdout
+        return ("red", "green", "blue")[max(range(3), key=lambda channel: pixel[channel])]
+
+    assert probe["duration_seconds"] == pytest.approx(10.0, abs=0.2)
+    shown = [colour_at(second) for second in (1.0, 3.0, 5.0, 8.0)]
+    assert shown == ["blue", "red", "green", "blue"]
+
+
+@pytest.mark.parametrize(
+    ("montage", "opening"),
+    [
+        (_ARC, {"start_s": 100.0, "end_s": 107.0}),  # shorter than 8 s
+        (_ARC, {"start_s": 100.0, "end_s": 116.0}),  # longer than 15 s
+        (_ARC, {"start_s": 3595.0, "end_s": 3607.0}),  # past the end of the source
+        ([{"start_s": 0.0, "end_s": 1495.0}], {"start_s": 100.0, "end_s": 110.0}),  # 1505 s in all
+    ],
+)
+def test_owner_gameplay_opening_rejects_invalid_intervals(montage, opening) -> None:
+    with pytest.raises(ValueError, match="abertura"):
+        daily_media._owner_cut_moments(
+            [montage], duration=3600.0, minimum=1200.0, maximum=1500.0, opening=opening
+        )
+
+
+def _owner_gameplay_preparer(tmp_path: Path, monkeypatch, transcript: list[dict]):
+    """Return ``prepare(**owner_context)`` and the list of segment lists sent to the renderer."""
+    source = _source(tmp_path)
+    analysis = {
+        "transcript_status": "AVAILABLE",
+        "ai_analysis": {},
+        "transcript_segments": transcript,
+    }
+    monkeypatch.setattr(daily_media.FFProbeWrapper, "probe_video", lambda _: _probe(duration=3600))
+    monkeypatch.setattr(daily_media, "_analysis", lambda *_: analysis)
+    monkeypatch.setattr(
+        daily_media, "analyze_game_events", lambda *_: {"status": "UNAVAILABLE", "windows": []}
+    )
+    rendered: list = []
+
+    def render(**kwargs):
+        rendered.append(kwargs["segments"])
+        out = kwargs["output"]
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"gameplay")
+        total = sum(part["end"] - part["start"] for part in kwargs["segments"])
+        qc = {"width": 1920, "height": 1080, "fps": 60.0, "duration_seconds": total}
+        return {**qc, "has_audio": True}, hashlib.sha256(b"gameplay").hexdigest()
+
+    monkeypatch.setattr(daily_media, "_render_locked", render)
+
+    def prepare(**owner) -> dict:
+        (candidate,) = daily_media.prepare_daily_media(
+            source=source,
+            context={"game": "Arma Reforger", "owner_gameplay": [_ARC], **owner},
+            kind="gameplay",
+            work_dir=tmp_path / "work",
+            research={},
+        )
+        return candidate
+
+    return prepare, rendered
+
+
+def test_owner_gameplay_with_opening_starts_on_it_and_chapters_account_for_it(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Spec 007 RF-10 (CA-10): opening first, `00:00 Abertura`, later chapters shifted by it."""
+    transcript = [
+        {"start": 900.0, "end": 903.0, "text": "Contato na linha das árvores"},
+        {"start": 1500.0, "end": 1503.0, "text": "Vamos flanquear pela direita"},
+        # Spoken inside the opening and, again, inside the arc it was taken from.
+        {"start": 1865.0, "end": 1868.0, "text": "Granada, granada, granada"},
+        {"start": 2200.0, "end": 2203.0, "text": "Objetivo tomado, pessoal"},
+    ]
+    prepare, rendered = _owner_gameplay_preparer(tmp_path, monkeypatch, transcript)
+
+    def marks(candidate: dict) -> list[str]:
+        return Path(candidate["chapters"]["text_path"]).read_text(encoding="utf-8").splitlines()
+
+    plain = prepare()
+    led = prepare(owner_gameplay_opening=[[_OPENING]])
+
+    arc = [{"start": 730.0, "end": 1180.0}, {"start": 1385.0, "end": 2300.0}]
+    assert rendered == [arc, [{"start": 1862.0, "end": 1874.0}, *arc]]
+    assert led["candidate_id"] != plain["candidate_id"]
+    assert led["evidence"]["edit_timeline"][:2] == [
+        {"source_start": 1862.0, "source_end": 1874.0, "edited_start": 0.0, "edited_end": 12.0},
+        {"source_start": 730.0, "source_end": 1180.0, "edited_start": 12.0, "edited_end": 462.0},
+    ]
+    assert marks(plain) == [
+        "00:00 Início",
+        "02:50 Fala: “Contato na linha das árvores”",
+        "09:25 Fala: “Vamos flanquear pela direita”",
+        "15:30 Fala: “Granada, granada, granada”",
+        "21:05 Fala: “Objetivo tomado, pessoal”",
+    ]
+    # Every later mark moves by the 12 s of the opening; the repeated line is marked once.
+    assert marks(led) == [
+        "00:00 Abertura",
+        "03:02 Fala: “Contato na linha das árvores”",
+        "09:37 Fala: “Vamos flanquear pela direita”",
+        "15:42 Fala: “Granada, granada, granada”",
+        "21:17 Fala: “Objetivo tomado, pessoal”",
+    ]
+    assert "\n\n00:00 Abertura\n03:02 Fala" in led["description"]
+    text_path = Path(led["chapters"]["text_path"])
+    report = json.loads(Path(led["chapters"]["evidence_path"]).read_text(encoding="utf-8"))
+    assert report["chapters"][0]["title"] == "Abertura"
+    assert report["text_sha256"] == hashlib.sha256(text_path.read_bytes()).hexdigest()
+
+
+def test_owner_gameplay_with_opening_survives_chapters_without_evidence(
+    tmp_path: Path, monkeypatch
+) -> None:
+    prepare, rendered = _owner_gameplay_preparer(tmp_path, monkeypatch, transcript=[])
+    led = prepare(owner_gameplay_opening=[[_OPENING]])
+    assert rendered[0][0] == {"start": 1862.0, "end": 1874.0}
+    assert led["chapters"]["status"] == "INSUFFICIENT_EVIDENCE"
+    assert led["chapters"]["text_path"] is None
+
+
+def test_confirmed_event_near_the_end_of_the_source_moves_the_window_back() -> None:
+    """The window keeps the 15 s floor by starting earlier, with the event inside it."""
+    windows = [_confirmed_window(590.0, 595.0)]
+    windows[0].pop("semantic_events")
+    windows[0]["semantic_events"] = [
+        {"timestamp": 595.0, "moment_type": "COMBAT", "description": "Tiros", "confidence": 0.9}
+    ]
+    (moment,) = daily_media._activity_moments(windows, 600.0, "shorts")
+    assert 15.0 <= moment["end"] - moment["start"] <= 45.0
+    assert moment["end"] <= 600.0
+    assert moment["start"] <= 595.0 < moment["end"]
+
+
+def test_confirmed_event_in_a_source_shorter_than_the_floor_makes_no_auto_short() -> None:
+    window = _confirmed_window(0.0, 5.0)
+    assert daily_media._activity_moments([window], 10.0, "shorts") == []
+
+
+def test_opening_label_survives_a_report_without_chapters(tmp_path: Path) -> None:
+    text, report = tmp_path / "c.chapters.txt", tmp_path / "c.evidence.json"
+    text.write_text("00:00 Início\n", encoding="utf-8")
+    report.write_text(json.dumps({"chapters": []}), encoding="utf-8")
+    summary = {"status": "READY", "text_path": str(text), "evidence_path": str(report)}
+    daily_media._label_opening_chapter(summary)
+    assert json.loads(report.read_text(encoding="utf-8"))["chapters"] == []

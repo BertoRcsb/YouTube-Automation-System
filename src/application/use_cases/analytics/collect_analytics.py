@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -39,7 +40,7 @@ class CollectMetricsUseCase:
         days: int = 28,
         video_ids: list[str] | None = None,
         throttle_qps: float = 1.0,
-        storage_path: str = "./storage",
+        storage_path: str | None = None,
     ) -> dict:
         """
         Collect metrics for channel videos.
@@ -49,11 +50,15 @@ class CollectMetricsUseCase:
             days: Number of days to look back (default 28)
             video_ids: Specific video IDs to collect; if None/empty, collect all from channel
             throttle_qps: Queries per second throttle
-            storage_path: Base path for JSONL storage
+            storage_path: Base path for JSONL storage; if None, uses the STORAGE_PATH
+                env var or './storage'
 
         Returns:
             Dict with keys: videos (count), snapshots (count), failures (list of dicts)
         """
+        if not storage_path:
+            storage_path = os.getenv("STORAGE_PATH", "./storage")
+
         # Determine which videos to collect
         video_entities = []
         if not video_ids:

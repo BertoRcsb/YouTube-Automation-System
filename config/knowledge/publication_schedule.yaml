@@ -1,11 +1,21 @@
 # Agenda escalonada dos derivados da live (America/Sao_Paulo).
 # Decisão do dono (2026-12-04): Shorts 2 por dia (12h e 19h, os melhores horários);
 # vídeos longos (cortes e gameplay) 2 por dia, às 16h e 21h30, a partir do dia seguinte à live.
+# Decisão do dono (2026-12-06, spec 007), que substitui os 2 Shorts por dia: 1 vídeo da
+# semana e 1 Short por dia. `live finalizada` prepara e publica só o que está em
+# post_live.formats, com shorts_per_live Shorts por live; cortes e gameplay saem só
+# pelas ordens manuais. shorts.max_per_day é o teto da agenda: com um dos horários do
+# dia ocupado, o próximo Short vai para o dia seguinte. Sem a chave post_live voltam
+# os três formatos e o limite antigo; sem max_per_day, os dois horários por dia.
 timezone: America/Sao_Paulo
+post_live:
+  formats: [shorts]
+  shorts_per_live: 1
 shorts:
   times: ["12:00", "19:00"]
   start_offset_days: 1
   step_days: 1
+  max_per_day: 1
 cuts:
   times: ["16:00", "21:30"]
   start_offset_days: 1

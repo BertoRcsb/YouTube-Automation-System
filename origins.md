@@ -63,8 +63,9 @@ Execute as ordens por `python -m src.interfaces.cli.main daily '<ordem>'`.
 | `preparar a live [sobre <jogo>]` | `daily 'preparar a live' [--cenario <texto>]` | Abre ou retoma a sessão sem exigir ID de live, coleta pesquisa e prepara o pacote local mais prompts para as quatro famílias visuais. Pesquisa incompleta é avisada em destaque, com a mensagem do erro. |
 | `o cenário de hoje é <texto>` | `daily 'o cenário de hoje é <texto>'` | Registra o cenário confirmado da live; ele vira fato na descrição e diferencial do título. Não escreve no canal. |
 | `live ativa` | `daily 'live ativa'` | Aplica o pacote preparado à única live válida do canal autorizado e exige readback. Quando falta arte válida, usa a capa atual. |
-| `live finalizada` (também `live finalizou`) | `daily 'live finalizada' [--no-publish] [--so-encerrar] [--trecho HH:MM:SS-HH:MM:SS ...]` | Encerra a sessão, obtém a fonte (gravação local ou VOD do próprio canal), substitui a pesquisa bruta por resumo, prepara shorts, cortes e gameplay e, sem `--no-publish`, publica os itens da sessão de forma agendada e escalonada (`config/knowledge/publication_schedule.yaml`: dois Shorts por dia às 12:00 e às 20:00, corte no dia seguinte às 17:00 e gameplay dois dias depois às 17:00). Os Shorts seguem a ordem: trechos do dono (`--trecho`, 3 s a 3 minutos), depois confrontos distintos confirmados em sequência e brincadeiras com reação para completar três. Registrar o saldo quando faltar evidência. Também gera, só localmente, os arquivos de Instagram e TikTok em `social/`. Esta ordem autoriza somente os itens desta sessão. |
-| `preparar os shorts`, `preparar os cortes`, `preparar a gameplay` | `daily '<ordem>'` | Analisa e renderiza somente os formatos pedidos. Shorts em 9:16 de 3 segundos a 3 minutos, cortes de 4 a 15 minutos e gameplay até 25 minutos. |
+| `live finalizada` (também `live finalizou`) | `daily 'live finalizada' [--no-publish] [--so-encerrar] [--trecho HH:MM:SS-HH:MM:SS ...]` | Encerra a sessão, obtém a fonte (gravação local ou VOD do próprio canal), substitui a pesquisa bruta por resumo, prepara os formatos definidos em `post_live` de `config/knowledge/publication_schedule.yaml` e, sem `--no-publish`, publica os itens da sessão de forma agendada e escalonada. Por ordem do dono de 2026-12-06 (spec 007), o padrão é só Shorts: 1 por live e no máximo 1 por dia, às 12:00 ou às 19:00; sem a chave `post_live` valem os três formatos (shorts, cortes e gameplay). Os Shorts seguem a ordem: trechos do dono (`--trecho`, 3 s a 3 minutos), depois cenas revisadas e os confrontos confirmados de maior pontuação, cada automático com 15 a 45 segundos começando 1 segundo antes da ação, e brincadeiras com reação quando faltar confronto. Registrar o saldo quando faltar evidência. Também gera, só localmente, os arquivos de Instagram e TikTok em `social/`. Esta ordem autoriza somente os itens desta sessão. |
+| `preparar os shorts`, `preparar os cortes`, `preparar a gameplay` | `daily '<ordem>'` | Analisa e renderiza somente os formatos pedidos. Shorts em 9:16 de 3 segundos a 3 minutos, cortes de 4 a 15 minutos e gameplay até 25 minutos. Na gameplay escolhida pelo dono (`--gameplay <trechos>`), `--abertura HH:MM:SS-HH:MM:SS` põe de 8 a 15 segundos no início, pode repetir um momento do arco e vira o capítulo `00:00 Abertura`; vale para uma única `--gameplay` e a soma não passa de 1500 s. |
+| `medir o canal` | `daily 'medir o canal'` | Lê o YouTube Analytics e grava, por vídeo público, as métricas com 2, 7 e 28 dias nos seis ledgers; imprime o placar da semana. Só leitura: não escreve no canal e não roda dentro de `preparar a live`. |
 | `preparar a gameplay gigante` | `daily 'preparar a gameplay gigante' --partes <sessão>,<sessão> [--alvo-min 45-75] [--foco intensidade|combate] [--reabrir]` | Junta os melhores trechos de várias partes de uma live num vídeo só, em ordem cronológica, com capítulos por parte. Parte sem VOD pronto fica pendente e não trava as outras. Local: não escreve no canal; publicar continua com `publicar`. O gate de publicação aceita gameplay de no máximo 1500 s. |
 | `usar o vidIQ para otimização máxima` | `daily 'usar o vidIQ para otimização máxima'` | Consulta vidIQ para a sessão selecionada quando disponível e dentro do orçamento autorizado. |
 | `anexar thumbnail` | `daily 'anexar thumbnail' --thumbnail <arquivo>` | Valida a imagem devolvida pelo proprietário e associa a versão válida à live ou ao candidato exato. |
@@ -180,6 +181,22 @@ continua condicionada à ordem autorizadora exata descrita abaixo.
   aparecem como tarefas pendentes; não automatizar o navegador. Edição do
   original permanece fora do fluxo diário e segue o procedimento legado com
   alvo e intervalos explícitos.
+
+### Cadência (spec 007)
+
+- Por ordem do dono de 2026-12-06, o canal publica um vídeo da semana e um
+  Short por dia. O vídeo da semana tem de 20 a 25 minutos de um único arco de
+  uma live, é montado com `preparar a gameplay --gameplay ... --abertura ...`,
+  recebe título e capa aprovados pelo dono e sai por `publicar --publish-at`.
+  Cortes e gameplay automáticos por live ficam desligados enquanto
+  `post_live.formats` for `[shorts]`; pedidos à mão continuam valendo.
+- Um horário de publicação já passado nunca é reaproveitado: o item recebe o
+  próximo horário livre, respeitando `max_per_day` do formato.
+- Todo pacote novo de derivado declara o idioma do perfil do jogo (`pt-BR`) no
+  texto e no áudio. A transcrição do fluxo diário usa esse mesmo idioma.
+- O resultado de `publicar` lista em `tarefas_studio` o "Vídeo relacionado" de
+  cada Short, apontando para o vídeo da semana público mais recente; a tarefa é
+  feita à mão no Studio.
 
 ### Aprendizado e limpeza
 

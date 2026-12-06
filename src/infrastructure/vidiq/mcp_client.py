@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import AsyncExitStack
+from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -13,6 +14,7 @@ from src.infrastructure.vidiq.oauth import (
     OAuthCallbackServer,
     VidIQAuthRequiredError,
     build_oauth_provider,
+    refresh_stored_tokens,
 )
 from src.infrastructure.vidiq.result_parser import ParsedToolResult, parse_tool_result
 from src.infrastructure.vidiq.settings import VidIQSettings
@@ -61,6 +63,14 @@ def _find_nested_exception(exc: BaseException, exc_type: type[BaseException]) ->
             if found is not None:
                 return found
     return None
+
+
+def _is_auth_failure(exc: BaseException) -> bool:
+    """True for a rejected login: VIDIQ_AUTH_REQUIRED or an HTTP 401, even when nested."""
+    if _find_nested_exception(exc, VidIQAuthRequiredError) is not None:
+        return True
+    http_exc = _find_nested_exception(exc, httpx.HTTPStatusError)
+    return isinstance(http_exc, httpx.HTTPStatusError) and http_exc.response.status_code == 401
 
 
 # Capability -> (exact alias candidates, substring hints). Real availability is
@@ -155,12 +165,45 @@ class VidIQMcpClient:
         self._session: Any = None
         self._tools: list[VidIQTool] = []
         self._capabilities: VidIQCapabilities | None = None
+        # Set by the OAuth provider when the SDK asks for a browser login that
+        # this client refuses, i.e. when the server rejected the stored token.
+        self._auth_required = False
 
-    async def connect(self) -> None:
+    async def connect(self, *, force_refresh: bool = False) -> None:
         if self._session is not None:
             return
+        try:
+            await self._connect_once(force_refresh=force_refresh)
+        except (VidIQAuthRequiredError, VidIQMcpAuthError):
+            # A token the stored date calls fresh can still be refused: the clock
+            # of a suspended WSL2 runs behind, or vidIQ revoked it early. Renew by
+            # force and try once more. A forced attempt or a browser login is
+            # never repeated, so this cannot loop.
+            if force_refresh or self._interactive or await self._force_renewal() != "REFRESHED":
+                raise
+            logger.info("vidiq_mcp_token_refused_on_connect", endpoint=self.settings.mcp_url)
+            await self._connect_once(force_refresh=False)
+
+    async def _force_renewal(self) -> str:
+        try:
+            return await refresh_stored_tokens(self._secret_provider, self.settings, force=True)
+        except Exception as exc:
+            logger.warning("vidiq_token_refresh_error", error=type(exc).__name__)
+            return "FAILED"
+
+    async def _connect_once(self, *, force_refresh: bool) -> None:
         if ClientSession is None or streamable_http_client is None:
             raise VidIQMcpDependencyError(f"MCP SDK unavailable: {MCP_IMPORT_ERROR}")
+
+        # The SDK reloads the stored token without its expiry, sends an expired
+        # one as if it were valid and then asks for a browser login. Renewing
+        # here, before the provider exists, keeps the login alive unattended.
+        try:
+            await refresh_stored_tokens(self._secret_provider, self.settings, force=force_refresh)
+        except Exception as exc:
+            # A failed renewal never blocks the connection: the flow below
+            # still reports AUTH_REQUIRED when the login is really gone.
+            logger.warning("vidiq_token_refresh_error", error=type(exc).__name__)
 
         oauth = build_oauth_provider(
             self._secret_provider,
@@ -168,6 +211,7 @@ class VidIQMcpClient:
             interactive=self._interactive,
             callback_server=self._callback_server,
             on_authorization_url=self._on_authorization_url,
+            on_auth_required=self._note_auth_required,
         )
         http_client = create_mcp_http_client(
             auth=oauth,
@@ -231,8 +275,7 @@ class VidIQMcpClient:
         await self.close()
 
     async def list_tools(self) -> list[VidIQTool]:
-        session = self._require_session()
-        response = await session.list_tools()
+        response = await self._with_auth_retry(lambda session: session.list_tools())
         self._tools = [
             VidIQTool(
                 name=tool.name,
@@ -246,8 +289,9 @@ class VidIQMcpClient:
         return self._tools
 
     async def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> ParsedToolResult:
-        session = self._require_session()
-        result = await session.call_tool(name, arguments=arguments or {})
+        result = await self._with_auth_retry(
+            lambda session: session.call_tool(name, arguments=arguments or {})
+        )
         return parse_tool_result(name, result)
 
     async def call_capability(self, capability: str, arguments: dict[str, Any] | None = None) -> ParsedToolResult:
@@ -268,3 +312,46 @@ class VidIQMcpClient:
         if self._session is None:
             raise VidIQMcpError("Client not connected; call connect() first")
         return self._session
+
+    def _note_auth_required(self) -> None:
+        self._auth_required = True
+
+    async def _with_auth_retry(self, request: Callable[[Any], Awaitable[Any]]) -> Any:
+        """Run one session request, repeating it once when the login was rejected.
+
+        Only an authentication failure is repeated, after a forced renewal and
+        a new connection. A timeout never is: the server may already have run,
+        and charged, the call.
+        """
+        self._auth_required = False
+        try:
+            return await request(self._require_session())
+        except BaseException as exc:
+            if not await self._session_lost_to_auth(exc):
+                raise
+        logger.info("vidiq_mcp_session_expired", endpoint=self.settings.mcp_url)
+        await self.connect(force_refresh=True)
+        return await request(self._require_session())
+
+    async def _session_lost_to_auth(self, exc: BaseException) -> bool:
+        """Close the session and return True when ``exc`` is an authentication failure."""
+        if _is_auth_failure(exc):
+            with suppress(Exception):
+                await self.close()
+            return True
+        # The SDK transport runs each request in its own task group. When the
+        # token is rejected there, this task only sees itself cancelled; the
+        # cause shows up when the dead transport is closed.
+        if not (self._auth_required and isinstance(exc, asyncio.CancelledError)):
+            return False
+        try:
+            await self.close()
+        except Exception as close_exc:
+            if not _is_auth_failure(close_exc):
+                raise close_exc from exc
+        else:
+            # Closed cleanly: the cancellation did not come from the transport.
+            return False
+        task = asyncio.current_task()
+        # A cancellation requested from outside is still pending: honour it.
+        return task is None or not task.cancelling()

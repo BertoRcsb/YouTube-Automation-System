@@ -11,10 +11,45 @@ import yaml
 
 DEFAULT_PATH = Path("config/knowledge/publication_schedule.yaml")
 MIN_LEAD = timedelta(minutes=15)
+DERIVATIVE_FORMATS = ("shorts", "cuts", "gameplay")
 
 
 def load_schedule(path: Path = DEFAULT_PATH) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def _positive_int(value: object, name: str) -> int:
+    # bool is an int subclass; `max_per_day: yes` in YAML must not mean 1.
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{name} deve ser um inteiro maior que zero.")
+    return value
+
+
+def post_live_policy(schedule: dict | None = None) -> dict:
+    """Formats `live finalizada` prepares and publishes, and the Shorts per live.
+
+    Read from the optional ``post_live`` key. Without it the previous behaviour
+    stands: the three formats and no explicit limit (``shorts_per_live`` is None).
+    """
+    schedule = schedule or load_schedule()
+    policy = schedule.get("post_live")
+    if policy is None:
+        return {"formats": DERIVATIVE_FORMATS, "shorts_per_live": None}
+    if not isinstance(policy, dict):
+        raise ValueError("post_live deve ser um mapa com formats e shorts_per_live.")
+    formats = policy.get("formats", DERIVATIVE_FORMATS)
+    if not isinstance(formats, (list, tuple)) or not formats:
+        raise ValueError("post_live.formats deve listar pelo menos um formato.")
+    unknown = [item for item in formats if item not in DERIVATIVE_FORMATS]
+    if unknown:
+        raise ValueError(
+            f"post_live.formats tem formato desconhecido: {', '.join(map(str, unknown))}. "
+            f"Use {', '.join(DERIVATIVE_FORMATS)}."
+        )
+    per_live = policy.get("shorts_per_live")
+    if per_live is not None:
+        per_live = _positive_int(per_live, "post_live.shorts_per_live")
+    return {"formats": tuple(dict.fromkeys(formats)), "shorts_per_live": per_live}
 
 
 def _slot(day: date, hhmm: str, tz: ZoneInfo) -> datetime:
@@ -41,6 +76,10 @@ def assign_slots(
     (or the single ``time``) on every ``step_days`` day from ``start_offset_days``.
     A slot already occupied, in the past or less than 15 minutes ahead is
     skipped in favour of the next slot of the sequence (12:00 taken -> 20:00).
+
+    With the optional ``max_per_day`` a local day is full for the format once
+    that many of its ``times`` are occupied, and the item moves to the next day.
+    Occupied slots carry no format, so the format's own times identify them.
     """
     schedule = schedule or load_schedule()
     tz = ZoneInfo(schedule.get("timezone", "America/Sao_Paulo"))
@@ -53,11 +92,16 @@ def assign_slots(
         times = _times(rule)
         step = max(int(rule.get("step_days", 1)), 1)
         start = int(rule.get("start_offset_days", 1))
+        cap = rule.get("max_per_day")
+        if cap is not None:
+            # A cap below one would never find a free day.
+            cap = _positive_int(cap, f"{kind}.max_per_day")
         position = cursor.get(kind, 0)
         while True:
             day = live_day + timedelta(days=start + (position // len(times)) * step)
             when = _slot(day, times[position % len(times)], tz)
-            if when not in busy and when - now >= MIN_LEAD:
+            full = cap is not None and len(busy & {_slot(day, t, tz) for t in times}) >= cap
+            if when not in busy and when - now >= MIN_LEAD and not full:
                 break
             position += 1
         busy.add(when)

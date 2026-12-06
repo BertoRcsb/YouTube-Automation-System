@@ -155,10 +155,33 @@ garantir que a execução use esse ambiente.
 .venv/bin/python -m src.interfaces.cli.main daily publicar
 ```
 
-Cada live busca pelo menos três Shorts de confrontos distintos, com humor para completar
-a seleção quando houver evidência da brincadeira e reação. Os Shorts duram de 3 a
-180 segundos e os cortes de 4 a 15 minutos. A revisão local pode registrar
+Desde 2026-12-06 (spec 007) o canal publica um vídeo da semana e um Short por dia.
+O que `live finalizada` prepara e agenda vem de `post_live` em
+`config/knowledge/publication_schedule.yaml`: hoje só Shorts, 1 por live e no
+máximo 1 por dia (`shorts.max_per_day`). Sem a chave `post_live` voltam os três
+formatos. O Short automático é o confronto confirmado de maior pontuação, tem de
+15 a 45 segundos e começa 1 segundo antes da ação; trechos do dono (`--trecho`)
+continuam de 3 a 180 segundos e entram sempre. Cortes (4 a 15 minutos) e gameplay
+seguem disponíveis quando pedidos à mão. A revisão local pode registrar
 intervalos e acontecimentos em `media/analysis/<sha256>/reviewed-scenes.json`.
+
+O vídeo da semana tem de 20 a 25 minutos de um único arco de uma live, com uma
+abertura de 8 a 15 segundos no melhor momento:
+
+```bash
+.venv/bin/python -m src.interfaces.cli.main daily 'preparar a gameplay' --session-id <sessão> \
+  --gameplay 00:12:10-00:19:40,00:23:05-00:38:20 --abertura 00:31:02-00:31:14
+.venv/bin/python -m src.interfaces.cli.main daily publicar --session-id <sessão> \
+  --candidate-id <id> --publish-at 2026-12-13T17:00
+.venv/bin/python -m src.interfaces.cli.main daily 'medir o canal'
+```
+
+A abertura pode repetir um momento do arco e vira o capítulo `00:00 Abertura`.
+`medir o canal` só lê: grava, por vídeo público, as métricas com 2, 7 e 28 dias nos
+ledgers de `storage/learning/` e imprime o placar da semana. O resultado de
+`publicar` traz `tarefas_studio` com o "Vídeo relacionado" de cada Short. O passo
+a passo semanal está em
+[`specs/007-video-da-semana/quickstart.md`](specs/007-video-da-semana/quickstart.md).
 
 Para uma live que saiu em partes, `daily 'preparar a gameplay gigante' --partes
 <sessão>,<sessão>,...` (spec 005) monta uma gameplay única com os melhores trechos de
@@ -228,6 +251,12 @@ e um limite de análises em `DAILY_VISION_DAILY_CALL_LIMIT`. Use uma conta
 configurada como `FREE`. Para pesquisa com vidIQ, use a ordem explícita
 `usar o vidIQ para otimização máxima` e o orçamento configurado no projeto.
 
+O acesso ao vidIQ vale 30 minutos e é renovado sozinho com o refresh token
+guardado, antes de cada conexão e uma vez quando a sessão cai no meio de uma
+chamada; o navegador só é necessário no primeiro login (`vidiq-auth`). O endpoint
+de renovação é `<VIDIQ_MCP_URL>/token` e pode ser trocado por `VIDIQ_TOKEN_URL`,
+desde que seja https e do mesmo host.
+
 As tags e hashtags medidas no nicho (spec 006) ficam no perfil do jogo em
 `config/knowledge/series_templates.yaml`: `tags_market` (ordem = prioridade no
 orçamento de 500 caracteres), `hashtags_market` e `shorts_title_hashtags`. A live
@@ -243,7 +272,9 @@ públicos. O fluxo local avalia os metadados e prompts efetivamente preparados.
 
 O executor reserva o custo máximo antes de cada tentativa e compartilha o
 limite de US$ 0,10 por dia em `America/Sao_Paulo` entre os comandos, inclusive
-quando troca de provedor. Respostas validadas são reutilizadas para o mesmo
+quando troca de provedor. O limite vale mesmo sem configuração:
+`DAILY_MARKET_BUDGET_CENTS` ausente ou inválida significa 10 centavos, e só o
+valor `UNLIMITED` tira o teto. Respostas validadas são reutilizadas para o mesmo
 provedor, modelo e entrada.
 
 As credenciais `openai_api_key` e `anthropic_api_key` ficam no SecretProvider.

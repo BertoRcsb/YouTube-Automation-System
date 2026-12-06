@@ -23,6 +23,8 @@ from src.application.services.daily_agent_store import DailyAdvisoryStore
 
 _MARKET_PROVIDER_COST_USD = 0.01
 _MAX_PUBLIC_PROMPT_BYTES = 5600
+# Spec 007 RF-03: the daily ceiling applies even when DAILY_MARKET_BUDGET_CENTS is unset.
+_DEFAULT_DAILY_BUDGET_CENTS = 10.0
 
 # Three-tier model selection: cheap (default), medium (consolidation), premium (explicit only).
 # Each tier maps provider -> {model_id -> (input_rate_per_mtok, output_rate_per_mtok)}.
@@ -46,14 +48,19 @@ _PUBLIC_MODEL_RATES = {
 
 
 def _daily_budget_cents() -> float:
-    """Load daily budget ceiling in cents, or return inf for unlimited."""
+    """Load the daily budget ceiling in cents; only an explicit UNLIMITED returns inf."""
     env = os.getenv("DAILY_MARKET_BUDGET_CENTS", "").strip()
-    if not env or env.upper() == "UNLIMITED":
+    if env.upper() == "UNLIMITED":
         return float("inf")
     try:
-        return float(env)
+        cents = float(env)
     except ValueError:
-        return float("inf")
+        return _DEFAULT_DAILY_BUDGET_CENTS
+    # "inf" and "nan" parse as floats but are not amounts: one would lift the ceiling
+    # and the other would make every comparison against it false.
+    if not math.isfinite(cents) or cents < 0:
+        return _DEFAULT_DAILY_BUDGET_CENTS
+    return cents
 
 
 class Citation(BaseModel):

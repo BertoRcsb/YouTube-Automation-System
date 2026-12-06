@@ -17,14 +17,18 @@ from typing import Any
 from src.application.services.daily_chapters import write_chapters
 from src.application.services.daily_game_events import analyze_game_events
 from src.application.services.daily_media_limits import (
+    AUTO_SHORT_MAX,
+    AUTO_SHORT_MIN,
     CUT_MAX,
     CUT_MIN,
     GAMEPLAY_MAX,
     GAMEPLAY_MIN,
+    OPENING_MAX,
+    OPENING_MIN,
     SHORT_MAX,
     SHORT_MIN,
 )
-from src.application.services.daily_seo import build_media_metadata
+from src.application.services.daily_seo import _profile, build_media_metadata
 from src.application.services.daily_title import niche_title_check
 from src.application.services.learning.ledger_store import write_json_atomic
 from src.application.services.local_content_analysis import run_local_content_analysis
@@ -177,10 +181,23 @@ def _plain(value: Any) -> Any:
 # Selection-only context: changing these must not invalidate the cached analysis
 # (re-transcribing a three-hour live because the owner added a segment).
 _SELECTION_ONLY_CONTEXT = frozenset(
-    {"owner_segments", "owner_cuts", "owner_gameplay", "live_id"}
+    {
+        "owner_segments",
+        "owner_cuts",
+        "owner_gameplay",
+        "owner_gameplay_opening",
+        "live_id",
+        "shorts_limit",
+    }
 )
 
-_ANALYSIS_KEY_FIELDS = ("game", "platform", "enable_whisper")
+_ANALYSIS_KEY_FIELDS = ("game", "platform", "enable_whisper", "language")
+
+
+def _transcript_language(context: dict[str, Any]) -> str:
+    """Whisper language (ISO-639-1): the session's, else the game profile's (pt-BR -> pt)."""
+    declared = context.get("language") or _profile(str(context.get("game") or "")).get("language")
+    return str(declared or "pt-BR").split("-")[0].strip().lower() or "pt"
 
 
 def _analysis(source: dict[str, Any], work_dir: Path, context: dict[str, Any]) -> dict[str, Any]:
@@ -189,6 +206,10 @@ def _analysis(source: dict[str, Any], work_dir: Path, context: dict[str, Any]) -
     digest = str(source["sha256"])
     provider, provider_name, model = _analysis_engine()
     reviewed_only = context.pop("use_reviewed_scenes", False)
+    # Spec 007 RF-05: left to auto-detect, Whisper locks onto the language of the first
+    # speech block and can transcribe a whole live in the wrong one. The language is
+    # keyed, so an analysis cached without it is redone once.
+    context["language"] = _transcript_language(context)
     # Only fields that change what the analysis computes belong in the key; owner
     # edits to hook, details or scenario must not re-transcribe a long live.
     keyed = {k: context.get(k) for k in _ANALYSIS_KEY_FIELDS if context.get(k) is not None}
@@ -383,7 +404,7 @@ def _detect_media_windows(path: Path, duration: float, has_audio: bool) -> list[
 
 
 def _activity_moments(
-    windows: list[dict[str, Any]], duration: float, kind: str
+    windows: list[dict[str, Any]], duration: float, kind: str, *, limit: int | None = None
 ) -> list[dict[str, Any]]:
     """Select chronological footage around measured activity, avoiding long inactive gaps."""
     anchors = [
@@ -394,11 +415,12 @@ def _activity_moments(
         and 0 <= w.get("start", -1) < w.get("end", 0) <= duration
     ]
     anchors.sort(key=lambda w: w["start"])
+    confirming = {"COMBAT", "DEATH", "EXPLOSION", "HUMOR", "FUNNY"}
     semantic_anchors = [w for w in anchors if any(
-        e.get("moment_type") in {"COMBAT", "DEATH", "EXPLOSION", "HUMOR", "FUNNY"}
-        for e in w.get("semantic_events", [])
+        e.get("moment_type") in confirming for e in w.get("semantic_events", [])
     )]
-    if semantic_anchors and kind == "shorts":
+    confirmed = bool(semantic_anchors) and kind == "shorts"
+    if confirmed:
         anchors = semantic_anchors
     maximum = {"shorts": SHORT_MAX, "cuts": CUT_MAX, "gameplay": 1500.0}[kind]
     groups: list[list[dict[str, Any]]] = []
@@ -413,16 +435,34 @@ def _activity_moments(
         groups[-1].append(anchor)
     moments = []
     for group in groups:
-        start = max(0.0, group[0]["start"] - (3 if kind == "shorts" else 15))
-        end = min(duration, group[-1]["end"] + (4 if kind == "shorts" else 20), start + maximum)
-        if end - start < (SHORT_MIN if kind == "shorts" else 15):
+        if confirmed:
+            # Spec 007 RF-09: an automatic Short opens one second before the confirmed
+            # action and lasts 15 to 45 s, however long the confrontation runs.
+            stamp = min(
+                float(e["timestamp"])
+                for e in group[0]["semantic_events"]
+                if e.get("moment_type") in confirming
+            )
+            start = max(0.0, stamp - 1.0)
+            length = min(max(group[-1]["end"] + 4 - start, AUTO_SHORT_MIN), AUTO_SHORT_MAX)
+            end = min(duration, start + length)
+            if end - start < AUTO_SHORT_MIN <= duration:
+                # Event near the end of the source: open earlier instead of dropping it.
+                start = max(0.0, end - AUTO_SHORT_MIN)
+            shortest = AUTO_SHORT_MIN
+        else:
+            stamp = group[0]["start"]
+            start = max(0.0, stamp - (3 if kind == "shorts" else 15))
+            end = min(duration, group[-1]["end"] + (4 if kind == "shorts" else 20), start + maximum)
+            shortest = SHORT_MIN if kind == "shorts" else 15
+        if end - start < shortest:
             continue
         selected = [w for w in group if w["start"] < end]
         moments.append(
             {
                 "start": start,
                 "end": end,
-                "event_timestamp": selected[0]["start"],
+                "event_timestamp": stamp,
                 "transcript_evidence": [],
                 "visual_evidence": [],
                 "semantic_evidence": [
@@ -444,17 +484,27 @@ def _activity_moments(
         )
 
     if kind == "shorts":
+        for moment in moments:
+            # Spec 007 RF-09: the strongest measured window ranks the moment, so a short
+            # burst is not outranked by a longer stretch of lukewarm activity.
+            moment["rank_score"] = max(
+                (w.get("activity_score") or w.get("scene_score") or 0.0
+                 for w in moment["activity_windows"]),
+                default=0.0,
+            )
         shorts = []
         for candidate in sorted(moments, key=lambda m: (
             any(e.get("moment_type") in {"COMBAT", "EXPLOSION", "DEATH"} for e in m["semantic_evidence"]),
-            energy(m),
+            m["rank_score"],
         ), reverse=True):
             if all(
                 candidate["end"] <= other["start"] or candidate["start"] >= other["end"]
                 for other in shorts
             ):
                 shorts.append(candidate)
-            if len(shorts) == 5:
+            # Keep spares beyond a small limit: the ranking may drop one that overlaps
+            # an owner segment or a reviewed scene.
+            if len(shorts) == max(limit or 0, SHORTS_LIMIT):
                 break
         return sorted(shorts, key=lambda candidate: candidate["start"])
 
@@ -754,10 +804,15 @@ def _owner_cut_moments(
     duration: float,
     minimum: float = CUT_MIN,
     maximum: float = CUT_MAX,
+    opening: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """One moment per owner montage; intervals are kept exactly as chosen (spec 003)."""
+    """One moment per owner montage; intervals are kept exactly as chosen (spec 003).
+
+    ``opening`` (spec 007 RF-10) leads the first montage. It may repeat footage of the
+    montage, so it stays out of the overlap check; the edited total still fits ``maximum``.
+    """
     moments = []
-    for group in cuts:
+    for index, group in enumerate(cuts):
         parts = sorted(
             ({"start": float(row["start_s"]), "end": float(row["end_s"])} for row in group),
             key=lambda row: row["start"],
@@ -774,19 +829,37 @@ def _owner_cut_moments(
                 f"montagem fora da fonte ({duration:.0f}s) ou fora de "
                 f"{minimum:.0f}-{maximum:.0f}s: {parts}"
             )
+        lead = None
+        if opening and index == 0:
+            lead = {"start": float(opening["start_s"]), "end": float(opening["end_s"])}
+            length = lead["end"] - lead["start"]
+            if (
+                lead["start"] < 0
+                or lead["end"] > duration
+                or not OPENING_MIN <= length <= OPENING_MAX
+                or total + length > maximum
+            ):
+                raise ValueError(
+                    f"abertura fora da fonte ({duration:.0f}s), fora de "
+                    f"{OPENING_MIN:.0f}-{OPENING_MAX:.0f}s ou montagem acima de "
+                    f"{maximum:.0f}s com ela: {lead}"
+                )
+            total += length
+        segments = [lead, *parts] if lead else parts
         moments.append(
             {
-                "start": parts[0]["start"],
-                "end": parts[-1]["end"],
+                "start": min(row["start"] for row in segments),
+                "end": max(row["end"] for row in segments),
                 "event_timestamp": parts[0]["start"],
                 "moment_source": "owner",
                 "description": "corte escolhido pelo dono",
-                "segments": parts,
+                "segments": segments,
                 "duration_seconds": total,
                 "transcript_evidence": [],
                 "visual_evidence": [],
                 "semantic_evidence": [],
                 "activity_windows": [],
+                **({"opening": lead} if lead else {}),
             }
         )
     return moments
@@ -1197,6 +1270,26 @@ def _mark_low_value(windows: list[dict[str, Any]], low_value_times: list[float])
             window["low_value"] = True
 
 
+def _label_opening_chapter(summary: dict[str, Any]) -> None:
+    """Name the first chapter of an opening-led montage ``Abertura`` (spec 007 RF-10).
+
+    The chapter writer always calls the first mark ``Início``. The text and its evidence
+    report are relabelled together, so the recorded text hash keeps matching the file.
+    """
+    if summary.get("status") != "READY":
+        return
+    text_path, report_path = Path(summary["text_path"]), Path(summary["evidence_path"])
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    if not report.get("chapters"):
+        return
+    report["chapters"][0]["title"] = "Abertura"
+    _, _, later_marks = text_path.read_text(encoding="utf-8").partition("\n")
+    content = f"00:00 Abertura\n{later_marks}".encode()
+    report["text_sha256"] = hashlib.sha256(content).hexdigest()
+    text_path.write_bytes(content)
+    write_json_atomic(report_path, report)
+
+
 def prepare_daily_media(
     *,
     source: dict[str, Any],
@@ -1254,24 +1347,38 @@ def prepare_daily_media(
                 "semantic_evidence": [scene], "transcript_evidence": [],
             })
     if kind == "shorts":
+        # Spec 007 RF-06: Shorts per live come from the post-live policy; five without it.
+        limit = int(context.get("shorts_limit") or SHORTS_LIMIT)
+        # RF-09: owner segments and reviewed scenes go first, as chosen; the automatic
+        # confirmed moments follow, best score first instead of first in the recording.
+        automatic = sorted(
+            _activity_moments(
+                activity_windows, float(source_probe.duration_seconds), kind, limit=limit
+            ),
+            key=lambda moment: moment["rank_score"],
+            reverse=True,
+        )
         moments = _rank_short_moments(
             list(context.get("owner_segments") or []),
             detected,
-            reviewed_shorts + _activity_moments(activity_windows, float(source_probe.duration_seconds), kind),
+            reviewed_shorts + automatic,
             duration=float(source_probe.duration_seconds),
             maximum=maximum,
             transcript=list(analysis.get("transcript_segments") or []),
+            limit=limit,
         )
     elif kind == "cuts" and context.get("owner_cuts"):
         moments = _owner_cut_moments(
             list(context["owner_cuts"]), duration=float(source_probe.duration_seconds)
         )
     elif kind == "gameplay" and context.get("owner_gameplay"):
+        openings = context.get("owner_gameplay_opening") or []
         moments = _owner_cut_moments(
             list(context["owner_gameplay"]),
             duration=float(source_probe.duration_seconds),
             minimum=GAMEPLAY_MIN,
             maximum=GAMEPLAY_MAX,
+            opening=openings[0][0] if openings and openings[0] else None,
         )
     elif activity_windows:
         moments = _activity_moments(activity_windows, float(source_probe.duration_seconds), kind)
@@ -1390,6 +1497,9 @@ def prepare_daily_media(
                 semantic_events=semantic_events,
                 kept_segments=render_segments,
             )
+            if moment.get("opening"):
+                # The opening is the first kept segment, so later marks are already shifted.
+                _label_opening_chapter(chapters["chapters"])
         from src.application.services.daily_research import _utf8_limit
 
         tail = []

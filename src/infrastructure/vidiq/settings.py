@@ -101,6 +101,10 @@ class VidIQSettings:
     oauth_redirect_base: str = field(
         default_factory=lambda: os.getenv("VIDIQ_OAUTH_REDIRECT_BASE", "http://localhost:8889")
     )
+    # Token endpoint used to renew the stored session without a browser. Left
+    # empty it becomes "<mcp_url>/token": vidIQ answers there, not on the host
+    # root the SDK would guess.
+    token_url: str = field(default_factory=lambda: os.getenv("VIDIQ_TOKEN_URL", ""))
     request_timeout_seconds: float = field(default_factory=lambda: _env_float("VIDIQ_REQUEST_TIMEOUT", 60.0))
     job_poll_interval_seconds: float = field(default_factory=lambda: _env_float("VIDIQ_JOB_POLL_INTERVAL", 10.0))
     job_poll_timeout_seconds: float = field(default_factory=lambda: _env_float("VIDIQ_JOB_POLL_TIMEOUT", 900.0))
@@ -108,6 +112,9 @@ class VidIQSettings:
         default_factory=lambda: _parse_known_costs(os.getenv("VIDIQ_KNOWN_COSTS"))
     )
     daily_credit_cap: float = field(default_factory=lambda: _env_float("VIDIQ_DAILY_CREDIT_CAP", 150.0))
+
+    def __post_init__(self) -> None:
+        self.token_url = self.token_url.strip() or f"{self.mcp_url.rstrip('/')}/token"
 
     @property
     def oauth_redirect_uri(self) -> str:

@@ -8,6 +8,7 @@ root wiring and blocker handling.
 from __future__ import annotations
 
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -113,6 +114,75 @@ class TestSecretProviderTokenStorage:
         loaded = await storage.get_tokens()
         assert loaded.access_token == "new"
         assert loaded.refresh_token == "r2"
+
+    async def test_refresh_without_new_refresh_token_keeps_old_and_stamps_time(self):
+        from mcp.shared.auth import OAuthToken
+
+        secrets = FakeSecretProvider()
+        storage = SecretProviderMcpTokenStorage(secrets)
+        await storage.set_tokens(OAuthToken(access_token="old", token_type="Bearer", refresh_token="r1"))
+        before = time.time()
+        # RFC 6749 section 6: a refresh answer may omit the refresh token.
+        await storage.set_tokens(OAuthToken(access_token="new", token_type="Bearer", expires_in=1800))
+
+        loaded = await storage.get_tokens()
+        assert loaded.access_token == "new"
+        assert loaded.refresh_token == "r1"
+        stored = json.loads(secrets.data["vidiq_mcp_oauth_tokens"])
+        assert before <= stored["obtained_at"] <= time.time()
+
+    async def test_stored_json_with_obtained_at_still_loads_as_oauth_token(self):
+        from mcp.shared.auth import OAuthToken
+
+        raw = json.dumps(
+            {
+                "access_token": "at-1",
+                "token_type": "Bearer",
+                "expires_in": 1800,
+                "refresh_token": "rt-1",
+                "obtained_at": 1765000000.5,
+            }
+        )
+        # The SDK model must keep ignoring the extra field, or stored logins stop loading.
+        parsed = OAuthToken.model_validate_json(raw)
+        assert (parsed.access_token, parsed.refresh_token, parsed.expires_in) == ("at-1", "rt-1", 1800)
+
+        secrets = FakeSecretProvider()
+        secrets.data["vidiq_mcp_oauth_tokens"] = raw
+        loaded = await SecretProviderMcpTokenStorage(secrets).get_tokens()
+        assert isinstance(loaded, OAuthToken)
+        assert loaded.access_token == "at-1"
+
+    async def test_token_expires_at_is_obtained_at_plus_expires_in(self):
+        from mcp.shared.auth import OAuthToken
+
+        secrets = FakeSecretProvider()
+        storage = SecretProviderMcpTokenStorage(secrets)
+        before = time.time()
+        await storage.set_tokens(
+            OAuthToken(access_token="at", token_type="Bearer", refresh_token="rt", expires_in=1800)
+        )
+        expires_at = await storage.token_expires_at()
+        assert before + 1800 <= expires_at <= time.time() + 1800
+
+    @pytest.mark.parametrize(
+        "stored",
+        [
+            None,
+            "not-json",
+            "[]",
+            # Stored before obtained_at existed: the age is unknown.
+            json.dumps({"access_token": "at", "token_type": "Bearer", "expires_in": 1800}),
+            # The server did not say how long the token lasts.
+            json.dumps({"access_token": "at", "token_type": "Bearer", "obtained_at": 1765000000.0}),
+        ],
+        ids=["no-token", "not-json", "not-an-object", "no-obtained-at", "no-expires-in"],
+    )
+    async def test_token_expires_at_is_none_when_the_expiry_is_unknown(self, stored):
+        secrets = FakeSecretProvider()
+        if stored is not None:
+            secrets.data["vidiq_mcp_oauth_tokens"] = stored
+        assert await SecretProviderMcpTokenStorage(secrets).token_expires_at() is None
 
 
 # ---------------------------------------------------------------------------

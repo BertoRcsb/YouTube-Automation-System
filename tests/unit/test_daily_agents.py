@@ -338,20 +338,144 @@ async def test_premium_tier_never_selected_automatically(monkeypatch):
         assert adapter_premium.name == provider
 
 
-@pytest.mark.asyncio
-async def test_unlimited_budget_by_default_max_calls_still_caps():
-    """Unlimited budget (default) should not raise errors, but max_calls still limits execution."""
-    import os
+def advisory_reserved_cents(root):
+    attempts = read_json(root / ".daily-advisory.json")["attempts"]
+    return sum(entry["reserved_cents"] for day in attempts.values() for entry in day.values())
 
+
+def fake_advisory_profile(monkeypatch, cost):
+    """Route the advisory profile to a fake provider that reserves ``cost`` dollars per call."""
+
+    async def generate(prompt, max_tokens):
+        sources = json.loads(prompt.split("\nData: ", 1)[1])["sources"]
+        source, quote = next(iter(sources.items()))
+        return response(quote, source)
+
+    async def build(name, *args, **kwargs):
+        backend = adapter(name, response(), cost=cost)
+        backend.generate = generate
+        return backend
+
+    monkeypatch.setenv("DAILY_MARKET_ADVISORY_PROVIDERS", "codex")
+    monkeypatch.delenv("DAILY_MARKET_CONSOLIDATOR", raising=False)
+    monkeypatch.setattr("src.application.services.daily_agents._advisory_adapter", build)
+    monkeypatch.setattr("src.infrastructure.secrets.get_secret_provider", lambda: object())
+    row = {"title": "Public live", "format_evidence": {"format": "live"}}
+    # Yields four market jobs: BR, INTERNATIONAL, public_history and seo.
+    return {
+        "brazilian_references": [row],
+        "international_references": [{**row, "title": "International live"}],
+        "own_history": [{**row, "title": "Own public live", "privacy_status": "public"}],
+    }
+
+
+def test_daily_budget_defaults_to_ten_cents_without_env(monkeypatch):
+    """Spec 007 RF-03/CA-03: the daily ceiling holds even when the env var is missing."""
+    from src.application.services.daily_agents import _daily_budget_cents
+
+    monkeypatch.delenv("DAILY_MARKET_BUDGET_CENTS", raising=False)
+    assert _daily_budget_cents() == 10.0
+
+
+@pytest.mark.parametrize("raw", ["", "   ", "abc", "1,5", "nan", "inf", "1e999", "-1"], ids=repr)
+def test_daily_budget_invalid_value_falls_back_to_ten_cents(monkeypatch, raw):
+    """A typo or a value that is not an amount must never lift the ceiling."""
+    from src.application.services.daily_agents import _daily_budget_cents
+
+    monkeypatch.setenv("DAILY_MARKET_BUDGET_CENTS", raw)
+    assert _daily_budget_cents() == 10.0
+
+
+@pytest.mark.parametrize(
+    ("raw", "cents"),
+    [
+        ("UNLIMITED", float("inf")),
+        ("  unlimited ", float("inf")),
+        ("0", 0.0),
+        ("2.5", 2.5),
+        ("25", 25.0),
+    ],
+)
+def test_daily_budget_honors_explicit_values(monkeypatch, raw, cents):
+    """Only the UNLIMITED keyword lifts the ceiling; zero still means no spend at all."""
+    from src.application.services.daily_agents import _daily_budget_cents
+
+    monkeypatch.setenv("DAILY_MARKET_BUDGET_CENTS", raw)
+    assert _daily_budget_cents() == cents
+
+
+@pytest.mark.asyncio
+async def test_market_enrichment_stops_at_ten_cents_a_day_without_env(monkeypatch, tmp_path):
+    """Two 5-cent calls fill the default ceiling; later calls and commands reserve nothing."""
+    research = fake_advisory_profile(monkeypatch, cost=0.05)
+    monkeypatch.delenv("DAILY_MARKET_BUDGET_CENTS", raising=False)
+
+    market = await enrich_market_analysis(research, root=tmp_path)
+
+    assert sorted(task["status"] for task in market["tasks"]) == [
+        "FALLBACK",
+        "FALLBACK",
+        "VALIDATED",
+        "VALIDATED",
+    ]
+    assert all(
+        task["attempts"] == ["codex:budget_exhausted"]
+        for task in market["tasks"]
+        if task["status"] == "FALLBACK"
+    )
+    assert market["status"] == "PARTIAL"
+    assert market["reserved_cost_usd"] == 0.10
+    assert advisory_reserved_cents(tmp_path) == 10
+
+    # The ceiling is per day and shared: another command on the same day gets nothing.
+    packaging = await enrich_market_analysis(research, root=tmp_path, kinds=("live",))
+    assert packaging["status"] == "FALLBACK"
+    assert packaging["tasks"][0]["attempts"] == ["codex:budget_exhausted"]
+    assert packaging["reserved_cost_usd"] == 0.0
+    assert advisory_reserved_cents(tmp_path) == 10
+
+
+@pytest.mark.asyncio
+async def test_market_enrichment_explicit_unlimited_is_not_capped(monkeypatch, tmp_path):
+    research = fake_advisory_profile(monkeypatch, cost=0.05)
+    monkeypatch.setenv("DAILY_MARKET_BUDGET_CENTS", "UNLIMITED")
+
+    market = await enrich_market_analysis(research, root=tmp_path)
+
+    assert [task["status"] for task in market["tasks"]] == ["VALIDATED"] * 4
+    assert market["reserved_cost_usd"] == 0.20
+    assert advisory_reserved_cents(tmp_path) == 20
+
+
+@pytest.mark.asyncio
+async def test_provider_probe_stops_at_ten_cents_a_day_without_env(monkeypatch, tmp_path):
+    """The probe uses the same default ceiling: one 6-cent call leaves no room for a second."""
+    from src.application.services.daily_agents import probe_advisory_providers
+
+    fake_advisory_profile(monkeypatch, cost=0.06)
+    monkeypatch.delenv("DAILY_MARKET_BUDGET_CENTS", raising=False)
+
+    report = await probe_advisory_providers(tmp_path)
+
+    assert sorted(row["status"] for row in report.values()) == [
+        *["budget_exhausted"] * (len(report) - 1),
+        "validated",
+    ]
+    assert advisory_reserved_cents(tmp_path) == 6
+
+
+@pytest.mark.asyncio
+async def test_explicit_unlimited_budget_max_calls_still_caps(monkeypatch):
+    """Explicit UNLIMITED budget should not raise errors, but max_calls still limits execution."""
     from src.application.services.daily_agents import (
         DailyAgentExecutor,
         _daily_budget_cents,
     )
 
-    # Unset budget env var to get default unlimited
-    os.environ.pop("DAILY_MARKET_BUDGET_CENTS", None)
+    # Unlimited is opt-in since spec 007 (RF-03); the default is 10 cents.
+    monkeypatch.setenv("DAILY_MARKET_BUDGET_CENTS", "UNLIMITED")
     budget = _daily_budget_cents()
-    assert budget == float("inf"), "default budget should be unlimited"
+    assert budget == float("inf"), "explicit UNLIMITED should lift the ceiling"
 
     # Executor should accept infinite budget
     backend = adapter("test", response(), cost=0.01)

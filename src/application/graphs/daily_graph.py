@@ -18,9 +18,13 @@ from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from src.application.services.publication_schedule import assign_slots, channel_schedule
-
-DERIVATIVE_FORMATS = ("shorts", "cuts", "gameplay")
+from src.application.services.publication_schedule import (
+    DERIVATIVE_FORMATS,  # noqa: F401  default formats; re-exported under the same name
+    MIN_LEAD,
+    assign_slots,
+    channel_schedule,
+    post_live_policy,
+)
 
 
 class PostLiveState(TypedDict, total=False):
@@ -39,12 +43,20 @@ class PostLiveState(TypedDict, total=False):
     blockers: list[str]
 
 
-def _taken_slots(store: Any, session_id: str) -> list:
+def _taken_slots(store: Any, session_id: str, leaving: frozenset[str] = frozenset()) -> list:
+    """Slots held by the candidates of every session.
+
+    ``leaving`` names candidates of ``session_id`` that are about to get a new
+    slot: the one they leave is free and must not fill its day (``max_per_day``).
+    """
     from datetime import datetime
 
     taken = []
     for other in store.all():
-        for row in other.get("candidates", {}).values():
+        own = other.get("session_id") == session_id
+        for key, row in other.get("candidates", {}).items():
+            if own and key in leaving:
+                continue
             value = (row.get("release") or {}).get("publish_at")
             if value:
                 try:
@@ -89,6 +101,16 @@ def _publish_in_slots(
     from datetime import UTC, datetime
 
     remote = asyncio.run(occupied()) if ready else {}
+    now = datetime.now(UTC)
+
+    def still_ahead(value: str) -> bool:
+        # Spec 007 RF-08: a slot that passed (or is closer than MIN_LEAD) is never
+        # reused; an unreadable or naive value also asks for a new slot.
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00")) - now >= MIN_LEAD
+        except (AttributeError, TypeError, ValueError):
+            return False
+
     slots = {}
     pending = []
     for key, kind in ready:
@@ -96,16 +118,19 @@ def _publish_in_slots(
         existing_id = row.get("existing_video_id") or row.get("result", {}).get("video_id")
         existing_time = remote.get(existing_id)
         previous = (row.get("release") or {}).get("publish_at")
-        if existing_time and existing_time > datetime.now(UTC):
+        if existing_time and existing_time > now:
             slots[key] = existing_time.isoformat()
-        elif previous and row.get("order_id"):
+        elif previous and row.get("order_id") and still_ahead(previous):
             slots[key] = previous
         else:
             pending.append((key, kind))
     assigned = assign_slots(
         [kind for _, kind in pending],
         live_day=date.fromisoformat(data["date"]),
-        taken=[*_taken_slots(store, session_id), *remote.values()],
+        taken=[
+            *_taken_slots(store, session_id, frozenset(key for key, _ in pending)),
+            *remote.values(),
+        ],
         schedule=schedule,
     )
     slots.update({pending[i][0]: when.isoformat() for i, _, when in assigned})
@@ -127,6 +152,11 @@ def _publish_in_slots(
         time.sleep(resume_delay)
         again = run(key)
         result["results"][key] = (again.get("results") or {}).get(key, result["results"][key])
+        if again.get("tarefas_studio"):
+            # The first pass listed no Studio task for a candidate that was still pending.
+            result["tarefas_studio"] = [
+                *(result.get("tarefas_studio") or []), *again["tarefas_studio"]
+            ]
     return {"publish": result, "slots": slots}
 
 
@@ -138,6 +168,10 @@ def build_post_live_graph(
     schedule: dict | None = None,
 ):
     store = workflow.store
+    # Spec 007 RF-06: the schedule file says which formats this chain prepares
+    # and publishes; without its `post_live` key, DERIVATIVE_FORMATS stand.
+    # Read before any node runs, so a bad policy stops the order before `finish`.
+    policy = post_live_policy(schedule)
 
     def node_finish(state: PostLiveState) -> dict:
         result = workflow.finish(
@@ -185,9 +219,11 @@ def build_post_live_graph(
         return "media" if state.get("finish", {}).get("source") else "blocked"
 
     def node_media(state: PostLiveState) -> dict:
+        limit = policy["shorts_per_live"]
         return {
             "media": workflow.prepare_media(
-                state["session_id"], kinds=DERIVATIVE_FORMATS, sources=(), required_studio=()
+                state["session_id"], kinds=policy["formats"], sources=(), required_studio=(),
+                **({} if limit is None else {"shorts_limit": limit}),
             )
         }
 
@@ -215,7 +251,7 @@ def build_post_live_graph(
 
     def node_publish(state: PostLiveState) -> dict:
         return publish_in_slots(workflow, state["session_id"], publication_factory(),
-                                kinds=DERIVATIVE_FORMATS, wait_seconds=state.get("wait_seconds", 120),
+                                kinds=policy["formats"], wait_seconds=state.get("wait_seconds", 120),
                                 schedule=schedule)
 
     def node_blocked(state: PostLiveState) -> dict:

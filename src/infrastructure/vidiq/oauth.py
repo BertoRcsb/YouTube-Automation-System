@@ -1,14 +1,25 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
+import os
+import tempfile
+import time
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 import structlog
 
 from src.application.ports.secret_provider import SecretProvider
 from src.infrastructure.vidiq.settings import VidIQSettings
-from src.infrastructure.vidiq.token_storage import SecretProviderMcpTokenStorage
+from src.infrastructure.vidiq.token_storage import (
+    SecretProviderMcpTokenStorage,
+    parse_stored_tokens,
+)
 
 OAuthClientProvider: Any
 OAuthClientMetadata: Any
@@ -24,6 +35,10 @@ except Exception as exc:  # pragma: no cover - dependency wiring validated at ru
     _MCP_IMPORT_ERROR = exc
 
 logger = structlog.get_logger(__name__)
+
+# A stored session is renewed this long before its access token expires.
+REFRESH_MARGIN_SECONDS = 300.0
+_LOCK_POLL_SECONDS = 0.1
 
 
 class VidIQAuthRequiredError(Exception):
@@ -115,21 +130,29 @@ def build_oauth_provider(
     interactive: bool = False,
     callback_server: OAuthCallbackServer | None = None,
     on_authorization_url=None,
+    on_auth_required: Callable[[], None] | None = None,
 ):
     """Build the SDK OAuthClientProvider for the vidIQ MCP server.
 
     Non-interactive contexts (worker, doctor) refuse to open a browser
     flow and raise VidIQAuthRequiredError so callers can report
-    AUTH_REQUIRED instead of hanging.
+    AUTH_REQUIRED instead of hanging. ``on_auth_required`` is called just
+    before that refusal: the SDK transport hides the exception behind a
+    cancellation of its caller, so the client cannot learn it otherwise.
     """
     if OAuthClientProvider is None:
         raise RuntimeError(f"MCP SDK unavailable: {_MCP_IMPORT_ERROR}")
 
     storage = SecretProviderMcpTokenStorage(secret_provider)
 
+    def auth_required() -> VidIQAuthRequiredError:
+        if on_auth_required is not None:
+            on_auth_required()
+        return VidIQAuthRequiredError("VIDIQ_AUTH_REQUIRED")
+
     async def redirect_handler(authorization_url: str) -> None:
         if not interactive:
-            raise VidIQAuthRequiredError("VIDIQ_AUTH_REQUIRED")
+            raise auth_required()
         if on_authorization_url is not None:
             result = on_authorization_url(authorization_url)
             if asyncio.iscoroutine(result):
@@ -139,7 +162,7 @@ def build_oauth_provider(
 
     async def callback_handler() -> tuple[str, str | None]:
         if not interactive or callback_server is None:
-            raise VidIQAuthRequiredError("VIDIQ_AUTH_REQUIRED")
+            raise auth_required()
         return await callback_server.wait_for_callback()
 
     metadata = OAuthClientMetadata.model_validate(
@@ -159,3 +182,117 @@ def build_oauth_provider(
         redirect_handler=redirect_handler,
         callback_handler=callback_handler,
     )
+
+
+def _expires_soon(expires_at: float | None) -> bool:
+    return expires_at is None or expires_at - time.time() < REFRESH_MARGIN_SECONDS
+
+
+def _is_trusted_token_url(token_url: str, mcp_url: str) -> bool:
+    """The refresh token only ever travels over https to the MCP server's own host."""
+    try:
+        # Parsed by httpx itself: the host checked here is the host it connects to.
+        token, mcp = httpx.URL(token_url), httpx.URL(mcp_url)
+    except httpx.InvalidURL:
+        return False
+    return token.scheme == "https" and bool(token.host) and token.host == mcp.host
+
+
+@asynccontextmanager
+async def _refresh_lock(timeout: float) -> AsyncIterator[None]:
+    """Hold the cross-process renewal lock, waiting at most ``timeout`` seconds.
+
+    Two renewals at once would spend the same refresh token twice, and a server
+    that rotates refresh tokens rejects the second one.
+    """
+    path = Path(tempfile.gettempdir()) / f"vidiq-mcp-token-refresh-{os.getuid()}.lock"
+    deadline = time.monotonic() + timeout
+    with path.open("a") as handle:
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("vidIQ token renewal lock is busy") from None
+                # Polled, never blocking: a blocking flock would freeze the event
+                # loop and deadlock two renewals running on the same loop.
+                await asyncio.sleep(_LOCK_POLL_SECONDS)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+async def refresh_stored_tokens(
+    secret_provider: SecretProvider,
+    settings: VidIQSettings,
+    *,
+    force: bool = False,
+    http_client: httpx.AsyncClient | None = None,
+) -> str:
+    """Renew the stored vidIQ session with its refresh token, without a browser.
+
+    Returns ``FRESH`` (more than five minutes left, nothing is sent),
+    ``REFRESHED``, ``NO_REFRESH_TOKEN`` or ``FAILED``. ``force`` renews even a
+    token that still looks fresh. The stored token is only ever replaced by a
+    valid answer, and neither tokens nor response bodies are logged.
+    """
+    storage = SecretProviderMcpTokenStorage(secret_provider)
+    seen_expiry = await storage.token_expires_at()
+    if not force and not _expires_soon(seen_expiry):
+        return "FRESH"
+    if not _is_trusted_token_url(settings.token_url, settings.mcp_url):
+        logger.warning("vidiq_oauth_refresh_refused", reason="token_url_not_https_on_mcp_host")
+        return "FAILED"
+    try:
+        async with _refresh_lock(settings.request_timeout_seconds):
+            expiry = await storage.token_expires_at()
+            if expiry != seen_expiry and not _expires_soon(expiry):
+                # Another process renewed while this one waited for the lock.
+                return "FRESH"
+            return await _request_new_tokens(storage, settings, http_client)
+    except Exception as exc:
+        # Best effort: the caller goes on with the token that is already stored.
+        logger.warning("vidiq_oauth_refresh_failed", reason=type(exc).__name__)
+        return "FAILED"
+
+
+async def _request_new_tokens(
+    storage: SecretProviderMcpTokenStorage,
+    settings: VidIQSettings,
+    http_client: httpx.AsyncClient | None,
+) -> str:
+    tokens = await storage.get_tokens()
+    if tokens is None or not tokens.refresh_token:
+        return "NO_REFRESH_TOKEN"
+    client_info = await storage.get_client_info()
+    if client_info is None or not client_info.client_id:
+        logger.warning("vidiq_oauth_refresh_failed", reason="client_info_missing")
+        return "FAILED"
+
+    form = {
+        "grant_type": "refresh_token",
+        "refresh_token": tokens.refresh_token,
+        "client_id": client_info.client_id,
+        "resource": settings.mcp_url,
+    }
+    client = http_client or httpx.AsyncClient(timeout=settings.request_timeout_seconds)
+    try:
+        # Never followed: a redirect could carry the refresh token to another host.
+        response = await client.post(settings.token_url, data=form, follow_redirects=False)
+    finally:
+        if http_client is None:
+            await client.aclose()
+
+    if response.status_code != 200:
+        logger.warning("vidiq_oauth_refresh_failed", status_code=response.status_code)
+        return "FAILED"
+    renewed = parse_stored_tokens(response.text)
+    if renewed is None or not renewed.access_token:
+        logger.warning("vidiq_oauth_refresh_failed", reason="invalid_token_response")
+        return "FAILED"
+    # Stored before anything else: a rotated refresh token that is not saved is lost.
+    await storage.set_tokens(renewed)
+    logger.info("vidiq_oauth_refreshed")
+    return "REFRESHED"

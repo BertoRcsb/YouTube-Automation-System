@@ -13,6 +13,7 @@ import os
 import re
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
+from datetime import UTC, datetime
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -445,4 +446,72 @@ def run_daily_studio(
     return results
 
 
-__all__ = ["plan_daily_studio", "run_daily_studio"]
+def _public_since(
+    session: Mapping[str, Any], row: Mapping[str, Any], now: datetime
+) -> datetime | None:
+    """When a published candidate became public; None while private or unknown."""
+    status = (row.get("result") or {}).get("status")
+    try:
+        if status == "SCHEDULED":
+            scheduled = str((row.get("release") or {}).get("publish_at"))
+            when = datetime.fromisoformat(scheduled.replace("Z", "+00:00"))
+            # Until its schedule the video is private and the Studio does not offer it.
+            return when if when <= now else None
+        if status == "PUBLISHED":
+            # Made public at once: the session day is the closest date on record.
+            return datetime.fromisoformat(str(session.get("date"))).replace(tzinfo=UTC)
+    except (TypeError, ValueError):  # unreadable or naive timestamp
+        return None
+    return None
+
+
+def related_video_tasks(
+    shorts: Sequence[Mapping[str, Any]],
+    *,
+    sessions: Sequence[Mapping[str, Any]] = (),
+    now: datetime | None = None,
+) -> list[dict]:
+    """Manual Studio task "Vídeo relacionado" for each published Short.
+
+    ``shorts`` rows carry ``candidate_id``, the Short's ``video_id`` and its
+    source ``live_id``. The target is the most recent ``gameplay`` candidate
+    already public in ``sessions`` (the weekly video); without one, the source
+    live of each Short. Pure: nothing is written and no input is changed.
+    """
+    now = now or datetime.now(UTC)
+    weekly: tuple[datetime, str, Any] | None = None
+    for session in sessions:
+        for row in (session.get("candidates") or {}).values():
+            if row.get("kind") != "gameplay":
+                continue
+            video_id = str((row.get("result") or {}).get("video_id") or "")
+            since = _public_since(session, row, now)
+            if since and _VIDEO_ID.fullmatch(video_id) and (weekly is None or since > weekly[0]):
+                weekly = (since, video_id, row.get("title"))
+    tasks: list[dict] = []
+    for short in shorts:
+        video_id = str(short.get("video_id") or "")
+        target = weekly[1] if weekly else str(short.get("live_id") or "")
+        if not _VIDEO_ID.fullmatch(video_id) or not _VIDEO_ID.fullmatch(target):
+            continue
+        edit_url = f"https://studio.youtube.com/video/{video_id}/edit"
+        related_url = f"https://youtu.be/{target}"
+        label = "o vídeo da semana mais recente" if weekly else "a live de origem"
+        tasks.append(
+            {
+                "task": "Vídeo relacionado",
+                "candidate_id": short.get("candidate_id"),
+                "video_id": video_id,
+                "edit_url": edit_url,
+                "related_video_id": target,
+                "related_video_url": related_url,
+                "related_video_title": weekly[2] if weekly else None,
+                "target": "weekly_video" if weekly else "source_live",
+                "manual_task": "Definir o vídeo relacionado do Short no YouTube Studio "
+                f"({edit_url}): {related_url} ({label}).",
+            }
+        )
+    return tasks
+
+
+__all__ = ["plan_daily_studio", "related_video_tasks", "run_daily_studio"]

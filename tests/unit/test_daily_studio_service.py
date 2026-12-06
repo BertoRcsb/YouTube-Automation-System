@@ -2,9 +2,15 @@ from __future__ import annotations
 
 import hashlib
 import tempfile
+from copy import deepcopy
+from datetime import UTC, datetime
 from pathlib import Path
 
-from src.application.services.daily_studio import plan_daily_studio, run_daily_studio
+from src.application.services.daily_studio import (
+    plan_daily_studio,
+    related_video_tasks,
+    run_daily_studio,
+)
 
 VIDEO = "abcdefghijk"
 LIVE = "lmnopqrstuv"
@@ -426,3 +432,113 @@ def test_invalid_target_video_id_is_rejected_before_adapter_calls():
     else:
         raise AssertionError("invalid video ID must fail")
     assert adapter.calls == []
+
+
+# Spec 007 RF-11: manual "Vídeo relacionado" task for each published Short.
+WEEKLY = "wwwwwwwwwww"
+NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
+SHORTS = [{"candidate_id": "short-1", "video_id": VIDEO, "live_id": LIVE}]
+
+
+def _gameplay(video_id, status, publish_at=None, title="Vídeo da semana"):
+    return {
+        "kind": "gameplay",
+        "title": title,
+        "result": {"status": status, "video_id": video_id},
+        "release": {"publish_at": publish_at},
+    }
+
+
+def _session(date, **candidates):
+    return {"session_id": f"{date}-1", "date": date, "candidates": candidates}
+
+
+def test_related_video_tasks_point_shorts_to_the_weekly_video():
+    """CA-11: the edit link of the Short and the most recent gameplay that is already public."""
+    sessions = [
+        _session(
+            "2026-12-12",
+            weekly=_gameplay(WEEKLY, "SCHEDULED", "2026-12-13T20:00:00+00:00", "Semana 2"),
+            # A newer cut is not the weekly video: only gameplay is a target.
+            cut={
+                "kind": "cuts",
+                "result": {"status": "SCHEDULED", "video_id": "ccccccccccc"},
+                "release": {"publish_at": "2026-12-14T10:00:00+00:00"},
+            },
+        ),
+        _session(
+            "2026-12-05",
+            old=_gameplay("ooooooooooo", "SCHEDULED", "2026-12-06T20:00:00Z", "Semana 1"),
+        ),
+        # Scheduled for next Sunday: still private, the Studio does not offer it yet.
+        _session(
+            "2026-12-19",
+            coming=_gameplay("nnnnnnnnnnn", "SCHEDULED", "2026-12-20T20:00:00+00:00", "Semana 3"),
+        ),
+    ]
+    before = deepcopy((SHORTS, sessions))
+
+    tasks = related_video_tasks(SHORTS, sessions=sessions, now=NOW)
+
+    edit_url = f"https://studio.youtube.com/video/{VIDEO}/edit"
+    assert tasks == [
+        {
+            "task": "Vídeo relacionado",
+            "candidate_id": "short-1",
+            "video_id": VIDEO,
+            "edit_url": edit_url,
+            "related_video_id": WEEKLY,
+            "related_video_url": f"https://youtu.be/{WEEKLY}",
+            "related_video_title": "Semana 2",
+            "target": "weekly_video",
+            "manual_task": tasks[0]["manual_task"],
+        }
+    ]
+    assert edit_url in tasks[0]["manual_task"]
+    assert f"https://youtu.be/{WEEKLY}" in tasks[0]["manual_task"]
+    assert "vídeo da semana" in tasks[0]["manual_task"]
+    assert (SHORTS, sessions) == before  # pure: the inputs are untouched
+
+
+def test_related_video_tasks_fall_back_to_the_source_live():
+    """Without a public gameplay the Short points to its source live, as before."""
+    sessions = [
+        _session(
+            "2026-12-12",
+            private=_gameplay("ppppppppppp", "VERIFIED"),  # kept private (no thumbnail yet)
+            coming=_gameplay("nnnnnnnnnnn", "SCHEDULED", "2026-12-20T20:00:00+00:00"),
+            pending=_gameplay("eeeeeeeeeee", "PENDENTE", "2026-12-01T20:00:00+00:00"),
+            unreadable=_gameplay("uuuuuuuuuuu", "SCHEDULED", "domingo"),
+            naive=_gameplay("aaaaaaaaaaa", "SCHEDULED", "2026-12-01T20:00:00"),
+            no_video=_gameplay(None, "PUBLISHED"),
+        )
+    ]
+    for known in ([], sessions):
+        (task,) = related_video_tasks(SHORTS, sessions=known, now=NOW)
+        assert task["related_video_id"] == LIVE
+        assert task["related_video_url"] == f"https://youtu.be/{LIVE}"
+        assert task["related_video_title"] is None
+        assert task["target"] == "source_live"
+        assert "live de origem" in task["manual_task"]
+
+
+def test_gameplay_made_public_at_once_counts_from_its_session_day():
+    sessions = [
+        _session("2026-12-06", old=_gameplay("ooooooooooo", "SCHEDULED", "2026-12-06T20:00:00Z")),
+        _session("2026-12-12", direct=_gameplay(WEEKLY, "PUBLISHED", None, "Direto")),
+    ]
+    (task,) = related_video_tasks(SHORTS, sessions=sessions, now=NOW)
+    assert (task["related_video_id"], task["related_video_title"]) == (WEEKLY, "Direto")
+
+
+def test_related_video_tasks_list_one_task_per_short_with_a_video():
+    shorts = [
+        {"candidate_id": "short-1", "video_id": VIDEO, "live_id": LIVE},
+        {"candidate_id": "not-uploaded", "video_id": None, "live_id": LIVE},
+        {"candidate_id": "no-target", "video_id": "zzzzzzzzzzz", "live_id": None},
+        {"candidate_id": "short-2", "video_id": "yyyyyyyyyyy", "live_id": LIVE},
+    ]
+    tasks = related_video_tasks(shorts, now=NOW)
+    assert [task["candidate_id"] for task in tasks] == ["short-1", "short-2"]
+    assert tasks[1]["edit_url"] == "https://studio.youtube.com/video/yyyyyyyyyyy/edit"
+    assert related_video_tasks([], sessions=[], now=NOW) == []

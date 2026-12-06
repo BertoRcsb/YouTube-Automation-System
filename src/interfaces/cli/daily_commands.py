@@ -19,6 +19,8 @@ from src.application.services.daily_media_limits import (
     CUT_MIN,
     GAMEPLAY_MAX,
     GAMEPLAY_MIN,
+    OPENING_MAX,
+    OPENING_MIN,
     SHORT_MAX,
     SHORT_MIN,
 )
@@ -134,6 +136,34 @@ def parse_cuts(
     return cuts
 
 
+def parse_opening(value: str | None, montages: list[list[dict]]) -> dict | None:
+    """Owner-chosen opening of the gameplay montage (`--abertura A-B`, spec 007 RF-10).
+
+    It leads the montage and may repeat one of its moments, so it is not checked for
+    overlap; only its own length and the edited total are bound.
+    """
+    if not value:
+        return None
+    if len(montages) != 1:
+        raise DailySessionError(
+            "Use --abertura somente junto de --gameplay, com uma única gameplay."
+        )
+    if value.count("-") != 1:
+        raise DailySessionError(f"Abertura inválida: {value!r}. Use HH:MM:SS-HH:MM:SS.")
+    start, end = (_timestamp(part) for part in value.split("-"))
+    length = end - start
+    if not OPENING_MIN <= length <= OPENING_MAX:
+        raise DailySessionError(
+            f"A abertura {value!r} precisa ter de {OPENING_MIN:.0f} a {OPENING_MAX:.0f} s."
+        )
+    total = length + sum(row["end_s"] - row["start_s"] for row in montages[0])
+    if total > GAMEPLAY_MAX:
+        raise DailySessionError(
+            f"A gameplay com a abertura soma {total:.0f}s; o máximo é {GAMEPLAY_MAX:.0f}s."
+        )
+    return {"start_s": start, "end_s": end}
+
+
 def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
     original = " ".join(phrase.strip().rstrip(".!?").split())
     normalized = _fold(original)
@@ -210,6 +240,8 @@ def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
     }
     if normalized in social_orders:
         return social_orders[normalized], (), {}
+    if normalized == "medir o canal":
+        return "measure", (), {}
     if normalized == "publicar":
         return "publish", (), {}
     raise DailySessionError("Ordem diária não reconhecida. Consulte `daily --help`.")
@@ -298,6 +330,11 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
     help="Gameplay escolhida em `preparar a gameplay`: HH:MM:SS-HH:MM:SS[,...] (20 a 25 min).",
 )
 @click.option(
+    "--abertura",
+    "opening_spec",
+    help="Abertura da `--gameplay`: HH:MM:SS-HH:MM:SS (8 a 15 s); pode repetir um momento dela.",
+)
+@click.option(
     "--reabrir",
     "reopen",
     is_flag=True,
@@ -375,6 +412,7 @@ def daily(
     segments,
     cuts_spec,
     gameplay_spec,
+    opening_spec,
     reopen,
     foco,
     partes,
@@ -403,7 +441,8 @@ def daily(
     Ordens: preparar a live [sobre <jogo>], o cenário de hoje é <texto>, live ativa, live finalizada (encadeia VOD, derivados e publicação agendada),
     preparar os shorts, preparar os cortes, preparar a gameplay,
     preparar a gameplay gigante --partes <sessão>,<sessão>, publicar,
-    publicar nas redes, usar o vidIQ para otimização máxima, anexar thumbnail e status.
+    publicar nas redes, usar o vidIQ para otimização máxima, anexar thumbnail,
+    medir o canal (só leitura no canal) e status.
     """
     if not structlog.is_configured():
         structlog.configure(logger_factory=lambda *_: structlog.PrintLogger(file=sys.stderr))
@@ -454,6 +493,7 @@ def daily(
         owner_gameplay = parse_cuts(
             gameplay_spec, minimum=GAMEPLAY_MIN, maximum=GAMEPLAY_MAX, label="gameplay"
         )
+        owner_opening = parse_opening(opening_spec, owner_gameplay)
         if (privacy or publish_at) and action != "publish":
             raise DailySessionError("Use --privacy e --publish-at com `publicar`.")
         if candidate_id and action not in {"attach", "publish"}:
@@ -486,6 +526,9 @@ def daily(
         if action == "optimize":
             result = _optimize(store, channel, updates["video_id"], game, source, wait_seconds)
             _emit(result)
+            return
+        if action == "measure":
+            _emit(_measure(storage, channel))
             return
         if action == "trim":
             from src.application.services.daily_studio import plan_daily_studio
@@ -564,6 +607,12 @@ def daily(
                 workflow.set_owner_cuts(selected, owner_cuts)
             if owner_gameplay:
                 workflow.set_owner_cuts(selected, owner_gameplay, key="owner_gameplay")
+                # A new montage never inherits the opening chosen for an earlier one.
+                workflow.set_owner_cuts(
+                    selected,
+                    [[owner_opening]] if owner_opening else [],
+                    key="owner_gameplay_opening",
+                )
             if action == "status":
                 result = store.load(selected)
             elif action == "context":
@@ -631,6 +680,46 @@ def daily(
         _emit(result)
     except (ValueError, RuntimeError, OSError) as exc:
         raise click.ClickException(str(exc)) from exc
+
+
+class _UnavailableClient:
+    """Stands in for a YouTube client that could not be built: its first read says why."""
+
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
+    async def get_authenticated_channel(self):
+        raise self._error
+
+
+def _measure(storage: Path, channel: str) -> dict:
+    """`medir o canal`: reads the channel and Analytics; writes only the local learning ledgers.
+
+    Never runs inside another order. An unavailable login or Analytics becomes a
+    partial status with the scoreboard of what is already recorded, never an error.
+    """
+    from src.application.services.learning.age_metrics import measure_channel
+
+    async def run() -> dict:
+        analytics = None
+        try:
+            client = await _read_client()
+        except Exception as exc:  # e.g. an expired login: reported as a failed channel read
+            client = _UnavailableClient(exc)
+        else:
+            try:
+                from src.infrastructure.youtube.youtube_analytics_client import (
+                    YouTubeAnalyticsClient,
+                )
+
+                analytics = YouTubeAnalyticsClient(client.credentials)
+            except Exception:  # reported by the service as a partial measurement
+                pass
+        return await measure_channel(
+            client, analytics, channel_id=channel, base_dir=storage / "learning"
+        )
+
+    return asyncio.run(run())
 
 
 def _gigante(

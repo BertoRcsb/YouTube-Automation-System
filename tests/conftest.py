@@ -26,6 +26,25 @@ def _test_database_url() -> str:
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _session_storage_path(tmp_path_factory):
+    """Point STORAGE_PATH at a temporary folder so no test falls back to the real ./storage."""
+    with pytest.MonkeyPatch.context() as patcher:
+        patcher.setenv("STORAGE_PATH", str(tmp_path_factory.mktemp("storage")))
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _test_storage_path(request, monkeypatch):
+    """Give a test that owns a tmp_path its storage root inside it.
+
+    Keeps those tests isolated from each other and lands where the cwd-relative
+    default ("./storage") did for tests that call monkeypatch.chdir(tmp_path).
+    """
+    if "tmp_path" in request.fixturenames:
+        monkeypatch.setenv("STORAGE_PATH", str(request.getfixturevalue("tmp_path") / "storage"))
+
+
 @pytest.fixture
 def mock_secret_provider():
     """Mock secret provider for tests."""

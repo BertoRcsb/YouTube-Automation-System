@@ -689,3 +689,51 @@ def test_short_cover_refusal_never_blocks_the_short(tmp_path, monkeypatch):
     assert result["short_cover"]["applied"] is False
     assert "403" in result["short_cover"]["error"]
     assert "Studio" in result["short_cover"]["manual_task"]
+
+
+def test_candidate_upload_carries_the_language_the_package_declares(tmp_path, monkeypatch):
+    """Spec 007 RF-04: pt-BR declared in the package goes out with the upload itself."""
+    store, state = _make_store(tmp_path, ended=True, live_id=LIVE_ID)
+    client = FakeYouTubeClient(completed_broadcasts=[_owned_completed_live()])
+    service = _install_service(monkeypatch, store, client)
+    package_path, package = _write_candidate_package(tmp_path, state, final_privacy="private")
+    assert package["default_language"] == package["default_audio_language"] == "pt-BR"
+    order_id = service.register_candidate(
+        channel_id=CHANNEL, session_id=SESSION, live_id=LIVE_ID, package_path=str(package_path)
+    )
+
+    result = service.publish_candidate(order_id=order_id, session_id=SESSION)
+
+    assert result["status"] == "VERIFIED"
+    uploaded = client.videos[REMOTE_VIDEO_ID]
+    assert (uploaded["default_language"], uploaded["default_audio_language"]) == ("pt-BR", "pt-BR")
+    # Sent with the upload: no metadata patch was needed to fix the language afterwards.
+    assert not any(event[0] == "update_video_metadata" for event in client.events)
+
+
+def test_manual_studio_belongs_to_the_result_and_never_to_the_package_hash(tmp_path, monkeypatch):
+    """Spec 007 RF-11: the Studio hints of a Short are outside the authorized package."""
+    store, state = _make_store(tmp_path, ended=True, live_id=LIVE_ID)
+    client = FakeYouTubeClient(remote_duration=42, completed_broadcasts=[_owned_completed_live()])
+    service = _install_service(monkeypatch, store, client)
+    package_path, _ = _write_candidate_package(tmp_path, state, kind="shorts")
+    package = json.loads(package_path.read_text())
+    package["report"]["quality"]["ffprobe"].update(width=1080, height=1920)
+    package["studio_policy"] = "manual"  # what the daily workflow always sends
+    package_path.write_text(json.dumps(package))
+    authorized = package_path.read_bytes()
+    order_id = service.register_candidate(
+        channel_id=CHANNEL, session_id=SESSION, live_id=LIVE_ID, package_path=str(package_path)
+    )
+
+    result = service.publish_candidate(order_id=order_id, session_id=SESSION)
+
+    assert result["status"] == "PUBLISHED"
+    assert result["manual_studio"] == {
+        "edit_url": f"https://studio.youtube.com/video/{REMOTE_VIDEO_ID}/edit",
+        "related_video_id": LIVE_ID,
+    }
+    record, raw = service.ledger.load_package(order_id)
+    assert package_path.read_bytes() == authorized
+    assert record["payload_sha256"] == hashlib.sha256(authorized).hexdigest()
+    assert "manual_studio" not in json.loads(raw)

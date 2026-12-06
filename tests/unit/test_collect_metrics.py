@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -125,7 +126,7 @@ class TestCollectMetricsUseCase:
     """Tests for CollectMetricsUseCase."""
 
     @pytest.mark.asyncio
-    async def test_processes_single_batch_correctly(self):
+    async def test_processes_single_batch_correctly(self, tmp_path: Path):
         """Test that a single batch is processed and counts are correct."""
         # Setup
         analytics = FakeAnalyticsPort()
@@ -150,7 +151,11 @@ class TestCollectMetricsUseCase:
 
         # Execute
         result = await use_case.execute(
-            channel_id=channel_id, days=28, video_ids=None, throttle_qps=1.0
+            channel_id=channel_id,
+            days=28,
+            video_ids=None,
+            throttle_qps=1.0,
+            storage_path=str(tmp_path),
         )
 
         # Assert
@@ -248,7 +253,45 @@ class TestCollectMetricsUseCase:
         assert data["period_end"]
 
     @pytest.mark.asyncio
-    async def test_throttle_sleep_between_batches(self):
+    async def test_default_storage_follows_storage_path_env(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Test that execute() without storage_path writes under STORAGE_PATH."""
+        # Setup
+        env_storage = tmp_path / "env"
+        # A regression to the literal "./storage" default lands in tmp_path, never in the repo
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("STORAGE_PATH", str(env_storage))
+        analytics = FakeAnalyticsPort()
+        metrics_repo = FakeMetricsRepository()
+        video_repo = FakeVideoRepository(
+            videos=[
+                Video(
+                    channel_id=UUID("11111111-1111-1111-1111-111111111111"),
+                    youtube_video_id="env_vid",
+                    title=Title("Env Video"),
+                ),
+            ]
+        )
+
+        use_case = CollectMetricsUseCase(analytics, metrics_repo, video_repo)
+        channel_id = UUID("11111111-1111-1111-1111-111111111111")
+
+        # Execute
+        result = await use_case.execute(
+            channel_id=channel_id, days=28, video_ids=None, throttle_qps=1.0
+        )
+
+        # Assert
+        assert result["snapshots"] == 1
+        assert (env_storage / "analytics" / "env_vid" / "snapshots.jsonl").is_file()
+        ledger_file = env_storage / "learning" / "video_performance.json"
+        assert ledger_file.is_file()
+        assert "env_vid:views" in json.loads(ledger_file.read_text(encoding="utf-8"))
+        assert not (tmp_path / "storage").exists()
+
+    @pytest.mark.asyncio
+    async def test_throttle_sleep_between_batches(self, tmp_path: Path):
         """Test that asyncio.sleep is called between batches."""
         # Setup
         analytics = FakeAnalyticsPort()
@@ -275,6 +318,7 @@ class TestCollectMetricsUseCase:
                 days=28,
                 video_ids=None,
                 throttle_qps=1.0,
+                storage_path=str(tmp_path),
             )
 
         # Assert
@@ -283,7 +327,7 @@ class TestCollectMetricsUseCase:
         mock_sleep.assert_called_with(1.0)
 
     @pytest.mark.asyncio
-    async def test_multiple_batches(self):
+    async def test_multiple_batches(self, tmp_path: Path):
         """Test that multiple batches are processed correctly."""
         # Setup - create 120 videos to force 3 batches
         videos = [
@@ -303,7 +347,11 @@ class TestCollectMetricsUseCase:
 
         # Execute
         result = await use_case.execute(
-            channel_id=channel_id, days=28, video_ids=None, throttle_qps=1.0
+            channel_id=channel_id,
+            days=28,
+            video_ids=None,
+            throttle_qps=1.0,
+            storage_path=str(tmp_path),
         )
 
         # Assert
@@ -313,7 +361,7 @@ class TestCollectMetricsUseCase:
         assert analytics.call_count == 3
 
     @pytest.mark.asyncio
-    async def test_batch_failure_does_not_stop_processing(self):
+    async def test_batch_failure_does_not_stop_processing(self, tmp_path: Path):
         """Test that a failure in one batch doesn't prevent other batches from processing."""
         # Setup - fail on first batch (batch index 0)
         videos = [
@@ -333,7 +381,11 @@ class TestCollectMetricsUseCase:
 
         # Execute
         result = await use_case.execute(
-            channel_id=channel_id, days=28, video_ids=None, throttle_qps=1.0
+            channel_id=channel_id,
+            days=28,
+            video_ids=None,
+            throttle_qps=1.0,
+            storage_path=str(tmp_path),
         )
 
         # Assert
@@ -344,7 +396,7 @@ class TestCollectMetricsUseCase:
         assert result["failures"][0]["video_id"].startswith("vid_")
 
     @pytest.mark.asyncio
-    async def test_specific_video_ids_override_channel_videos(self):
+    async def test_specific_video_ids_override_channel_videos(self, tmp_path: Path):
         """Test that explicit video_ids are used instead of fetching from channel."""
         # Setup
         videos = [
@@ -372,6 +424,7 @@ class TestCollectMetricsUseCase:
             days=28,
             video_ids=["explicit_1", "explicit_2"],
             throttle_qps=1.0,
+            storage_path=str(tmp_path),
         )
 
         # Assert
@@ -401,3 +454,21 @@ class TestCollectMetricsUseCase:
         assert result["videos"] == 0
         assert result["snapshots"] == 0
         assert result["failures"] == []
+
+
+def test_suite_storage_path_is_not_the_repository_storage():
+    """tests/conftest.py must keep storage defaults away from the real ./storage."""
+    configured = os.getenv("STORAGE_PATH")
+    assert configured, "STORAGE_PATH is unset: storage defaults would resolve to the real ./storage"
+
+    repository_storage = (Path(__file__).resolve().parents[2] / "storage").resolve()
+    session_storage = Path(configured).resolve()
+    assert session_storage != repository_storage
+    assert repository_storage not in session_storage.parents
+
+
+def test_storage_path_lives_inside_the_test_tmp_path(tmp_path: Path):
+    """tests/conftest.py gives a test that owns a tmp_path its storage root inside it."""
+    assert Path(os.environ["STORAGE_PATH"]) == tmp_path / "storage"
+    # Only the variable is set: tests asserting that nothing was written still hold
+    assert not (tmp_path / "storage").exists()

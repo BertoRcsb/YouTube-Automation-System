@@ -73,6 +73,13 @@ def _prior_art(state: dict, kind: str, candidate_id: str | None = None) -> dict:
     return assets.get(candidate_id, assets.get(kind, {}))
 
 
+def _profile_language(game: str | None) -> str:
+    """Language of the game profile (`series_templates.yaml`); pt-BR without one."""
+    from src.application.services.daily_seo import _profile
+
+    return str(_profile(game or "").get("language") or "pt-BR")
+
+
 @dataclass
 class DailyWorkflow:
     store: DailySessionStore
@@ -800,6 +807,7 @@ class DailyWorkflow:
         sources: Sequence[Path],
         required_studio: Sequence[str],
         reopen: bool = False,
+        shorts_limit: int | None = None,
     ) -> dict:
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -860,13 +868,16 @@ class DailyWorkflow:
                 directory / "media" / "working",
             ):
                 self.store.register_temporary(state, path)
+            # Spec 007 RF-06: Shorts per live of the post-live policy; absent when not given.
+            limit = {} if shorts_limit is None else {"shorts_limit": int(shorts_limit)}
             with ThreadPoolExecutor(max_workers=len(kinds)) as executor:
                 pending = {
                     executor.submit(
                         prepare_daily_media,
                         source=source,
                         # Spec 002 RF-05: speech evidence (local Whisper) ranks Shorts.
-                        context={**state["context"], "enable_whisper": True, "live_id": state.get("live_id")},
+                        context={**state["context"], "enable_whisper": True,
+                                 "live_id": state.get("live_id"), **limit},
                         kind=kind,
                         work_dir=directory / "media",
                         research=research,
@@ -936,7 +947,9 @@ class DailyWorkflow:
                             "candidates": [self._candidate_summary(item) for item in results],
                         }
                         if kind == "shorts":
-                            outcomes[kind]["shortfall"] = max(0, 3 - len(results))
+                            # The target of three never exceeds the limit asked for.
+                            target = min(3, limit.get("shorts_limit", 3))
+                            outcomes[kind]["shortfall"] = max(0, target - len(results))
                     except Exception as exc:
                         logger.warning("Preparação de %s falhou (%s)", kind, type(exc).__name__)
                         outcomes[kind] = {"status": "PENDENTE", "reason": type(exc).__name__}
@@ -1023,11 +1036,14 @@ class DailyWorkflow:
                     except (OSError, ValueError, RuntimeError) as exc:
                         results[key] = {"status": "PENDENTE", "error_message": _error_message(exc)}
                 if results:
-                    return {"session_id": session_id, "status": "LOTE_PROCESSADO", "results": results}
+                    return self._with_studio_tasks(
+                        state,
+                        {"session_id": session_id, "status": "LOTE_PROCESSADO", "results": results},
+                    )
             if state["phase"] == "PUBLISHED":
                 self._consolidate(state)
             if state["phase"] == "CLEANED":
-                return state["publish_result"]
+                return self._with_studio_tasks(state, state["publish_result"])
             if not state.get("ended_at"):
                 raise DailySessionError("Encerre a sessão antes de publicar os derivados.")
             if candidate_id and candidate_id not in state["candidates"]:
@@ -1058,6 +1074,14 @@ class DailyWorkflow:
                     art = _prior_art(state, row["kind"], key)
                     if not art.get("valid"):
                         art = self._derivative_cover(state, row["kind"])
+                    if not row.get("order_id") and not row.get("existing_video_id"):
+                        # Spec 007 RF-04: a new upload declares the profile language for
+                        # text and audio; left out, YouTube guesses the audio (en-US).
+                        # It stays on the candidate so a retry rebuilds the same package;
+                        # a registered package and an existing video keep what they have.
+                        language = _profile_language(state["context"].get("game"))
+                        row.setdefault("default_language", language)
+                        row.setdefault("default_audio_language", language)
                     intent = {
                         key: value
                         for key, value in row.items()
@@ -1187,7 +1211,7 @@ class DailyWorkflow:
                 }
                 self.store.record(state, "publicar", "PUBLISHED", result=state["publish_result"])
                 self._consolidate(state)
-                return state["publish_result"]
+                return self._with_studio_tasks(state, state["publish_result"])
             failure = None
             if results:
                 failure = (
@@ -1202,7 +1226,37 @@ class DailyWorkflow:
                 result=result,
                 error=failure,
             )
-            return result
+            return self._with_studio_tasks(state, result)
+
+    def _with_studio_tasks(self, state: dict, result: dict) -> dict:
+        """Copy of a `publicar` result plus the manual Studio tasks of its Shorts.
+
+        Spec 007 RF-11. Derived when the result is returned and never stored, so
+        no package, hash or session record depends on it.
+        """
+        from src.application.services.daily_studio import related_video_tasks
+
+        shorts = [
+            {
+                "candidate_id": key,
+                "video_id": outcome.get("video_id"),
+                "live_id": state.get("live_id"),
+            }
+            for key, outcome in (result.get("results") or {}).items()
+            if isinstance(outcome, dict)
+            and outcome.get("status") in VERIFIED
+            and (state.get("candidates") or {}).get(key, {}).get("kind") == "shorts"
+        ]
+        try:
+            tasks = related_video_tasks(shorts, sessions=self.store.all() if shorts else ())
+        except Exception as exc:
+            # Another session that cannot be read never fails a finished publication;
+            # the Shorts then point to their source live, as before.
+            logger.warning(
+                "Vídeo da semana indisponível para as tarefas do Studio (%s)", _error_message(exc)
+            )
+            tasks = related_video_tasks(shorts)
+        return {**result, "tarefas_studio": tasks}
 
     def _publish_existing_candidate(
         self,
