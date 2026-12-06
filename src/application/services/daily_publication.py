@@ -22,6 +22,8 @@ from src.application.services.authority.order_ledger import OrderLedger
 from src.application.services.daily_media_limits import (
     CUT_MAX,
     CUT_MIN,
+    GAMEPLAY_MAX,
+    GIGANTE_MAX,
     SHORT_MAX,
     SHORT_MIN,
     is_provisional_title,
@@ -71,6 +73,19 @@ def _started_after_preparation(started: datetime, state: dict) -> bool:
     if created_at is None or created_at.tzinfo is None:
         return started.astimezone(SAO_PAULO).date().isoformat() == state["date"]
     return started >= created_at - PREPARATION_LEAD
+
+
+def _gameplay_limit(package: dict) -> float:
+    """Longest accepted gameplay: a gigante compilation may run to its 75 min ceiling.
+
+    The signal is the pair a compilation always carries: the ``compilacao-`` session and
+    the ``gigante`` moment source; either one alone keeps the ordinary maximum.
+    """
+    if package.get("moment_source") == "gigante" and str(package.get("session_id", "")).startswith(
+        "compilacao-"
+    ):
+        return GIGANTE_MAX
+    return GAMEPLAY_MAX
 
 
 @dataclass
@@ -1076,7 +1091,7 @@ class DailyPublication:
             or not 0 < duration < float("inf")
             or (package["kind"] == "shorts" and not SHORT_MIN <= duration <= SHORT_MAX)
             or (package["kind"] == "cuts" and not CUT_MIN <= duration <= CUT_MAX)
-            or (package["kind"] == "gameplay" and duration > 1500)
+            or (package["kind"] == "gameplay" and duration > _gameplay_limit(package))
             or not probe.get("has_audio")
         ):
             raise ValueError("A mídia preparada não passou na verificação de áudio e duração.")

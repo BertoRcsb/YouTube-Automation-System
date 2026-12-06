@@ -21,6 +21,7 @@ from src.application.services.daily_media_limits import (
     AUTO_SHORT_MIN,
     CUT_MAX,
     CUT_MIN,
+    AUTO_GAMEPLAY_MAX,
     GAMEPLAY_MAX,
     GAMEPLAY_MIN,
     OPENING_MAX,
@@ -422,7 +423,7 @@ def _activity_moments(
     confirmed = bool(semantic_anchors) and kind == "shorts"
     if confirmed:
         anchors = semantic_anchors
-    maximum = {"shorts": SHORT_MAX, "cuts": CUT_MAX, "gameplay": 1500.0}[kind]
+    maximum = {"shorts": SHORT_MAX, "cuts": CUT_MAX, "gameplay": AUTO_GAMEPLAY_MAX}[kind]
     groups: list[list[dict[str, Any]]] = []
     for anchor in anchors:
         if (
@@ -471,7 +472,7 @@ def _activity_moments(
                 "activity_windows": selected,
                 "duration_exception": (
                     "insufficient contiguous measured activity for target duration"
-                    if kind != "shorts" and end - start < (CUT_MIN if kind == "cuts" else 1200)
+                    if kind != "shorts" and end - start < (CUT_MIN if kind == "cuts" else GAMEPLAY_MIN)
                     else None
                 ),
             }
@@ -601,11 +602,11 @@ def _activity_moments(
     if not candidate_moments:
         return sorted_moments[:1] if sorted_moments else []
 
-    # Greedily select non-overlapping moments by energy until 1200-1500s
+    # Greedily select non-overlapping moments by energy until GAMEPLAY_MIN-GAMEPLAY_MAX seconds
     selected_segments = []
     total_duration = 0.0
-    target_min = 1200.0
-    target_max = 1500.0
+    target_min = GAMEPLAY_MIN
+    target_max = AUTO_GAMEPLAY_MAX
 
     for candidate in candidate_moments:
         segment_duration = candidate["end"] - candidate["start"]
@@ -1324,10 +1325,13 @@ def prepare_daily_media(
         analysis=analysis,
         semantic_events=semantic_events,
     )
-    maximum = {"shorts": SHORT_MAX, "cuts": CUT_MAX, "gameplay": 1500.0}[kind]
+    maximum = {"shorts": SHORT_MAX, "cuts": CUT_MAX, "gameplay": GAMEPLAY_MAX}[kind]
     padding = 15.0 if kind == "shorts" else 90.0
     detected = _segments(
-        analysis, float(source_probe.duration_seconds), maximum, padding_after=padding
+        analysis,
+        float(source_probe.duration_seconds),
+        AUTO_GAMEPLAY_MAX if kind == "gameplay" else maximum,
+        padding_after=padding,
     )
     activity_windows = _attach_semantics(analysis.get("activity_windows", []), semantic_events)
     low_value_times, exclusions = _low_value_marks(analysis, float(source_probe.duration_seconds))
@@ -1385,7 +1389,7 @@ def prepare_daily_media(
     elif kind == "cuts":
         moments = _longform_groups(detected, target_min=CUT_MIN, maximum=CUT_MAX, max_gap=60.0)
     elif kind == "gameplay":
-        moments = _longform_groups(detected, target_min=1200.0, maximum=1500.0, max_gap=90.0)
+        moments = _longform_groups(detected, target_min=GAMEPLAY_MIN, maximum=AUTO_GAMEPLAY_MAX, max_gap=90.0)
     else:
         moments = [item for item in detected if 15.0 <= item["end"] - item["start"] <= maximum][:5]
     for moment in moments:
@@ -1429,7 +1433,7 @@ def prepare_daily_media(
         kept_duration = sum(item["end"] - item["start"] for item in render_segments)
         if kept_duration < {"shorts": SHORT_MIN, "cuts": CUT_MIN, "gameplay": 15.0}[kind]:
             continue
-        target_min = {"shorts": SHORT_MIN, "cuts": CUT_MIN, "gameplay": 1200.0}[kind]
+        target_min = {"shorts": SHORT_MIN, "cuts": CUT_MIN, "gameplay": GAMEPLAY_MIN}[kind]
         if kept_duration < target_min and exclusions:
             moment["duration_exception"] = (
                 "trechos de baixo valor removidos conforme evidência visual"
@@ -1465,7 +1469,7 @@ def prepare_daily_media(
         minimum = (
             15.0
             if kind == "gameplay" and moment.get("duration_exception")
-            else {"shorts": SHORT_MIN, "cuts": CUT_MIN, "gameplay": 1200.0}[kind]
+            else {"shorts": SHORT_MIN, "cuts": CUT_MIN, "gameplay": GAMEPLAY_MIN}[kind]
         )
         title, description, tags = _metadata(game=game, moment=moment, research=research, kind=kind)
         if not title and moment.get("moment_source") == "owner":

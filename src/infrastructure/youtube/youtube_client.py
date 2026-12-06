@@ -113,6 +113,53 @@ class YouTubeClient(YouTubeGatewayPort):
             logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to get channel: {e}") from e
 
+    async def get_channel_branding(self) -> dict[str, Any]:
+        """Read the authenticated channel's complete brandingSettings (read-only)."""
+        from src.domain.value_objects.channel_keywords import parse_keywords
+
+        try:
+            request = self.service.channels().list(part="brandingSettings,snippet", mine=True)
+            response = await asyncio.to_thread(request.execute)
+            if not response.get("items"):
+                raise YouTubeApiError("No authenticated channel found")
+            item = response["items"][0]
+            branding = item.get("brandingSettings") or {}
+            channel = branding.get("channel") or {}
+            return {
+                "channel_id": item["id"],
+                "branding_settings": branding,
+                "keywords": parse_keywords(channel.get("keywords")),
+                "description": channel.get("description") or "",
+                "default_language": channel.get("defaultLanguage"),
+            }
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
+            raise YouTubeApiError(f"Failed to get channel branding: {e}") from e
+
+    async def update_channel_branding(self, channel_id: str, branding_settings: dict[str, Any]) -> dict[str, Any]:
+        """Send the complete brandingSettings part (channels.update replaces the part)."""
+        try:
+            request = self.service.channels().update(
+                part="brandingSettings",
+                body={"id": channel_id, "brandingSettings": branding_settings},
+            )
+            return dict(await asyncio.to_thread(request.execute))
+        except HttpError as e:
+            exc, category = self._classify_http_error(e)
+            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            raise exc from e
+        except YouTubeApiError:
+            raise
+        except Exception as e:
+            logger.error("youtube_api_error", error=str(e), exc_info=e)
+            raise YouTubeApiError(f"Failed to update channel branding: {e}") from e
+
     async def list_channel_videos(self, uploads_playlist_id: str) -> tuple[list[YouTubeVideoData], int]:
         """
         List all videos from uploads playlist using playlistItems.

@@ -242,6 +242,10 @@ def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
         return social_orders[normalized], (), {}
     if normalized == "medir o canal":
         return "measure", (), {}
+    if normalized in {"preparar o canal", "prepare o canal", "prepara o canal"}:
+        return "channel_prepare", (), {}
+    if normalized == "aplicar o canal":
+        return "channel_apply", (), {}
     if normalized == "publicar":
         return "publish", (), {}
     raise DailySessionError("Ordem diária não reconhecida. Consulte `daily --help`.")
@@ -327,7 +331,10 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
     "--gameplay",
     "gameplay_spec",
     multiple=True,
-    help="Gameplay escolhida em `preparar a gameplay`: HH:MM:SS-HH:MM:SS[,...] (20 a 25 min).",
+    help=(
+        "Gameplay escolhida em `preparar a gameplay`: HH:MM:SS-HH:MM:SS[,...] "
+        f"({GAMEPLAY_MIN / 60:.0f} a {GAMEPLAY_MAX / 60:.0f} min)."
+    ),
 )
 @click.option(
     "--abertura",
@@ -348,7 +355,7 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
     "--alvo-min",
     "target_min",
     type=int,
-    help="Em `preparar a gameplay gigante`: duração-alvo em minutos, de 45 a 75 (padrão 60).",
+    help="Em `preparar a gameplay gigante`: duração-alvo em minutos, de 20 a 75 (padrão 60).",
 )
 @click.option(
     "--foco",
@@ -442,7 +449,8 @@ def daily(
     preparar os shorts, preparar os cortes, preparar a gameplay,
     preparar a gameplay gigante --partes <sessão>,<sessão>, publicar,
     publicar nas redes, usar o vidIQ para otimização máxima, anexar thumbnail,
-    medir o canal (só leitura no canal) e status.
+    medir o canal (só leitura no canal), preparar o canal (local: palavras-chave,
+    descrição e idioma do canal), aplicar o canal (escrita, exige o pacote preparado) e status.
     """
     if not structlog.is_configured():
         structlog.configure(logger_factory=lambda *_: structlog.PrintLogger(file=sys.stderr))
@@ -529,6 +537,9 @@ def daily(
             return
         if action == "measure":
             _emit(_measure(storage, channel))
+            return
+        if action in {"channel_prepare", "channel_apply"}:
+            _emit(_channel(action, storage, channel))
             return
         if action == "trim":
             from src.application.services.daily_studio import plan_daily_studio
@@ -690,6 +701,29 @@ class _UnavailableClient:
 
     async def get_authenticated_channel(self):
         raise self._error
+
+
+def _channel(action: str, storage: Path, channel: str) -> dict:
+    """`preparar o canal` (read-only) and `aplicar o canal` (gateway write with readback)."""
+    from src.application.services.daily_channel import DailyChannel
+
+    service = DailyChannel(
+        storage=storage,
+        channel_id=channel,
+        client_factory=lambda: asyncio.run(_read_client()),
+    )
+    if action == "channel_apply":
+        return service.apply()
+    result = service.prepare()
+    if result["status"] == "READY_FOR_REVIEW":
+        checks = result["checks"]
+        click.echo(
+            f"Palavras-chave: {checks['keywords_chars']}/{checks['keywords_limit']} caracteres · "
+            f"descrição: {checks['description_chars']}/{checks['description_limit']} caracteres. "
+            "Revise antes e depois; para escrever, ordene `aplicar o canal`.",
+            err=True,
+        )
+    return result
 
 
 def _measure(storage: Path, channel: str) -> dict:

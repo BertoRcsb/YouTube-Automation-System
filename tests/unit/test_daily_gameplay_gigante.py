@@ -127,10 +127,18 @@ def test_selection_rejects_non_positive_target() -> None:
 
 def test_target_minutes_validation_only_in_real_range() -> None:
     assert gig.validate_target_minutes(None) == 60
-    assert gig.validate_target_minutes(45) == 45 and gig.validate_target_minutes(75) == 75
-    for bad in (44, 76, 0):
-        with pytest.raises(DailySessionError, match="45 e 75"):
+    for good in (20, 30, 45, 75):
+        assert gig.validate_target_minutes(good) == good
+    for bad in (19, 76, 0):
+        with pytest.raises(DailySessionError, match="20 e 75"):
             gig.validate_target_minutes(bad)
+
+
+def test_minimum_good_content_scales_with_target() -> None:
+    assert gig.default_min_seconds(30 * 60.0) == 22.5 * 60
+    assert gig.default_min_seconds(20 * 60.0) == 15 * 60
+    assert gig.default_min_seconds(60 * 60.0) == 45 * 60
+    assert gig.default_min_seconds(75 * 60.0) == 45 * 60
 
 
 # ------------------------------------------------------------------- score_part
@@ -471,10 +479,10 @@ def test_parse_order_keeps_plain_gameplay_and_adds_gigante() -> None:
 def test_cli_validates_partes_and_alvo(cli_env) -> None:
     missing = _invoke("preparar a gameplay gigante")
     assert missing.exit_code != 0 and "--partes" in missing.output
-    low = _invoke("preparar a gameplay gigante", "--partes", "x", "--alvo-min", "30")
-    assert low.exit_code != 0 and "45 e 75" in low.output
+    low = _invoke("preparar a gameplay gigante", "--partes", "x", "--alvo-min", "19")
+    assert low.exit_code != 0 and "20 e 75" in low.output
     high = _invoke("preparar a gameplay gigante", "--partes", "x", "--alvo-min", "90")
-    assert high.exit_code != 0 and "45 e 75" in high.output
+    assert high.exit_code != 0 and "20 e 75" in high.output
     stray = _invoke("preparar a gameplay", "--partes", "x")
     assert stray.exit_code != 0 and "gigante" in stray.output
 

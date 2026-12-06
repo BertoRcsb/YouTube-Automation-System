@@ -31,7 +31,7 @@ from src.application.services.shorts_metadata_generator import fit_tags, tag_lis
 from src.infrastructure.video.ffprobe import FFProbeWrapper
 
 TARGET_DEFAULT_MINUTES = 60
-TARGET_MIN_MINUTES = 45
+TARGET_MIN_MINUTES = 20
 TARGET_MAX_MINUTES = 75
 MIN_SHARE = 0.10
 MAX_SHARE = 0.60
@@ -56,6 +56,11 @@ def validate_target_minutes(minutes: int | None) -> int:
             f"--alvo-min precisa ficar entre {TARGET_MIN_MINUTES} e {TARGET_MAX_MINUTES} minutos."
         )
     return value
+
+
+def default_min_seconds(target_seconds: float) -> float:
+    """Least good footage worth rendering: 75% of the target, capped at 45 min."""
+    return min(45 * 60.0, 0.75 * target_seconds)
 
 
 # --------------------------------------------------------------------------- T1
@@ -448,7 +453,7 @@ def render_multi_source(
     segments: Sequence[dict[str, Any]],
     work_dir: Path,
     *,
-    min_seconds: float = TARGET_MIN_MINUTES * 60.0,
+    min_seconds: float = 45 * 60.0,
     max_seconds: float = TARGET_MAX_MINUTES * 60.0,
 ) -> dict[str, Any]:
     """Render segments from several files into one video, resumable.
@@ -791,7 +796,7 @@ def prepare_gameplay_gigante(
     reopen: bool = False,
     fetch_vod: Callable[[str, Path], dict] | None = None,
     target_seconds: float | None = None,
-    min_seconds: float = TARGET_MIN_MINUTES * 60.0,
+    min_seconds: float | None = None,
     max_seconds: float = TARGET_MAX_MINUTES * 60.0,
     scorer: Callable[..., list[dict[str, Any]]] | None = None,
     renderer: Callable[..., dict[str, Any]] | None = None,
@@ -800,7 +805,7 @@ def prepare_gameplay_gigante(
     """Prepare the local `gameplay` candidate of a compilation session. No remote effect.
 
     ``target_seconds``, ``min_seconds`` and ``max_seconds`` exist so tests can use short
-    synthetic media; the CLI only passes ``target_minutes`` (45 to 75).
+    synthetic media; the CLI only passes ``target_minutes`` (20 to 75).
     """
     ids = list(dict.fromkeys(part_ids))
     if not ids or len(ids) != len(list(part_ids)):
@@ -808,6 +813,8 @@ def prepare_gameplay_gigante(
     scorer = scorer or score_part
     renderer = renderer or render_multi_source
     target = float(target_seconds) if target_seconds else validate_target_minutes(target_minutes) * 60.0
+    if min_seconds is None:
+        min_seconds = default_min_seconds(target)
     states: dict[str, dict] = {}
     for session_id in ids:
         states[session_id] = store.load(session_id)  # unknown part id is an owner error

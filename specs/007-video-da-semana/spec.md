@@ -9,11 +9,11 @@ O canal BertoRCSBPlays (181 inscritos) publica muito e cresce pouco: em 90 dias,
 
 ## Objetivo
 
-Trocar volume por qualidade e medir o efeito: 1 vídeo da semana com arco de história, 1 Short por dia do melhor momento, medição por vídeo em idades fixas e login estável do vidIQ.
+Trocar volume por qualidade e medir o efeito: 2 vídeos por semana de até 30 minutos com arco de história, 1 Short por dia do melhor momento, medição por vídeo em idades fixas e login estável do vidIQ.
 
 ## Decisões do dono (2026-12-06)
 
-1. 1 vídeo da semana e 1 Short por dia; cortes e gameplay automáticos por live deixam de sair.
+1. 2 vídeos da semana (de até 30 minutos; sexta 18h e domingo 17h pela medição) e 1 Short por dia; cortes e gameplay automáticos por live deixam de sair. Atualizado em 2026-12-06: a primeira decisão era 1 vídeo por semana.
 2. O dono só aprova título e capa; arco e montagem são propostos na sessão.
 3. Meta: inscritos e horas até o nível de 500. As lives continuam.
 4. Só português.

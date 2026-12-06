@@ -91,13 +91,15 @@ def test_owner_cuts_parse_montages_and_enforce_bounds():
             parse_cuts((bad,))
 
 
-def test_owner_gameplay_montage_needs_twenty_to_twenty_five_minutes():
+def test_owner_gameplay_montage_needs_twenty_to_thirty_five_minutes():
     from src.application.services.daily_media_limits import GAMEPLAY_MAX, GAMEPLAY_MIN
     from src.interfaces.cli.daily_commands import parse_cuts
 
     ok = "10:00-20:00,30:00-42:00"  # 22 minutes
     assert len(parse_cuts((ok,), minimum=GAMEPLAY_MIN, maximum=GAMEPLAY_MAX, label="gameplay")[0]) == 2
-    for bad in ("10:00-20:00", "10:00-40:00"):
+    thirty = "10:00-25:00,30:00-45:00"  # 30 minutes
+    assert len(parse_cuts((thirty,), minimum=GAMEPLAY_MIN, maximum=GAMEPLAY_MAX, label="gameplay")[0]) == 2
+    for bad in ("10:00-20:00", "10:00-46:00"):  # 10 and 36 minutes
         with pytest.raises(DailySessionError):
             parse_cuts((bad,), minimum=GAMEPLAY_MIN, maximum=GAMEPLAY_MAX, label="gameplay")
 
@@ -128,8 +130,8 @@ def test_gameplay_opening_parses_and_needs_eight_to_fifteen_seconds():
     [
         ([], "junto de --gameplay"),
         ([*_ARC_PARSED, *_ARC_PARSED], "uma única gameplay"),
-        # 25 minutes alone fit the format; the 12 s opening takes it over the maximum.
-        ([[{"start_s": 600.0, "end_s": 2100.0}]], "soma 1512s; o máximo é 1500s"),
+        # 2090 s alone fit the format; the 12 s opening takes it over the maximum.
+        ([[{"start_s": 600.0, "end_s": 2690.0}]], "soma 2102s; o máximo é 2100s"),
     ],
 )
 def test_gameplay_opening_needs_one_montage_that_still_fits_with_it(montages, reason):
@@ -137,6 +139,15 @@ def test_gameplay_opening_needs_one_montage_that_still_fits_with_it(montages, re
 
     with pytest.raises(DailySessionError, match=reason):
         parse_opening("00:31:02-00:31:14", montages)
+
+
+def test_gameplay_montage_up_to_the_maximum_is_accepted_with_opening():
+    from src.interfaces.cli.daily_commands import parse_opening
+
+    montage = [[{"start_s": 0.0, "end_s": 2090.0}]]  # 2090 s + 10 s opening = 2100 s
+    assert parse_opening("00:31:02-00:31:12", montage) == {"start_s": 1862.0, "end_s": 1872.0}
+    with pytest.raises(DailySessionError, match="o máximo é 2100s"):
+        parse_opening("00:31:02-00:31:12", [[{"start_s": 0.0, "end_s": 2091.0}]])
 
 
 def _recording_daily(monkeypatch, tmp_path) -> list:

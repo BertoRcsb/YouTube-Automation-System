@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.application.services import daily_media
+from src.application.services import daily_media, daily_media_limits
 from src.application.services.daily_chapters import chapter_summary, write_chapters
 from src.infrastructure.video.ffprobe import VideoProbeResult
 
@@ -881,6 +881,18 @@ def test_owner_cuts_keep_chosen_intervals_and_use_a_provisional_title(
 def test_owner_cuts_reject_invalid_intervals(cut) -> None:
     with pytest.raises(ValueError):
         daily_media._owner_cut_moments([cut], duration=1800.0)
+
+
+def test_owner_gameplay_montage_accepts_up_to_2100_seconds() -> None:
+    montage = [{"start_s": 0.0, "end_s": 1000.0}, {"start_s": 1100.0, "end_s": 2100.0}]
+    moments = daily_media._owner_cut_moments(
+        [montage],
+        duration=3000.0,
+        minimum=daily_media_limits.GAMEPLAY_MIN,
+        maximum=daily_media_limits.GAMEPLAY_MAX,
+    )
+    assert moments[0]["duration_seconds"] == 2000.0
+    assert daily_media_limits.AUTO_GAMEPLAY_MAX == 1500.0 < daily_media_limits.GAMEPLAY_MAX == 2100.0
 
 
 def test_owner_gameplay_uses_the_gameplay_bounds() -> None:

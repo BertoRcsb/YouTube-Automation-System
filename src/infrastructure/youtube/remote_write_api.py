@@ -83,6 +83,72 @@ class YouTubeRemoteWriteApi:
     def authenticated_channel_id(self) -> str:
         return self.channel_id
 
+    def get_channel_branding(self) -> dict:
+        return asyncio.run(self.client.get_channel_branding())
+
+    def update_channel_branding(
+        self, channel_id: str, *, keywords: list, description: str, default_language: str
+    ) -> None:
+        """Swap only keywords, description and default language; resend the whole part.
+
+        channels.update replaces the mutable properties of the part it receives, so
+        the complete brandingSettings is read first and every other sub-field goes
+        back exactly as read. An empty default_language removes that key.
+        """
+        from src.domain.value_objects.channel_keywords import (
+            DESCRIPTION_LIMIT,
+            format_keywords,
+        )
+
+        if channel_id != self.channel_id:
+            raise ValueError("channel_id does not match the authenticated channel")
+        if len(description) > DESCRIPTION_LIMIT:
+            raise ValueError(f"a descrição do canal passa de {DESCRIPTION_LIMIT} caracteres")
+        keyword_text = format_keywords(keywords)
+        current = asyncio.run(self.client.get_channel_branding())
+        if current.get("channel_id") != channel_id:
+            raise ValueError("o canal lido não é o canal autorizado")
+        branding = json.loads(json.dumps(current.get("branding_settings") or {}))
+        channel = branding.setdefault("channel", {})
+        channel["description"] = description
+        if keyword_text:
+            channel["keywords"] = keyword_text
+        else:
+            channel.pop("keywords", None)
+        if default_language:
+            channel["defaultLanguage"] = default_language
+        else:
+            channel.pop("defaultLanguage", None)
+        asyncio.run(self.client.update_channel_branding(channel_id, branding))
+
+    def restore_channel_branding(
+        self, channel_id: str, *, keywords_raw: str, description: str, default_language: str
+    ) -> None:
+        """Rollback path: put back the raw strings read before a write.
+
+        Deliberately skips keyword formatting and the length limits: the values
+        are what the channel already had, whatever shape that was.
+        """
+        if channel_id != self.channel_id:
+            raise ValueError("channel_id does not match the authenticated channel")
+        current = asyncio.run(self.client.get_channel_branding())
+        if current.get("channel_id") != channel_id:
+            raise ValueError("o canal lido não é o canal autorizado")
+        branding = json.loads(json.dumps(current.get("branding_settings") or {}))
+        channel = branding.setdefault("channel", {})
+        for key, value in (
+            ("description", description),
+            ("keywords", keywords_raw),
+            ("defaultLanguage", default_language),
+        ):
+            if value:
+                channel[key] = value
+            elif key != "description":
+                channel.pop(key, None)
+            else:
+                channel[key] = ""
+        asyncio.run(self.client.update_channel_branding(channel_id, branding))
+
     def insert_private_video(self, *, metadata: dict, source_sha256: str) -> str:
         file_path = metadata.get("file_path")
         if not file_path:

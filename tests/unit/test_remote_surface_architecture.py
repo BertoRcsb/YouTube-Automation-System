@@ -29,6 +29,8 @@ ALLOWED_PUBLICATION_GATEWAY_CALLERS = {
     "src/interfaces/cli/live_session_commands.py",
     "src/interfaces/cli/pipeline_commands.py",
     "src/application/services/daily_publication.py",
+    # `aplicar o canal` (spec 007 T18): OrderLedger order + gateway readback/rollback.
+    "src/application/services/daily_channel.py",
 }
 
 

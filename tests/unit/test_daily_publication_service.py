@@ -737,3 +737,31 @@ def test_manual_studio_belongs_to_the_result_and_never_to_the_package_hash(tmp_p
     assert package_path.read_bytes() == authorized
     assert record["payload_sha256"] == hashlib.sha256(authorized).hexdigest()
     assert "manual_studio" not in json.loads(raw)
+
+
+def _gameplay_package(duration: float, **extra) -> dict:
+    return {
+        "kind": "gameplay",
+        "report": {"quality": {"passed": True, "ffprobe": {"duration_seconds": duration, "has_audio": True}}},
+        **extra,
+    }
+
+
+def test_gameplay_gate_accepts_thirty_minutes_and_refuses_thirty_six() -> None:
+    assert DailyPublication._validate_media(_gameplay_package(1800.0)) == 1800.0
+    with pytest.raises(ValueError):
+        DailyPublication._validate_media(_gameplay_package(2160.0))
+
+
+def test_gigante_compilation_may_exceed_the_ordinary_gameplay_maximum() -> None:
+    gigante = _gameplay_package(
+        3600.0, session_id="compilacao-2026-12-05-1", moment_source="gigante"
+    )
+    assert DailyPublication._validate_media(gigante) == 3600.0
+    with pytest.raises(ValueError):
+        DailyPublication._validate_media({**gigante, "report": _gameplay_package(4501.0)["report"]})
+    # a claimed gigante without a compilation session does not get the longer limit
+    with pytest.raises(ValueError):
+        DailyPublication._validate_media(_gameplay_package(3600.0, session_id="2026-12-05-1", moment_source="gigante"))
+    with pytest.raises(ValueError):
+        DailyPublication._validate_media(_gameplay_package(3600.0, session_id="compilacao-2026-12-05-1"))

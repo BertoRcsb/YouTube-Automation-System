@@ -155,7 +155,7 @@ garantir que a execução use esse ambiente.
 .venv/bin/python -m src.interfaces.cli.main daily publicar
 ```
 
-Desde 2026-12-06 (spec 007) o canal publica um vídeo da semana e um Short por dia.
+Desde 2026-12-06 (spec 007) o canal publica dois vídeos da semana e um Short por dia.
 O que `live finalizada` prepara e agenda vem de `post_live` em
 `config/knowledge/publication_schedule.yaml`: hoje só Shorts, 1 por live e no
 máximo 1 por dia (`shorts.max_per_day`). Sem a chave `post_live` voltam os três
@@ -165,8 +165,10 @@ continuam de 3 a 180 segundos e entram sempre. Cortes (4 a 15 minutos) e gamepla
 seguem disponíveis quando pedidos à mão. A revisão local pode registrar
 intervalos e acontecimentos em `media/analysis/<sha256>/reviewed-scenes.json`.
 
-O vídeo da semana tem de 20 a 25 minutos de um único arco de uma live, com uma
-abertura de 8 a 15 segundos no melhor momento:
+Cada vídeo da semana tem até 30 minutos (sugestão: sexta às 18h e domingo às 17h).
+Com um arco de uma live, ele leva uma abertura de 8 a 15 segundos no melhor momento;
+com vários trechos de várias lives, use `preparar a gameplay gigante --partes
+<sessão>,<sessão> --alvo-min 30 --foco combate`:
 
 ```bash
 .venv/bin/python -m src.interfaces.cli.main daily 'preparar a gameplay' --session-id <sessão> \
@@ -183,10 +185,18 @@ ledgers de `storage/learning/` e imprime o placar da semana. O resultado de
 a passo semanal está em
 [`specs/007-video-da-semana/quickstart.md`](specs/007-video-da-semana/quickstart.md).
 
+Para editar o próprio canal há duas ordens. `daily 'preparar o canal'` lê o canal (só leitura),
+compara com `config/knowledge/channel_profile.yaml` e grava o pacote em
+`storage/channel_branding/`, mostrando antes, depois e diferença. `daily 'aplicar o canal'`
+aplica o pacote preparado: ordem no `OrderLedger`, snapshot do `brandingSettings`, escrita só de
+palavras-chave, descrição e idioma padrão, readback de cada campo e desfazer se divergir. A
+escrita exige o login do YouTube com escopo de escrita (`YOUTUBE_OAUTH_MODE=write`).
+
+
 Para uma live que saiu em partes, `daily 'preparar a gameplay gigante' --partes
 <sessão>,<sessão>,...` (spec 005) monta uma gameplay única com os melhores trechos de
 todas as partes, em ordem cronológica. `--partes` é obrigatório e segue a ordem das
-partes; `--alvo-min` define o alvo em minutos (45 a 75, padrão 60) e `--reabrir` refaz
+partes; `--alvo-min` define o alvo em minutos (20 a 75, padrão 60; para o vídeo da semana use 30) e `--reabrir` refaz
 uma compilação já publicada. Cada parte usa a gravação local ou o VOD do próprio canal;
 a parte cujo VOD ainda não está pronto (`post_live`, truncado, sem 720p) vira um aviso
 com o motivo e não bloqueia as outras. Sem nenhuma parte pronta, o status é

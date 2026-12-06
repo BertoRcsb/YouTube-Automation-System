@@ -1,32 +1,38 @@
-# Ritual semanal — vídeo da semana
+# Ritual semanal — dois vídeos por semana
 
-Um vídeo por semana, publicado no domingo às 17h (horário de Brasília), com 20 a 25 minutos de um único arco de uma live.
+Dois vídeos por semana, de até 30 minutos, em dias fixos. A medição de 2026-12-06 sugere **sexta às 18h** e **domingo às 17h** (seus dias mais fortes são domingo, sábado e sexta; entre os 34 canais regulares da pesquisa não há dia dominante e 15h a 18h é a faixa mais usada). Depois de 4 semanas, `medir o canal` confirma ou troca.
 
 ## Durante a semana
 
-- As lives seguem normais. `live finalizada` prepara e agenda 1 Short por live, no máximo 1 por dia.
-- Para um Short específico, o dono continua usando `--trecho HH:MM:SS-HH:MM:SS`.
+- Faça as lives normalmente. `live finalizada` gera 1 Short por dia; numa noite em que já existe Short agendado, encerre com `daily 'live finalizada' --so-encerrar`.
+- Para um Short escolhido por você, continue usando `--trecho HH:MM:SS-HH:MM:SS`.
 
-## Montagem (sexta ou sábado, na sessão)
+## Montagem (véspera de cada publicação)
 
-1. **Escolher a live.** Ver as sessões da semana com `daily status` e a análise em cache (`media/analysis/<sha256>/`). Preferir a live com um arco claro: preparação, confronto e desfecho.
-2. **Conferir por quadros.** Áudio alto não é combate: menu, tela de morte e arsenal pontuam alto. Olhar quadros dos trechos antes de fechar.
-3. **Definir os trechos.** De 20 a 25 minutos em ordem cronológica, cortando deslocamento sem tensão. Escolher 8 a 15 s do melhor momento para a abertura.
-4. **Preparar (local):**
-   ```bash
-   .venv/bin/python -m src.interfaces.cli.main daily 'preparar a gameplay' --session-id <sessão> --gameplay 00:12:10-00:19:40,00:23:05-00:38:20 --abertura 00:31:02-00:31:14
-   ```
-5. **Títulos.** Propor 3, na voz de quem viveu a cena, só com o que o vídeo mostra: primeira pessoa ou papel, o que estava em jogo, uma palavra em caixa alta, `| Arma Reforger` no fim, até 70 caracteres. O campo `title_niche_check` do candidato mostra o que falta.
-6. **Capa.** Prompt no estilo aprovado (fonte pincelada, fogo, logos PS5 e ARMA REFORGER); o dono gera ou anexa com `anexar thumbnail`.
-7. **Aplicar o título escolhido (local):** `python3.14 scripts/apply_editorial_review.py <sessão> <review.json>`.
+1. **Escolher o fio.** Veja as sessões da semana (`daily status`) e escolha 1 live com arco claro (preparação, confronto e desfecho) ou 2 a 3 lives da mesma campanha. O áudio sozinho engana (menu e tela de morte pontuam alto): confira os trechos por quadros antes de fechar.
+2. **Montar, local, sem escrever no canal.**
+   - Um arco de uma live (abertura de 8 a 15 s no melhor momento):
+     ```bash
+     .venv/bin/python -m src.interfaces.cli.main daily 'preparar a gameplay' --session-id <sessão> \
+       --gameplay 00:12:10-00:19:40,00:23:05-00:38:20 --abertura 00:31:02-00:31:14
+     ```
+   - Melhores trechos de várias lives, em ordem cronológica:
+     ```bash
+     .venv/bin/python -m src.interfaces.cli.main daily 'preparar a gameplay gigante' \
+       --partes <sessão1>,<sessão2>,<sessão3> --alvo-min 30 --foco combate
+     ```
+3. **Títulos.** Proponho 3, na voz de quem viveu a cena, só com o que o vídeo mostra: primeira pessoa ou papel, o que estava em jogo, uma palavra em caixa alta, `| Arma Reforger` no fim, até 70 caracteres. O campo `title_niche_check` do candidato mostra o que falta.
+4. **Capa** no estilo aprovado (fonte pincelada, fogo, logos PS5 e ARMA REFORGER); você gera ou anexa com `anexar thumbnail`.
+5. **Aplicar o título escolhido (local):** `python3.14 scripts/apply_editorial_review.py <sessão> <review.json>`.
 
 ## Publicação (ordem do dono)
 
 ```bash
-.venv/bin/python -m src.interfaces.cli.main daily publicar --session-id <sessão> --candidate-id <id> --publish-at 2026-12-13T17:00
+.venv/bin/python -m src.interfaces.cli.main daily publicar --session-id <sessão> \
+  --candidate-id <id> --publish-at 2026-12-11T18:00
 ```
 
-Depois de publicado, o resultado de `publicar` dos Shorts lista a tarefa "Vídeo relacionado" apontando para o vídeo da semana. Ela é feita à mão no Studio.
+Depois de publicado, o resultado de `publicar` dos Shorts lista a tarefa "Vídeo relacionado" apontando para o vídeo mais recente; ela é feita à mão no Studio.
 
 ## Medição (segunda-feira)
 
@@ -34,4 +40,4 @@ Depois de publicado, o resultado de `publicar` dos Shorts lista a tarefa "Vídeo
 .venv/bin/python -m src.interfaces.cli.main daily 'medir o canal'
 ```
 
-Comparar com a base de 2026-12-06: vídeo longo 42 views de mediana, Short 175, 30 inscritos líquidos e 437 horas em 90 dias. Decidir sobre o teto de 1 Short por dia só com 28 dias de dados.
+Base de 2026-12-06: vídeo longo com mediana de 42 views, Short 175, 30 inscritos líquidos e 437 horas em 90 dias. O teto de 1 Short por dia e os dias de publicação só mudam com 4 semanas de dados.

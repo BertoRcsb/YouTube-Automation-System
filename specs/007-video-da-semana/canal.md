@@ -1,4 +1,8 @@
-# Ajustes do canal para colar no Studio
+# Ajustes do canal (palavras-chave, descrição e idioma já aplicados em 2026-12-06)
+
+> Aplicado pela ordem `aplicar o canal` e conferido pela API. Falta só o que é pessoal ou manual: **país de residência** (Brasil, se quiser) e **trailer/vídeo em destaque** (seção 4). A versão que vale do texto é `config/knowledge/channel_profile.yaml`; as seções abaixo ficam como referência.
+
+(Cabeçalho antigo:) Ajustes do canal para colar no Studio
 
 Lido pela API em 2026-12-06: palavras-chave **vazias**, país **não definido**, idioma padrão do canal **inglês**, sem trailer. São quatro ajustes manuais, cerca de 5 minutos no total. Nada aqui é aplicado por código.
 
@@ -23,23 +27,23 @@ Onde: mesma tela (País de residência) e Configurações → Canal → Configur
 
 ## 3. Descrição do canal
 
-Onde: Personalização → Informações básicas → Descrição. Aplique quando o primeiro vídeo da semana estiver agendado (alvo: domingo, 13/12), para a promessa bater com o que o canal entrega.
+Onde: Personalização → Informações básicas → Descrição. Já está pronta para a ordem `aplicar o canal` (veja `config/knowledge/channel_profile.yaml`, que é a versão que vale; o texto abaixo é só a leitura humana).
 
 ```
 BertoRCSBPlays | Arma Reforger no PS5, milsim e guerra tática em português.
 
-🎬 Vídeo novo todo domingo às 17h: a melhor história da semana no servidor brasileiro J4CKASS, editada do começo ao fim.
-🔴 Lives de Arma Reforger PS5 às 21h: captura de bases, resgates, sniper, veículos e combate combinado.
+🎬 Dois vídeos novos por semana: as melhores histórias das nossas operações no servidor brasileiro J4CKASS, editadas do começo ao fim.
+🔴 Lives de Arma Reforger PS5 todos os dias às 21h: captura de bases, resgates, sniper, veículos e combate combinado.
 🎯 Um Short por dia com o melhor momento da live.
 
-O servidor é o [BR] J4CKASS MISSIONS [PVE][CROSSPLAY]: PS5, Xbox e PC jogando juntos contra a IA. Quer entrar? Procure por J4CKASS no navegador de servidores e chega no chat da live.
+O servidor é o [BR] J4CKASS MISSIONS [PVE][CROSSPLAY]: console e PC jogando juntos contra a IA. Quer entrar? Procure por J4CKASS no navegador de servidores e chega no chat da live.
 
 Inscreva-se e ative o sino para acompanhar as próximas operações.
 
 #armareforger #armareforgerps5 #milsim
 ```
 
-O que mudou em relação à atual: entra a agenda (domingo 17h, lives 21h, Short diário) e o convite para o servidor. Saiu Gran Turismo 7, porque 195 dos últimos 200 vídeos são de Arma Reforger; recoloque se voltar a jogar.
+O que mudou em relação à atual: entra a cadência (dois vídeos por semana, lives às 21h, Short diário), sem dia fixo no texto para não ficar desatualizado e o convite para o servidor. Saiu Gran Turismo 7, porque 195 dos últimos 200 vídeos são de Arma Reforger; recoloque se voltar a jogar.
 
 ## 4. Trailer e vídeo em destaque
 

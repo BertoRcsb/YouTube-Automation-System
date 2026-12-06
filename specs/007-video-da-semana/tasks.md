@@ -77,6 +77,13 @@ Faixas sem arquivo em comum (rodam em paralelo): **A** T1 · **B** T2 · **C** T
   - `daily_commands.py`: `parse_order("medir o canal")` e despacho somente leitura; falha do Analytics vira status parcial, nunca exceção.
   - Testes: `tests/unit/test_age_metrics.py` (clientes falsos, arquivos em `tmp_path`) e `tests/unit/test_daily_commands.py`.
 
+
+## Acréscimos de 2026-12-06 (ordem do dono: "faça tudo o que for possível")
+
+- [x] **T17** Vídeo de até 30 min: `GAMEPLAY_MAX` 2100 s; gate de publicação com o mesmo teto (compilação `compilacao-*` com `moment_source == "gigante"` até 4500 s); `--alvo-min` de 20 a 75 (padrão 60) com mínimo de conteúdo bom escalonado (0,75 do alvo); seleção automática de gameplay continua em 1200 a 1500 s (`AUTO_GAMEPLAY_MAX`).
+- [x] **T18** Ordens `preparar o canal` (só leitura) e `aplicar o canal` (escrita) para palavras-chave, descrição e idioma padrão: `config/knowledge/channel_profile.yaml`, `daily_channel.py`, verbo `channel_branding` no `OrderLedger`, `update_channel_branding` no `PublicationGateway` com snapshot, readback paciente e desfazer. Revisada duas vezes (achados R1 a R4 corrigidos, exceto R4, aceito).
+- **Primeira escrita real (2026-12-06):** a primeira tentativa foi desfeita pelo próprio gateway porque a API devolve `pt` para `pt-BR`; o canal voltou ao estado original (a leitura de confirmação demorou minutos para refletir). Correções: idioma do perfil passou a `pt`; o readback agora distingue `match`, `unchanged` (leitura ainda mostra o estado anterior: recibo `pending`, sem desfazer) e `diverged` (desfaz). A segunda tentativa saiu `VERIFIED` e foi conferida pela API: palavras-chave, descrição e idioma iguais ao perfil, título e imagem preservados.
+
 ## Lotes sem código
 
 Diferenças para o `plan-aprovado.md`, que este arquivo substitui: a playlist do vídeo da semana ficou fora da T11 (o dono adiciona no Studio); a fila de 9 vídeos longos agendados até 2026-12-10 fica como está e não é tarefa; a numeração T13 a T16 abaixo é a que vale.

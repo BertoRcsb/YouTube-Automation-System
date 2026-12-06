@@ -17,6 +17,9 @@ from typing import Any, Literal, Mapping
 
 # YouTube video ID format: 11 alphanumeric characters (uppercase, lowercase, underscore, hyphen)
 _YOUTUBE_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+# A channel ID has its own shape; the receipt of a channel write says so via target_kind.
+_REMOTE_CHANNEL_ID = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
+_CHANNEL_BRANDING_FIELDS = frozenset({"keywords", "description", "default_language"})
 
 
 class InvalidPublicationIntentError(ValueError):
@@ -60,7 +63,7 @@ class PublicationIntent:
     candidate_id: str
     operation: Literal[
         "upload_private", "update_metadata", "set_thumbnail", "schedule_publish",
-        "set_privacy", "add_to_playlist",
+        "set_privacy", "add_to_playlist", "update_channel_branding",
     ]
     source_hashes: tuple[str, ...]
     render_sha256: str | None = None
@@ -102,7 +105,7 @@ class PublicationIntent:
         # Validate operation (type checking is handled by Literal, but we validate the value)
         valid_operations = {
             "upload_private", "update_metadata", "set_thumbnail", "schedule_publish",
-            "set_privacy", "add_to_playlist",
+            "set_privacy", "add_to_playlist", "update_channel_branding",
         }
         if self.operation not in valid_operations:
             raise InvalidPublicationIntentError(
@@ -186,6 +189,28 @@ class PublicationIntent:
         elif self.playlist_id is not None:
             raise InvalidPublicationIntentError("playlist_id is only valid for add_to_playlist")
 
+        if self.operation == "update_channel_branding":
+            # The target is the channel itself, never a video ID.
+            if self.candidate_id != self.channel_id or self.source_id != self.channel_id:
+                raise InvalidPublicationIntentError(
+                    "update_channel_branding targets the channel: source_id and candidate_id must equal channel_id"
+                )
+            if not _REMOTE_CHANNEL_ID.fullmatch(self.channel_id):
+                raise InvalidPublicationIntentError(
+                    f"update_channel_branding needs a channel id (UC + 22 characters), got '{self.channel_id}'"
+                )
+            payload = self.metadata_payload
+            if set(payload) != _CHANNEL_BRANDING_FIELDS:
+                raise InvalidPublicationIntentError(
+                    f"update_channel_branding payload must have exactly {sorted(_CHANNEL_BRANDING_FIELDS)}"
+                )
+            keywords = payload["keywords"]
+            if not isinstance(keywords, (list, tuple)) or not all(isinstance(k, str) for k in keywords):
+                raise InvalidPublicationIntentError("channel keywords must be a list of strings")
+            for name in ("description", "default_language"):
+                if not isinstance(payload[name], str) or not payload[name].strip():
+                    raise InvalidPublicationIntentError(f"channel {name} must be a non-empty string")
+
         # Validate created_at
         if not isinstance(self.created_at, datetime):
             raise InvalidPublicationIntentError("created_at must be a datetime object")
@@ -217,6 +242,9 @@ class PublicationReceipt:
     sent_hashes: tuple[str, ...] = field(default_factory=tuple)
     processing_status: Literal["pending", "succeeded", "failed"] = "pending"
     readback_matches: bool = False
+    # "channel" only for update_channel_branding: remote_video_id then carries the
+    # channel ID. Video IDs keep their strict 11-character validation.
+    target_kind: Literal["video", "channel"] = "video"
 
     def __post_init__(self) -> None:
         """Validate all fields after initialization."""
@@ -232,7 +260,14 @@ class PublicationReceipt:
         if not self.remote_video_id or not isinstance(self.remote_video_id, str):
             raise InvalidPublicationReceiptError("remote_video_id must be a non-empty string")
 
-        if not _YOUTUBE_VIDEO_ID.match(self.remote_video_id):
+        if self.target_kind not in {"video", "channel"}:
+            raise InvalidPublicationReceiptError("target_kind must be 'video' or 'channel'")
+        if self.target_kind == "channel":
+            if not _REMOTE_CHANNEL_ID.fullmatch(self.remote_video_id):
+                raise InvalidPublicationReceiptError(
+                    f"remote channel id has an invalid shape: '{self.remote_video_id}'"
+                )
+        elif not _YOUTUBE_VIDEO_ID.match(self.remote_video_id):
             raise InvalidPublicationReceiptError(
                 f"remote_video_id must be 11 alphanumeric characters ([A-Za-z0-9_-]), got '{self.remote_video_id}'"
             )

@@ -40,6 +40,7 @@ from src.application.services.write_barrier import (
     MasterAuthorization,
     require_master_authorization,
 )
+from src.domain.value_objects.channel_keywords import DESCRIPTION_LIMIT, format_keywords
 from src.domain.value_objects.publication_intent import (
     PublicationIntent,
     PublicationReceipt,
@@ -64,6 +65,23 @@ class RemoteWriteApi(Protocol):
     def video_in_playlist(self, playlist_id: str, video_id: str) -> bool: ...
     def stage_thumbnail(self, video_id: str, image_path: str) -> None: ...
     def get_video_status(self, video_id: str) -> str: ...
+    # update_channel_branding only (spec 007 T18):
+    def get_channel_branding(self) -> dict: ...
+    def update_channel_branding(
+        self, channel_id: str, *, keywords: list, description: str, default_language: str
+    ) -> None: ...
+    def restore_channel_branding(
+        self, channel_id: str, *, keywords_raw: str, description: str, default_language: str
+    ) -> None: ...
+
+
+def _raw_channel_keywords(before: dict) -> str:
+    """The channel keywords string exactly as stored, for a lossless rollback."""
+    raw = before.get("keywords_raw")
+    if raw is None:
+        channel = (before.get("branding_settings") or {}).get("channel") or {}
+        raw = channel.get("keywords")
+    return str(raw or "")
 
 
 class PublicationGatewayError(RuntimeError):
@@ -171,6 +189,8 @@ class PublicationGateway:
     # correct write as a failure. The gate still demands a verified match;
     # these attempts only give propagation time before concluding.
     metadata_verify_attempts: int = 4
+    # Channel reads can lag by minutes after a write, so the channel readback is patient.
+    channel_verify_attempts: int = 12
     require_thumbnail_content: bool = False
     _receipts: dict[str, PublicationReceipt] = field(default_factory=dict, init=False, repr=False)
     _video_id_by_candidate: dict[tuple[str, str, str], str] = field(
@@ -221,6 +241,11 @@ class PublicationGateway:
             self.order_ledger.load_package(record["order_id"])
 
         key = idempotency_key(intent)
+        if intent.operation == "update_channel_branding":
+            # The identity of a channel write is only the channel, so the reviewed
+            # payload joins the key: a new package must never be taken for an old one.
+            payload = json.dumps(dict(intent.metadata_payload), sort_keys=True, ensure_ascii=False)
+            key = hashlib.sha256(f"{key}|{payload}".encode()).hexdigest()
         # Durable receipts belong to the real, ledger-backed write surface.
         # Gateway-mechanics tests intentionally use an in-memory authorization
         # and must not inherit receipts from a previous process in the default
@@ -258,6 +283,8 @@ class PublicationGateway:
             receipt = self._apply_set_privacy(intent, key)
         elif intent.operation == "add_to_playlist":
             receipt = self._apply_add_to_playlist(intent, key)
+        elif intent.operation == "update_channel_branding":
+            receipt = self._apply_update_channel_branding(intent, key)
         else:  # pragma: no cover - PublicationIntent already restricts this
             raise PublicationGatewayError(f"unsupported operation: {intent.operation}")
 
@@ -286,6 +313,7 @@ class PublicationGateway:
                 sent_hashes=tuple(data.get("sent_hashes", [])),
                 processing_status=data["processing_status"],
                 readback_matches=data["readback_matches"],
+                target_kind=data.get("target_kind", "video"),
             )
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise PublicationGatewayError(f"stored receipt is invalid: {path.name}") from exc
@@ -302,6 +330,8 @@ class PublicationGateway:
             "processing_status": receipt.processing_status,
             "readback_matches": receipt.readback_matches,
         }
+        if receipt.target_kind != "video":
+            data["target_kind"] = receipt.target_kind
         temp_path: Path | None = None
         try:
             with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as handle:
@@ -499,6 +529,110 @@ class PublicationGateway:
             sent_hashes=intent.source_hashes,
             processing_status="succeeded" if readback_matches else "failed",
             readback_matches=readback_matches,
+        )
+
+    def _channel_readback_matches(self, expected: dict) -> bool:
+        """Poll the channel readback until all three fields match."""
+        return self._channel_verdict(expected, None) == "match"
+
+    def _channel_verdict(self, expected: dict, snapshot: dict | None) -> str:
+        """Poll until the channel shows ``expected`` and classify the last read.
+
+        ``match``: the three fields equal ``expected``. ``unchanged``: the last read
+        still shows the pre-write ``snapshot``. Channel reads lag after a write (seen
+        in the first real run), so that means "not visible yet", never a failure.
+        ``diverged``: anything else, including a state that is neither.
+        """
+        total = max(1, self.channel_verify_attempts)
+        verdict = "diverged"
+        for attempt in range(total):
+            remote = self.api.get_channel_branding()
+            if all(_readback_field_matches(remote.get(k), v) for k, v in expected.items()):
+                return "match"
+            if snapshot is not None and all(
+                _readback_field_matches(remote.get(k), v) for k, v in snapshot.items()
+            ):
+                verdict = "unchanged"
+            else:
+                verdict = "diverged"
+            if attempt + 1 < total:
+                time.sleep(min(2.0 * (attempt + 1), 10.0))
+        return verdict
+
+    def _rollback_channel_branding(
+        self, channel_id: str, snapshot: dict, raw_keywords: str, cause: Exception | None = None
+    ) -> None:
+        """Restore the raw pre-write values (no keyword formatting, no limit checks)."""
+        message = f"channel rollback could not be verified for {channel_id}"
+        try:
+            self.api.restore_channel_branding(
+                channel_id,
+                keywords_raw=raw_keywords,
+                description=snapshot["description"] or "",
+                default_language=snapshot["default_language"] or "",
+            )
+            verified = self._channel_readback_matches(snapshot)
+        except Exception as rollback_exc:
+            raise PublicationGatewayError(f"{message}: {rollback_exc}") from (cause or rollback_exc)
+        if not verified:
+            raise PublicationGatewayError(
+                f"channel readback failed and snapshot rollback could not be verified for {channel_id}"
+                if cause is None
+                else f"{message}: {cause}"
+            ) from cause
+
+    def _apply_update_channel_branding(self, intent: PublicationIntent, key: str) -> PublicationReceipt:
+        """Write keywords, description and default language of the channel.
+
+        The adapter reads the whole brandingSettings and swaps only these three
+        sub-fields (channels.update replaces the part). Rollback restores exactly
+        these three from the pre-write snapshot; the remaining sub-fields are sent
+        back as read at that moment. An unconfirmed rollback raises.
+        """
+        channel_id = intent.channel_id
+        expected = {
+            "keywords": list(intent.metadata_payload["keywords"]),
+            "description": intent.metadata_payload["description"],
+            "default_language": intent.metadata_payload["default_language"],
+        }
+        # Refused before anything is sent: a rollback is a write too, and must not
+        # run on a channel that was never touched.
+        try:
+            format_keywords(expected["keywords"])
+        except ValueError as exc:
+            raise PublicationGatewayError(f"palavras-chave do canal inválidas: {exc}") from exc
+        if len(expected["description"]) > DESCRIPTION_LIMIT:
+            raise PublicationGatewayError(f"a descrição do canal passa de {DESCRIPTION_LIMIT} caracteres")
+        before = self.api.get_channel_branding()
+        if before.get("channel_id") != channel_id:
+            raise PublicationGatewayError("o canal lido não é o canal autorizado")
+        snapshot = {name: before.get(name) for name in expected}
+        raw_keywords = _raw_channel_keywords(before)
+        if all(_readback_field_matches(before.get(k), v) for k, v in expected.items()):
+            matches = True
+        else:
+            try:
+                self.api.update_channel_branding(channel_id, **expected)
+                verdict = self._channel_verdict(expected, snapshot)
+            except BaseException as exc:
+                # The server may already have applied the change (a timeout, or an
+                # interrupt while the readback waits): restore and verify before
+                # surfacing the original failure.
+                self._rollback_channel_branding(channel_id, snapshot, raw_keywords, cause=exc)
+                raise
+            matches = verdict == "match"
+            if verdict == "diverged":
+                self._rollback_channel_branding(channel_id, snapshot, raw_keywords)
+            # "unchanged" is not rolled back: nothing visible differs from the
+            # snapshot, and undoing a write that may have landed would revert it.
+        return PublicationReceipt(
+            idempotency_key=key,
+            remote_video_id=channel_id,
+            applied_at_utc=datetime.now(UTC),
+            sent_hashes=intent.source_hashes,
+            processing_status="succeeded" if matches else ("pending" if verdict == "unchanged" else "failed"),
+            readback_matches=matches,
+            target_kind="channel",
         )
 
     def _apply_set_thumbnail(self, intent: PublicationIntent, key: str) -> PublicationReceipt:
