@@ -165,7 +165,7 @@ continuam de 3 a 180 segundos e entram sempre. Cortes (4 a 15 minutos) e gamepla
 seguem disponíveis quando pedidos à mão. A revisão local pode registrar
 intervalos e acontecimentos em `media/analysis/<sha256>/reviewed-scenes.json`.
 
-Cada vídeo da semana tem até 30 minutos (sugestão: sexta às 18h e domingo às 17h).
+Cada vídeo da semana tem até 30 minutos (quarta e sábado, a partir de 2026-12-09; sugestão de horário: 18h na quarta e 17h no sábado).
 Com um arco de uma live, ele leva uma abertura de 8 a 15 segundos no melhor momento;
 com vários trechos de várias lives, use `preparar a gameplay gigante --partes
 <sessão>,<sessão> --alvo-min 30 --foco combate`:
@@ -174,7 +174,7 @@ com vários trechos de várias lives, use `preparar a gameplay gigante --partes
 .venv/bin/python -m src.interfaces.cli.main daily 'preparar a gameplay' --session-id <sessão> \
   --gameplay 00:12:10-00:19:40,00:23:05-00:38:20 --abertura 00:31:02-00:31:14
 .venv/bin/python -m src.interfaces.cli.main daily publicar --session-id <sessão> \
-  --candidate-id <id> --publish-at 2026-12-13T17:00
+  --candidate-id <id> --publish-at 2026-12-09T18:00
 .venv/bin/python -m src.interfaces.cli.main daily 'medir o canal'
 ```
 

@@ -8,7 +8,7 @@ Data: 2026-12-06 · Estado: **implementada, verificada e aplicada no canal** (T1
 
 ## Feito
 - Pesquisa: Analytics do canal, 61 canais do nicho, ranking de games, vidIQ gratuito (`research/`, `research.md`).
-- Decisões do dono (2026-12-06): 2 vídeos por semana de até 30 min (sexta 18h e domingo 17h, pela medição) + 1 Short por dia; ele só aprova título e capa; meta de 500 inscritos e 3.000 horas; só português; editar o canal liberado.
+- Decisões do dono (2026-12-06): 2 vídeos por semana de até 30 min (quarta e sábado, escolha do dono em 2026-12-07) + 1 Short por dia; ele só aprova título e capa; meta de 500 inscritos e 3.000 horas; só português; editar o canal liberado.
 - Código: T1 a T12 (ver `tasks.md`), T2b (renovação forçada na conexão recusada), T17 (limites do vídeo de 30 min), T18 (ordens do canal).
 - **Canal editado** em 2026-12-06 por `aplicar o canal` (ordem `channel-branding-45f24aca1bdf-ed9ffbf2c14f`): 20 palavras-chave, descrição nova (665 caracteres) e idioma padrão `pt` (era `en`). Conferido por leitura da API; título e imagem preservados; `preparar o canal` devolve SEM_MUDANCAS.
 - Limpeza dos ledgers (T6) com backup em `storage/backups/learning-20261206T224403Z/`.
@@ -21,7 +21,7 @@ Data: 2026-12-06 · Estado: **implementada, verificada e aplicada no canal** (T1
 
 ## Pendente
 - **Dono (manual):** país de residência, trailer e vídeo em destaque do canal (`canal.md`, seção 4).
-- **Primeiros vídeos:** sexta 2026-12-11 18h e domingo 2026-12-13 17h, pelo `quickstart.md`. Escolher o fio nas lives da semana, conferir por quadros, montar (`--gameplay ... --abertura ...` ou `gigante --partes ... --alvo-min 30`), propor 3 títulos, capa, e só então `publicar --publish-at`.
+- **Primeiros vídeos:** quarta 2026-12-09 (lives de 06, 07 e 08/12) e sábado 2026-12-12 (lives de 09, 10 e 11/12), sugestão 18h e 17h, pelo `quickstart.md`. Escolher o fio nas lives da semana, conferir por quadros, montar (`--gameplay ... --abertura ...` ou `gigante --partes ... --alvo-min 30`), propor 3 títulos, capa, e só então `publicar --publish-at`.
 - **Hoje à noite:** encerrar a live com `daily 'live finalizada' --so-encerrar` (já há Short agendado).
 - **CA-12, metade real:** rodar `daily 'medir o canal'` e comparar `placar.canal.semana` com o Studio (a primeira carga leva cerca de 8 execuções).
 - **vidIQ pago:** depois de 2026-12-13 20:28, por ordem do dono, teto de 120 créditos; revisar `tags_market` e as palavras-chave do canal (`channel_profile.yaml`).
@@ -44,4 +44,4 @@ Data: 2026-12-06 · Estado: **implementada, verificada e aplicada no canal** (T1
 - Comando de teste: `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring python3.14 -m pytest tests/unit -q --no-cov -p no:cacheprovider`.
 
 ## Prompt de retomada
-"Leia CLAUDE.md, origins.md, README.md e specs/007-video-da-semana/handoff.md. A spec 007 está implementada e o canal já foi editado. Siga o Pendente: montar o primeiro vídeo da semana (sexta 18h) pelo quickstart.md, conferir `medir o canal`, e a coleta paga do vidIQ depois de 2026-12-13 20:28. Use a skill cerebro; não escreva no YouTube sem a ordem exata do dono."
+"Leia CLAUDE.md, origins.md, README.md e specs/007-video-da-semana/handoff.md. A spec 007 está implementada e o canal já foi editado. Siga o Pendente: montar o primeiro vídeo da semana (quarta 2026-12-09) pelo quickstart.md, conferir `medir o canal`, e a coleta paga do vidIQ depois de 2026-12-13 20:28. Use a skill cerebro; não escreva no YouTube sem a ordem exata do dono."

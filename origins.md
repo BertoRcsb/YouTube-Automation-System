@@ -191,8 +191,8 @@ continua condicionada à ordem autorizadora exata descrita abaixo.
   montado com `preparar a gameplay --gameplay ... --abertura ...`, ou os melhores
   trechos de várias lives, montado com `preparar a gameplay gigante --partes ...
   --alvo-min 30`. Recebe título e capa aprovados pelo dono e sai por
-  `publicar --publish-at`. Dias e horas sugeridos pela medição de 2026-12-06:
-  sexta às 18h e domingo às 17h; o placar de `medir o canal` confirma ou troca.
+  `publicar --publish-at`. Dias do ritual:
+  quarta e sábado (escolha do dono em 2026-12-07; a quarta junta as lives de domingo a terça, o sábado as de quarta a sexta); o placar de `medir o canal` confirma ou troca.
   Cortes e gameplay automáticos por live ficam desligados enquanto
   `post_live.formats` for `[shorts]`; pedidos à mão continuam valendo.
 - Um horário de publicação já passado nunca é reaproveitado: o item recebe o

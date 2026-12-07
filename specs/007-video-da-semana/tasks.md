@@ -90,5 +90,5 @@ Diferenças para o `plan-aprovado.md`, que este arquivo substitui: a playlist do
 
 - [ ] **T13** `canal.md`: palavras-chave (até 500 caracteres) e descrição (até 1.000) para o dono colar no Studio; conferência por leitura na API.
 - [ ] **T14** Atualizar `origins.md` e `README.md` (política do pós-live, `--abertura`, `medir o canal`).
-- [ ] **T15** Primeiro vídeo da semana (2026-12-13, 17h) pelo [quickstart.md](quickstart.md).
+- [ ] **T15** Primeiro vídeo da semana (quarta 2026-12-09, 18h, com as lives de 06, 07 e 08/12) pelo [quickstart.md](quickstart.md).
 - [ ] **T16** Coleta paga do vidIQ depois de 2026-12-13 20:28, por ordem do dono, teto de 120 créditos.

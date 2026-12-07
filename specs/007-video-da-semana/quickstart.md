@@ -1,10 +1,10 @@
 # Ritual semanal — dois vídeos por semana
 
-Dois vídeos por semana, de até 30 minutos, em dias fixos. A medição de 2026-12-06 sugere **sexta às 18h** e **domingo às 17h** (seus dias mais fortes são domingo, sábado e sexta; entre os 34 canais regulares da pesquisa não há dia dominante e 15h a 18h é a faixa mais usada). Depois de 4 semanas, `medir o canal` confirma ou troca.
+Dois vídeos por semana, de até 30 minutos, **quarta** e **sábado** (escolha do dono em 2026-12-07). A quarta junta os melhores momentos das lives de domingo, segunda e terça; o sábado, os de quarta, quinta e sexta. Sugestão de horário: quarta às 18h e sábado às 17h. Seus dias mais fortes de views foram domingo, sábado e sexta (a quarta é mais fraca), e entre os 34 canais regulares da pesquisa não há dia dominante: depois de 4 semanas, `medir o canal` confirma ou troca.
 
 ## Durante a semana
 
-- Faça as lives normalmente. `live finalizada` gera 1 Short por dia; numa noite em que já existe Short agendado, encerre com `daily 'live finalizada' --so-encerrar`.
+- Faça as lives normalmente e, ao terminar cada uma, rode `daily 'live finalizada'`: ela baixa o VOD, analisa (a análise fica em cache para o vídeo da semana) e agenda o Short do dia. Antes de rodar, confira `daily status`: use `--so-encerrar` só se já houver Short agendado para aquele dia.
 - Para um Short escolhido por você, continue usando `--trecho HH:MM:SS-HH:MM:SS`.
 
 ## Montagem (véspera de cada publicação)
@@ -22,14 +22,14 @@ Dois vídeos por semana, de até 30 minutos, em dias fixos. A medição de 2026-
        --partes <sessão1>,<sessão2>,<sessão3> --alvo-min 30 --foco combate
      ```
 3. **Títulos.** Proponho 3, na voz de quem viveu a cena, só com o que o vídeo mostra: primeira pessoa ou papel, o que estava em jogo, uma palavra em caixa alta, `| Arma Reforger` no fim, até 70 caracteres. O campo `title_niche_check` do candidato mostra o que falta.
-4. **Capa** no estilo aprovado (fonte pincelada, fogo, logos PS5 e ARMA REFORGER); você gera ou anexa com `anexar thumbnail`.
+4. **Capa** no estilo que você aprovou em 2026-12-06: composição séria e fotorrealista, letras integradas à cena, paleta contida, poucas partículas, logos PS5 e ARMA REFORGER e a faixa do servidor (grafia da faixa soletrada letra por letra no prompt). Você gera ou anexa com `anexar thumbnail`.
 5. **Aplicar o título escolhido (local):** `python3.14 scripts/apply_editorial_review.py <sessão> <review.json>`.
 
 ## Publicação (ordem do dono)
 
 ```bash
 .venv/bin/python -m src.interfaces.cli.main daily publicar --session-id <sessão> \
-  --candidate-id <id> --publish-at 2026-12-11T18:00
+  --candidate-id <id> --publish-at 2026-12-09T18:00
 ```
 
 Depois de publicado, o resultado de `publicar` dos Shorts lista a tarefa "Vídeo relacionado" apontando para o vídeo mais recente; ela é feita à mão no Studio.

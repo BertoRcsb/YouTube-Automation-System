@@ -13,7 +13,7 @@ Trocar volume por qualidade e medir o efeito: 2 vídeos por semana de até 30 mi
 
 ## Decisões do dono (2026-12-06)
 
-1. 2 vídeos da semana (de até 30 minutos; sexta 18h e domingo 17h pela medição) e 1 Short por dia; cortes e gameplay automáticos por live deixam de sair. Atualizado em 2026-12-06: a primeira decisão era 1 vídeo por semana.
+1. 2 vídeos da semana (de até 30 minutos; quarta e sábado, escolha do dono em 2026-12-07) e 1 Short por dia; cortes e gameplay automáticos por live deixam de sair. Atualizado em 2026-12-06: a primeira decisão era 1 vídeo por semana.
 2. O dono só aprova título e capa; arco e montagem são propostos na sessão.
 3. Meta: inscritos e horas até o nível de 500. As lives continuam.
 4. Só português.
