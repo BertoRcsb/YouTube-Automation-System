@@ -190,7 +190,7 @@ def test_conversational_cli_uses_social_path(monkeypatch, tmp_path):
     path = tmp_path / "review.json"
     path.write_text("{}")
 
-    async def execute(action, _store, _reader, review):
+    async def execute(action, _store, _reader, review, quantity=None):
         assert (action, review) == ("social_publish", path)
         return {"status": "SCHEDULED"}
 

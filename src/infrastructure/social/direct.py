@@ -70,25 +70,55 @@ class DirectSocialPublisher:
         raise ValueError(f"Rede não suportada: {item['network']}")
 
     def _publish_instagram(self, item: dict, video_url: str | None) -> str:
-        if not video_url:
-            raise SocialPublishError("O Instagram exige uma URL assinada temporária do vídeo.")
-        container = self._request(
+        data = {
+            "media_type": "REELS",
+            "caption": item["caption"],
+            "share_to_feed": "true",
+            "access_token": self.tokens["instagram"],
+        }
+        if video_url:
+            data["video_url"] = video_url
+        else:
+            # No delivery bucket: the MP4 goes straight to Meta (resumable upload).
+            data["upload_type"] = "resumable"
+        created = self._request(
             "POST",
             f"https://graph.facebook.com/{self.meta_version}/{item['account']}/media",
-            data={
-                "media_type": "REELS",
-                "video_url": video_url,
-                "caption": item["caption"],
-                "share_to_feed": "true",
-                "access_token": self.tokens["instagram"],
-            },
-        ).get("id")
+            data=data,
+        )
+        container = created.get("id")
         if not container:
             raise SocialPublishError("O Instagram não devolveu o contêiner do Reel.")
+        if not video_url:
+            self._upload_instagram_file(
+                created.get("uri")
+                or f"https://rupload.facebook.com/ig-api-upload/{self.meta_version}/{container}",
+                Path(item["asset"]),
+            )
 
         # Meta processes the container asynchronously.  The scheduler will retry
         # the same authorized package if it is not ready yet, never create another.
         return f"container:{container}"
+
+    def _upload_instagram_file(self, upload_url: str, source: Path) -> None:
+        payload = source.read_bytes()
+        try:
+            response = self.http.post(
+                upload_url,
+                content=payload,
+                headers={
+                    "Authorization": f"OAuth {self.tokens['instagram']}",
+                    "offset": "0",
+                    "file_size": str(len(payload)),
+                },
+                timeout=httpx.Timeout(300, connect=30),
+            )
+            response.raise_for_status()
+            body = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise SocialPublishError("Falha ao enviar o MP4 diretamente ao Instagram.") from exc
+        if body.get("success") is not True:
+            raise SocialPublishError("O Instagram não confirmou o recebimento do MP4.")
 
     def _publish_tiktok(self, item: dict) -> str:
         if os.getenv("TIKTOK_PUBLIC_PUBLISHING_AUDITED", "").strip().lower() != "true":

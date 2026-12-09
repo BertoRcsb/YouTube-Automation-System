@@ -22,3 +22,15 @@ cuts:
 gameplay:
   times: ["16:00", "21:30"]
   start_offset_days: 1
+
+# Spec 010 (ordem do dono, 2026-12-08): lote temporário de Reels com os melhores Shorts
+# já públicos, sem esperar a equalização com o Short do dia. `publicar lote nas redes`
+# agenda só no Instagram, nestes horários (America/Sao_Paulo). Sem bucket de entrega, a
+# Meta recusa o envio direto acima de ~40 s, então o Reel tem no máximo
+# instagram_max_seconds. As travas do fluxo normal (1 por dia, 7 por semana) não valem aqui.
+social_backfill:
+  game: "Arma Reforger"
+  times: ["12:00", "19:00"]
+  max_items: 14
+  instagram_max_seconds: 39
+  lookback_days: 365

@@ -237,6 +237,9 @@ def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
         "publicar nas redes": "social_publish",
         "listar shorts para redes": "social_inventory",
         "medir redes": "social_metrics",
+        "preparar lote nas redes": "social_backfill_prepare",
+        "publicar lote nas redes": "social_backfill_publish",
+        "cancelar lote nas redes": "social_backfill_cancel",
     }
     if normalized in social_orders:
         return social_orders[normalized], (), {}
@@ -365,6 +368,12 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
     show_default=True,
     help="Em `preparar a gameplay gigante`: `combate` prioriza tiros e explosões (áudio impulsivo).",
 )
+@click.option(
+    "--quantidade",
+    "quantity",
+    type=click.IntRange(min=1, max=50),
+    help="Em `preparar lote nas redes`: quantos Shorts baixar (padrão: social_backfill.max_items).",
+)
 @click.option("--reset-map", is_flag=True, help="Registra reset confirmado do mapa.")
 @click.option("--live-id", help="ID da live de origem ao encerrar, se necessário.")
 @click.option("--video-id", help="Vídeo de destino para a proposta de corte no original.")
@@ -424,6 +433,7 @@ def daily(
     foco,
     partes,
     target_min,
+    quantity,
     reset_map,
     live_id,
     video_id,
@@ -448,7 +458,8 @@ def daily(
     Ordens: preparar a live [sobre <jogo>], o cenário de hoje é <texto>, live ativa, live finalizada (encadeia VOD, derivados e publicação agendada),
     preparar os shorts, preparar os cortes, preparar a gameplay,
     preparar a gameplay gigante --partes <sessão>,<sessão>, publicar,
-    publicar nas redes, usar o vidIQ para otimização máxima, anexar thumbnail,
+    publicar nas redes, preparar lote nas redes [--quantidade N] (baixa os melhores Shorts, só local),
+    publicar lote nas redes --social-review <arquivo> (agenda Reels no Instagram), usar o vidIQ para otimização máxima, anexar thumbnail,
     medir o canal (só leitura no canal), preparar o canal (local: palavras-chave,
     descrição e idioma do canal), aplicar o canal (escrita, exige o pacote preparado) e status.
     """
@@ -460,12 +471,32 @@ def daily(
     workflow = DailyWorkflow(store, _read_client, _emit)
     try:
         action, formats, updates = parse_order(order)
-        if social_review and action not in {"social_publish", "social_metrics"}:
-            raise DailySessionError("Use --social-review com `publicar nas redes` ou `medir redes`.")
-        if action in {"social_publish", "social_inventory", "social_metrics"}:
+        if social_review and action not in {
+            "social_publish",
+            "social_metrics",
+            "social_backfill_publish",
+        }:
+            raise DailySessionError(
+                "Use --social-review com `publicar nas redes`, `publicar lote nas redes` "
+                "ou `medir redes`."
+            )
+        if quantity is not None and action != "social_backfill_prepare":
+            raise DailySessionError("Use --quantidade somente com `preparar lote nas redes`.")
+        if action in {
+            "social_publish",
+            "social_inventory",
+            "social_metrics",
+            "social_backfill_prepare",
+            "social_backfill_publish",
+            "social_backfill_cancel",
+        }:
             from src.interfaces.cli.social_commands import execute_social
 
-            _emit(asyncio.run(execute_social(action, store, _read_client, social_review)))
+            _emit(
+                asyncio.run(
+                    execute_social(action, store, _read_client, social_review, quantity)
+                )
+            )
             return
         if (live_id and action != "finish") or (video_id and action != "trim"):
             raise DailySessionError(

@@ -86,10 +86,16 @@ def local_shorts(store):
                 )
 
 
-async def inventory(store, youtube, analytics=None, *, now=None):
+async def inventory(store, youtube, analytics=None, *, now=None, sources=None):
+    """Public own Shorts whose local bytes match a recorded hash.
+
+    ``sources`` replaces the default session/readback discovery (the spec 010 batch
+    passes its own downloaded registry); the owner, privacy and duration checks stay.
+    """
     now = now or datetime.now(UTC)
     rows = {}
-    for video_id, path, digest, session, candidate in local_shorts(store):
+    found_sources = local_shorts(store) if sources is None else sources
+    for video_id, path, digest, session, candidate in found_sources:
         if not VIDEO_ID.fullmatch(video_id or "") or not path or not digest:
             continue
         found = _locate(store.root.parent, path)
@@ -118,7 +124,9 @@ async def inventory(store, youtube, analytics=None, *, now=None):
             "analytics": None,
         }
 
-    recent = sorted(rows.values(), key=lambda row: row["published_at"], reverse=True)[:30]
+    recent = sorted(rows.values(), key=lambda row: row["published_at"], reverse=True)
+    if sources is None:
+        recent = recent[:30]
     if analytics:
         for row in recent:
             start = instant(row["published_at"]).date()

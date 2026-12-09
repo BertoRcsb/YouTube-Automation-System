@@ -84,6 +84,25 @@ class YouTubeAnalyticsClient(AnalyticsPort):
             return {}
         return dict(zip((column["name"] for column in response["columnHeaders"]), rows[0], strict=True))
 
+    async def get_top_shorts(self, start: date, end: date, *, max_results: int = 50) -> list[dict]:
+        """Rank the channel's own Shorts by views in the period (best first).
+
+        Uses the official ``creatorContentType==shorts`` classification, not a duration
+        guess. The API caps ``maxResults`` at 200 for this dimension.
+        """
+        response = self._service.reports().query(
+            ids="channel==MINE",
+            startDate=start.isoformat(),
+            endDate=end.isoformat(),
+            dimensions="video",
+            filters="creatorContentType==shorts",
+            metrics="views,averageViewDuration,averageViewPercentage",
+            sort="-views",
+            maxResults=max(1, min(int(max_results), 200)),
+        ).execute()
+        headers = [column["name"] for column in response.get("columnHeaders", [])]
+        return [dict(zip(headers, row, strict=True)) for row in response.get("rows") or []]
+
     async def get_channel_totals(self, start: date, end: date) -> dict:
         """
         Fetch channel-wide totals for a period: views, minutes and subscribers gained/lost.

@@ -52,6 +52,43 @@ def post_live_policy(schedule: dict | None = None) -> dict:
     return {"formats": tuple(dict.fromkeys(formats)), "shorts_per_live": per_live}
 
 
+def social_backfill_policy(schedule: dict | None = None) -> dict:
+    """Settings of the temporary Instagram batch (spec 010), validated.
+
+    Read from the ``social_backfill`` key: the game whose best Shorts are reposted,
+    the daily Reel ``times`` (HH:MM, America/Sao_Paulo), the batch size, the longest
+    Reel the direct upload accepts and the Analytics lookback.
+    """
+    schedule = load_schedule() if schedule is None else schedule
+    policy = schedule.get("social_backfill")
+    if not isinstance(policy, dict):
+        raise ValueError("Falta o bloco social_backfill em publication_schedule.yaml.")
+    game = policy.get("game")
+    if not isinstance(game, str) or not game.strip():
+        raise ValueError("social_backfill.game deve ser o nome do jogo.")
+    raw = policy.get("times")
+    if not isinstance(raw, (list, tuple)) or not raw:
+        raise ValueError("social_backfill.times deve listar pelo menos um horário HH:MM.")
+    times = []
+    for value in raw:
+        try:
+            hour, minute = (int(part) for part in str(value).split(":"))
+        except ValueError as exc:
+            raise ValueError(f"Horário inválido em social_backfill.times: {value!r}.") from exc
+        if not (0 <= hour < 24 and 0 <= minute < 60):
+            raise ValueError(f"Horário inválido em social_backfill.times: {value!r}.")
+        times.append(f"{hour:02d}:{minute:02d}")
+    return {
+        "game": game.strip(),
+        "times": sorted(dict.fromkeys(times)),
+        "max_items": _positive_int(policy.get("max_items"), "social_backfill.max_items"),
+        "instagram_max_seconds": _positive_int(
+            policy.get("instagram_max_seconds"), "social_backfill.instagram_max_seconds"
+        ),
+        "lookback_days": _positive_int(policy.get("lookback_days"), "social_backfill.lookback_days"),
+    }
+
+
 def _slot(day: date, hhmm: str, tz: ZoneInfo) -> datetime:
     hour, minute = (int(part) for part in hhmm.split(":"))
     return datetime.combine(day, time(hour, minute), tzinfo=tz).astimezone(UTC)

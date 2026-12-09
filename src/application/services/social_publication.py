@@ -15,6 +15,10 @@ from src.infrastructure.social.direct import SocialPublishError, TikTokAuditRequ
 
 NETWORKS = ("instagram", "tiktok")
 WINDOWS = {"instagram": (19, 0), "tiktok": (20, 0)}
+DAILY_ORDER = "publicar nas redes"
+BACKFILL_ORDER = "publicar lote nas redes"
+ORDERS = {DAILY_ORDER, BACKFILL_ORDER}
+BACKFILL_HORIZON_DAYS = 45
 CHECKPOINTS = (24, 168, 672)
 NATIVE_METRICS = {
     "completion_rate",
@@ -120,6 +124,66 @@ def _slots(now, remote, count, preferred=None, network="instagram"):
     return result
 
 
+def _backfill_slots(now, queue, count, times):
+    """Free ``times`` (HH:MM, Brasília) from today on, earliest first, ``count`` at most.
+
+    Unlike ``_slots`` there is no one-per-day or weekly cap: the owner fixes how many
+    Reels a day the batch publishes. A slot already occupied by another post of the
+    network, in the past or less than 15 minutes ahead is skipped.
+    """
+    local = now.astimezone(SAO_PAULO)
+    busy = {
+        instant(post["dueAt"]).replace(second=0, microsecond=0)
+        for post in queue
+        if post.get("dueAt")
+    }
+    result = []
+    for offset in range(BACKFILL_HORIZON_DAYS):
+        day = local + timedelta(days=offset)
+        for value in times:
+            hour, minute = (int(part) for part in value.split(":"))
+            due = day.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            utc = due.astimezone(UTC)
+            if len(result) >= count:
+                return result
+            if due > local + timedelta(minutes=15) and utc not in busy:
+                result.append(utc.isoformat())
+    return result
+
+
+def cancel_backfill(storage, now=None):
+    """Archive the batch items that were scheduled but not yet sent (spec 010).
+
+    Only ``READY``/``SCHEDULED`` items of a ``publicar lote nas redes`` package with no
+    remote id move to ``state["archived"]`` as ``CANCELLED``; nothing is deleted. Items
+    already sent, uncertain or published are never touched. The same Short can then be
+    reviewed and scheduled again.
+    """
+    root = storage / "social_shorts"
+    now = now or datetime.now(UTC)
+    with file_lock(root / ".lock"):
+        path = root / "state.json"
+        state = read_json(path) if path.is_file() else {"items": {}}
+        archived = state.setdefault("archived", [])
+        cancelled, kept = [], {}
+        for key, item in state["items"].items():
+            package = root / item.get("package_id", "") / "READY_FOR_REVIEW.json"
+            batch = (
+                item["status"] in {"READY", "SCHEDULED"}
+                and not item.get("remote_id")
+                and package.is_file()
+                and read_json(package).get("owner_order") == BACKFILL_ORDER
+            )
+            if batch:
+                archived.append({**item, "status": "CANCELLED", "cancelled_at": now.isoformat()})
+                cancelled.append(item["video_id"])
+            else:
+                kept[key] = item
+        state["items"] = kept
+        write_json(path, state)
+    return {"status": "LOTE_CANCELADO", "cancelled": cancelled, "kept": len(kept)}
+
+
 class SocialPublication:
     def __init__(self, storage, publisher, delivery, accounts, *, destination=None, now=None):
         self.root = storage / "social_shorts"
@@ -127,6 +191,9 @@ class SocialPublication:
         self.publisher = publisher
         self.delivery = delivery
         self.accounts = accounts
+        # Only the networks that were actually configured take part in a batch,
+        # so an Instagram-only setup never waits on, or touches, TikTok.
+        self.networks = tuple(network for network in NETWORKS if network in accounts)
         self.destination = destination
         self.now = now or datetime.now(UTC)
 
@@ -150,7 +217,7 @@ class SocialPublication:
             raise ValueError("O pacote autorizado mudou.")
         ready = read_json(package)
         if (
-            ready["owner_order"] != "publicar nas redes"
+            ready["owner_order"] not in ORDERS
             or ready.get("destination") != self.destination
             or ready["items"][item["key"]] != {k: item[k] for k in ready["items"][item["key"]]}
             or self.accounts[item["network"]]["id"] != item["account"]
@@ -171,7 +238,7 @@ class SocialPublication:
             return
         if sha256_file(Path(item["asset"])) != item["asset_sha256"]:
             raise ValueError("O arquivo aprovado mudou.")
-        if item["network"] == "instagram":
+        if item["network"] == "instagram" and self.delivery is not None:
             item["url"] = self.delivery.put(item)
         item["status"] = "UNCERTAIN"
         self._save(state)
@@ -280,7 +347,7 @@ class SocialPublication:
                         base_dir=self.learning,
                     )
 
-    def run(self, inventory, review=None, *, publish=False, native=()):
+    def run(self, inventory, review=None, *, publish=False, native=(), backfill=None):
         with file_lock(self.root / ".lock"):
             self._preflight()
             state = self._state()
@@ -296,7 +363,7 @@ class SocialPublication:
                 except (RuntimeError, OSError, ValueError, KeyError) as exc:
                     errors[item["key"]] = str(exc)
             if publish and review:
-                self._prepare(inventory, review, state, remote)
+                self._prepare(inventory, review, state, remote, backfill)
                 for item in state["items"].values():
                     if item["status"] != "READY" or item["video_id"] not in inventory:
                         continue
@@ -311,6 +378,7 @@ class SocialPublication:
                 for item in state["items"].values()
             )
             return {
+                "skipped": getattr(self, "skipped", {}),
                 "status": "PARTIAL" if errors or has_blocked else "SOCIAL_STATUS",
                 "items": [
                     {
@@ -334,19 +402,27 @@ class SocialPublication:
                 "errors": errors,
             }
 
-    def _prepare(self, inventory, review, state, remote):
+    def _prepare(self, inventory, review, state, remote, backfill=None):
+        """Authorize a batch. ``backfill`` (spec 010) is the policy of the Instagram batch:
+        fixed daily times, no weekly cap, a duration limit without a delivery bucket."""
+        targets = self.networks
+        if backfill:
+            if "instagram" not in self.accounts:
+                raise ValueError("O lote de Reels exige o perfil do Instagram configurado.")
+            targets = ("instagram",)
         verified = {}
         for item in state["items"].values():
             if item["status"] == "PUBLISHED":
                 verified.setdefault(item["video_id"], set()).add(item["network"])
-        pilot = not any(networks == set(NETWORKS) for networks in verified.values())
+        pilot = not any(done == set(targets) for done in verified.values())
         if pilot and any(item["status"] != "EXPIRED" for item in state["items"].values()):
             return
         candidates = []
+        skipped = self.skipped = {}
         for row in review["items"]:
             video_id = row["video_id"]
             if video_id not in inventory or any(
-                self._key(video_id, n) in state["items"] for n in NETWORKS
+                self._key(video_id, n) in state["items"] for n in targets
             ):
                 continue
             source = inventory[video_id]
@@ -354,15 +430,17 @@ class SocialPublication:
                 row["reviewed_sha256"] != source["asset_sha256"]
                 or row["audio_authorized"] is not True
             ):
+                skipped[video_id] = "revisão desatualizada ou sem audio_authorized"
                 continue
             if sha256_file(Path(source["asset"])) != source["asset_sha256"]:
+                skipped[video_id] = "o arquivo mudou depois da revisão"
                 continue
             if not row["reason"].strip() or not row["scene"].strip():
                 raise ValueError("Informe a cena observada e o motivo da seleção.")
             candidates.append((row, source))
-        limit = 1 if pilot else 7
+        limit = 1 if pilot else (backfill["max_items"] if backfill else 7)
         slots = {}
-        for network in NETWORKS:
+        for network in targets:
             queue = list(remote[network])
             known = {post["id"] for post in queue}
             queue.extend(
@@ -373,6 +451,9 @@ class SocialPublication:
                 and item["status"] in {"READY", "UNCERTAIN", "SUBMITTED", "SCHEDULED"}
                 and instant(item["due_at"]) > self.now
             )
+            if backfill:
+                slots[network] = _backfill_slots(self.now, queue, limit, backfill["times"])
+                continue
             timing = review.get("timing", {}).get(network)
             preferred = None
             if timing:
@@ -394,7 +475,7 @@ class SocialPublication:
             if video_id in seen:
                 raise ValueError("O Short está duplicado na revisão.")
             seen.add(video_id)
-            for network in NETWORKS:
+            for network in targets:
                 variant = row[network]
                 caption = variant["caption"].strip()
                 if (
@@ -403,9 +484,28 @@ class SocialPublication:
                     or sum(word.startswith("#") for word in caption.split()) > 5
                 ):
                     raise ValueError("Legenda inválida para a rede.")
+                if backfill and self.delivery is None and network == "instagram":
+                    span = float(variant.get("end_seconds", source.get("duration") or 0)) - float(
+                        variant.get("start_seconds", 0)
+                    )
+                    if span > backfill["instagram_max_seconds"]:
+                        raise ValueError(
+                            f"{video_id}: o Reel tem {span:.0f} s e o envio direto aceita até "
+                            f"{backfill['instagram_max_seconds']} s. Reduza com start_seconds/end_seconds."
+                        )
                 asset, duration = _media(
                     source["asset"], directory / f"{video_id}-{network}.mp4", variant
                 )
+                if (
+                    backfill
+                    and self.delivery is None
+                    and network == "instagram"
+                    and duration > backfill["instagram_max_seconds"]
+                ):
+                    raise ValueError(
+                        f"{video_id}: o Reel tem {duration:.0f} s e o envio direto aceita até "
+                        f"{backfill['instagram_max_seconds']} s. Reduza com start_seconds/end_seconds."
+                    )
                 key = self._key(video_id, network)
                 prepared[key] = {
                     "key": key,
@@ -423,7 +523,12 @@ class SocialPublication:
                     "asset_sha256": sha256_file(asset),
                     "source_sha256": source["asset_sha256"],
                     "duration": duration,
-                    "timing_evidence": review.get("timing", {}).get(network, {}).get("evidence"),
+                    "timing_evidence": (
+                        f"Ordem do dono: lote com horários fixos {', '.join(backfill['times'])} "
+                        "(America/Sao_Paulo)."
+                        if backfill
+                        else review.get("timing", {}).get(network, {}).get("evidence")
+                    ),
                     "due_at": slots[network][index],
                     "object": f"{batch}/{video_id}-{network}.mp4",
                 }
@@ -432,7 +537,7 @@ class SocialPublication:
             package,
             {
                 "status": "READY_FOR_REVIEW",
-                "owner_order": "publicar nas redes",
+                "owner_order": BACKFILL_ORDER if backfill else DAILY_ORDER,
                 "issued_at": self.now.isoformat(),
                 "destination": self.destination,
                 "items": prepared,

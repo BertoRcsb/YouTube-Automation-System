@@ -2,8 +2,12 @@
 
 import asyncio
 import os
+from datetime import UTC, datetime
 
-from src.application.services.daily_session_store import read_json
+from src.application.services.daily_session_store import read_json, write_json
+from src.application.services.publication_schedule import social_backfill_policy
+from src.application.services.series_templates import SeriesTemplates
+from src.application.services import social_backfill, social_publication
 from src.application.services.learning.ledger_store import load_ledger
 from src.application.services.social_inventory import inventory
 from src.application.services.social_publication import NETWORKS, SocialPublication
@@ -36,7 +40,53 @@ def _automatic_review(sources):
     return {"items": rows}
 
 
-async def execute_social(action, store, read_youtube, review_path=None):
+async def _rank(store, youtube, analytics, policy, limit, storage):
+    return await social_backfill.rank_candidates(
+        analytics,
+        youtube,
+        channel_id=store.channel_id,
+        game=policy["game"],
+        matcher=SeriesTemplates.load().match,
+        limit=limit,
+        exclude=social_backfill.known_video_ids(storage),
+        lookback_days=policy["lookback_days"],
+    )
+
+
+async def _prepare_backfill(store, youtube, analytics, quantity):
+    """`preparar lote nas redes`: rank, download and draft the review. Writes nothing remote."""
+    policy = social_backfill_policy()
+    storage = store.root.parent
+    limit = quantity or policy["max_items"]
+    try:
+        ranked = await _rank(store, youtube, analytics, policy, limit, storage)
+    except YouTubeApiError as exc:
+        raise RuntimeError("Falha ao ranquear os Shorts no YouTube.") from exc
+    done = await asyncio.to_thread(social_backfill.prepare_batch, ranked, storage)
+    rows = [done["registry"]["items"][row["video_id"]] for row in ranked if row["video_id"] in done["registry"]["items"]]
+    draft = social_backfill.draft_review(rows, policy)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    draft_path = social_backfill.backfill_dir(storage) / f"review-draft-{stamp}.json"
+    write_json(draft_path, draft)
+    return {
+        "status": "SOCIAL_BACKFILL_PREPARADO",
+        "game": policy["game"],
+        "items": [
+            {
+                key: row.get(key)
+                for key in ("video_id", "views", "duration", "title", "asset", "asset_sha256")
+            }
+            for row in rows
+        ],
+        "failed": done["failed"],
+        "review_draft": str(draft_path),
+    }
+
+
+async def execute_social(action, store, read_youtube, review_path=None, quantity=None):
+    if action == "social_backfill_cancel":
+        # Local only: archives scheduled batch items that were not sent yet.
+        return social_publication.cancel_backfill(store.root.parent)
     sources = {}
     if action != "social_metrics":
         youtube = await read_youtube()
@@ -44,8 +94,25 @@ async def execute_social(action, store, read_youtube, review_path=None):
             analytics = YouTubeAnalyticsClient(youtube.credentials)
         except Exception:
             analytics = None
+        if action == "social_backfill_prepare":
+            if analytics is None:
+                raise RuntimeError("O YouTube Analytics não está disponível para ranquear os Shorts.")
+            return await _prepare_backfill(store, youtube, analytics, quantity)
         try:
-            sources = {row["video_id"]: row for row in await inventory(store, youtube, analytics)}
+            if action == "social_backfill_publish":
+                sources = {
+                    row["video_id"]: row
+                    for row in await inventory(
+                        store,
+                        youtube,
+                        None,
+                        sources=social_backfill.registry_sources(store.root.parent),
+                    )
+                }
+            else:
+                sources = {
+                    row["video_id"]: row for row in await inventory(store, youtube, analytics)
+                }
         except YouTubeApiError as exc:
             raise RuntimeError("Falha ao conferir os Shorts publicados no YouTube.") from exc
         if action == "social_inventory":
@@ -71,32 +138,46 @@ async def execute_social(action, store, read_youtube, review_path=None):
         raise RuntimeError(
             "Configure SOCIAL_OWNER_EMAIL exclusivamente com a conta pessoal de games autorizada."
         )
-    accounts = {
-        network: {
+    # A network takes part only when both its ID and handle are configured.
+    accounts = {}
+    for network in NETWORKS:
+        row = {
             "id": os.getenv(f"SOCIAL_{network.upper()}_ID"),
             "handle": os.getenv(f"SOCIAL_{network.upper()}_HANDLE"),
         }
-        for network in NETWORKS
-    }
-    bucket = os.getenv("SOCIAL_DELIVERY_BUCKET")
-    if not bucket or not all(all(row.values()) for row in accounts.values()):
+        if all(row.values()):
+            accounts[network] = row
+    bucket = os.getenv("SOCIAL_DELIVERY_BUCKET") or None
+    if not accounts or (accounts.keys() - {"instagram"} and not bucket):
         raise RuntimeError(
-            "Configure os IDs e handles pessoais, o bucket privado de entrega e SOCIAL_OWNER_EMAIL."
+            "Configure o ID e o handle pessoais de ao menos uma rede e SOCIAL_OWNER_EMAIL "
+            "(o bucket privado só é necessário para redes que não sejam o Instagram)."
         )
     secrets = get_secret_provider()
-    tokens = {
-        "instagram": await secrets.get("META_INSTAGRAM_ACCESS_TOKEN"),
-        "tiktok": await secrets.get("TIKTOK_ACCESS_TOKEN"),
-    }
+    token_keys = {"instagram": "META_INSTAGRAM_ACCESS_TOKEN", "tiktok": "TIKTOK_ACCESS_TOKEN"}
+    tokens = {network: await secrets.get(token_keys[network]) for network in accounts}
     publisher = DirectSocialPublisher(accounts, tokens)
-    delivery = SocialMediaStorage(bucket)
+    # Without a bucket the Instagram receives the MP4 by direct upload.
+    delivery = SocialMediaStorage(bucket) if bucket else None
     workflow = SocialPublication(
         store.root.parent,
         publisher,
         delivery,
         accounts,
-        destination={"provider": "direct-official-api", "bucket": bucket},
+        destination={"provider": "direct-official-api", "bucket": bucket}
+        if bucket
+        else {"provider": "direct-official-api", "delivery": "resumable-upload"},
     )
+    if action == "social_backfill_publish":
+        if not review_path:
+            raise RuntimeError("Informe a revisão do lote com --social-review <arquivo>.")
+        return await asyncio.to_thread(
+            workflow.run,
+            sources,
+            read_json(review_path),
+            publish=True,
+            backfill=social_backfill_policy(),
+        )
     document = read_json(review_path) if review_path else _automatic_review(sources)
     return await asyncio.to_thread(
         workflow.run,
