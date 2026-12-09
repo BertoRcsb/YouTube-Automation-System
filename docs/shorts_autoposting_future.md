@@ -82,3 +82,27 @@ TikTok, em coortes de idade, duração e cena próximas. Teste uma alteração p
 vez. Aplique uma mudança como padrão quando houver ganho repetido de pelo
 menos 10% sem queda crítica superior a 5%. Use as demais leituras como apoio
 e mantenha casos sem dados fora do cálculo.
+
+## Lote de Reels com os melhores Shorts (spec 010)
+
+Fluxo temporário, separado do normal, para publicar no Instagram os Shorts que já estão
+públicos no canal sem esperar a equalização com o Short do dia. Quando os dois saírem no
+mesmo dia, volte a usar só `publicar nas redes`.
+
+1. `daily 'preparar lote nas redes' [--quantidade N]`: ranqueia por views (Analytics),
+   baixa para `storage/social_shorts/backfill/` e grava `registry.json` e
+   `review-draft.json`. Não escreve em nenhuma rede.
+2. Revise cada clipe por quadros: cena, áudio próprio, o trecho (no máximo
+   `instagram_max_seconds` sem bucket, via `start_seconds`/`end_seconds`) e a legenda com
+   SEO (gancho na primeira linha, termos do nicho, servidor, convite para seguir e até 5
+   hashtags minúsculas). Preencha `scene`, `reason`, `caption` e ponha
+   `audio_authorized: true` só nos aprovados.
+3. `daily 'publicar lote nas redes' --social-review review.json`: grava o
+   `READY_FOR_REVIEW` e agenda 2 Reels por dia (`social_backfill.times`).
+4. O `social-scheduler` (ou `daily 'publicar nas redes'` a cada 5 minutos) publica no
+   horário e confirma com o link do Reel. O agendador precisa enxergar o token do Instagram
+   no keyring e o `.env`.
+
+O lote ocupa os horários, então o `publicar nas redes` normal não agenda um Reel novo
+enquanto o lote estiver na fila (a trava semanal do fluxo normal conta os dias ocupados).
+O envio direto à Meta não exige bucket para o Instagram; o bucket é opcional.

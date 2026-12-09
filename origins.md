@@ -65,6 +65,8 @@ Execute as ordens por `python -m src.interfaces.cli.main daily '<ordem>'`.
 | `live ativa` | `daily 'live ativa'` | Aplica o pacote preparado à única live válida do canal autorizado e exige readback. Quando falta arte válida, usa a capa atual. |
 | `live finalizada` (também `live finalizou`) | `daily 'live finalizada' [--no-publish] [--so-encerrar] [--trecho HH:MM:SS-HH:MM:SS ...]` | Encerra a sessão, obtém a fonte (gravação local ou VOD do próprio canal), substitui a pesquisa bruta por resumo, prepara os formatos definidos em `post_live` de `config/knowledge/publication_schedule.yaml` e, sem `--no-publish`, publica os itens da sessão de forma agendada e escalonada. Por ordem do dono de 2026-12-06 (spec 007), o padrão é só Shorts: 1 por live e no máximo 1 por dia, às 12:00 ou às 19:00; sem a chave `post_live` valem os três formatos (shorts, cortes e gameplay). Os Shorts seguem a ordem: trechos do dono (`--trecho`, 3 s a 3 minutos), depois cenas revisadas e os confrontos confirmados de maior pontuação, cada automático com 15 a 45 segundos começando 1 segundo antes da ação, e brincadeiras com reação quando faltar confronto. Registrar o saldo quando faltar evidência. Também gera, só localmente, os arquivos de Instagram e TikTok em `social/`. Esta ordem autoriza somente os itens desta sessão. |
 | `preparar os shorts`, `preparar os cortes`, `preparar a gameplay` | `daily '<ordem>'` | Analisa e renderiza somente os formatos pedidos. Shorts em 9:16 de 3 segundos a 3 minutos, cortes de 4 a 15 minutos e gameplay de 20 a 35 minutos (a seleção automática de gameplay continua mirando 20 a 25). Na gameplay escolhida pelo dono (`--gameplay <trechos>`), `--abertura HH:MM:SS-HH:MM:SS` põe de 8 a 15 segundos no início, pode repetir um momento do arco e vira o capítulo `00:00 Abertura`; vale para uma única `--gameplay` e a soma não passa de 2100 s (35 min). |
+| `preparar lote nas redes` | `daily 'preparar lote nas redes' [--quantidade N]` | Só local e leitura: ranqueia os melhores Shorts públicos do canal por views, baixa os próprios e grava registro e rascunho de revisão para o lote de Reels. Não escreve em rede social. |
+| `publicar lote nas redes` | `daily 'publicar lote nas redes' --social-review <arquivo>` | Ordem do dono: agenda os Reels revisados no Instagram, nos horários de `social_backfill.times`, com mídia, hash e leitura de volta do link. |
 | `medir o canal` | `daily 'medir o canal'` | Lê o YouTube Analytics e grava, por vídeo público, as métricas com 2, 7 e 28 dias nos seis ledgers; imprime o placar da semana. Só leitura: não escreve no canal e não roda dentro de `preparar a live`. |
 | `preparar o canal` | `daily 'preparar o canal'` | Lê o canal pela API (só leitura) e grava o pacote local `channel_branding` com palavras-chave, descrição e idioma padrão de `config/knowledge/channel_profile.yaml`, mostrando antes, depois e diferença. Não escreve no canal. |
 | `aplicar o canal` | `daily 'aplicar o canal'` | Ordem do dono para aplicar o pacote preparado: registra a ordem no `OrderLedger` (SHA-256 do pacote), grava snapshot completo do `brandingSettings`, escreve só palavras-chave, descrição e idioma padrão pelo `PublicationGateway`, confere cada campo por readback e restaura o snapshot se divergir. Recusa se o canal mudou desde a preparação. País, trailer, banner e seções ficam fora. |
@@ -245,3 +247,33 @@ lote, com um registro por Short, rede e conta. Em caso de resposta ambígua,
 reconciliar com o agendador antes de tentar criar outra publicação. As ordens
 `listar shorts para redes` e `medir redes` não agendam posts. O agendador confirma
 a publicação com estado enviado e link no destino.
+
+### Lote de Reels com os melhores Shorts já publicados (spec 010)
+
+Por ordem do dono de 2026-12-08, existe um segundo fluxo, temporário, para o Instagram
+não esperar a equalização com o Short do dia. Ele não substitui nem altera o fluxo
+acima: quando o Short do dia sair no YouTube e no Instagram no mesmo dia, o lote deixa
+de ser usado.
+
+- `preparar lote nas redes [--quantidade N]` é só leitura nas plataformas: ranqueia os
+  Shorts públicos próprios do jogo de `social_backfill.game` pelas views do YouTube
+  Analytics (`creatorContentType==shorts`), confere o `channel_id`, a visibilidade
+  pública e os 180 s no YouTube ANTES de baixar, baixa cada um para
+  `storage/social_shorts/backfill/`, valida 9:16 com áudio, registra o hash em
+  `registry.json` e grava `review-draft.json` (com `audio_authorized: false`). Baixar o
+  Short público do próprio canal por esta ordem é permitido; não se baixa conteúdo de
+  terceiros.
+- O registro do lote não entra no inventário do fluxo normal: o agendador automático
+  (`publicar nas redes`) nunca publica um Short do lote com a legenda automática.
+- `publicar lote nas redes --social-review <arquivo>` autoriza exatamente os itens da
+  revisão (cena observada, motivo, legenda e `audio_authorized: true`, conferidos por
+  quadros). Agenda só no Instagram, nos horários de `social_backfill.times`
+  (`config/knowledge/publication_schedule.yaml`, America/Sao_Paulo), sem repetir Short
+  já registrado nem ocupar um horário já agendado. As travas de 1 por dia, 7 por semana
+  e 10 na fila do fluxo normal não valem aqui, por ordem do dono. Sem bucket de entrega,
+  o Reel tem no máximo `social_backfill.instagram_max_seconds` (a Meta recusa o envio
+  direto acima de ~40 s); a ordem recusa um clipe maior antes de enviar.
+- O pacote registra `owner_order: "publicar lote nas redes"` com mídia, hash e horário. O
+  agendador (`social-scheduler`) publica no horário e só marca `PUBLISHED` com a leitura
+  de volta do link no Instagram; `UNCERTAIN` nunca é reenviado.
+

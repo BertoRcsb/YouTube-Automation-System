@@ -310,6 +310,11 @@ Use `publicar nas redes` no chat do projeto para reaproveitar Shorts já públic
 A configuração inicial e o acompanhamento ficam no
 [runbook de publicação nas redes](docs/shorts_autoposting_future.md).
 
+Para levar os melhores Shorts já públicos ao Instagram sem esperar o Short do dia
+(spec 010), use o lote: `daily 'preparar lote nas redes'` baixa e ranqueia (só local) e,
+depois da revisão, `daily 'publicar lote nas redes' --social-review <arquivo>` agenda 2
+Reels por dia (12h e 19h). Veja o runbook.
+
 ### Fluxo técnico legado de publicação local
 
 Os comandos abaixo pertencem ao pipeline legado e continuam documentados para
