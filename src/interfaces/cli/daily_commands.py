@@ -325,6 +325,11 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
     help="Trecho para Short em `live finalizada`/`preparar os shorts`: HH:MM:SS-HH:MM:SS.",
 )
 @click.option(
+    "--titulo-short",
+    "short_title",
+    help="Título (gancho) do Short de um `--trecho` do dono, sem as hashtags do nicho.",
+)
+@click.option(
     "--corte",
     "cuts_spec",
     multiple=True,
@@ -426,6 +431,7 @@ def daily(
     live_title,
     scenario,
     segments,
+    short_title,
     cuts_spec,
     gameplay_spec,
     opening_spec,
@@ -512,6 +518,8 @@ def daily(
             raise DailySessionError(
                 "Use --trecho com `live finalizada` ou `preparar os shorts`."
             )
+        if short_title and not segments:
+            raise DailySessionError("Use --titulo-short junto com --trecho.")
         if reopen and action not in {"media", "gigante"}:
             raise DailySessionError("Use --reabrir somente com `preparar os shorts/cortes/gameplay`.")
         if (partes or target_min is not None) and action != "gigante":
@@ -645,6 +653,7 @@ def daily(
             )
             if owner_segments:
                 workflow.set_owner_segments(selected, owner_segments)
+                workflow.set_owner_short_title(selected, short_title or "")
             if owner_cuts:
                 workflow.set_owner_cuts(selected, owner_cuts)
             if owner_gameplay:

@@ -227,6 +227,13 @@ class DailyWorkflow:
             state["context"]["owner_segments"] = [dict(item) for item in segments]
             self.store.save(state)
 
+    def set_owner_short_title(self, session_id: str, title: str) -> None:
+        """Record the owner's hook for the Short built from their own segment; no remote effect."""
+        with self.store.lock(session_id):
+            state = self.store.load(session_id)
+            state["context"]["owner_short_title"] = title.strip()
+            self.store.save(state)
+
     def set_owner_cuts(
         self, session_id: str, cuts: list[list[dict]], *, key: str = "owner_cuts"
     ) -> None:

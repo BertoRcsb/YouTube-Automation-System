@@ -184,6 +184,7 @@ def _plain(value: Any) -> Any:
 _SELECTION_ONLY_CONTEXT = frozenset(
     {
         "owner_segments",
+        "owner_short_title",
         "owner_cuts",
         "owner_gameplay",
         "owner_gameplay_opening",
@@ -1472,6 +1473,18 @@ def prepare_daily_media(
             else {"shorts": SHORT_MIN, "cuts": CUT_MIN, "gameplay": GAMEPLAY_MIN}[kind]
         )
         title, description, tags = _metadata(game=game, moment=moment, research=research, kind=kind)
+        owner_title = str(context.get("owner_short_title") or "").strip()
+        if kind == "shorts" and moment.get("moment_source") == "owner" and owner_title:
+            # Owner order: a hook the owner wrote for the segment they chose is the observed
+            # summary, so it goes through the same builder as any other Short. It wins over a
+            # title built from the speech inside the segment (2026-12-10: the transcript line
+            # had replaced the owner's hook on a segment with speech).
+            title, description, tags = build_media_metadata(
+                game=game,
+                moment={"transcript_evidence": [], "factual_summary": owner_title},
+                research=research,
+                kind=kind,
+            )
         if not title and moment.get("moment_source") == "owner":
             stamp = int(moment["start"])
             label = "Gameplay" if kind == "gameplay" else "Corte"

@@ -1378,3 +1378,37 @@ def test_opening_label_survives_a_report_without_chapters(tmp_path: Path) -> Non
     summary = {"status": "READY", "text_path": str(text), "evidence_path": str(report)}
     daily_media._label_opening_chapter(summary)
     assert json.loads(report.read_text(encoding="utf-8"))["chapters"] == []
+
+
+def test_owner_short_title_replaces_the_provisional_title_of_an_owner_segment(
+    tmp_path: Path, monkeypatch
+) -> None:
+    owner = [{"start_s": 1000.0, "end_s": 1031.0}]
+    hook = "Socorro na neve: curando um companheiro com ferimento no peito"
+    plain = _prepare_confirmed_shorts(tmp_path, monkeypatch, [], owner_segments=owner)
+    assert "aguardando revisão editorial" in plain[0]["title"]
+
+    titled = _prepare_confirmed_shorts(
+        tmp_path, monkeypatch, [], owner_segments=owner, owner_short_title=hook
+    )
+    assert titled[0]["title"].startswith(hook)
+    assert "aguardando revisão editorial" not in titled[0]["title"]
+    assert hook in titled[0]["description"]
+
+
+def test_owner_short_title_wins_over_speech_inside_the_segment(tmp_path: Path, monkeypatch) -> None:
+    owner = [{"start_s": 1000.0, "end_s": 1031.0}]
+    hook = "Joguei a granada e o cara ainda tava vivo"
+    real_metadata = daily_media._metadata
+
+    def speech_title(**kwargs):
+        if kwargs.get("kind") == "shorts" and kwargs["moment"].get("moment_source") == "owner":
+            return "“ala o inimigo” #armareforger", "fala transcrita", ["arma reforger"]
+        return real_metadata(**kwargs)
+
+    monkeypatch.setattr(daily_media, "_metadata", speech_title)
+    titled = _prepare_confirmed_shorts(
+        tmp_path, monkeypatch, [], owner_segments=owner, owner_short_title=hook
+    )
+    assert titled[0]["title"].startswith(hook)
+    assert "ala o inimigo" not in titled[0]["title"]
