@@ -30,3 +30,8 @@ Data: 2026-12-09 · Estado: **implementado e testado localmente; nada commitado;
 
 ## Prompt de retomada
 "Retome specs/014-thumbnail-padrao-do-canal/handoff.md: gerador da capa refeito com as 14 referências e o universo em YAML; falta o dono confirmar o armamento e validar uma geração real; commit só com 'pode commitar'."
+
+## Adendo 2026-12-09 (armas, camuflagem, mapas, sem sangue)
+- Feito: `thumbnail_universe.yaml` agora tem 5 variantes de arma (`armas`, ids A1–A5), `camuflagem` e `botas` por bioma, `equipamento`, `empunhadura`, `ambiente`, marcos de Gulbrand e Dagestan/Daguestão e "sangue ou ferimentos visíveis" em `proibido`. `daily_epic_prompt.py` ganhou `biome()` (inverno/deserto/mata) e `weapon_ids()`, e `pick_style` faz o rodízio da arma. `_auto_art` grava `arma` no ledger e no `thumbnail-prompt.md`.
+- Verificado: 25 testes em `test_daily_epic_prompt.py`; 485 passaram no filtro "epic or daily or thumbnail"; o `ruff` não acusou nada. Prompts de exemplo gerados em memória: Everon (L2/T1/MCX Spear, MultiCam Alpine) e Texas (L1/T3/HK516 EOTech, Marpat Desert), sem "sangue" fora da lista de proibições.
+- Pendente: conferir a grafia de Gulbrand e Dagestan; validar uma geração real no GPT/Gemini; commit só com "pode commitar" (de novo, só o trecho `_auto_art` do `daily_commands.py`, que ainda tem a mudança da spec 012 sem commit).

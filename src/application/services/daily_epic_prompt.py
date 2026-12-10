@@ -28,9 +28,12 @@ import yaml
 UNIVERSE_PATH = Path(__file__).resolve().parents[3] / "config" / "knowledge" / "thumbnail_universe.yaml"
 
 _UNIVERSE_KEYS = (
-    "operador", "armamento", "anatomia", "esquadrao", "inimigo", "escala", "climas", "inverno",
-    "luz", "primeiro_plano", "marcos", "marca", "assinatura", "proibido",
+    "operador", "equipamento", "camuflagem", "botas", "armas", "empunhadura", "anatomia", "esquadrao",
+    "inimigo", "escala", "ambiente", "climas", "inverno", "luz", "primeiro_plano", "marcos", "marca",
+    "assinatura", "proibido",
 )
+BIOMES = ("inverno", "mata", "deserto")
+_DESERT = ("texas", "deserto", "fronteira", "areia", "arido")
 
 # Composition archetypes measured on the approved covers (see the approved/README.md).
 LAYOUTS: dict[str, dict[str, str]] = {
@@ -125,6 +128,11 @@ def load_universe(path: str | Path = UNIVERSE_PATH) -> dict[str, Any]:
         raise EpicCopyError(f"thumbnail universe missing keys: {', '.join(missing)} ({path})")
     if not isinstance(data["climas"], dict) or not isinstance(data["marcos"], dict):
         raise EpicCopyError("thumbnail universe: climas and marcos must be mappings")
+    for key in ("camuflagem", "botas"):
+        if not isinstance(data[key], dict) or any(not data[key].get(b) for b in BIOMES):
+            raise EpicCopyError(f"thumbnail universe: {key} needs {', '.join(BIOMES)}")
+    if not isinstance(data["armas"], list):
+        raise EpicCopyError("thumbnail universe: armas must be a list")
     return data
 
 
@@ -134,10 +142,22 @@ def _fold(text: str) -> str:
     )
 
 
-def is_winter(context: dict | None) -> bool:
+def _context_text(context: dict | None) -> str:
     context = context or {}
-    text = _fold(" ".join(str(context.get(k) or "") for k in ("scenario", "map", "campaign", "hook")))
-    return any(word in text for word in _WINTER)
+    return _fold(" ".join(str(context.get(k) or "") for k in ("scenario", "map", "campaign", "hook")))
+
+
+def is_winter(context: dict | None) -> bool:
+    return any(word in _context_text(context) for word in _WINTER)
+
+
+def biome(context: dict | None) -> str:
+    """``inverno``, ``deserto`` or ``mata`` (default), from the confirmed map and scenario."""
+    if is_winter(context):
+        return "inverno"
+    if any(word in _context_text(context) for word in _DESERT):
+        return "deserto"
+    return "mata"
 
 
 def headline_key(copy: dict) -> str:
@@ -213,12 +233,17 @@ def _rotate(options: Sequence[str], recent: Sequence[str], n: int) -> str:
     return fresh[n % len(fresh)]
 
 
+def weapon_ids(universe: dict | None = None) -> list[str]:
+    return [f"A{i}" for i in range(1, len((universe or load_universe())["armas"]) + 1)]
+
+
 def pick_style(seed_key: str, avoid: Sequence[dict] = ()) -> dict[str, str]:
-    """Layout, typography and seal that differ from the recent covers."""
+    """Layout, typography, seal and rifle variant that differ from the recent covers."""
     digest = _digest(f"style:{seed_key}")
     layout = _rotate(list(LAYOUTS), [str(row.get("layout")) for row in avoid if row.get("layout")], digest)
     tipo = _rotate(list(TYPE_STYLES), [str(row.get("tipo")) for row in avoid if row.get("tipo")], digest // 7)
-    return {"layout": layout, "tipo": tipo, "selo": SEALS[(digest // 49) % len(SEALS)]}
+    arma = _rotate(weapon_ids(), [str(row.get("arma")) for row in avoid if row.get("arma")], digest // 343)
+    return {"layout": layout, "tipo": tipo, "selo": SEALS[(digest // 49) % len(SEALS)], "arma": arma}
 
 
 def _cap(text: Any) -> str:
@@ -253,8 +278,22 @@ def build_epic_prompt(
         foreground = "um veículo militar enquadrando a lateral esquerda"
     landmark = _landmark(context, universe, seed // 3)
     weather = universe["climas"][copy["clima"]]
-    if is_winter(context):
+    where = biome(context)
+    if where == "inverno":
         weather = f"{weather}; {universe['inverno']}"
+    weapons = universe["armas"]
+    ids = weapon_ids(universe)
+    weapon = weapons[ids.index(copy["arma"])] if copy.get("arma") in ids else weapons[seed % len(weapons)]
+    operator = "; ".join(
+        _cap(part)
+        for part in (
+            universe["operador"],
+            universe["camuflagem"][where],
+            universe["botas"][where],
+            universe["equipamento"],
+        )
+    )
+    weapon_line = f"Arma: {weapon}; {universe['empunhadura']}"
     facts = []
     if context.get("map"):
         facts.append(f"mapa {context['map']}")
@@ -273,12 +312,13 @@ def build_epic_prompt(
 
 COMPOSIÇÃO: {layout["cena"]}.
 
-OPERADOR: {_cap(universe["operador"])}. {_cap(universe["armamento"])}. {_cap(universe["anatomia"])}.
+OPERADOR: {operator}. {weapon_line}. {_cap(universe["anatomia"])}.
 
 CENA EM CAMADAS (uma história só, tudo ligado à mesma batalha):
 - Primeiro plano: {foreground}.
 - Plano médio (ação): {copy["cena"]}; {universe["esquadrao"]}; {universe["inimigo"]}.
-- Fundo: {landmark}.{place}
+- Fundo: {landmark}.
+- Ambiente: {universe["ambiente"]}.{place}
 - Escala: {universe["escala"]}.
 - Hora e clima: {weather}.
 - Luz: {universe["luz"]}.
@@ -312,8 +352,8 @@ def _instruction(context: dict, avoid: Sequence[dict]) -> str:
         f"Capas recentes a NÃO repetir (cena e headline): {recent or 'nenhuma'}\n"
         f"clima: um de [{climas}].\n"
         "cena: uma frase com a AÇÃO do plano médio, em escala de guerra total (esquadrão contra muitos inimigos "
-        "genéricos, blindados, helicópteros), sem o operador principal, sem texto, sem gesto para a câmera, sem "
-        "nomes de grupos reais.\n"
+        "genéricos, blindados, helicópteros, morteiros), sem o operador principal, sem texto, sem gesto para a "
+        "câmera, sem sangue, sem nomes de grupos reais.\n"
         "linha1: abertura pequena, até 5 palavras (ex.: O ESQUADRÃO VOLTA PRA). linha2: a palavra principal enorme, "
         "1 ou 2 palavras (o mapa ou o gancho). linha3: AO VIVO. Tudo em maiúsculas, em português do Brasil, gancho, "
         "pergunta ou convite. Nunca afirme vitória, morte ou resultado."

@@ -7,14 +7,42 @@ operador: >-
   rosto coberto por balaclava escura e óculos balísticos de lente espelhada refletindo a luz da cena;
   capacete FAST high-cut; no suporte frontal, o óculos de visão noturna GPNVG-18 (quatro tubos curtos)
   REBATIDO PARA CIMA, compacto e proporcional ao capacete, tubos voltados para cima, nunca para a frente;
-  pack de bateria de contrapeso atrás do capacete; headset tático; colete porta-placas carregado de carregadores;
-  patch da bandeira do Brasil no ombro
+  pack de bateria de contrapeso atrás do capacete; headset tático; patch da bandeira do Brasil no ombro
 
-# Itens com "?" na spec 014 ainda pedem confirmação do dono (modelo do silenciador; carregador de 30 ou tambor de 60).
-armamento: >-
-  segura com as duas mãos um fuzil de precisão SR-25 calibre 7,62x51, reconhecível e reto, com silenciador longo,
-  módulo laser e iluminador infravermelho no trilho, batente de mão Magpul no guarda-mão, bipé dobrado na ponta do
-  guarda-mão RIS e carregador estendido; cano apontado para baixo e para a frente
+equipamento: >-
+  colete porta-placas extremamente pesado, cheio de carregadores, rádio e equipamentos; joelheiras
+
+# Camuflagem e botas por ambiente (bioma vem do mapa e do cenário confirmado da live).
+camuflagem:
+  inverno: uniforme camuflado MultiCam Alpine ou Marpat de neve, com neve e gelo no tecido
+  mata: uniforme camuflado Marpat Woodland
+  deserto: uniforme camuflado Marpat Desert
+
+botas:
+  inverno: botas de gelo
+  mata: botas táticas
+  deserto: botas táticas de deserto
+
+# Armamento padrão do grupo (ordem do dono de 2026-12-09). Uma variante por capa, em rodízio.
+armas:
+  - >-
+    fuzil de precisão SR-25 calibre 7,62x51 com silenciador longo, módulo laser e iluminador infravermelho no trilho,
+    batente de mão Magpul no guarda-mão, bipé dobrado na ponta do guarda-mão RIS e carregador STANAG de 30 tiros
+  - >-
+    fuzil de precisão SR-25 calibre 7,62x51 com silenciador longo, módulo laser e iluminador infravermelho no trilho,
+    batente de mão Magpul, bipé dobrado na ponta do guarda-mão RIS e carregador tambor de 60 tiros
+  - >-
+    fuzil SIG MCX Spear calibre 6,8x51 com silenciador, módulo laser e iluminador infravermelho no trilho e
+    carregador de 30 tiros
+  - >-
+    fuzil HK516 modificado, guarda-mão todo em RIS, mira holográfica EOTech com magnificador 3x atrás, módulo laser
+    infravermelho e carregador de 30 tiros
+  - >-
+    fuzil HK516 modificado, guarda-mão todo em RIS, luneta de ampliação variável 1-6x, módulo laser infravermelho e
+    carregador de 30 tiros
+
+empunhadura: >-
+  arma reconhecível e reta, segura com as duas mãos junto ao corpo, cano apontado para baixo e para a frente
 
 anatomia: >-
   proporções anatômicas reais, cabeça proporcional ao capacete e ao tronco, os dois braços do mesmo tamanho,
@@ -28,8 +56,12 @@ inimigo: >-
   apoiados por tanques e blindados
 
 escala: >-
-  escala épica de guerra total: helicópteros, tanques e blindados em cena, tracers cruzando o céu, destruição pesada,
-  muito tiro e fumaça de combate, tudo ligado à mesma batalha
+  batalha heroica e épica em escala de guerra total: helicópteros, tanques e blindados em cena, tracers cruzando o
+  céu, morteiros caindo, muitos disparos, impactos levantando poeira e faíscas, inimigos caindo ao longe, destruição
+  pesada e fumaça de combate, tudo ligado à mesma batalha
+
+ambiente: >-
+  vilas europeias com bairros, ruas estreitas e mata ao redor, simulando um combate atual na Europa
 
 climas:
   noite: >-
@@ -51,15 +83,24 @@ primeiro_plano:
   - sacos de areia de uma posição defensiva
   - a carcaça de um blindado destruído
 
+# Chave = trecho do nome do mapa (sem acento, minúsculas). "padrao" vale quando nenhum casa.
 marcos:
   everon:
     - a vila de Everon com casas de pedra e a igreja de torre pontuda parcialmente destruída
+    - um bairro de Everon com casas de pedra em ruínas e a mata fechada logo atrás
     - o porto de Everon com guindastes e barcos atingidos à beira-mar
     - a antena de rádio no alto da colina de Everon, cercada de pinheiros
   arland:
     - o aeródromo de Arland com hangares em chamas e a torre de controle
   kolguyev:
     - as ruínas da fortaleza de Kolguyev no alto da tundra
+    - uma vila de Kolguyev com casas de madeira e blocos de concreto soviéticos, cercada de mata
+  gulbrand:
+    - uma vila de Gulbrand com bairros de casas europeias e a mata cobrindo as colinas
+  dagestan:
+    - uma vila de montanha do Dagestan com casas de pedra em degraus e mata nas encostas
+  daguestao:
+    - uma vila de montanha do Daguestão com casas de pedra em degraus e mata nas encostas
   anizay:
     - a vila de casas de pedra de Anizay subindo o morro, com telhados de barro
   texas:
@@ -83,6 +124,7 @@ proibido:
   - logos grandes ou empilhados
   - faixa amarela grande
   - fumaça colorida
+  - sangue ou ferimentos visíveis
   - elementos soltos sem relação com a história
   - insígnias, bandeiras ou nomes de grupos reais além da bandeira do Brasil no ombro
   - marca d'água, bordas e interface de jogo

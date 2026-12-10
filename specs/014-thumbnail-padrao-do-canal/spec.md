@@ -29,3 +29,11 @@ Ver `~/.claude/plans/purring-prancing-reef.md` (cópia das decisões abaixo).
 - [x] T5 Reescrever `tests/unit/test_daily_epic_prompt.py`.
 - [x] T6 Atualizar a exceção da spec 004 em `origins.md`.
 - [x] T7 Atualizar a memória de estilo de thumbnail.
+
+## Adendo 2026-12-09 (confirmação escrita do dono)
+- **O quê:** o universo ganha cinco variantes de arma em rodízio (SR-25 7,62x51 com carregador de 30 ou tambor de 60, SIG MCX Spear 6,8x51, HK516 com EOTech + magnificador 3x, HK516 com luneta 1-6x), camuflagem e botas por bioma (inverno: MultiCam Alpine ou Marpat de neve com botas de gelo; mata: Marpat Woodland; deserto: Marpat Desert), colete muito pesado com joelheiras, vilas europeias com bairros e mata, morteiros e tom heroico. Novos marcos para Gulbrand e Dagestan/Daguestão (grafia a conferir).
+- **Sem sangue** na capa: decisão do dono, por causa do risco de restrição no YouTube.
+- **Pronto quando:** o prompt traz camuflagem e botas do bioma e uma das cinco armas, que gira entre as capas; "sangue" só aparece na lista de proibições; os testes passam.
+- [x] T8 YAML (`armas`, `camuflagem`, `botas`, `equipamento`, `empunhadura`, `ambiente`, marcos novos, proibição de sangue).
+- [x] T9 `biome()`, rodízio de arma em `pick_style`, montagem do OPERADOR; o ledger grava `arma`.
+- [x] T10 Testes (25 no arquivo).

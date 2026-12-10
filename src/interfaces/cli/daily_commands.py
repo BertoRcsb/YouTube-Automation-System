@@ -894,6 +894,7 @@ def _auto_art(workflow, store, session_id: str) -> dict:
             "# Prompt da capa épica do dia\n\n"
             f"Fonte da copy: {source}" + (f" (motivo: {reason})" if reason else "") + "\n\n"
             f"Layout: {copy.get('layout')}\nTipografia: {copy.get('tipo')}\nSelo: {copy.get('selo')}\n"
+            f"Arma: {copy.get('arma')}\n"
             f"Cena: {copy['cena']}\nClima: {copy['clima']}\n"
             f"Linha 1: {copy['linha1']}\nLinha 2: {copy['linha2']}\nLinha 3: {copy['linha3']}\n\n"
             f"## Prompt\n\n{prompt}\n",
@@ -904,6 +905,7 @@ def _auto_art(workflow, store, session_id: str) -> dict:
             "key": f"generated:{session_id}", "source": "generated", "date": state["date"],
             "session_id": session_id, "cena": copy["cena"], "clima": copy["clima"],
             "linha1": copy["linha1"], "linha2": copy["linha2"], "linha3": copy["linha3"],
+            "layout": copy.get("layout"), "tipo": copy.get("tipo"), "arma": copy.get("arma"),
             "prompt": prompt, "provider": None,
         }
         if result["status"] == "GENERATED":
@@ -913,7 +915,6 @@ def _auto_art(workflow, store, session_id: str) -> dict:
                 kind="live",
                 candidate_id=None,
                 attestation=result["attestation"],
-            "layout": copy.get("layout"), "tipo": copy.get("tipo"),
                 owner_confirmed=False,
             )
             entry["provider"] = result["provider"]

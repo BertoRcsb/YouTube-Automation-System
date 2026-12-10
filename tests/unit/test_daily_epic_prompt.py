@@ -7,6 +7,7 @@ from src.application.services.daily_epic_prompt import (
     LAYOUTS,
     TYPE_STYLES,
     EpicCopyError,
+    biome,
     build_epic_prompt,
     headline_key,
     is_winter,
@@ -14,6 +15,7 @@ from src.application.services.daily_epic_prompt import (
     pick_fallback,
     pick_style,
     validate_copy,
+    weapon_ids,
     write_daily_copy,
 )
 
@@ -101,14 +103,18 @@ def test_build_epic_prompt_winter_universe_and_grammar():
     prompt = build_epic_prompt(copy, WINTER)
     for needle in (
         "O ESQUADRÃO VOLTA PRA", "EVERON", "AO VIVO", "Everon no inverno", "neve", "GPNVG-18",
-        "REBATIDO PARA CIMA", "SR-25", "FAST high-cut", "balaclava", "PS5", "ARMA REFORGER",
+        "REBATIDO PARA CIMA", "FAST high-cut", "balaclava", "PS5", "ARMA REFORGER",
+        "MultiCam Alpine", "Botas de gelo", "joelheiras", "morteiros", "vilas europeias",
         "BERTO RCSB PLAYS | J4CKASS", "sem insígnias",
     ):
         assert needle in prompt, needle
     assert any(mark in prompt for mark in load_universe()["marcos"]["everon"])
     body = _body(prompt)
-    for banned in ("gradiente AMARELO", "respingo/respingo", "VERMELHA atrás", "estendendo", "fumaça colorida", "Wagner"):
+    for banned in (
+        "gradiente AMARELO", "respingo/respingo", "VERMELHA atrás", "estendendo", "fumaça colorida", "Wagner", "sangue",
+    ):
         assert banned not in body, banned
+    assert "sangue" in prompt.split("NÃO inclua:")[1]
     assert prompt.index("MARCA:") < prompt.index("RODAPÉ:")
     assert "imagens de referência" not in prompt
     assert "imagens de referência" in build_epic_prompt(copy, WINTER, with_reference=True)
@@ -119,6 +125,42 @@ def test_build_epic_prompt_desert_has_no_snow():
     prompt = build_epic_prompt(copy, {"map": "Texas", "scenario": "fronteira"})
     assert "neve" not in _body(prompt)
     assert "cerca de aço da fronteira" in prompt
+    assert "Marpat Desert" in prompt and "Botas táticas de deserto" in prompt
+
+
+@pytest.mark.parametrize(
+    ("context", "expected", "camo"),
+    [
+        (WINTER, "inverno", "MultiCam Alpine"),
+        ({"map": "Texas", "scenario": "fronteira"}, "deserto", "Marpat Desert"),
+        ({"map": "Anizay"}, "mata", "Marpat Woodland"),
+        ({}, "mata", "Marpat Woodland"),
+    ],
+)
+def test_biome_picks_camouflage(context, expected, camo):
+    assert biome(context) == expected
+    assert camo in build_epic_prompt(validate_copy(GOOD), context)
+
+
+def test_weapon_variants_reachable_and_rotate():
+    universe = load_universe()
+    ids = weapon_ids(universe)
+    assert len(ids) == 5
+    copy = validate_copy(GOOD)
+    for index, weapon_id in enumerate(ids):
+        assert universe["armas"][index] in build_epic_prompt({**copy, "arma": weapon_id}, WINTER)
+    first = pick_style("2026-12-09s1")
+    assert pick_style("2026-12-09s1", avoid=[first])["arma"] != first["arma"]
+    seen = {pick_style(f"seed{n}")["arma"] for n in range(60)}
+    assert seen == set(ids)
+
+
+@pytest.mark.parametrize(
+    ("map_name", "needle"), [("Gulbrand", "Gulbrand"), ("Dagestan", "Dagestan"), ("Daguestão", "Daguestão")]
+)
+def test_new_maps_use_own_landmarks(map_name, needle):
+    prompt = build_epic_prompt(validate_copy(GOOD), {"map": map_name})
+    assert f"vila de montanha do {needle}" in prompt or f"vila de {needle}" in prompt
 
 
 def test_build_epic_prompt_layout_and_type_change_text():
@@ -132,7 +174,7 @@ def test_build_epic_prompt_layout_and_type_change_text():
 def test_load_universe_missing_key(tmp_path):
     bad = tmp_path / "u.yaml"
     bad.write_text("operador: x\n", encoding="utf-8")
-    with pytest.raises(EpicCopyError, match="missing keys: armamento"):
+    with pytest.raises(EpicCopyError, match="missing keys: equipamento, camuflagem, botas, armas"):
         load_universe(bad)
 
 
