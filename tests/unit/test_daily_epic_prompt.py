@@ -1,36 +1,49 @@
 import asyncio
+import json
 
 import pytest
 
 from src.application.services.daily_epic_prompt import (
-    MOODS,
+    LAYOUTS,
+    TYPE_STYLES,
     EpicCopyError,
     build_epic_prompt,
     headline_key,
+    is_winter,
+    load_universe,
     pick_fallback,
+    pick_style,
     validate_copy,
     write_daily_copy,
 )
 
 GOOD = {
-    "cena": "ponte no meio da névoa fria com explosões no horizonte distante",
-    "clima": "heroico",
-    "linha1": "ninguém",
-    "linha2": "recua?",
-    "linha3": "vem comigo ao vivo",
+    "cena": "o esquadrão segura a ponte enquanto dezenas de inimigos avançam com blindados",
+    "clima": "noite",
+    "linha1": "o esquadrão volta pra",
+    "linha2": "everon",
+    "linha3": "ao vivo",
 }
+WINTER = {"map": "Everon", "scenario": "Everon no inverno"}
+
+
+def _body(prompt: str) -> str:
+    """Prompt without the forbidden list (which names what must not appear)."""
+    return prompt.split("NÃO inclua:")[0]
 
 
 def test_validate_copy_accepts_and_uppercases():
     copy = validate_copy(GOOD)
-    assert copy["linha1"] == "NINGUÉM"
-    assert copy["clima"] == "heroico"
+    assert copy["linha1"] == "O ESQUADRÃO VOLTA PRA"
+    assert copy["linha2"] == "EVERON"
+    assert copy["clima"] == "noite"
 
 
 @pytest.mark.parametrize(
     "patch",
     [
-        {"linha2": "uma linha enorme demais para caber"},
+        {"linha2": "palavra principal longa"},
+        {"linha1": "uma abertura com mais de cinco palavras"},
         {"clima": "triste"},
         {"linha1": "VENCEMOS"},
         {"cena": "curta"},
@@ -50,22 +63,77 @@ def test_validate_copy_rejects_missing_field_and_non_dict():
 
 
 def test_pick_fallback_deterministic_varies_and_avoids():
-    first = pick_fallback("2026-12-01s1")
-    assert first == pick_fallback("2026-12-01s1")
-    assert first["clima"] in MOODS
-    others = {headline_key(pick_fallback(f"2026-12-0{d}s1")) for d in range(1, 9)}
+    first = pick_fallback("2026-12-01s1", context=WINTER)
+    assert first == pick_fallback("2026-12-01s1", context=WINTER)
+    assert first["clima"] in load_universe()["climas"]
+    assert first["linha3"] == "AO VIVO"
+    others = {headline_key(pick_fallback(f"2026-12-0{d}s1", context=WINTER)) for d in range(1, 9)}
     assert len(others) > 1
-    again = pick_fallback("2026-12-01s1", avoid=[first])
+    again = pick_fallback("2026-12-01s1", avoid=[first], context=WINTER)
     assert again["cena"] != first["cena"] and headline_key(again) != headline_key(first)
+    validate_copy(first)  # bank output always passes validation
 
 
-def test_build_epic_prompt_contents():
+def test_pick_fallback_without_map_skips_map_headlines():
+    for day in range(1, 10):
+        copy = pick_fallback(f"2026-12-0{day}x", context={})
+        assert "{MAPA}" not in copy["linha1"] + copy["linha2"]
+        validate_copy(copy)
+
+
+def test_pick_style_rotates_away_from_recent():
+    first = pick_style("2026-12-09s1")
+    assert first["layout"] in LAYOUTS and first["tipo"] in TYPE_STYLES
+    again = pick_style("2026-12-09s1", avoid=[first])
+    assert again["layout"] != first["layout"] and again["tipo"] != first["tipo"]
+    recent = [{"layout": key, "tipo": key.replace("L", "T")} for key in LAYOUTS]
+    full = pick_style("2026-12-09s1", avoid=recent)
+    assert full["layout"] != "L5" and full["tipo"] != "T5"
+
+
+def test_is_winter():
+    assert is_winter(WINTER)
+    assert not is_winter({"map": "Texas", "scenario": "fronteira ao pôr do sol"})
+
+
+def test_build_epic_prompt_winter_universe_and_grammar():
+    copy = {**validate_copy(GOOD), **pick_style("k")}
+    prompt = build_epic_prompt(copy, WINTER)
+    for needle in (
+        "O ESQUADRÃO VOLTA PRA", "EVERON", "AO VIVO", "Everon no inverno", "neve", "GPNVG-18",
+        "REBATIDO PARA CIMA", "SR-25", "FAST high-cut", "balaclava", "PS5", "ARMA REFORGER",
+        "BERTO RCSB PLAYS | J4CKASS", "sem insígnias",
+    ):
+        assert needle in prompt, needle
+    assert any(mark in prompt for mark in load_universe()["marcos"]["everon"])
+    body = _body(prompt)
+    for banned in ("gradiente AMARELO", "respingo/respingo", "VERMELHA atrás", "estendendo", "fumaça colorida", "Wagner"):
+        assert banned not in body, banned
+    assert prompt.index("MARCA:") < prompt.index("RODAPÉ:")
+    assert "imagens de referência" not in prompt
+    assert "imagens de referência" in build_epic_prompt(copy, WINTER, with_reference=True)
+
+
+def test_build_epic_prompt_desert_has_no_snow():
+    copy = validate_copy({**GOOD, "linha2": "texas"})
+    prompt = build_epic_prompt(copy, {"map": "Texas", "scenario": "fronteira"})
+    assert "neve" not in _body(prompt)
+    assert "cerca de aço da fronteira" in prompt
+
+
+def test_build_epic_prompt_layout_and_type_change_text():
     copy = validate_copy(GOOD)
-    solo = build_epic_prompt(copy, {"map": "Everon"})
-    for needle in ("NINGUÉM", "RECUA?", "VEM COMIGO AO VIVO", "PS5", "ARMA REFORGER", "SERVIDOR", "J4CKASS E BERTORCSB", "Everon"):
-        assert needle in solo
-    assert "imagens de referência" not in solo
-    assert "imagens de referência" in build_epic_prompt(copy, with_reference=True)
+    a = build_epic_prompt({**copy, "layout": "L1", "tipo": "T1"}, WINTER)
+    b = build_epic_prompt({**copy, "layout": "L3", "tipo": "T4"}, WINTER)
+    assert LAYOUTS["L1"]["cena"] in a and LAYOUTS["L3"]["cena"] in b
+    assert TYPE_STYLES["T4"] in b and TYPE_STYLES["T4"] not in a
+
+
+def test_load_universe_missing_key(tmp_path):
+    bad = tmp_path / "u.yaml"
+    bad.write_text("operador: x\n", encoding="utf-8")
+    with pytest.raises(EpicCopyError, match="missing keys: armamento"):
+        load_universe(bad)
 
 
 class FakeLLM:
@@ -79,21 +147,19 @@ class FakeLLM:
 
 
 def _write(llm, avoid=()):
-    return asyncio.run(write_daily_copy(llm, {}, avoid, seed_key="k"))
+    return asyncio.run(write_daily_copy(llm, WINTER, avoid, seed_key="k"))
 
 
 def test_write_daily_copy_llm_ok():
-    import json
+    copy, source, reason = _write(FakeLLM({"text": json.dumps(GOOD)}))
+    assert source == "llm" and reason is None
+    assert copy["linha2"] == "EVERON" and copy["layout"] in LAYOUTS and copy["tipo"] in TYPE_STYLES
 
-    copy, source = _write(FakeLLM({"text": json.dumps(GOOD)}))
-    assert source == "llm" and copy["linha2"] == "RECUA?"
 
-
-def test_write_daily_copy_bank_cases():
-    import json
-
-    assert _write(FakeLLM({"text": "não é json"}))[1] == "bank"
-    assert _write(FakeLLM(error=RuntimeError("boom")))[1] == "bank"
-    assert _write(None)[1] == "bank"
+def test_write_daily_copy_bank_cases_with_reason():
+    copy, source, reason = _write(FakeLLM({"text": "não é json"}))
+    assert source == "bank" and "invalid" in reason and copy["layout"] in LAYOUTS
+    assert _write(FakeLLM(error=RuntimeError("boom")))[2].startswith("LLM failed: RuntimeError")
+    assert _write(None)[2] == "text LLM unavailable"
     repeated = validate_copy(GOOD)
-    assert _write(FakeLLM({"text": json.dumps(GOOD)}), avoid=[repeated])[1] == "bank"
+    assert _write(FakeLLM({"text": json.dumps(GOOD)}), avoid=[repeated])[2] == "LLM repeated a recent cover"

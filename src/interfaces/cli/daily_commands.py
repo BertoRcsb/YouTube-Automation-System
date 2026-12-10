@@ -870,7 +870,7 @@ def _auto_art(workflow, store, session_id: str) -> dict:
                 llm = await registry.primary_text()
             except Exception:
                 llm = None
-            copy, source = await daily_epic_prompt.write_daily_copy(
+            copy, source, reason = await daily_epic_prompt.write_daily_copy(
                 llm, context, avoid, seed_key=state["date"] + session_id
             )
             prompt = daily_epic_prompt.build_epic_prompt(copy, context, with_reference=bool(refs))
@@ -887,18 +887,19 @@ def _auto_art(workflow, store, session_id: str) -> dict:
                 compose=daily_art.crop_to_canvas,
                 text_by_ai=True,
             )
-            return copy, source, prompt, result
+            return copy, source, reason, prompt, result
 
-        copy, source, prompt, result = asyncio.run(run())
+        copy, source, reason, prompt, result = asyncio.run(run())
         (directory / "thumbnail-prompt.md").write_text(
             "# Prompt da capa épica do dia\n\n"
-            f"Fonte da copy: {source}\n\n"
+            f"Fonte da copy: {source}" + (f" (motivo: {reason})" if reason else "") + "\n\n"
+            f"Layout: {copy.get('layout')}\nTipografia: {copy.get('tipo')}\nSelo: {copy.get('selo')}\n"
             f"Cena: {copy['cena']}\nClima: {copy['clima']}\n"
             f"Linha 1: {copy['linha1']}\nLinha 2: {copy['linha2']}\nLinha 3: {copy['linha3']}\n\n"
             f"## Prompt\n\n{prompt}\n",
             encoding="utf-8",
         )
-        result = {**result, "prompt": prompt, "copy": copy, "copy_source": source}
+        result = {**result, "prompt": prompt, "copy": copy, "copy_source": source, "copy_reason": reason}
         entry = {
             "key": f"generated:{session_id}", "source": "generated", "date": state["date"],
             "session_id": session_id, "cena": copy["cena"], "clima": copy["clima"],
@@ -912,6 +913,7 @@ def _auto_art(workflow, store, session_id: str) -> dict:
                 kind="live",
                 candidate_id=None,
                 attestation=result["attestation"],
+            "layout": copy.get("layout"), "tipo": copy.get("tipo"),
                 owner_confirmed=False,
             )
             entry["provider"] = result["provider"]

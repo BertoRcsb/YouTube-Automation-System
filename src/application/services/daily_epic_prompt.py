@@ -1,8 +1,14 @@
-"""Epic live-cover prompt of the day (spec 004).
+"""Epic live-cover prompt of the day (spec 004, redesigned by spec 014).
 
-Quality mould taken from the covers the owner approved (brush headline, fire vs
-cold-blue rim light, PS5 + ARMA REFORGER logos, server strip). Scene, mood and
-headline change every day: a text LLM writes them; a fixed bank is the fallback.
+Spec 014 (owner order of 2026-12-09): the cover follows the grammar measured on the
+14 approved covers in ``assets/thumbnail_references/approved/`` (small brand bar on
+top, small signature at the bottom, three-level headline, scene in three layers
+telling one story) and the channel universe in
+``config/knowledge/thumbnail_universe.yaml`` (epic scale, numerous generic enemy,
+fully equipped operators, the group's standard rifle). Layout and typography rotate
+so consecutive covers vary inside the same pattern.
+
+The text LLM writes the action and the headline; a fixed bank is the fallback.
 The AI draws scene, text and logos; the owner checks letters and logos at review.
 """
 
@@ -13,57 +19,125 @@ import json
 import re
 import unicodedata
 from collections.abc import Sequence
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
-MOODS: dict[str, str] = {
-    "heroico": "heroico: contra-plongée, luz dourada de fogo no rosto, postura de quem não recua",
-    "dark_triunfante": "dark triunfante: silhueta imponente sobre cenário devastado, fumaça escura, brasas e contraluz",
-    "combate": "combate: ação no auge, tracers cruzando o céu, explosão ao fundo, poeira e faíscas no ar",
-    "virada_de_vida": "virada de vida: um ponto sem volta, rosto tenso e decidido, tudo em jogo, luz fria contra fogo",
+import yaml
+
+UNIVERSE_PATH = Path(__file__).resolve().parents[3] / "config" / "knowledge" / "thumbnail_universe.yaml"
+
+_UNIVERSE_KEYS = (
+    "operador", "armamento", "anatomia", "esquadrao", "inimigo", "escala", "climas", "inverno",
+    "luz", "primeiro_plano", "marcos", "marca", "assinatura", "proibido",
+)
+
+# Composition archetypes measured on the approved covers (see the approved/README.md).
+LAYOUTS: dict[str, dict[str, str]] = {
+    "L1": {
+        "cena": "operador no terço direito, da cintura para cima, em três quartos, olhando para o combate e não para a câmera",
+        "texto": "no terço esquerdo, empilhado, sobre a área mais escura do céu",
+    },
+    "L2": {
+        "cena": "operador no terço esquerdo, de corpo inteiro, apoiado num joelho sobre o primeiro plano, de perfil, observando a batalha",
+        "texto": "no lado direito, empilhado, acima da batalha",
+    },
+    "L3": {
+        "cena": "operador no centro, de corpo inteiro, caminhando em direção à câmera pela estrada, com a batalha dos dois lados",
+        "texto": "dividido nos dois lados do operador, sem cobrir o rosto nem a arma",
+    },
+    "L4": {
+        "cena": "close do operador de perfil no canto inferior esquerdo, ombros e capacete; ao fundo, o ponto principal da ação circulado por um traço vermelho feito à mão",
+        "texto": "no topo, de ponta a ponta, acima do capacete",
+    },
+    "L5": {
+        "cena": "um veículo militar enquadrando a lateral esquerda em primeiro plano; operador no terço direito, da cintura para cima, de perfil, conduzindo o esquadrão para a batalha",
+        "texto": "no terço esquerdo, sobre o veículo, empilhado",
+    },
 }
 
-# Scenery of the day. The operator and style blocks are fixed, only the scene changes.
+TYPE_STYLES: dict[str, str] = {
+    "T1": "fonte sans condensada branca, com textura grunge de respingos de tinta escura dentro das letras",
+    "T2": "fonte sans condensada branca e limpa, com a abertura entre dois fios finos horizontais",
+    "T3": "letras 3D de concreto rachado e desgastado, iluminadas pela luz da cena; a abertura numa placa de metal enferrujado",
+    "T4": "estêncil militar branco pintado à mão, com falhas de tinta",
+    "T5": "fonte sans extra bold branca com contorno preto grosso",
+}
+
+SEALS: tuple[str, ...] = (
+    "texto branco pequeno",
+    "pílula vermelha pequena com um ponto branco antes do texto",
+)
+
+# Action of the middle ground: epic scale, the squad against a numerous enemy.
 SCENE_BANK: tuple[tuple[str, str], ...] = (
-    ("combate", "base militar em chamas ao entardecer, torre de vigia, caminhão militar, helicóptero baixo com holofote e explosão ao fundo"),
-    ("heroico", "colina de pinheiros ao amanhecer, fogo distante no vale, esquadrão se aproximando atrás do operador sob céu de tempestade"),
-    ("dark_triunfante", "vila destruída sob céu vermelho, fumaça subindo dos telhados, operador em pé sobre os escombros com a bandeira do Brasil no ombro"),
-    ("virada_de_vida", "ponte no meio da névoa fria, luzes de explosão no horizonte, operador parado olhando para a câmera antes de atravessar"),
-    ("combate", "rua de cidade em combate urbano, carro blindado em chamas, tracers alaranjados nos prédios e chuva fina refletindo o fogo"),
-    ("heroico", "pista de aeródromo ao pôr do sol, helicóptero decolando atrás, operador avançando com o fuzil erguido e poeira dourada"),
-    ("dark_triunfante", "floresta queimada à noite, brasas voando, silhueta do operador com NVG levantado contra uma parede de fogo"),
-    ("virada_de_vida", "porta de bunker iluminada por faíscas, operador de costas para o fogo e de frente para a escuridão, rádio na mão"),
-    ("combate", "campo aberto sob tempestade, explosão de artilharia ao longe, operador correndo em direção à câmera com a equipe atrás"),
-    ("heroico", "ponto de extração em montanha, fumaça colorida, helicóptero chegando e operador estendendo a mão para a câmera"),
+    ("noite", "o esquadrão segura a posição atrás de um blindado enquanto dezenas de inimigos avançam pela estrada com um tanque"),
+    ("noite", "helicóptero de transporte desembarca o esquadrão no meio do tiroteio, inimigos atirando da linha de árvores"),
+    ("dia_destruido", "comboio de blindados aliados avança sob fogo, operadores desembarcando e atirando contra a linha inimiga"),
+    ("noite", "tanque inimigo em chamas no meio da rua, o esquadrão avançando entre os destroços sob tracers"),
+    ("dia_destruido", "o esquadrão assalta trincheiras inimigas com metralhadoras, sob fumaça de artilharia"),
+    ("noite", "helicóptero de ataque dispara foguetes contra blindados inimigos enquanto o esquadrão avança por baixo"),
+    ("dia_destruido", "base inimiga invadida, torre de vigia desabando, operadores entrando pelo portão destruído"),
+    ("noite", "ponte disputada, blindados dos dois lados trocando tiros, o esquadrão cruzando sob cortina de fumaça"),
 )
 
-# (line1, line2, line3): hook, question or encouragement. Never claims an unconfirmed result.
-HEADLINE_BANK: tuple[tuple[str, str, str], ...] = (
-    ("GUERRA", "REAL?", "AO VIVO NO J4CKASS"),
-    ("VAI DAR", "PRA SEGURAR?", "ESQUADRÃO EM AÇÃO"),
-    ("NINGUÉM", "RECUA!", "VEM COMIGO AO VIVO"),
-    ("UMA VIDA", "SÓ", "SOBREVIVE QUEM AGUENTA"),
-    ("HORA DA", "OPERAÇÃO", "ENTRA NA LIVE"),
-    ("SERÁ QUE", "VOLTAMOS?", "COMBATE AO VIVO"),
-    ("O PLANO", "VAI FUNCIONAR?", "VOCÊ DECIDE NO CHAT"),
-    ("SEM", "VOLTA", "TUDO EM JOGO AO VIVO"),
-    ("FOGO", "CRUZADO!", "VEM PRO COMBATE"),
-    ("QUEM", "AGUENTA?", "MILSIM AO VIVO"),
+# (abertura, principal). "{MAPA}" is replaced by the confirmed map; skipped without one.
+HEADLINE_BANK: tuple[tuple[str, str], ...] = (
+    ("O ESQUADRÃO VOLTA PRA", "{MAPA}"),
+    ("QUEM SEGURA", "{MAPA}?"),
+    ("NOITE LONGA EM", "{MAPA}"),
+    ("O CERCO FECHOU EM", "{MAPA}"),
+    ("NINGUÉM RECUA EM", "{MAPA}"),
+    ("A OFENSIVA COMEÇOU", "SEM TRÉGUA"),
+    ("ELES SÃO MUITOS", "AGUENTA?"),
+    ("A VILA ESTÁ", "CERCADA"),
+    ("SEM REFORÇO", "SÓ NÓS"),
+    ("TUDO OU NADA", "HOJE"),
+)
+WINTER_HEADLINES: tuple[tuple[str, str], ...] = (
+    ("{MAPA} NO INVERNO", "SEM TRÉGUA"),
+    ("ABAIXO DE ZERO EM", "{MAPA}"),
+    ("{MAPA} NA NEVE", "QUEM AGUENTA?"),
 )
 
-_FORBIDDEN = ("VENCEMOS", "VITORIA", "VITÓRIA", "GANHAMOS", "MORREU", "MORREMOS", "DERROTA", "PERDEMOS", "GANHOU")
-_LIMITS = {"linha1": 3, "linha2": 3, "linha3": 5}
-_MAX_CHARS = 28
+SEAL_TEXT = "AO VIVO"
+_FORBIDDEN = ("VENCEMOS", "VITORIA", "VITÓRIA", "GANHAMOS", "MORREU", "MORREMOS", "DERROTA", "PERDEMOS", "GANHOU", "WAGNER")
+_LIMITS = {"linha1": (5, 28), "linha2": (2, 16), "linha3": (3, 16)}
 _REQUIRED = ("cena", "clima", "linha1", "linha2", "linha3")
+_WINTER = ("inverno", "neve", "nevasca", "frio", "gelo", "congel")
 
 
 class EpicCopyError(ValueError):
-    """The scene/headline of the day failed validation."""
+    """The scene/headline of the day (or the universe file) failed validation."""
+
+
+@lru_cache(maxsize=4)
+def load_universe(path: str | Path = UNIVERSE_PATH) -> dict[str, Any]:
+    """Channel universe; raises ``EpicCopyError`` naming the missing key."""
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise EpicCopyError(f"thumbnail universe unreadable: {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise EpicCopyError(f"thumbnail universe is not a mapping: {path}")
+    missing = [key for key in _UNIVERSE_KEYS if not data.get(key)]
+    if missing:
+        raise EpicCopyError(f"thumbnail universe missing keys: {', '.join(missing)} ({path})")
+    if not isinstance(data["climas"], dict) or not isinstance(data["marcos"], dict):
+        raise EpicCopyError("thumbnail universe: climas and marcos must be mappings")
+    return data
 
 
 def _fold(text: str) -> str:
     return "".join(
         c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c)
     )
+
+
+def is_winter(context: dict | None) -> bool:
+    context = context or {}
+    text = _fold(" ".join(str(context.get(k) or "") for k in ("scenario", "map", "campaign", "hook")))
+    return any(word in text for word in _WINTER)
 
 
 def headline_key(copy: dict) -> str:
@@ -80,45 +154,83 @@ def validate_copy(raw: Any) -> dict[str, str]:
         if not isinstance(value, str) or not value.strip():
             raise EpicCopyError(f"missing field {field}")
         copy[field] = re.sub(r"\s+", " ", value.strip())
-    if copy["clima"] not in MOODS:
+    if copy["clima"] not in load_universe()["climas"]:
         raise EpicCopyError(f"unknown mood {copy['clima']}")
-    for field, max_words in _LIMITS.items():
+    for field, (max_words, max_chars) in _LIMITS.items():
         copy[field] = copy[field].upper()
-        if len(copy[field].split()) > max_words or len(copy[field]) > _MAX_CHARS:
+        if len(copy[field].split()) > max_words or len(copy[field]) > max_chars:
             raise EpicCopyError(f"{field} too long")
         if any(word in copy[field] for word in _FORBIDDEN):
             raise EpicCopyError(f"{field} claims an unconfirmed result")
     if len(copy["cena"]) < 30:
         raise EpicCopyError("scene too short")
+    for field, allowed in (("layout", LAYOUTS), ("tipo", TYPE_STYLES)):
+        if raw.get(field) in allowed:
+            copy[field] = raw[field]
     return copy
 
 
-def pick_fallback(seed_key: str, avoid: Sequence[dict] = ()) -> dict[str, str]:
-    """Deterministic scene + headline from the bank, avoiding recent ones."""
+def _digest(seed_key: str) -> int:
+    return int(hashlib.sha256(seed_key.encode()).hexdigest(), 16)
+
+
+def _map_name(context: dict | None) -> str:
+    return str((context or {}).get("map") or "").strip().upper()
+
+
+def _headlines(context: dict | None) -> list[tuple[str, str]]:
+    name = _map_name(context)
+    pool = (list(WINTER_HEADLINES) if is_winter(context) else []) + list(HEADLINE_BANK)
+    lines = []
+    for line1, line2 in pool:
+        if "{MAPA}" in line1 + line2 and not name:
+            continue
+        lines.append((line1.replace("{MAPA}", name), line2.replace("{MAPA}", name)))
+    return lines
+
+
+def pick_fallback(seed_key: str, avoid: Sequence[dict] = (), context: dict | None = None) -> dict[str, str]:
+    """Deterministic action + headline from the bank, avoiding recent ones."""
     used_scenes = {_fold(str(row.get("cena", ""))) for row in avoid}
     used_headlines = {headline_key(row) for row in avoid}
-    digest = int(hashlib.sha256(seed_key.encode()).hexdigest(), 16)
-    combos = len(SCENE_BANK) * len(HEADLINE_BANK)
+    headlines = _headlines(context)
+    digest = _digest(seed_key)
     choice: dict[str, str] = {}
-    for bump in range(combos):
+    for bump in range(len(SCENE_BANK) * len(headlines)):
         n = digest + bump * 7919
         mood, scene = SCENE_BANK[n % len(SCENE_BANK)]
-        n //= len(SCENE_BANK)
-        line1, line2, line3 = HEADLINE_BANK[n % len(HEADLINE_BANK)]
-        choice = {"cena": scene, "clima": mood, "linha1": line1, "linha2": line2, "linha3": line3}
+        line1, line2 = headlines[(n // len(SCENE_BANK)) % len(headlines)]
+        choice = {"cena": scene, "clima": mood, "linha1": line1, "linha2": line2, "linha3": SEAL_TEXT}
         if _fold(scene) not in used_scenes and headline_key(choice) not in used_headlines:
             return choice
     return choice
 
 
-_STYLE = """Estilo: fotorrealista cinematográfico, nitidez alta, cores saturadas, contraste alto, dramático, operador nítido, fundo com leve profundidade.
-Iluminação: contraste forte entre laranja-fogo (lado da explosão) e azul frio (lado da tempestade) no rosto e no equipamento do operador."""
+def _rotate(options: Sequence[str], recent: Sequence[str], n: int) -> str:
+    fresh = [opt for opt in options if opt not in set(recent)]
+    if not fresh:  # all used lately: anything but the latest one
+        fresh = [opt for opt in options if not recent or opt != recent[-1]] or list(options)
+    return fresh[n % len(fresh)]
 
-_OPERATOR = (
-    "Operador brasileiro em primeiro plano, à direita, ocupando cerca de 45% da largura, corpo em três quartos, "
-    "olhar intenso, pintura facial, capacete tático em camuflagem com suporte de visão noturna de quatro tubos (NVG quad) "
-    "levantado, headset tático, balaclava, colete porta-placas e patch da bandeira do Brasil no ombro."
-)
+
+def pick_style(seed_key: str, avoid: Sequence[dict] = ()) -> dict[str, str]:
+    """Layout, typography and seal that differ from the recent covers."""
+    digest = _digest(f"style:{seed_key}")
+    layout = _rotate(list(LAYOUTS), [str(row.get("layout")) for row in avoid if row.get("layout")], digest)
+    tipo = _rotate(list(TYPE_STYLES), [str(row.get("tipo")) for row in avoid if row.get("tipo")], digest // 7)
+    return {"layout": layout, "tipo": tipo, "selo": SEALS[(digest // 49) % len(SEALS)]}
+
+
+def _cap(text: Any) -> str:
+    text = str(text).strip()
+    return text[:1].upper() + text[1:]
+
+
+def _landmark(context: dict | None, universe: dict, seed: int) -> str:
+    marcos = universe["marcos"]
+    key = _fold(str((context or {}).get("map") or ""))
+    options = next((v for k, v in marcos.items() if k != "padrao" and k in key), None) or marcos.get("padrao") or []
+    return str(options[seed % len(options)]) if options else ""
 
 
 def build_epic_prompt(
@@ -126,40 +238,60 @@ def build_epic_prompt(
     context: dict | None = None,
     *,
     with_reference: bool = False,
-    footer: str = "J4CKASS E BERTORCSB",
+    footer: str = "BERTO RCSB PLAYS | J4CKASS",
+    universe: dict | None = None,
 ) -> str:
     """Full Portuguese prompt; ``with_reference`` adds the lines about reference images."""
     context = context or {}
-    mood = MOODS[copy["clima"]]
-    place = f"\n- Ambiente inspirado no mapa {context['map']}." if context.get("map") else ""
+    universe = universe or load_universe()
+    layout = LAYOUTS[copy.get("layout") or "L1"]
+    tipo = TYPE_STYLES[copy.get("tipo") or "T1"]
+    selo = copy.get("selo") or SEALS[0]
+    seed = _digest(copy["cena"])
+    foreground = universe["primeiro_plano"][seed % len(universe["primeiro_plano"])]
+    if copy.get("layout") == "L5":
+        foreground = "um veículo militar enquadrando a lateral esquerda"
+    landmark = _landmark(context, universe, seed // 3)
+    weather = universe["climas"][copy["clima"]]
+    if is_winter(context):
+        weather = f"{weather}; {universe['inverno']}"
+    facts = []
+    if context.get("map"):
+        facts.append(f"mapa {context['map']}")
+    if context.get("scenario"):
+        facts.append(f"cenário confirmado da live: {context['scenario']}")
+    place = f"\n- Fatos da live (a cena deve refletir): {'; '.join(facts)}." if facts else ""
     reference = (
         "\nNo mesmo estilo visual das imagens de referência (linguagem gráfica, tipografia e posição dos logos), "
-        "mas com uma cena NOVA, sem copiar a cena delas. Mantenha a identidade do operador aprovado."
+        "mas com uma cena NOVA, sem copiar a cena delas."
         if with_reference
         else ""
     )
-    return f"""Crie uma thumbnail de YouTube 16:9 (1280x720) para uma live de Arma Reforger no PS5, estilo "gamer" de alto impacto.{reference}
+    forbidden = ", ".join(universe["proibido"])
+    signature = str(universe["assinatura"]).replace("{assinatura}", footer)
+    return f"""Thumbnail de YouTube 16:9 (1280x720) para uma live de Arma Reforger no PS5: fotorrealista e cinematográfica, estilo filme de guerra.{reference}
 
-CENA (gere do zero):
-- {_OPERATOR}
-- Fundo: {copy["cena"]}.{place}
-- Clima: {mood}.
-- {_STYLE}
+COMPOSIÇÃO: {layout["cena"]}.
 
-TEXTO (renderize EXATAMENTE estas palavras, em maiúsculas, sem nenhum outro texto):
-- Linha 1, canto superior esquerdo, fonte brush/pincelada grossa estilo grafite, BRANCA com contorno preto e sombra projetada: "{copy["linha1"]}"
-- Linha 2, logo abaixo, mesma fonte brush, MAIOR, preenchida com gradiente AMARELO para LARANJA, com uma mancha/respingo de tinta VERMELHA atrás das letras: "{copy["linha2"]}"
-- Linha 3, abaixo, menor, fonte condensada bold, AMARELA com contorno preto: "{copy["linha3"]}"
-- As três linhas ficam na metade esquerda, empilhadas, sem cobrir o operador.
+OPERADOR: {_cap(universe["operador"])}. {_cap(universe["armamento"])}. {_cap(universe["anatomia"])}.
 
-LOGOS (nítidos, sem deformar, à esquerda, abaixo do texto):
-- Símbolo da PlayStation seguido da palavra "PS5" em branco.
-- Abaixo, o wordmark "ARMA REFORGER": "ARMA" em letras grandes brancas, bold, com asas estilizadas nas laterais, e "REFORGER" menor em branco logo abaixo.
+CENA EM CAMADAS (uma história só, tudo ligado à mesma batalha):
+- Primeiro plano: {foreground}.
+- Plano médio (ação): {copy["cena"]}; {universe["esquadrao"]}; {universe["inimigo"]}.
+- Fundo: {landmark}.{place}
+- Escala: {universe["escala"]}.
+- Hora e clima: {weather}.
+- Luz: {universe["luz"]}.
 
-FAIXA: no canto inferior esquerdo, etiqueta amarela "SERVIDOR" e, ao lado, faixa preta com o texto branco "{footer}".
+TEXTO (renderize EXATAMENTE estas palavras, em maiúsculas, sem nenhum outro texto), tipografia: {tipo}, só branco ou a cor do material da letra, {layout["texto"]}:
+- linha pequena de abertura: "{copy["linha1"]}"
+- palavra principal ENORME: "{copy["linha2"]}"
+- selo pequeno, {selo}: "{copy["linha3"]}"
 
-NÃO inclua: marca d'água, bordas, legendas extras, interface de jogo, outros logos, sangue em destaque, nem texto além do especificado."""
+MARCA: {universe["marca"]}.
+RODAPÉ: {signature}.
 
+NÃO inclua: {forbidden}."""
 
 _SYSTEM = (
     "Você é diretor de arte de thumbnails de live de Arma Reforger (PS5, PT-BR). Responda SOMENTE com um objeto JSON "
@@ -168,20 +300,23 @@ _SYSTEM = (
 
 
 def _instruction(context: dict, avoid: Sequence[dict]) -> str:
-    moods = ", ".join(MOODS)
+    climas = ", ".join(load_universe()["climas"])
     recent = "; ".join(
         f"{row.get('linha1', '')} {row.get('linha2', '')} | cena: {str(row.get('cena', ''))[:60]}" for row in avoid[:5]
     )
     facts = {k: context.get(k) for k in ("map", "scenario", "campaign", "hook") if context.get(k)}
     return (
-        "Escreva a cena e a headline da thumbnail de hoje.\n"
-        f"Fatos confirmados da live (não invente outros): {json.dumps(facts, ensure_ascii=False) or '{}'}\n"
+        "Escreva a ação e a headline da thumbnail de hoje.\n"
+        f"Fatos confirmados da live (não invente outros; a cena deve refletir o mapa e o cenário): "
+        f"{json.dumps(facts, ensure_ascii=False) or '{}'}\n"
         f"Capas recentes a NÃO repetir (cena e headline): {recent or 'nenhuma'}\n"
-        f"Clima: um de [{moods}]. Qualidade desejada: fotorrealista, épica, heroica ou dark triunfante, combate ou "
-        "virada de vida, com curiosidade e encorajamento para quem vê.\n"
-        "cena: uma frase descrevendo só o FUNDO (cenário, veículos, fogo, clima), sem o operador, sem texto.\n"
-        "linha1 (até 3 palavras), linha2 (até 3 palavras, a mais forte), linha3 (até 5 palavras): em maiúsculas, em "
-        "português do Brasil, gancho, pergunta ou convite. Nunca afirme vitória, morte ou resultado."
+        f"clima: um de [{climas}].\n"
+        "cena: uma frase com a AÇÃO do plano médio, em escala de guerra total (esquadrão contra muitos inimigos "
+        "genéricos, blindados, helicópteros), sem o operador principal, sem texto, sem gesto para a câmera, sem "
+        "nomes de grupos reais.\n"
+        "linha1: abertura pequena, até 5 palavras (ex.: O ESQUADRÃO VOLTA PRA). linha2: a palavra principal enorme, "
+        "1 ou 2 palavras (o mapa ou o gancho). linha3: AO VIVO. Tudo em maiúsculas, em português do Brasil, gancho, "
+        "pergunta ou convite. Nunca afirme vitória, morte ou resultado."
     )
 
 
@@ -208,18 +343,32 @@ async def write_daily_copy(
     avoid: Sequence[dict],
     *,
     seed_key: str,
-) -> tuple[dict[str, str], str]:
-    """Scene + headline of the day. Returns ``(copy, source)``; source is ``llm`` or ``bank``."""
+) -> tuple[dict[str, str], str, str | None]:
+    """Action + headline + style of the day.
+
+    Returns ``(copy, source, reason)``: source is ``llm`` or ``bank``; ``reason`` says
+    why the bank was used (``None`` when the LLM copy was accepted).
+    """
+    reason: str | None = "text LLM unavailable"
+    copy: dict[str, str] | None = None
     if llm is not None:
         try:
             response = await llm.generate(
                 _instruction(context, avoid),
                 metadata={"system": _SYSTEM, "max_tokens": 500},
             )
-            copy = validate_copy(_parse_json(response))
+            candidate = validate_copy(_parse_json(response))
             used = {headline_key(row) for row in avoid} | {_fold(str(row.get("cena", ""))) for row in avoid}
-            if headline_key(copy) not in used and _fold(copy["cena"]) not in used:
-                return copy, "llm"
-        except Exception:  # LLM failure/invalid JSON never breaks the preparation
-            pass
-    return pick_fallback(seed_key, avoid), "bank"
+            if headline_key(candidate) in used or _fold(candidate["cena"]) in used:
+                reason = "LLM repeated a recent cover"
+            else:
+                copy, reason = candidate, None
+        except EpicCopyError as exc:
+            reason = f"LLM copy invalid: {exc}"
+        except Exception as exc:  # LLM failure never breaks the preparation
+            reason = f"LLM failed: {type(exc).__name__}: {str(exc)[:120]}"
+    source = "llm" if copy is not None else "bank"
+    if copy is None:
+        copy = pick_fallback(seed_key, avoid, context)
+    style = pick_style(seed_key, avoid)
+    return {**style, **copy, "selo": style["selo"]}, source, reason

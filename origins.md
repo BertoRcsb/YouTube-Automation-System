@@ -135,10 +135,17 @@ continua condicionada à ordem autorizadora exata descrita abaixo.
   referências de composição, não fatos da sessão. IA pode gerar personagem,
   veículo ou cenário, mas não texto ou logos. Logos oficiais sem deformação e
   texto determinístico são aplicados na composição final. Exceção, por ordem do
-  dono de 2026-12-04 (spec 004): na capa da **live**, a IA desenha cena de
-  combate/heroica, texto pincelado e logos PS5 e ARMA REFORGER dentro da
-  imagem, com prompt escrito por dia; a atestação marca `text_by_ai=true` e
-  `official_logos_verified=false` até o dono conferir. A capa atual da live
+  dono de 2026-12-04 (spec 004): na capa da **live**, a IA desenha cena,
+  texto e logos PS5 e ARMA REFORGER dentro da imagem, com prompt escrito por
+  dia; a atestação marca `text_by_ai=true` e `official_logos_verified=false`
+  até o dono conferir. Por ordem do dono de 2026-12-09 (spec 014), o prompt
+  segue a gramática das capas aprovadas em
+  `assets/thumbnail_references/approved/` (barra de marca pequena no topo,
+  assinatura pequena no rodapé, texto em três níveis só em branco ou na cor do
+  material, cena em três camadas com uma história, layout e tipografia em
+  rodízio) e o universo do canal em `config/knowledge/thumbnail_universe.yaml`
+  (escala de guerra total, inimigo genérico sem insígnias, operador e
+  armamento padrão do grupo, cenário confirmado da live). A capa atual da live
   é mantida se não houver arte válida. Cortes e gameplay sem arte válida ficam
   privados e sem agendamento até `anexar thumbnail`; Shorts não dependem de capa.
   Cada derivado recebe a capa verificada da live de origem com o selo SHORT,

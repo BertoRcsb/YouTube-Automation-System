@@ -1,0 +1,88 @@
+# Universo visual da capa de live (spec 014, ordem do dono de 2026-12-09).
+# O gerador `src/application/services/daily_epic_prompt.py` monta o prompt a partir
+# deste arquivo. O dono pode editar os textos sem mexer no código; as chaves são
+# obrigatórias. Referências de composição: assets/thumbnail_references/approved/.
+
+operador: >-
+  rosto coberto por balaclava escura e óculos balísticos de lente espelhada refletindo a luz da cena;
+  capacete FAST high-cut; no suporte frontal, o óculos de visão noturna GPNVG-18 (quatro tubos curtos)
+  REBATIDO PARA CIMA, compacto e proporcional ao capacete, tubos voltados para cima, nunca para a frente;
+  pack de bateria de contrapeso atrás do capacete; headset tático; colete porta-placas carregado de carregadores;
+  patch da bandeira do Brasil no ombro
+
+# Itens com "?" na spec 014 ainda pedem confirmação do dono (modelo do silenciador; carregador de 30 ou tambor de 60).
+armamento: >-
+  segura com as duas mãos um fuzil de precisão SR-25 calibre 7,62x51, reconhecível e reto, com silenciador longo,
+  módulo laser e iluminador infravermelho no trilho, batente de mão Magpul no guarda-mão, bipé dobrado na ponta do
+  guarda-mão RIS e carregador estendido; cano apontado para baixo e para a frente
+
+anatomia: >-
+  proporções anatômicas reais, cabeça proporcional ao capacete e ao tronco, os dois braços do mesmo tamanho,
+  cinco dedos em cada mão, nenhum gesto para a câmera
+
+esquadrao: >-
+  vários operadores aliados igualmente equipados (mesmo capacete, óptica, balaclava e armamento), em ação coordenada
+
+inimigo: >-
+  muitos soldados inimigos genéricos de estilo leste-europeu, sem insígnias nem símbolos reais, em grande número,
+  apoiados por tanques e blindados
+
+escala: >-
+  escala épica de guerra total: helicópteros, tanques e blindados em cena, tracers cruzando o céu, destruição pesada,
+  muito tiro e fumaça de combate, tudo ligado à mesma batalha
+
+climas:
+  noite: >-
+    noite escura de combate, iluminada por incêndios, tracers, holofote de helicóptero e clarões de disparo
+  dia_destruido: >-
+    dia nublado e pesado sobre um campo devastado, colunas de fumaça preta, prédios em ruína e incêndios
+
+inverno: >-
+  inverno: neve cobrindo o chão, telhados, veículos e equipamento, nevasca, vapor da respiração e gelo no muro
+
+luz: >-
+  uma fonte de luz dominante e coerente com a história (incêndio, holofote, tracers ou clarões), o resto em
+  tons frios; paleta realista, sem saturação exagerada
+
+primeiro_plano:
+  - um muro de pedra baixo onde o operador se protege
+  - destroços de concreto e ferragens de um prédio destruído
+  - uma rocha grande na beira da estrada
+  - sacos de areia de uma posição defensiva
+  - a carcaça de um blindado destruído
+
+marcos:
+  everon:
+    - a vila de Everon com casas de pedra e a igreja de torre pontuda parcialmente destruída
+    - o porto de Everon com guindastes e barcos atingidos à beira-mar
+    - a antena de rádio no alto da colina de Everon, cercada de pinheiros
+  arland:
+    - o aeródromo de Arland com hangares em chamas e a torre de controle
+  kolguyev:
+    - as ruínas da fortaleza de Kolguyev no alto da tundra
+  anizay:
+    - a vila de casas de pedra de Anizay subindo o morro, com telhados de barro
+  texas:
+    - a cerca de aço da fronteira com torre de vigia e postes de luz
+  padrao:
+    - uma cidade militarizada em ruínas no horizonte, com torres de rádio
+
+marca: >-
+  no topo à esquerda, pequeno e numa linha só: o símbolo da PlayStation seguido de "PS5", um traço vertical fino,
+  e o logo "ARMA REFORGER" ("ARMA" com asas estilizadas, "REFORGER" menor embaixo), tudo em branco, nítido e sem deformar
+
+assinatura: >-
+  no rodapé, pequeno, em branco condensado: "{assinatura}"
+
+proibido:
+  - mão estendida para a câmera
+  - rosto à mostra
+  - NVG grande, derretido ou apontado para a frente
+  - armas tortas ou irreconhecíveis
+  - cores, gradientes ou respingos coloridos nas letras
+  - logos grandes ou empilhados
+  - faixa amarela grande
+  - fumaça colorida
+  - elementos soltos sem relação com a história
+  - insígnias, bandeiras ou nomes de grupos reais além da bandeira do Brasil no ombro
+  - marca d'água, bordas e interface de jogo
