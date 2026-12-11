@@ -42,4 +42,4 @@ Objetivo: pacote da live de hoje pronto para `live ativa` · Por quê: live ante
   - `NWyh05dX9YI` inimigo na rua → 2026-12-09 19:00 BRT
 - Fura de propósito o teto de 1 Short/dia (ordem do dono). 09/12 tem 3 Shorts (12h morteiro, 16h, 19h).
 - Sessão `CLEANED`. Tarefa manual do Studio: "Vídeo relacionado" → https://youtu.be/l78A3j86HPg nos 3.
-- Ressalva: descrições dos 2 primeiros ainda citam as falas antigas ("O Victor caiu!", "gol rato"); não reescritas.
+- (RESOLVIDO ~21:15, ordem do dono) Descrições de lFPVldVlrsA e pGQe4rznRTE reescritas via videos.update (só snippet); readback: descrição igual, título e tags inalterados, privados, publishAt mantido. Snapshot anterior no scratchpad `backup/desc_snapshot.json`.
