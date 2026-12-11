@@ -501,6 +501,17 @@ def _vidiq_client():
 # Tests replace this; the suite never builds a vidIQ client nor spends credits.
 VIDIQ_CLIENT_FACTORY: Callable[[], Any] = _vidiq_client
 
+
+def _vidiq_study_client():
+    """Cliente real do vidIQ para `estudar o vidiq`. Só é montado com VIDIQ_CREDITS=1."""
+    from src.interfaces.cli.vidiq_commands import build_vidiq_client
+
+    return build_vidiq_client()
+
+
+# Tests replace this; the suite never builds the study client nor spends credits.
+VIDIQ_STUDY_CLIENT_FACTORY: Callable[[], Any] = _vidiq_study_client
+
 # Chamadas do estudo: chave = nome do custo em market_study.VIDIQ_TOOL_COSTS; valor = capacidade
 # (resolvida para o nome real da tool) e argumentos em PT-BR, como em run_research.
 _VIDIQ_STUDY_CALLS: dict[str, tuple[str, Callable[[str], dict]]] = {
@@ -797,6 +808,121 @@ def market_study(storage: Path, channel: str) -> dict:
     return {"status": status, "jogos": jogos_out, "capas": capas}
 
 
+def vidiq_study(storage: Path) -> dict:
+    """`estudar o vidiq`: parte paga do estudo, até 300 créditos (spec 018, T26a).
+
+    Só com VIDIQ_CREDITS=1; sem ele não monta cliente nem gasta nada. Grava
+    storage/market/vidiq-<dia>.json com destaques, nunca a resposta bruta.
+    """
+    from src.application.services import vidiq_study as study
+    from src.infrastructure.vidiq.credit_guard import CreditBudgetGuard, CreditPolicy
+    from src.infrastructure.vidiq.credit_ledger import CreditLedger
+    from src.infrastructure.vidiq.settings import VidIQSettings
+
+    if not VidIQSettings().allow_credit_usage:
+        return study.resultado_desligado()
+    hoje = _now().date()
+    # max_credits_per_video é o teto por execução do guard: aqui é o teto da ordem inteira.
+    guard = CreditBudgetGuard(
+        policy=CreditPolicy(allow_credit_usage=True, max_credits_per_video=study.TETO_CREDITOS),
+        persistent_ledger=CreditLedger(),
+    )
+
+    async def go() -> dict:
+        async with VIDIQ_STUDY_CLIENT_FACTORY() as client:
+            return await study.estudar_vidiq(client, storage=storage, hoje=hoje, guard=guard)
+
+    return asyncio.run(go())
+
+
+async def _text_llm() -> Any:
+    registry = await _ai_registry()
+    return await registry.primary_text()
+
+
+TEXT_VARIANTS_LLM_FACTORY: Callable[[], Awaitable[Any]] = _text_llm
+_HASHTAG_TITULO = re.compile(r"#\w+")
+
+
+def _recent_short_titles(storage: Path, limite: int = 8) -> list[str]:
+    """Títulos dos Shorts mais recentes do inventário, sem hashtags, do mais novo ao mais antigo."""
+    shorts = [
+        row
+        for row in _load_videos(storage).values()
+        if row.get("format") == "short" and row.get("title")
+    ]
+    shorts.sort(key=lambda row: str(row.get("published_at") or ""), reverse=True)
+    return [
+        " ".join(_HASHTAG_TITULO.sub("", str(row["title"])).split())
+        for row in shorts[:limite]
+    ]
+
+
+def text_variants(
+    storage: Path,
+    *,
+    evento: str | None,
+    descricao: str | None,
+    tipo: str = "titulo_short",
+    cenario: str | None = None,
+) -> dict:
+    """`variar texto`: variações humanas de título de Short, letreiro de capa ou legenda de Reel.
+
+    Só leitura: não grava nada e não fala com YouTube nem Instagram. Sem provedor de
+    texto (ou se ele falhar), a frase sai do banco de reserva e o status é ``BANCO``.
+    """
+    from src.application.services import natural_text
+    from src.application.services.channel_profile import ChannelProfileError
+
+    if not evento or not descricao or not descricao.strip():
+        raise DailySessionError("Informe --evento e --descricao em `variar texto`.")
+    evento = evento.upper()
+    if evento not in natural_text.HUMAN_BANK:
+        raise DailySessionError(
+            "Use --evento com um de: " + ", ".join(sorted(natural_text.HUMAN_BANK)) + "."
+        )
+    if tipo not in natural_text.KINDS:
+        raise DailySessionError("Use --tipo com titulo_short, capa ou legenda_reel.")
+    try:
+        game: str | None = load_channel_profile().game
+    except ChannelProfileError:
+        game = None
+    moment = {
+        "event": evento,
+        "descricao": descricao.strip(),
+        "transcricao": "",
+        "cenario": (cenario or "").strip(),
+    }
+    avoid = _recent_short_titles(storage)
+
+    async def go() -> dict:
+        try:
+            llm = await TEXT_VARIANTS_LLM_FACTORY()
+        except Exception:  # sem IA cai no banco; a mensagem do provedor não sai daqui
+            llm = None
+        if tipo == "legenda_reel":
+            return await natural_text.reel_caption(
+                llm, moment=moment, game=game, avoid=avoid
+            )
+        return await natural_text.short_variants(
+            llm, moment=moment, game=game, avoid=avoid, kind=tipo
+        )
+
+    resultado = asyncio.run(go())
+    return {
+        "status": "OK" if resultado["fonte"] == "llm" else "BANCO",
+        "tipo": tipo,
+        "escolhido": resultado["escolhido"],
+        "alternativas": resultado["alternativas"],
+        "fonte": resultado["fonte"],
+        "descartadas": resultado["descartadas"],
+        "aviso": (
+            "Confira com o trecho antes de usar: o texto só vale se o vídeo mostrar o que ele diz "
+            "(quem estava perto, o que aconteceu depois). Na dúvida, prefira a reação ou a pergunta."
+        ),
+    }
+
+
 def _seo_candidates(storage: Path) -> dict:
     from src.application.services.seo_candidates import seo_candidates
 
@@ -1014,6 +1140,88 @@ async def _diagnose_image(registry: Any) -> list[dict]:
     return rows
 
 
+AI_DIAGNOSE_KEY_NAMES = ("anthropic_api_key", "openai_api_key", "gemini_api_key")
+CODEX_PLAN_WARN_DAYS = 3
+
+
+async def _diagnose_keys(registry: Any) -> list[dict]:
+    """Confere o formato das chaves de IA no cofre. Nunca devolve nem registra o valor."""
+    from src.infrastructure.ai.registry import key_looks_complete
+
+    provider = getattr(registry, "secret_provider", None)
+    if provider is None:
+        return []
+    rows: list[dict] = []
+    for name in AI_DIAGNOSE_KEY_NAMES:
+        try:
+            if not await provider.exists(name):
+                rows.append({"nome": name, "status": "SEM_CHAVE"})
+                continue
+            value = str(await provider.get(name) or "")
+        except Exception as exc:  # diagnóstico: falha do cofre vira linha, não derruba
+            rows.append({"nome": name, "status": "FALHOU", "motivo": _mask_motivo(exc)})
+            continue
+        if key_looks_complete(name, value):
+            rows.append({"nome": name, "status": "OK"})
+        else:
+            rows.append(
+                {
+                    "nome": name,
+                    "status": "CHAVE_TRUNCADA",
+                    "tamanho": len(value),
+                    "prefixo": value[:6],
+                }
+            )
+    return rows
+
+
+def _plano_codex(hoje: date) -> dict | None:
+    """Aviso do fim do ChatGPT Plus a partir de ``CODEX_PLAN_ENDS`` (AAAA-MM-DD).
+
+    Sem a variável, ou com data inválida, não há plano para avisar (devolve None).
+    """
+    raw = os.environ.get("CODEX_PLAN_ENDS", "").strip()
+    if not raw:
+        return None
+    try:
+        fim = date.fromisoformat(raw)
+    except ValueError:
+        return None
+    dias = (fim - hoje).days
+    if dias < 0:
+        aviso: str | None = (
+            f"VENCIDO: o ChatGPT Plus venceu em {fim.isoformat()}; o Codex parou: "
+            "texto cai para claude-cli e gemini, capas voltam para a caixa do Gemini"
+        )
+    elif dias <= CODEX_PLAN_WARN_DAYS:
+        aviso = (
+            f"o ChatGPT Plus vence em {dias} dias; depois disso o Codex para: "
+            "texto cai para claude-cli e gemini, capas voltam para a caixa do Gemini"
+        )
+    else:
+        aviso = None
+    return {"vence_em_dias": dias, "aviso": aviso}
+
+
+def _ai_extras(result: dict, chaves: list[dict], plano: dict | None) -> dict:
+    """Acrescenta ``chaves`` e ``plano_codex`` e cita chave cortada e aviso no ``resumo``."""
+    result["chaves"] = chaves
+    notas: list[str] = []
+    for row in chaves:
+        if row["status"] == "CHAVE_TRUNCADA":
+            notas.append(
+                f"CHAVE_TRUNCADA: {row['nome']} tem {row['tamanho']} caracteres "
+                f"(começa com {row['prefixo']!r})."
+            )
+    if plano is not None:
+        result["plano_codex"] = plano
+        if plano["aviso"]:
+            notas.append(plano["aviso"].rstrip(".") + ".")
+    if notas:
+        result["resumo"] = result["resumo"] + " " + " ".join(notas)
+    return result
+
+
 def _ai_health_result(texto: list[dict], imagem: list[dict]) -> dict:
     oks = [row for row in texto if row["status"] == "OK"]
     ruins = [row for row in texto if row["status"] != "OK"]
@@ -1039,22 +1247,28 @@ def _ai_health_result(texto: list[dict], imagem: list[dict]) -> dict:
     }
 
 
-def ai_diagnose(storage: Path) -> dict:
+def ai_diagnose(storage: Path, *, agora: datetime | None = None) -> dict:
     """`diagnosticar ia`: manda "Responda apenas OK." a cada provider de texto e checa os de imagem.
 
-    Só leitura: não gera imagem e não escreve no YouTube. Grava o resultado em
-    ``improvement/health/AAAA-MM-DD-ia.json`` (sem valores de chave).
+    Só leitura: não gera imagem, não chama API de chave e não escreve no YouTube. Confere o
+    formato das chaves no cofre (``chaves``) e o prazo do ChatGPT Plus (``plano_codex``, a partir
+    de ``CODEX_PLAN_ENDS``). ``agora`` existe para os testes; por padrão é a hora de Brasília.
+    Grava o resultado em ``improvement/health/AAAA-MM-DD-ia.json`` (sem valores de chave).
     """
     from src.application.services.learning.ledger_store import write_json_atomic
 
-    async def go() -> tuple[list[dict], list[dict]]:
+    now = agora or _now()
+
+    async def go() -> tuple[list[dict], list[dict], list[dict]]:
         registry = await AI_DIAGNOSE_REGISTRY_FACTORY()
         texto = await _diagnose_text(registry)
         imagem = await _diagnose_image(registry)
-        return texto, imagem
+        chaves = await _diagnose_keys(registry)
+        return texto, imagem, chaves
 
+    plano = _plano_codex(now.date())
     try:
-        texto, imagem = asyncio.run(go())
+        texto, imagem, chaves = asyncio.run(go())
     except Exception as exc:  # o registry nem montou: nada foi testado
         result = {
             "status": "FALHOU",
@@ -1062,10 +1276,11 @@ def ai_diagnose(storage: Path) -> dict:
             "imagem": [],
             "resumo": f"FALHOU: não foi possível montar os providers de IA ({_mask_motivo(exc)}).",
         }
+        chaves = []
     else:
         result = _ai_health_result(texto, imagem)
+    result = _ai_extras(result, chaves, plano)
 
-    now = _now()
     health = storage / "improvement" / "health"
     health.mkdir(parents=True, exist_ok=True)
     write_json_atomic(
@@ -1290,9 +1505,21 @@ def run(
     video_id: str | None = None,
     video_ids: list[str] | None = None,
     style: str | None = None,
+    evento: str | None = None,
+    descricao: str | None = None,
+    tipo_texto: str | None = None,
+    cenario: str | None = None,
 ) -> dict:
     if os.getenv("STORAGE_PATH") is None and not storage.exists():
         storage.mkdir(parents=True, exist_ok=True)
+    if action == "text_variants":
+        return text_variants(
+            storage,
+            evento=evento,
+            descricao=descricao,
+            tipo=tipo_texto or "titulo_short",
+            cenario=cenario,
+        )
     if action == "cover_undo":
         return cover_undo(storage, str(video_id or ""), publication)
     if action == "reach_measure":
@@ -1315,6 +1542,8 @@ def run(
         return result
     if action == "market_study":
         return market_study(storage, channel)
+    if action == "vidiq_study":
+        return vidiq_study(storage)
     if action == "standing_authorize":
         return standing_authorize(storage, confirm_limits=confirm_limits)
     if action == "standing_pause":

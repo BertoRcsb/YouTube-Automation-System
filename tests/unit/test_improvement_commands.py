@@ -1076,3 +1076,433 @@ def test_run_ai_diagnose_despacha_para_a_funcao(cli_env, monkeypatch):
     )
 
     assert result["status"] == "OK"
+
+
+# --- spec 018 T22: formato das chaves e aviso do ChatGPT Plus ---------------------
+
+
+class _FakeSecrets:
+    """Provedor de segredos falso: guarda os valores só em memória do teste."""
+
+    def __init__(self, values: dict[str, str], *, broken: str | None = None):
+        self.values = values
+        self.broken = broken
+
+    async def exists(self, key: str) -> bool:
+        return key in self.values
+
+    async def get(self, key: str) -> str:
+        if key == self.broken:
+            raise RuntimeError(f"cofre fora do ar {FAKE_KEY}")
+        return self.values[key]
+
+    async def set(self, key: str, value: str) -> None:
+        self.values[key] = value
+
+
+def _registry_with_secrets(env, values, *, texts=(), broken=None):
+    registry = _FakeRegistry(env, texts=texts)
+    registry.secret_provider = _FakeSecrets(values, broken=broken)
+    return registry
+
+
+def _agora(ano: int, mes: int, dia: int) -> datetime:
+    return datetime(ano, mes, dia, 9, 0, tzinfo=ZoneInfo("America/Sao_Paulo"))
+
+
+def test_ai_diagnose_chave_cortada_nunca_mostra_o_valor(cli_env, monkeypatch):
+    cortada = "sk-ant-" + "x" * 40  # 47 caracteres: abaixo de 80
+    _use_registry(
+        monkeypatch,
+        _registry_with_secrets(
+            {"AI_TEXT_PROVIDERS": "anthropic"},
+            {"anthropic_api_key": cortada, "openai_api_key": "sk-" + "y" * 60},
+            texts=[_FakeTextProvider("anthropic")],
+        ),
+    )
+
+    result = improvement_commands.ai_diagnose(cli_env, agora=_agora(2026, 12, 11))
+
+    by_name = {row["nome"]: row for row in result["chaves"]}
+    assert by_name["anthropic_api_key"] == {
+        "nome": "anthropic_api_key",
+        "status": "CHAVE_TRUNCADA",
+        "tamanho": len(cortada),
+        "prefixo": "sk-ant",
+    }
+    assert by_name["openai_api_key"]["status"] == "OK"
+    assert by_name["gemini_api_key"] == {"nome": "gemini_api_key", "status": "SEM_CHAVE"}
+    assert "CHAVE_TRUNCADA: anthropic_api_key tem 47 caracteres" in result["resumo"]
+
+    saved_text = (cli_env / "improvement" / "health" / "2026-12-11-ia.json").read_text(
+        encoding="utf-8"
+    )
+    assert json.loads(saved_text)["chaves"] == result["chaves"]
+    assert cortada not in saved_text
+    assert cortada not in json.dumps(result, ensure_ascii=False)
+
+
+def test_ai_diagnose_erro_do_cofre_vira_falhou_mascarado(cli_env, monkeypatch):
+    _use_registry(
+        monkeypatch,
+        _registry_with_secrets(
+            {"AI_TEXT_PROVIDERS": "anthropic"},
+            {"gemini_api_key": "A" * 40},
+            broken="gemini_api_key",
+        ),
+    )
+
+    result = improvement_commands.ai_diagnose(cli_env, agora=_agora(2026, 12, 11))
+
+    gemini = next(row for row in result["chaves"] if row["nome"] == "gemini_api_key")
+    assert gemini["status"] == "FALHOU"
+    assert gemini["motivo"].startswith("RuntimeError: ")
+    assert FAKE_KEY not in json.dumps(result, ensure_ascii=False)
+
+
+def test_ai_diagnose_sem_secret_provider_nao_inventa_chaves(cli_env, monkeypatch):
+    _use_registry(
+        monkeypatch,
+        _FakeRegistry({"AI_TEXT_PROVIDERS": "anthropic"}, texts=[_FakeTextProvider("anthropic")]),
+    )
+
+    result = improvement_commands.ai_diagnose(cli_env, agora=_agora(2026, 12, 11))
+
+    assert result["chaves"] == []
+    assert "plano_codex" not in result
+
+
+@pytest.mark.parametrize(
+    ("hoje", "fim", "vence", "aviso_em"),
+    [
+        ((2026, 12, 11), "2026-12-17", 6, None),  # 6 dias: ainda sem aviso
+        ((2026, 12, 14), "2026-12-17", 3, "vence em 3 dias"),  # 3 dias antes: aviso
+        ((2026, 12, 17), "2026-12-17", 0, "vence em 0 dias"),  # no dia: ainda não venceu
+        ((2026, 12, 18), "2026-12-17", -1, "VENCIDO"),  # depois da data
+    ],
+)
+def test_ai_diagnose_plano_codex_avisa_perto_do_fim(
+    cli_env, monkeypatch, hoje, fim, vence, aviso_em
+):
+    monkeypatch.setenv("CODEX_PLAN_ENDS", fim)
+    _use_registry(monkeypatch, _registry_with_secrets({}, {}, texts=[]))
+
+    result = improvement_commands.ai_diagnose(cli_env, agora=_agora(*hoje))
+
+    assert result["plano_codex"]["vence_em_dias"] == vence
+    if aviso_em is None:
+        assert result["plano_codex"]["aviso"] is None
+        assert "ChatGPT Plus" not in result["resumo"]
+    else:
+        aviso = result["plano_codex"]["aviso"]
+        assert aviso_em in aviso
+        assert "caixa do Gemini" in aviso
+        assert aviso in result["resumo"]
+
+
+def test_ai_diagnose_plano_codex_ignora_data_invalida_ou_ausente(cli_env, monkeypatch):
+    _use_registry(monkeypatch, _registry_with_secrets({}, {}, texts=[]))
+
+    monkeypatch.setenv("CODEX_PLAN_ENDS", "17/12/2026")
+    assert "plano_codex" not in improvement_commands.ai_diagnose(
+        cli_env, agora=_agora(2026, 12, 11)
+    )
+
+    monkeypatch.delenv("CODEX_PLAN_ENDS")
+    assert "plano_codex" not in improvement_commands.ai_diagnose(
+        cli_env, agora=_agora(2026, 12, 11)
+    )
+
+
+# --- estudar o vidiq (spec 018, T26a): cliente falso, ledger em tmp_path -------------
+
+
+class _FakeVidIQ:
+    def __init__(self):
+        self.chamadas: list[str] = []
+
+    async def call_tool(self, nome, argumentos=None):
+        self.chamadas.append(nome)
+        if nome == "vidiq_balance":
+            return SimpleNamespace(data={"balance": 500}, text=None, is_error=False)
+        return SimpleNamespace(
+            data={"items": [{"title": "Video", "channelTitle": "Canal", "views": 10}]},
+            text=None,
+            is_error=False,
+        )
+
+
+class _FakeContext:
+    def __init__(self, client):
+        self.client = client
+
+    async def __aenter__(self):
+        return self.client
+
+    async def __aexit__(self, *exc_info):
+        return None
+
+
+def test_parse_order_reconhece_estudar_o_vidiq():
+    assert parse_order("estudar o vidIQ") == ("vidiq_study", (), {})
+    assert parse_order("estudar o vidiq.") == ("vidiq_study", (), {})
+
+
+def test_estudar_o_vidiq_sem_credits_nao_monta_cliente(cli_env, monkeypatch):
+    monkeypatch.delenv("VIDIQ_CREDITS", raising=False)
+    monkeypatch.delenv("VIDIQ_ALLOW_CREDIT_USAGE", raising=False)
+    chamadas = []
+
+    def fabrica():
+        chamadas.append(1)
+        raise AssertionError("não deveria montar o cliente")
+
+    monkeypatch.setattr(improvement_commands, "VIDIQ_STUDY_CLIENT_FACTORY", fabrica)
+
+    result = improvement_commands.run(
+        "vidiq_study",
+        store=None,
+        storage=cli_env,
+        channel="canal",
+        quantity=None,
+        shadow=False,
+        read_client=None,
+        publication=None,
+    )
+
+    assert result["status"] == "SEM_CREDITO_OU_DESLIGADO"
+    assert result["creditos_gastos"] == 0.0
+    assert chamadas == []
+    assert not (cli_env / "market").exists()
+
+
+def test_estudar_o_vidiq_com_credits_roda_pelo_run_e_grava_no_storage(
+    cli_env, monkeypatch, tmp_path
+):
+    from src.infrastructure.vidiq import credit_ledger
+
+    monkeypatch.setenv("VIDIQ_CREDITS", "1")
+    # O ledger persistente vai para a raiz falsa, nunca para o storage real do projeto.
+    monkeypatch.setattr(credit_ledger, "_project_root", lambda: tmp_path / "raiz")
+    cliente = _FakeVidIQ()
+    monkeypatch.setattr(
+        improvement_commands, "VIDIQ_STUDY_CLIENT_FACTORY", lambda: _FakeContext(cliente)
+    )
+
+    result = improvement_commands.run(
+        "vidiq_study",
+        store=None,
+        storage=cli_env,
+        channel="canal",
+        quantity=None,
+        shadow=False,
+        read_client=None,
+        publication=None,
+    )
+
+    # O ledger diário de 70 créditos manda: a rodada para em 14 chamadas, sem estourar.
+    assert result["status"] == "PARCIAL"
+    assert "teto diário" in result["motivo_parada"]
+    assert result["creditos_gastos"] == 70.0
+    assert result["saldo_antes"] == 500
+    assert len(cliente.chamadas) == 1 + 14 + 1  # saldo antes + 14 pagas + saldo depois
+    assert Path(result["arquivo"]).is_file()
+    assert Path(result["arquivo"]).parent == cli_env / "market"
+    assert (tmp_path / "raiz" / "storage" / "vidiq" / "credits.json").is_file()
+
+
+# --- 4. variar texto (spec 018, T28) ----------------------------------------------
+
+
+class _FakeTextLLM:
+    """Provedor de texto falso: devolve as variantes dadas e guarda os prompts recebidos."""
+
+    def __init__(self, variantes: list[str]) -> None:
+        self.variantes = variantes
+        self.prompts: list[str] = []
+
+    async def generate(self, prompt, *, metadata=None):
+        self.prompts.append(prompt)
+        return {"json": {"variantes": self.variantes}}
+
+
+def _factory_de(llm):
+    async def factory():
+        return llm
+
+    return factory
+
+
+def _write_inventario_shorts(storage) -> None:
+    rows = [
+        {"id": f"s{i:02d}", "format": "short", "published_at": f"2026-12-{i:02d}T19:00:00Z",
+         "title": f"Titulo do short {i:02d} #armareforger #ps5"}
+        for i in range(1, 11)
+    ]
+    rows.append({"id": "longo", "format": "video", "published_at": "2026-12-11T19:00:00Z",
+                 "title": "Video longo que nao deve entrar"})
+    inventory = storage / "channel_inventory"
+    inventory.mkdir(parents=True, exist_ok=True)
+    (inventory / "videos.json").write_text(json.dumps(rows), encoding="utf-8")
+
+
+@pytest.fixture
+def perfil_arma(monkeypatch):
+    monkeypatch.setattr(
+        improvement_commands, "load_channel_profile", lambda: SimpleNamespace(game="Arma Reforger")
+    )
+
+
+def test_variar_texto_e_reconhecida_pelo_parse_order():
+    assert parse_order("variar texto") == ("text_variants", (), {})
+    assert parse_order("Variar texto.")[0] == "text_variants"
+
+
+def test_variar_texto_ia_aprova_e_recusa(cli_env, monkeypatch, perfil_arma):
+    llm = _FakeTextLLM(
+        ["Explosão no saco de areia", "Granada resolve?", "Essa explosão estourou do meu lado!"]
+    )
+    monkeypatch.setattr(improvement_commands, "TEXT_VARIANTS_LLM_FACTORY", _factory_de(llm))
+
+    result = improvement_commands.run(
+        "text_variants",
+        store=None,
+        storage=cli_env,
+        channel=CHANNEL,
+        quantity=None,
+        shadow=False,
+        read_client=None,
+        publication=None,
+        evento="EXPLOSION",
+        descricao="granada caindo perto do muro",
+        tipo_texto="titulo_short",
+    )
+
+    assert result["status"] == "OK"
+    assert result["tipo"] == "titulo_short"
+    assert result["fonte"] == "llm"
+    assert result["escolhido"] == "Granada resolve?"
+    assert result["alternativas"] == ["Essa explosão estourou do meu lado!"]
+    recusadas = [d["texto"] for d in result["descartadas"]]
+    assert "Explosão no saco de areia" in recusadas
+
+
+def test_variar_texto_sem_ia_cai_no_banco(cli_env, perfil_arma):
+    # O fixture _improvement_offline deixa o provedor de texto desligado (levanta).
+    result = improvement_commands.text_variants(
+        cli_env, evento="EXPLOSION", descricao="granada no muro", tipo="titulo_short"
+    )
+
+    assert result["status"] == "BANCO"
+    assert result["fonte"] == "banco"
+    from src.application.services.natural_text import HUMAN_BANK
+
+    assert result["escolhido"] in HUMAN_BANK["EXPLOSION"]
+
+
+def test_variar_texto_avoid_usa_shorts_recentes_sem_hashtag(cli_env, monkeypatch, perfil_arma):
+    _write_inventario_shorts(cli_env)
+    llm = _FakeTextLLM(["Granada resolve?"])
+    monkeypatch.setattr(improvement_commands, "TEXT_VARIANTS_LLM_FACTORY", _factory_de(llm))
+
+    improvement_commands.text_variants(
+        cli_env, evento="HUMOR", descricao="soldado escorregando na neve", tipo="titulo_short"
+    )
+
+    prompt = llm.prompts[0]
+    assert "- Titulo do short 10\n" in prompt  # o mais recente entra
+    assert "- Titulo do short 03\n" in prompt  # o 8º mais recente ainda entra
+    assert "- Titulo do short 02\n" not in prompt  # só os 8 mais recentes
+    assert "#armareforger" not in prompt
+    assert "Video longo que nao deve entrar" not in prompt
+
+
+def test_variar_texto_legenda_de_reel_e_capa(cli_env, monkeypatch, perfil_arma):
+    llm = _FakeTextLLM(["Granada resolve?"])
+    monkeypatch.setattr(improvement_commands, "TEXT_VARIANTS_LLM_FACTORY", _factory_de(llm))
+
+    legenda = improvement_commands.text_variants(
+        cli_env, evento="EXPLOSION", descricao="granada no muro", tipo="legenda_reel"
+    )
+    capa = improvement_commands.text_variants(
+        cli_env, evento="COMBAT", descricao="tiroteio na rua", tipo="capa"
+    )
+
+    assert legenda["tipo"] == "legenda_reel"
+    assert legenda["status"] == "OK"
+    assert capa["tipo"] == "capa"
+    assert capa["status"] == "OK"
+    assert len(llm.prompts) == 2
+
+
+def test_variar_texto_nao_grava_nada(cli_env, monkeypatch, perfil_arma):
+    _write_inventario_shorts(cli_env)
+    llm = _FakeTextLLM(["Granada resolve?"])
+    monkeypatch.setattr(improvement_commands, "TEXT_VARIANTS_LLM_FACTORY", _factory_de(llm))
+
+    def arquivos() -> set[str]:
+        return {str(p.relative_to(cli_env)) for p in cli_env.rglob("*") if p.is_file()}
+
+    antes = arquivos()
+    # A publicação falha se for chamada: a ordem é só leitura.
+    def publicacao_proibida():
+        raise AssertionError("variar texto não pode escrever no canal")
+
+    result = improvement_commands.run(
+        "text_variants",
+        store=None,
+        storage=cli_env,
+        channel=CHANNEL,
+        quantity=None,
+        shadow=False,
+        read_client=None,
+        publication=publicacao_proibida,
+        evento="RESCUE",
+        descricao="colega levado numa maca",
+        tipo_texto="titulo_short",
+    )
+
+    assert result["status"] == "OK"
+    assert arquivos() == antes
+
+
+def test_variar_texto_exige_evento_e_descricao(cli_env, perfil_arma):
+    with pytest.raises(DailySessionError, match="--evento e --descricao"):
+        improvement_commands.text_variants(cli_env, evento=None, descricao="algo")
+    with pytest.raises(DailySessionError, match="--evento e --descricao"):
+        improvement_commands.text_variants(cli_env, evento="COMBAT", descricao="   ")
+
+
+def test_cli_variar_texto_despacha_com_opcoes(cli_env, monkeypatch):
+    from click.testing import CliRunner
+
+    received: list[tuple[str, dict]] = []
+
+    def fake_run(action, **kwargs):
+        received.append((action, kwargs))
+        return {"ok": True}
+
+    monkeypatch.setattr(improvement_commands, "run", fake_run)
+    out = CliRunner().invoke(
+        daily_commands.daily,
+        [
+            "variar texto", "--evento", "COMBAT", "--descricao", "tiros na rua",
+            "--cenario", "fronteira do Texas", "--tipo", "capa",
+        ],
+    )
+
+    assert out.exit_code == 0, out.output
+    action, kwargs = received[0]
+    assert action == "text_variants"
+    assert kwargs["evento"] == "COMBAT"
+    assert kwargs["descricao"] == "tiros na rua"
+    assert kwargs["cenario"] == "fronteira do Texas"
+    assert kwargs["tipo_texto"] == "capa"
+
+
+def test_cli_opcoes_de_variar_texto_recusadas_em_outra_ordem(cli_env):
+    from click.testing import CliRunner
+
+    out = CliRunner().invoke(daily_commands.daily, ["status", "--evento", "COMBAT"])
+    assert out.exit_code != 0
+    assert "Use --evento, --descricao e --tipo somente com `variar texto`" in out.output

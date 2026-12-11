@@ -280,6 +280,8 @@ def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
         "pausar melhoria continua": "standing_pause",
         "melhorar o canal": "improve",
         "estudar o mercado": "market_study",
+        "estudar o vidiq": "vidiq_study",
+        "variar texto": "text_variants",
         "medir alcance": "reach_measure",
         "diagnosticar ia": "ai_diagnose",
         "diagnosticar as ias": "ai_diagnose",
@@ -484,6 +486,21 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
     is_flag=True,
     help="Em `autorizar melhoria contínua`, confirma os limites mostrados (sem terminal interativo).",
 )
+@click.option(
+    "--evento",
+    type=click.Choice(["COMBAT", "EXPLOSION", "RESCUE", "ADVANCE", "DEATH", "HUMOR"]),
+    help="Em `variar texto`: evento do trecho (obrigatório).",
+)
+@click.option(
+    "--descricao",
+    help="Em `variar texto`: o que o trecho mostra (obrigatório). Use --cenario para o cenário.",
+)
+@click.option(
+    "--tipo",
+    "tipo_texto",
+    type=click.Choice(["titulo_short", "capa", "legenda_reel"]),
+    help="Em `variar texto`: titulo_short (padrão), capa (letreiro) ou legenda_reel.",
+)
 @click.option("--wait-seconds", default=120, type=click.IntRange(0, 900), show_default=True)
 def daily(
     order,
@@ -531,6 +548,9 @@ def daily(
     confirm_limits,
     videos,
     estilo,
+    evento,
+    descricao,
+    tipo_texto,
 ):
     """Execute uma ordem do proprietário, como `daily 'preparar a live'`.
 
@@ -575,6 +595,8 @@ def daily(
             raise DailySessionError("Use --sombra somente com `melhorar o canal`.")
         if confirm_limits and action != "standing_authorize":
             raise DailySessionError("Use --confirmo-limites somente com `autorizar melhoria contínua`.")
+        if (evento or descricao or tipo_texto) and action != "text_variants":
+            raise DailySessionError("Use --evento, --descricao e --tipo somente com `variar texto`.")
         if action in {
             "social_publish",
             "social_inventory",
@@ -681,6 +703,8 @@ def daily(
             "standing_pause",
             "improve",
             "market_study",
+            "vidiq_study",
+            "text_variants",
             "cover_undo",
             "reach_measure",
             "ai_diagnose",
@@ -702,6 +726,10 @@ def daily(
                     video_id=updates.get("video_id"),
                     video_ids=video_ids,
                     style=estilo or None,
+                    evento=evento,
+                    descricao=descricao,
+                    tipo_texto=tipo_texto,
+                    cenario=scenario,
                 )
             )
             return

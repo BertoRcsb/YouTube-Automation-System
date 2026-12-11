@@ -32,8 +32,10 @@ def secrets_group() -> None:
 @secrets_group.command(name="set")
 @click.argument("name")
 @click.option("--from-stdin", is_flag=True, default=False, help="Read the secret value from stdin instead of a hidden prompt.")
-def secrets_set(name: str, from_stdin: bool) -> None:
+@click.option("--force", is_flag=True, default=False, help="Save even if the value looks cut short (no prompt).")
+def secrets_set(name: str, from_stdin: bool, force: bool) -> None:
     """Store a secret value under NAME (hidden prompt unless --from-stdin)."""
+    from src.infrastructure.ai.registry import SECRET_KEY_FORMAT, key_looks_complete
     from src.infrastructure.secrets import get_secret_provider
 
     if from_stdin:
@@ -43,6 +45,20 @@ def secrets_set(name: str, from_stdin: bool) -> None:
     if not value:
         click.echo("✗ Empty value refused", err=True)
         sys.exit(1)
+    # Spec 018 (T22): chave cortada é o erro mais comum ao colar. Só avisa o tamanho, nunca o valor.
+    if name in SECRET_KEY_FORMAT and not key_looks_complete(name, value) and not force:
+        _, minimum = SECRET_KEY_FORMAT[name]
+        click.echo(
+            f"⚠ parece cortado: {len(value)} caracteres "
+            f"({name} costuma ter {minimum} ou mais).",
+            err=True,
+        )
+        if from_stdin:
+            click.echo("✗ Recusado. Se tiver certeza, rode de novo com --force.", err=True)
+            sys.exit(1)
+        if not click.confirm("Salvar mesmo assim?", default=False):
+            click.echo("Cancelado: nada foi salvo.", err=True)
+            sys.exit(1)
     try:
         asyncio.run(get_secret_provider().set(name, value))
     except Exception as exc:

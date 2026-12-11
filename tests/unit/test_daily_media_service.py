@@ -1412,3 +1412,29 @@ def test_owner_short_title_wins_over_speech_inside_the_segment(tmp_path: Path, m
     )
     assert titled[0]["title"].startswith(hook)
     assert "ala o inimigo" not in titled[0]["title"]
+
+
+def test_short_label_from_the_classifier_never_becomes_the_title(monkeypatch) -> None:
+    # Spec 018 T25: the observed label stays in the description; the title gets a human hook.
+    moment = {
+        "start": 45.0,
+        "end": 75.0,
+        "transcript_evidence": [],
+        "semantic_evidence": [
+            {
+                "timestamp": 50.0,
+                "moment_type": "EXPLOSION",
+                "description": "Explosão observada no jogo",
+            }
+        ],
+    }
+    title, description, _ = daily_media._metadata(
+        game="Arma Reforger", moment=moment, research={}, kind="shorts"
+    )
+    assert "observado no jogo" not in title
+    assert not title.startswith("Explosão")
+    from src.application.services import natural_text
+
+    hook = title.split(" #")[0]
+    assert hook in natural_text.HUMAN_BANK["EXPLOSION"]
+    assert description.startswith("Explosão observada no jogo")

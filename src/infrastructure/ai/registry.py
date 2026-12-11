@@ -62,12 +62,33 @@ _IMAGE_PROVIDER_CLASSES: dict[str, type] = {
     "openai": OpenAIImageProvider,
 }
 
-DEFAULT_TEXT_PROVIDERS = "claude-cli,codex-cli,anthropic,gemini,openai"
+
+# Spec 018 (T22): sem OpenAI na cadeia padrão; "openai" continua válido quando listado de propósito.
+DEFAULT_TEXT_PROVIDERS = "claude-cli,codex-cli,gemini"
 DEFAULT_VISION_PROVIDERS = "anthropic,gemini,openai"
 # vidIQ is handled out-of-band by ThumbnailStudio._maybe_build_vidiq_tools()
 # and does not participate in the registry composition
 # Spec 017: "codex" (Codex CLI, ChatGPT login, no API key) goes first.
-DEFAULT_IMAGE_PROVIDERS = "codex,gemini,openai"
+DEFAULT_IMAGE_PROVIDERS = "codex,gemini"
+
+# Formato mínimo de cada chave (spec 018, T22): prefixo esperado e tamanho mínimo.
+# Chave mais curta que isso costuma ter sido colada cortada.
+SECRET_KEY_FORMAT: dict[str, tuple[str, int]] = {
+    "anthropic_api_key": ("sk-ant-", 80),
+    "openai_api_key": ("sk-", 40),
+    "gemini_api_key": ("", 35),
+}
+
+
+def key_looks_complete(name: str, value: str) -> bool:
+    """True se ``value`` tem prefixo e tamanho de uma chave completa para ``name``.
+
+    Nomes fora de ``SECRET_KEY_FORMAT`` não têm regra e passam sempre.
+    """
+    if name not in SECRET_KEY_FORMAT:
+        return True
+    prefix, minimum = SECRET_KEY_FORMAT[name]
+    return value.startswith(prefix) and len(value) >= minimum
 # Providers that authenticate outside the SecretProvider (CLI login).
 _KEYLESS_IMAGE_PROVIDERS = frozenset({"codex"})
 

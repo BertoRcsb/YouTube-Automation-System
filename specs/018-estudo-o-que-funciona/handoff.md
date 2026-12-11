@@ -68,5 +68,22 @@
 - **Live de hoje (2026-12-11-1)** preparada de novo: título da Opção A, 1ª linha com o título, `copy_source: llm`, capa EVERON conferida. Nada publicado; falta "live ativa".
 - **Pendente (dono):** crédito da OpenAI; regravar a chave da Anthropic; ativar a Reporting API (CTR); "live ativa" com a transmissão no ar; "pode commitar".
 
+## Adendo 2026-12-11 (noite, 2): Lote 7, o que ficou aberto, medição de 14 dias e textos naturais
+- **Commit `ae134e0`** (specs 017 e 018, sem os arquivos da outra sessão). Este adendo ainda **não está commitado**.
+- **OpenAI x ChatGPT Plus:** o Plus (até 17/12, cota de 5 em 5 horas) só vale pelo Codex CLI; a API não tem crédito. `openai` saiu das cadeias: `AI_TEXT_PROVIDERS=claude-cli,codex-cli,gemini`, `THUMBNAIL_IMAGE_PROVIDERS=codex,gemini` (código, `.env`, `.env.example`). `CODEX_PLAN_ENDS=2026-12-17` no `.env`: `diagnosticar ia` avisa a partir de 3 dias antes.
+- **Chave da Anthropic:** 23 caracteres (`sk-ant-a…AA`): a colagem foi cortada antes do `secrets set` (ele grava o que recebe). Agora `diagnosticar ia` mostra `CHAVE_TRUNCADA` (só tamanho e prefixo) e `secrets set` avisa e pede confirmação para valor curto (`--force` no `--from-stdin`). Para regravar sem o prompt escondido, o dono usa `read -rs K; printf '%s' "$K" | .venv/bin/python -m src.interfaces.cli.main secrets set anthropic_api_key --from-stdin; unset K`. Prioridade baixa: a cadeia de texto já funciona sem ela.
+- **Medição das capas:** janela de **14 dias** para `cover:estudo_018` (veredito em 2026-12-25), amostra mínima de 50 views (senão fica `aguardando` até 28 dias e fecha como `sem_amostra`) e relatório semanal por estilo (soma dos experimentos do mesmo padrão). Texto fixo: "estilo derivado de estudo (hipótese), não provado". Corrigida a seção "Experimentos" do script semanal (o veredito saía sempre vazio).
+- **Textos naturais** (`src/application/services/natural_text.py`):
+  - `check_natural` (rótulo de evento, "observado no jogo", limites, emoji, repetição), `short_variants`, `reel_caption` e o banco de reserva `HUMAN_BANK`, reescrito só com reações e perguntas neutras (as frases que afirmavam fatos saíram);
+  - ligado ao título e à descrição do Short (`daily_seo.build_media_metadata`, `daily_media._metadata`; o `--titulo-short` do dono nunca é alterado) e ao letreiro da capa vertical (`daily_short_cover`: uma ou duas linhas equilibradas, nunca cortado);
+  - ordem nova **`variar texto`** (5 variações pela cadeia de IA de texto, com aviso para conferir com o trecho);
+  - skill **`texto-natural`** criada pelo Hermes, revisada e espelhada.
+  - **Não ligado ainda:** a legenda do Reel (`social_commands._automatic_review`, `social_publication`) é da outra sessão (Instagram); `natural_text.reel_caption` e `check_natural(kind="legenda_reel")` estão prontos para ela chamar. Os títulos de "Corte" ainda saem com o rótulo mecânico.
+- **vidIQ:** ordem nova **`estudar o vidiq`** (22 chamadas de 5 créditos, teto 300 no estudo, 70 por dia no ledger, cache de 24 h). Testada de verdade com saldo zero: `SEM_SALDO`, nada gasto. Tarefa do Hermes `vidiq-pos-renovacao`: **segunda 14/12 e terça 15/12 às 8h** (o ledger diário de 70 divide as 22 chamadas em dois dias). O resultado alimenta a consolidação de segunda às 9h.
+- **Hermes, agenda:** `canal-melhoria-diaria` 8h · `canal-saude` 8h30 · `vidiq-pos-renovacao` 14 e 15/12 8h · `canal-pesquisa-mercado` domingo 10h · `canal-estudo-semanal` segunda 9h (agora com estilos, textos dos Shorts, vidIQ e intocáveis).
+- **Estudo de canais** (`scripts/estudo_canais.py`) também para Shorts: folhas de contato e os 8 títulos de maior razão por grupo, classificados.
+- **Pendente (dono):** regravar a chave da Anthropic; ativar a Reporting API (CTR); "live ativa" para a live de hoje; o teste do Studio da capa CAOS!; "pode commitar" para este adendo.
+- **Pendente (código):** ligar a legenda do Reel (outra sessão); títulos de Corte; `variar texto` usa a IA de texto sem ver o trecho (só a descrição que o dono passa).
+
 ## Prompt de retomada
 "Retome specs/018-estudo-o-que-funciona/handoff.md: estudo e código prontos; falta a Reporting API (dono ativa), o vidIQ pago depois de 13/12, os 3 ajustes das prévias e a decisão do estilo do Arma; commit só com 'pode commitar'."

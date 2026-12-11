@@ -11,7 +11,7 @@ from src.application.ports.providers import GeneratedImage
 from src.infrastructure.ai.anthropic_llm_provider import AnthropicLLMProvider
 from src.infrastructure.ai.cli_text_providers import ClaudeCliTextProvider, CodexCliTextProvider
 from src.infrastructure.ai.fallback import EnsembleVisionJudge, FallbackLLM
-from src.infrastructure.ai.gemini_providers import GeminiImageProvider
+from src.infrastructure.ai.gemini_providers import GeminiImageProvider, GeminiLLMProvider
 from src.infrastructure.ai.openai_providers import OpenAIImageProvider, OpenAILLMProvider
 from src.infrastructure.ai.registry import ProviderRegistry
 
@@ -247,6 +247,7 @@ async def test_codex_listed_before_gemini_when_available(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_default_image_order_starts_with_codex_when_available(monkeypatch):
+    # Spec 018 (T22): padrão de imagem = codex, gemini (sem OpenAI).
     from src.infrastructure.ai.codex_cli_image_provider import CodexCliImageProvider
 
     _codex_available(monkeypatch, True)
@@ -256,8 +257,28 @@ async def test_default_image_order_starts_with_codex_when_available(monkeypatch)
     assert [type(p) for p in providers] == [
         CodexCliImageProvider,
         GeminiImageProvider,
-        OpenAIImageProvider,
     ]
+
+
+@pytest.mark.asyncio
+async def test_default_image_chain_leaves_out_openai(monkeypatch):
+    _codex_available(monkeypatch, False)
+    registry = ProviderRegistry(_FakeSecretProvider({"openai_api_key"}), env={})
+    assert await registry.image_providers() == []
+
+
+def test_key_looks_complete_per_provider_format():
+    from src.infrastructure.ai.registry import key_looks_complete
+
+    assert key_looks_complete("anthropic_api_key", "sk-ant-" + "a" * 73)
+    assert not key_looks_complete("anthropic_api_key", "sk-ant-" + "a" * 60)
+    assert not key_looks_complete("anthropic_api_key", "xx-" + "a" * 90)
+    assert key_looks_complete("openai_api_key", "sk-" + "b" * 40)
+    assert not key_looks_complete("openai_api_key", "sk-" + "b" * 20)
+    assert key_looks_complete("gemini_api_key", "A" * 35)
+    assert not key_looks_complete("gemini_api_key", "A" * 34)
+    # nome sem regra passa sempre
+    assert key_looks_complete("YT_CLIENT_ID", "x")
 
 
 @pytest.mark.asyncio
@@ -328,14 +349,34 @@ async def test_cli_text_provider_out_of_service_is_not_listed(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_default_text_order_puts_cli_providers_first(monkeypatch):
+    # Spec 018 (T22): padrão = claude-cli, codex-cli, gemini (sem OpenAI nem Anthropic de API).
     _patch_cli_available(monkeypatch, True)
-    registry = ProviderRegistry(_FakeSecretProvider({"anthropic_api_key"}), env={})
+    registry = ProviderRegistry(
+        _FakeSecretProvider({"gemini_api_key", "openai_api_key", "anthropic_api_key"}), env={}
+    )
     providers = await registry.text_providers()
     assert [type(p) for p in providers] == [
         ClaudeCliTextProvider,
         CodexCliTextProvider,
-        AnthropicLLMProvider,
+        GeminiLLMProvider,
     ]
+
+
+@pytest.mark.asyncio
+async def test_default_text_chain_leaves_out_openai_even_with_key(monkeypatch):
+    _patch_cli_available(monkeypatch, False)
+    registry = ProviderRegistry(_FakeSecretProvider({"openai_api_key"}), env={})
+    assert await registry.text_providers() == []
+
+
+@pytest.mark.asyncio
+async def test_openai_text_still_works_when_listed_on_purpose(monkeypatch):
+    _patch_cli_available(monkeypatch, False)
+    registry = ProviderRegistry(
+        _FakeSecretProvider({"openai_api_key"}), env={"AI_TEXT_PROVIDERS": "openai"}
+    )
+    providers = await registry.text_providers()
+    assert [type(p) for p in providers] == [OpenAILLMProvider]
 
 
 @pytest.mark.asyncio

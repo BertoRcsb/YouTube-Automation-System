@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
+from collections.abc import Iterable
 from typing import Any
 
+from src.application.services import natural_text
 from src.application.services.channel_profile import load_channel_profile
 from src.application.services.daily_research import (
     YOUTUBE_DESCRIPTION_LIMIT,
@@ -26,13 +29,49 @@ def _profile(game: str) -> dict[str, Any]:
         return {}
 
 
+def bank_phrase(
+    *, event: str | None, key: str, kind: str, recent: Iterable[str] = ()
+) -> str:
+    """Pick a hand-written phrase from `natural_text.HUMAN_BANK` for the event.
+
+    The start index comes from `key` (a stable id of the segment), so the same
+    segment always gets the same phrase. Phrases that repeat a recent opening are
+    skipped when possible. Unknown events draw from every event's bank.
+    """
+    pool = natural_text.HUMAN_BANK.get(str(event or "").upper()) or tuple(
+        phrase for phrases in natural_text.HUMAN_BANK.values() for phrase in phrases
+    )
+    start = int(hashlib.sha256(key.encode("utf-8")).hexdigest()[:8], 16) % len(pool)
+    order = [pool[(start + offset) % len(pool)] for offset in range(len(pool))]
+    recent_list = [item for item in recent if isinstance(item, str)]
+    for avoid in (recent_list, []):
+        for phrase in order:
+            if not natural_text.check_natural(phrase, kind, recent=avoid):
+                return phrase
+    return order[0]
+
+
 def build_media_metadata(
-    *, game: str, moment: dict[str, Any], research: dict[str, Any], kind: str
+    *,
+    game: str,
+    moment: dict[str, Any],
+    research: dict[str, Any],
+    kind: str,
+    naturalize: bool = False,
+    event: str | None = None,
+    moment_key: str = "",
+    recent: Iterable[str] = (),
 ) -> tuple[str, str, list[str]]:
     """Describe the supplied moment without inferring events from market research.
 
     Transcript snippets are presented as speech, not as proof of an in-game
     event. An empty result keeps unsupported candidates out of publication.
+
+    With `naturalize=True` (automatic Shorts only), an observed summary that fails
+    `natural_text.check_natural` (event label such as "Explosão observada no jogo")
+    is replaced in the TITLE by a human phrase from the event's bank. The description
+    keeps the factual summary. The owner's hook never comes with `naturalize`, so it
+    is neither changed nor checked.
     """
     game = _clean_text(game)
     summary = _clean_text(moment.get("factual_summary"))
@@ -57,6 +96,15 @@ def build_media_metadata(
     # An observed summary is a stronger title than spoken words, which may
     # contain speculation or describe something outside the recorded scene.
     hook = summary or f"“{quotes[0]}”"
+    if naturalize and format_name == "Short" and summary:
+        recent_list = [item for item in recent if isinstance(item, str)]
+        if natural_text.check_natural(summary, "titulo_short", recent=recent_list):
+            hook = bank_phrase(
+                event=event,
+                key=moment_key or f"{game}|{summary}",
+                kind="titulo_short",
+                recent=recent_list,
+            )
     profile = _profile(game)
     title_tags = [
         str(tag).lower()

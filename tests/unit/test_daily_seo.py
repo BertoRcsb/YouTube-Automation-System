@@ -1,5 +1,6 @@
+from src.application.services import natural_text
 from src.application.services.daily_research import _tag_cost, build_live_metadata
-from src.application.services.daily_seo import build_media_metadata
+from src.application.services.daily_seo import bank_phrase, build_media_metadata
 
 
 def test_media_uses_fact_and_speech_without_inventing_action():
@@ -80,3 +81,58 @@ def test_cut_title_is_hook_then_game_and_short_title_ends_with_niche_hashtags():
     assert len(long_short.encode()) <= 100 and "#armareforger" in long_short
     other, _, _ = build_media_metadata(game="Jogo", moment=moment, research={}, kind="shorts")
     assert other == "Travessia da ponte sob fogo | Jogo"
+
+
+# Spec 018 T25: the Short's hook is human, the description stays factual, and the owner's hook is untouched.
+
+
+def _short(summary: str, *, event: str = "EXPLOSION", key: str = "trecho-1", **extra):
+    return build_media_metadata(
+        game="Arma Reforger",
+        moment={"factual_summary": summary, "transcript_evidence": []},
+        research={},
+        kind="shorts",
+        naturalize=True,
+        event=event,
+        moment_key=key,
+        **extra,
+    )
+
+
+def test_short_label_becomes_human_hook_and_description_stays_factual():
+    title, description, _ = _short("Explosão observada no jogo")
+    assert "observado no jogo" not in title and not title.startswith("Explosão no")
+    hook = title.split(" #")[0]
+    assert hook in natural_text.HUMAN_BANK["EXPLOSION"]
+    assert natural_text.check_natural(hook, "titulo_short") == []
+    assert description.startswith("Explosão observada no jogo")
+
+
+def test_natural_summary_passes_through_untouched():
+    title, _, _ = _short("Travessia da ponte sob fogo")
+    assert title == "Travessia da ponte sob fogo #armareforger #gaming #milsim #ps5"
+
+
+def test_owner_hook_is_never_checked_or_replaced():
+    # Without `naturalize` (the owner's --titulo-short path) even a label is kept as given.
+    title, _, _ = build_media_metadata(
+        game="Arma Reforger",
+        moment={"factual_summary": "Explosão observada no jogo", "transcript_evidence": []},
+        research={},
+        kind="shorts",
+    )
+    assert title.startswith("Explosão observada no jogo")
+
+
+def test_hook_choice_is_stable_per_segment_and_varies_across_segments():
+    first = _short("Explosão observada no jogo", key="video-a|45")
+    assert first == _short("Explosão observada no jogo", key="video-a|45")
+    hooks = {_short("Explosão observada no jogo", key=f"video-{i}")[0].split(" #")[0] for i in range(12)}
+    assert len(hooks) > 1
+
+
+def test_recent_openings_are_avoided_when_possible():
+    pool = natural_text.HUMAN_BANK["COMBAT"]
+    picked = bank_phrase(event="COMBAT", key="x", kind="titulo_short")
+    again = bank_phrase(event="COMBAT", key="x", kind="titulo_short", recent=[picked])
+    assert again in pool and again != picked

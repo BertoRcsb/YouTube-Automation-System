@@ -32,13 +32,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-os.chdir(ROOT)
-os.environ.setdefault("ALLOW_INSECURE_KEYRING", "1")
-os.environ.setdefault("PYTHON_KEYRING_BACKEND", "keyrings.alt.file.PlaintextKeyring")
 
 from dotenv import load_dotenv  # noqa: E402
 
-load_dotenv()
+from src.application.services.natural_text import check_natural  # noqa: E402
+
+
+def _prepare_environment() -> None:
+    """Only when the script really runs: importing it (tests) must not touch cwd or the env."""
+    os.chdir(ROOT)
+    os.environ.setdefault("ALLOW_INSECURE_KEYRING", "1")
+    os.environ.setdefault("PYTHON_KEYRING_BACKEND", "keyrings.alt.file.PlaintextKeyring")
+    load_dotenv()
+
 
 MARKET = ROOT / "storage" / "market"
 BRT = timezone(timedelta(hours=-3))
@@ -49,7 +55,33 @@ SHEET_SETS = {
     "gt7": lambda v: v["grupo"] in ("gt7_int", "gt7_br") and v["format"] in ("long", "live"),
     "ps5_br": lambda v: v["grupo"] == "ps5_br" and v["format"] in ("long", "live"),
     "proprio": lambda v: v["grupo"] == "proprio" and v["format"] in ("long", "live"),
+    "arma_short": lambda v: v["grupo"] in ("arma_br", "arma_int") and v["format"] == "short",
+    "gt7_short": lambda v: v["grupo"] in ("gt7_int", "gt7_br") and v["format"] == "short",
 }
+_SUPERLATIVE_WORDS = frozenset(
+    ["most", "least", "deadliest", "best", "worst", "biggest", "smallest", "mais", "menos", "melhor", "pior", "maior", "menor"]
+)
+_FIRST_PERSON_WORDS = frozenset(
+    ["eu", "me", "meu", "meus", "minha", "minhas", "nosso", "nossa", "nós", "i", "my", "we", "our"]
+)
+# Verbos conjugados frequentes (PT e EN), com acento como está no título: heurística de
+# "tem verbo evidente", não um dicionário. Comparadas em minúsculas.
+_VERB_FORMS = frozenset(
+    [
+        "é", "são", "está", "estão", "tem", "têm", "vai", "vou", "faz", "fazer", "pode", "podem",
+        "resolve", "resolvem", "corri", "caiu", "consegui", "morreu", "morri", "ganhei",
+        "perdi", "venci", "vence", "sobrou", "sobra", "ficou", "fica", "chega", "chegou",
+        "acabou", "acaba", "roubou", "matou", "matei", "derrubou", "explodiu", "explode",
+        "quer", "quero", "sabe", "sei", "virou", "vira", "is", "are", "was", "were", "can",
+        "do", "does", "did", "got", "get", "gets", "win", "wins", "won", "kills", "killed",
+        "dies", "died", "beat", "beats", "fails", "failed", "makes", "made", "take", "takes",
+        "took", "go", "goes", "went", "find", "found", "survive", "survived", "need", "needs",
+        "want", "wants", "play", "plays", "played", "fight", "fights",
+    ]
+)
+_VS_RE = re.compile(r"(?<!\w)(vs|versus|x)(?!\w)")
+_STANDALONE_NUMBER_RE = re.compile(r"(?<!\w)\d+(?!\w)")
+_TOKEN_RE = re.compile(r"[a-zà-ÿ0-9]+")
 
 
 def _fold(text: str) -> str:
@@ -113,6 +145,57 @@ def _features(video: dict) -> dict[str, bool]:
 def _median(values) -> float | None:
     clean = [v for v in values if v is not None]
     return round(st.median(clean)) if clean else None
+
+
+def classify_short_title(title: str) -> list[str]:
+    """Padrões simples de título de Short. Função pura, sem rede.
+
+    Rótulos possíveis: pergunta, x_vs_y, numero, superlativo, primeira_pessoa,
+    rotulo_de_evento (mesma ideia de ``check_natural``, kind="titulo_short") e
+    conceito_curto (até 5 palavras e sem verbo evidente). Lista vazia se nada bate.
+    """
+    text = (title or "").strip()
+    if not text:
+        return []
+    folded_words = re.findall(r"[a-z0-9]+", _fold(text))
+    words = _TOKEN_RE.findall(text.lower())
+    labels: list[str] = []
+    if "?" in text:
+        labels.append("pergunta")
+    if _VS_RE.search(_fold(text)):
+        labels.append("x_vs_y")
+    if _STANDALONE_NUMBER_RE.search(text):
+        labels.append("numero")
+    if any(w in _SUPERLATIVE_WORDS for w in folded_words):
+        labels.append("superlativo")
+    if any(w in _FIRST_PERSON_WORDS for w in words) or "a gente" in " ".join(folded_words):
+        labels.append("primeira_pessoa")
+    if any(p.startswith("parece rótulo de evento") for p in check_natural(text, kind="titulo_short")):
+        labels.append("rotulo_de_evento")
+    if len(words) <= 5 and not any(w in _VERB_FORMS for w in words):
+        labels.append("conceito_curto")
+    return labels
+
+
+def top_short_titles(videos: list[dict], n: int = 8) -> dict[str, list[dict]]:
+    """Os ``n`` Shorts de maior razão por grupo, com os rótulos de ``classify_short_title``. Pura."""
+    by_group: dict[str, list[dict]] = defaultdict(list)
+    for video in videos:
+        if video.get("format") == "short" and video.get("ratio") is not None and video.get("title"):
+            by_group[video["grupo"]].append(video)
+    return {
+        group: [
+            {
+                "ratio": round(v["ratio"], 1),
+                "views": v.get("views"),
+                "canal": v.get("channel_title"),
+                "titulo": v["title"],
+                "rotulos": classify_short_title(v["title"]),
+            }
+            for v in sorted(rows, key=lambda v: -v["ratio"])[:n]
+        ]
+        for group, rows in sorted(by_group.items())
+    }
 
 
 def analyze_titles(videos: list[dict], today: str) -> dict:
@@ -224,6 +307,7 @@ def analyze_thumbs(videos: list[dict], today: str) -> dict:
 
 
 def main() -> int:
+    _prepare_environment()
     today = datetime.now(BRT).date().isoformat()
     videos = asyncio.run(collect(today))
     titles = analyze_titles(videos, today)
@@ -238,6 +322,11 @@ def main() -> int:
         print(f"- {key}: outliers={res['n_outliers']} demais={res['n_demais']} difs={big}")
         for row in res["top_outliers"][:3]:
             print(f"    {row['ratio']}x {row['views']} | {row['canal']} | {row['titulo'][:90]}")
+    print("\n## Shorts: 8 títulos de maior razão por grupo (padrões do título)")
+    for group, rows in top_short_titles(videos).items():
+        print(f"- {group}")
+        for row in rows:
+            print(f"    {row['ratio']}x {row['views']} | {row['canal']} | {row['titulo'][:90]} | {','.join(row['rotulos']) or '-'}")
     print("\n## Capas (perfil objetivo: outliers × típicos)")
     for name, res in thumbs.items():
         print(f"- {name} (n={res['n_outliers']}/{res['n_tipicos']}): outliers={res['outliers']} típicos={res['tipicos']}")

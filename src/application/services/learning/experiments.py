@@ -23,7 +23,7 @@ from .ledgers import evaluate_promotion
 
 LEDGER = "seo_packaging"
 VALID_KINDS = frozenset({"title", "description", "tags", "cover", "channel", "chapters"})
-VALID_WINDOWS = (2, 7, 28)
+VALID_WINDOWS = (2, 7, 14, 28)
 METRICS = ("views", "minutes_watched", "avg_view_percentage", "subscribers_gained")
 PRIMARY_METRIC = "views"
 REST_DAYS = 28
@@ -184,6 +184,7 @@ def close_experiment(
     after: dict[str, float | None],
     control_after: dict[str, float | None] | None = None,
     now: datetime,
+    sem_amostra: bool = False,
 ) -> dict[str, Any]:
     """Measure an OPEN experiment against its baseline and record the verdict.
 
@@ -192,6 +193,11 @@ def close_experiment(
         rollback: some metric regressed more than 5%.
         keep_observing: anything in between.
         inconclusive: no metric is comparable.
+        sem_amostra: the caller found too few views to judge (``sem_amostra=True``).
+            Never eligible for a pattern and never a rollback; the ratios are kept
+            only for reference.
+
+    ``after`` is stored in the result so later reports can sum the "depois" views.
 
     Missing or unusable values are listed in ``missing`` and never become zero.
     When the experiment was opened with ``control_before``, each ratio is divided
@@ -257,6 +263,8 @@ def close_experiment(
         verdict, reason = "promote", decisions[PRIMARY_METRIC].reason
     else:
         verdict, reason = "keep_observing", "NOT_YET_CONCLUSIVE"
+    if sem_amostra:
+        verdict, reason = "sem_amostra", "AMOSTRA_INSUFICIENTE"
 
     pattern_id = dims.get("pattern_id")
     prior_promotions = sum(
@@ -279,6 +287,7 @@ def close_experiment(
         "verdict": verdict,
         "reason": reason,
         "primary_metric": PRIMARY_METRIC,
+        "after": dict(after),
         "ratios": ratios,
         "raw_ratios": raw_ratios,
         "improvement": improvement,

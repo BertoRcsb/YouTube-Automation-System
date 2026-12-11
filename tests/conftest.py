@@ -168,6 +168,8 @@ def _improvement_offline(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(improvement_commands, "REPORTING_CLIENT_FACTORY", no_network)
     monkeypatch.setattr(improvement_commands, "AI_DIAGNOSE_REGISTRY_FACTORY", no_network)
     monkeypatch.setattr(improvement_commands, "VIDIQ_CLIENT_FACTORY", no_vidiq_client)
+    monkeypatch.setattr(improvement_commands, "VIDIQ_STUDY_CLIENT_FACTORY", no_vidiq_client)
+    monkeypatch.setattr(improvement_commands, "TEXT_VARIANTS_LLM_FACTORY", no_network)
     monkeypatch.setattr(improvement_commands, "THUMB_FETCHER", no_fetch)
     monkeypatch.setattr(
         improvement_commands,

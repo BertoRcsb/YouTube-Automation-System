@@ -354,3 +354,39 @@ class TestExperimentsFor:
 
         assert items[0]["status"] == "CLOSED"
         assert items[0]["result"]["verdict"] == "promote"
+
+
+class TestWindow14AndSampleVerdict:
+    def test_window_14_is_valid_and_7_stays_valid(self, tmp_path):
+        assert _open(tmp_path, window_days=14) == "vid1:experiment:1"
+
+    def test_window_3_is_still_refused(self, tmp_path):
+        with pytest.raises(ValueError, match="window_days"):
+            _open(tmp_path, window_days=3)
+
+    def test_sem_amostra_is_never_promote_nor_rollback_nor_pattern(self, tmp_path):
+        key = _open(tmp_path, pattern_id="p-x")
+
+        # Queda forte nas views: sem amostra, o veredito é sem_amostra, não rollback.
+        result = close_experiment(
+            tmp_path,
+            key,
+            after=_after(views=0.0),
+            now=T0 + timedelta(days=28),
+            sem_amostra=True,
+        )
+
+        assert result["verdict"] == "sem_amostra"
+        assert result["reason"] == "AMOSTRA_INSUFICIENTE"
+        assert result["eligible_for_pattern"] is False
+        assert result["after"]["views"] == 0.0
+        assert result["is_rule"] is False
+
+    def test_default_close_keeps_old_verdict(self, tmp_path):
+        key = _open(tmp_path)
+
+        result = close_experiment(
+            tmp_path, key, after=_after(views=130.0, minutes=650.0), now=T0 + timedelta(days=7)
+        )
+
+        assert result["verdict"] == "promote"

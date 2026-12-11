@@ -1220,11 +1220,37 @@ def _metadata(
             if isinstance(item, dict) and item.get("description")
         )
     )
+    # Spec 018 T25: the event type and a stable id let the Short's title use a human
+    # phrase when the observed label is mechanical. The summary still goes to the
+    # description unchanged.
+    event = next(
+        (
+            str(item.get("moment_type") or "").upper()
+            for item in semantic
+            if isinstance(item, dict) and item.get("moment_type")
+        ),
+        "",
+    )
+    moment_key = hashlib.sha256(
+        json.dumps(
+            [
+                game,
+                kind,
+                round(float(moment["start"]), 3),
+                round(float(moment["end"]), 3),
+                summary,
+            ],
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
     title, description, tags = build_media_metadata(
         game=game,
         moment={"transcript_evidence": evidence, "factual_summary": summary},
         research=research,
         kind=kind,
+        naturalize=True,
+        event=event or None,
+        moment_key=moment_key,
     )
     start = int(moment["start"])
     end = int(moment["end"])

@@ -2,9 +2,12 @@
 
 from datetime import UTC, date, datetime, timedelta
 
+import pytest
+
 from src.application.services.learned_patterns import LearnedPatterns
 from src.application.services.learning.experiment_loop import (
     AnalyticsMetricsSource,
+    after_window_days,
     close_due,
     open_after_apply,
 )
@@ -288,3 +291,104 @@ class TestAnalyticsMetricsSource:
             "avg_view_percentage",
             "subscribers_gained",
         }
+
+
+ESTUDO = "cover:estudo_018"
+
+
+class TestEstudoWindow14:
+    async def _opened_estudo(self, tmp_path, video_id="vid1", before_video=None):
+        source = _source_for(
+            video_id,
+            _video(130.0),
+            _channel(1000.0),
+            before_video=before_video,
+        )
+        result = await open_after_apply(
+            tmp_path,
+            source=source,
+            video_id=video_id,
+            kind="cover",
+            before_sha256="a" * 64,
+            after_sha256="b" * 64,
+            applied_at=T0,
+            pattern_id=ESTUDO,
+        )
+        assert result["status"] == "ABERTO"
+        return result["key"]
+
+    def test_after_window_days_uses_pattern_minimum(self):
+        assert after_window_days(7, ESTUDO) == 14
+        assert after_window_days(7, "p1") == 7
+        assert after_window_days(28, ESTUDO) == 28
+        assert after_window_days(7, None) == 7
+
+    async def test_not_closed_at_7_days_even_if_recorded_with_7(self, tmp_path):
+        await self._opened_estudo(tmp_path)
+        source = FakeSource()
+
+        report = await close_due(tmp_path, source=source, now=T0 + timedelta(days=7))
+
+        assert report == {"fechados": [], "promovidos": [], "rollback": [], "erros": []}
+        assert source.calls == []
+        assert experiments_for(tmp_path, "vid1")[0]["status"] == "OPEN"
+
+    async def test_closes_at_14_days_and_normalizes_after_to_7_day_base(self, tmp_path):
+        await self._opened_estudo(tmp_path)
+        # Depois de 14 dias: o dobro das views e dos minutos do canal e do vídeo.
+        source = _source_for(
+            "vid1",
+            _video(260.0, minutes=1300.0, avg=40.0, subs=20.0),
+            _channel(2000.0, minutes=10000.0, subs=200.0),
+        )
+
+        report = await close_due(tmp_path, source=source, now=T0 + timedelta(days=14))
+
+        assert report["erros"] == []
+        assert report["fechados"][0]["verdict"] == "promote"
+        assert source.calls[0] == ("video", "vid1", AFTER_START, date(2026, 12, 14))
+        result = experiments_for(tmp_path, "vid1")[0]["result"]
+        assert result["after"]["views"] == 130.0
+        assert result["ratios"]["views"] == pytest.approx(1.3)
+        # O canal não tem taxa de visualização: a métrica fica em "missing", nunca vira zero.
+        assert "avg_view_percentage" in result["missing"]
+
+    async def test_small_sample_waits_then_closes_as_sem_amostra(self, tmp_path):
+        await self._opened_estudo(tmp_path, before_video=_video(1.0))
+        small = _source_for("vid1", _video(0.0), _channel(1000.0), before_video=_video(1.0))
+
+        # Dia 14: base 1 + depois 0 < 50 views, ainda dentro dos 28 dias: aguarda.
+        report = await close_due(tmp_path, source=small, now=T0 + timedelta(days=14))
+
+        assert report["fechados"] == []
+        assert report["rollback"] == []
+        assert len(report["aguardando"]) == 1
+        assert report["aguardando"][0]["key"] == "vid1:experiment:1"
+        assert experiments_for(tmp_path, "vid1")[0]["status"] == "OPEN"
+
+        # Dia 28: fecha como sem_amostra, sem rollback mesmo com queda.
+        report = await close_due(tmp_path, source=small, now=T0 + timedelta(days=28))
+
+        assert report["fechados"][0]["verdict"] == "sem_amostra"
+        assert report["rollback"] == []
+        assert report["promovidos"] == []
+        assert experiments_for(tmp_path, "vid1")[0]["status"] == "CLOSED"
+
+    async def test_p1_pattern_keeps_7_day_window_and_no_aguardando_key(self, tmp_path):
+        source = _source_for("vid1", _video(130.0, minutes=650.0), _channel(1000.0))
+        opened = await open_after_apply(
+            tmp_path,
+            source=source,
+            video_id="vid1",
+            kind="title",
+            before_sha256="a" * 64,
+            after_sha256="b" * 64,
+            applied_at=T0,
+            pattern_id="p1",
+        )
+        assert opened["status"] == "ABERTO"
+
+        report = await close_due(tmp_path, source=source, now=T0 + timedelta(days=7))
+
+        assert "aguardando" not in report
+        assert report["fechados"][0]["verdict"] == "promote"

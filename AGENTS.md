@@ -78,6 +78,8 @@ Quando a pessoa disser **configurar** (ou quando `<py> configurar` mostrar ✗):
 | `estudar o mercado` | `<py> daily 'estudar o mercado'` | Não (só leitura: Arma e GT7, outliers pela mediana de cada canal de `storage/market/channels.json`, capas e padrões candidatos) |
 | `medir alcance` | `<py> daily 'medir alcance'` | Não (só leitura: impressões e CTR pela YouTube Reporting API; cria o job de relatório uma vez) |
 | `diagnosticar ia` | `<py> daily 'diagnosticar ia'` | Não (só leitura: uma frase curta a cada IA de texto e `is_available` das de imagem; grava `storage/improvement/health/`; nunca mostra chaves) |
+| `estudar o vidiq` | `VIDIQ_CREDITS=1 <py> daily 'estudar o vidiq'` | Não escreve no canal; **gasta créditos do vidIQ** (22 chamadas de 5 créditos, teto 300 no estudo e 70 por dia no ledger). Só com `VIDIQ_CREDITS=1`; sem saldo, para sem gastar. Grava `storage/market/vidiq-AAAA-MM-DD.json` |
+| `variar texto` | `<py> daily 'variar texto' --evento COMBAT --tipo titulo_short --descricao '<o que o trecho mostra>'` | Não (só leitura): 5 variações naturais de título de Short, legenda de Reel ou letreiro de capa, pela skill `texto-natural`; confira com o trecho antes de usar |
 | `desfazer capa <id>` | `<py> daily 'desfazer capa <id>'` | **Sim**: devolve só a capa antiga guardada daquele vídeo |
 | `preparar otimização do vídeo <id>` | `<py> daily 'preparar otimização do vídeo <id>'` | Não (local, pacote `READY_FOR_REVIEW`) |
 | `aplicar otimização do vídeo <id>` | `<py> daily 'aplicar otimização do vídeo <id>'` | **Sim**: só o pacote preparado e revisado |
