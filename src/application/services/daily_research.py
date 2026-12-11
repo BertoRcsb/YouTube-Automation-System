@@ -14,7 +14,11 @@ from pathlib import Path
 from typing import Any
 
 from src.application.services.channel_profile import load_channel_profile
-from src.application.services.daily_editorial import build_editorial_description, pick_own_videos
+from src.application.services.daily_editorial import (
+    build_editorial_description,
+    live_opening_line,
+    pick_own_videos,
+)
 from src.application.services.shorts_metadata_generator import tag_list_cost as _tag_cost
 
 MAX_REFERENCE_AGE_DAYS = 365
@@ -1013,7 +1017,14 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     )
     hashtags = list(dict.fromkeys([*selected_hashtags, *market_hashtags]))
 
-    opening_call = f"Vem acompanhar {payoff} ao vivo!"
+    # Owner's first line (`--primeira-linha`, else title/scenario); "" keeps today's sentence.
+    custom_opening = live_opening_line(
+        primeira_linha=str(context.get("primeira_linha") or ""),
+        owner_title=explicit_title,
+        scenario=_clean_text(context.get("scenario") or ""),
+        platform=load_channel_profile().platform or platform,
+    )
+    opening_call = custom_opening or f"Vem acompanhar {payoff} ao vivo!"
     details = context.get("description_details") or ()
     if isinstance(details, str):
         details = details.split("\n\n")
@@ -1091,6 +1102,7 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
             channel_id=channel_for_links,
             community_call=community_call,
             limit=YOUTUBE_DESCRIPTION_LIMIT,
+            opening_line=custom_opening,
         )
 
     # Rank keywords in two categories per origins.md lines 93-99:

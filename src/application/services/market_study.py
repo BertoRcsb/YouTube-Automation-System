@@ -14,22 +14,26 @@ import re
 import statistics
 import unicodedata
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from src.application.services.learning.ledger_store import write_json_atomic
+from src.infrastructure.vidiq.credit_guard import CreditGuardError
 
 if TYPE_CHECKING:
     from src.application.services.learned_patterns import LearnedPatterns
-    from src.infrastructure.vidiq.credit_ledger import CreditLedger
+    from src.infrastructure.vidiq.credit_guard import CreditBudgetGuard
 
 SAO_PAULO = ZoneInfo("America/Sao_Paulo")
 MARKET_DIR = "market"
-TOOL = "market_study"
+# Custo, em créditos, de cada tool do vidIQ usada pelo estudo. Cobrado por tool, não por estudo.
+VIDIQ_TOOL_COSTS: dict[str, float] = {"outliers": 5.0, "trending": 5.0, "keyword_research": 5.0}
+SEM_CREDITO = "SEM_CREDITO_OU_DESLIGADO"
 SOURCE = "public_youtube_research"
+_DIA_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\.json$")
 MIN_HOURS = 6
 MAX_OTHERS_LISTED = 40
 MIN_AMOSTRA = 5  # vídeos com vph para calcular a mediana e mínimo de outliers
@@ -279,30 +283,67 @@ def _plan_candidates(
 # ----- vidIQ opcional -------------------------------------------------------
 
 
-async def _run_vidiq(
-    vidiq: Callable[[], Awaitable[dict]] | None,
-    credits: "CreditLedger | None",  # noqa: A002 - nome fixado pelo brief
-    cost: float | None,
-) -> dict[str, Any]:
-    """Chama o vidIQ só com crédito disponível. Erro aqui nunca derruba o estudo."""
-    if vidiq is None:
-        return {"status": "SEM_CREDITO_OU_DESLIGADO", "motivo": "vidiq desligado"}
-    if credits is None:
-        return {"status": "SEM_CREDITO_OU_DESLIGADO", "motivo": "sem controle de créditos"}
+def _recusado_por_credito(raw: Any) -> bool:
+    """A resposta do vidIQ diz 'Not enough credits' em algum lugar: conta como sem crédito."""
     try:
-        allowed, motivo = credits.can_spend(cost)
-        if not allowed:
-            return {"status": "SEM_CREDITO_OU_DESLIGADO", "motivo": motivo}
-        raw = await vidiq()
-        credits.record(TOOL, cost, source="observed")
-    except Exception as exc:  # noqa: BLE001 - erro do vidIQ não derruba o estudo
-        return {"status": "ERRO", "motivo": type(exc).__name__}
+        texto = json.dumps(raw, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        return False
+    return "not enough credits" in texto.lower()
+
+
+def _resultado(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raw = {"resultado": raw}
     try:
         return json.loads(json.dumps(raw, ensure_ascii=False, default=str))
     except (TypeError, ValueError):
         return {"status": "ERRO", "motivo": "resultado_nao_serializavel"}
+
+
+async def _run_vidiq(
+    vidiq: Mapping[str, Callable[[], Awaitable[dict]]] | None,
+    guard: "CreditBudgetGuard | None",
+) -> dict[str, Any]:
+    """Chama cada tool do vidIQ e cobra o custo dela. Sem crédito vira status, nunca exceção.
+
+    Cada tool passa pelo guard (que checa o teto por run e o ledger persistente de
+    mês e dia) antes de rodar. Tool recusada não derruba as outras; erro de uma tool
+    não derruba o estudo.
+    """
+    if not vidiq:
+        return {"status": SEM_CREDITO, "motivo": "vidiq desligado", "tools": {}}
+    if guard is None:
+        return {"status": SEM_CREDITO, "motivo": "sem controle de créditos", "tools": {}}
+    tools: dict[str, dict[str, Any]] = {}
+    for name, call in vidiq.items():
+        cost = VIDIQ_TOOL_COSTS.get(name)
+        if cost is None:
+            tools[name] = {"status": "ERRO", "motivo": "custo_desconhecido"}
+            continue
+        try:
+            guard.authorize(name, cost)
+        except CreditGuardError as exc:
+            tools[name] = {"status": SEM_CREDITO, "motivo": str(exc)}
+            continue
+        try:
+            raw = await call()
+            if _recusado_por_credito(raw):
+                tools[name] = {"status": SEM_CREDITO, "motivo": "Not enough credits"}
+                continue
+            guard.record(name, cost)
+        except Exception as exc:  # noqa: BLE001 - erro do vidIQ não derruba o estudo
+            tools[name] = {"status": "ERRO", "motivo": type(exc).__name__}
+            continue
+        tools[name] = {"status": "OK", "custo": cost, "resultado": _resultado(raw)}
+    estados = {item["status"] for item in tools.values()}
+    if "OK" in estados:
+        status = "OK"
+    elif SEM_CREDITO in estados:
+        status = SEM_CREDITO
+    else:
+        status = "ERRO"
+    return {"status": status, "tools": tools}
 
 
 # ----- API pública ----------------------------------------------------------
@@ -316,12 +357,13 @@ async def study_market(
     today: date,
     storage: Path,
     patterns: "LearnedPatterns | None" = None,
-    vidiq: Callable[[], Awaitable[dict]] | None = None,
-    credits: "CreditLedger | None" = None,  # noqa: A002 - nome fixado pelo brief
-    vidiq_cost: float | None = None,
+    vidiq: Mapping[str, Callable[[], Awaitable[dict]]] | None = None,
+    guard: "CreditBudgetGuard | None" = None,
+    file_stem: str | None = None,
 ) -> dict:
-    """Estuda o mercado a partir de um research já coletado e grava storage/market/<dia>.json.
+    """Estuda o mercado a partir de um research já coletado e grava storage/market/<stem>.json.
 
+    `stem` é a data (<dia>.json) por padrão; o estudo por jogo usa `<dia>-<jogo_slug>`.
     Sem rede aqui. A horas desde a publicação usa `generated_at` do research.
     """
     refs = _references(research, game)
@@ -365,7 +407,7 @@ async def study_market(
             patterns.add_candidate(pid, kind, scope, rule, evidence)
             created.append(pid)
 
-    vidiq_result = await _run_vidiq(vidiq, credits, vidiq_cost)
+    vidiq_result = await _run_vidiq(vidiq, guard)
 
     outliers_out = [
         {
@@ -399,7 +441,9 @@ async def study_market(
         "ja_existentes": ja_existentes,
         "vidiq": vidiq_result,
     }
-    path = write_json_atomic(Path(storage) / MARKET_DIR / f"{today.isoformat()}.json", data)
+    path = write_json_atomic(
+        Path(storage) / MARKET_DIR / f"{file_stem or today.isoformat()}.json", data
+    )
     return {
         "status": status,
         "outliers": len(outliers),
@@ -419,7 +463,9 @@ def market_hints(storage: Path, *, days: int = 7) -> str:
     totals_rest: dict[str, float] = dict.fromkeys(FEATURES, 0.0)
     n_out = 0
     n_rest = 0
-    for path in sorted(folder.glob("*.json"))[-days:]:
+    # Só o estudo do dia (AAAA-MM-DD.json). Os arquivos por jogo (<dia>-<slug>.json) ficam de fora.
+    diarios = sorted(p for p in folder.glob("*.json") if _DIA_RE.match(p.name))
+    for path in diarios[-days:]:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):

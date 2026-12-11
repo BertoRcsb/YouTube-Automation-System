@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import io
 import json
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -217,11 +217,169 @@ def test_estudar_o_mercado_grava_estudo_e_capas(tmp_path, monkeypatch, clock):
     monkeypatch.setattr(improvement_commands, "RESEARCH_COLLECTOR", fake_research)
     monkeypatch.setattr(improvement_commands, "THUMB_FETCHER", fake_fetch)
     result = improvement_commands.market_study(tmp_path, CHANNEL)
-    assert result["mercado"]["status"] == "ESTUDADO"
-    assert result["mercado"]["outliers"] == 6
+    assert result["status"] == "ESTUDADO"
+    assert result["jogos"]["arma_reforger"]["status"] == "ESTUDADO"
+    assert result["jogos"]["arma_reforger"]["outliers"] == 6
     assert all(url.startswith("https://i.ytimg.com/vi/") for url in fetched)
     assert result["capas"]["status"] == "OK"
-    assert (tmp_path / "market" / f"{date(2026, 12, 11).isoformat()}.json").exists()
+    assert (tmp_path / "market" / "2026-12-11-arma_reforger.json").exists()
+
+
+class _Exec:
+    def __init__(self, fn, kwargs):
+        self._fn, self._kwargs = fn, kwargs
+
+    def execute(self):
+        return self._fn(**self._kwargs)
+
+
+class _Api:
+    def __init__(self, fn):
+        self._fn = fn
+
+    def list(self, **kwargs):
+        return _Exec(self._fn, kwargs)
+
+
+class _FakeYouTube:
+    """Service falso da YouTube Data API: playlistItems e videos, sem rede."""
+
+    def __init__(self, uploads, details):
+        self.uploads = uploads  # playlistId -> [video_id]
+        self.details = details  # video_id -> item cru da API
+
+    def playlistItems(self):  # noqa: N802 - nome fixado pela API do Google
+        return _Api(self._playlist)
+
+    def videos(self):
+        return _Api(self._videos)
+
+    def _playlist(self, **kwargs):
+        ids = self.uploads.get(kwargs["playlistId"], [])
+        return {"items": [{"contentDetails": {"videoId": vid}} for vid in ids]}
+
+    def _videos(self, **kwargs):
+        ids = kwargs["id"].split(",")
+        return {"items": [self.details[i] for i in ids if i in self.details]}
+
+
+def _api_video(video_id, channel_id, views, *, days=30):
+    published = (NOW - timedelta(days=days)).astimezone(ZoneInfo("UTC"))
+    return {
+        "id": video_id,
+        "snippet": {
+            "publishedAt": published.isoformat().replace("+00:00", "Z"),
+            "channelId": channel_id,
+            "channelTitle": f"Canal {channel_id}",
+            "title": f"video {video_id}",
+        },
+        "statistics": {"viewCount": str(views)},
+        "contentDetails": {"duration": "PT8M"},
+    }
+
+
+def test_estudo_por_jogo_usa_canais_do_channels_json(tmp_path, monkeypatch, clock):
+    market = tmp_path / "market"
+    market.mkdir()
+    (market / "channels.json").write_text(
+        json.dumps(
+            {
+                "grupos": {
+                    "arma_br": [{"channel_id": "UC_arma", "uploads": "UU_arma"}],
+                    "gt7_br": [{"channel_id": "UC_gt7", "uploads": "UU_gt7"}],
+                    "ps5_br": [{"channel_id": "UC_ps5", "uploads": "UU_ps5"}],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    arma_ids = [f"arma{i}" for i in range(6)]
+    gt7_ids = [f"gt7{i}" for i in range(6)]
+    details = {}
+    for i, vid in enumerate(arma_ids):
+        details[vid] = _api_video(vid, "UC_arma", 9000 if i == 0 else 1000)
+    for vid in gt7_ids:
+        details[vid] = _api_video(vid, "UC_gt7", 500)
+    service = _FakeYouTube({"UU_arma": arma_ids, "UU_gt7": gt7_ids, "UU_ps5": ["ps51"]}, details)
+
+    async def factory():
+        return service
+
+    generated = NOW.astimezone(ZoneInfo("UTC"))
+    refs = [
+        {
+            "video_id": f"ref{i:08d}",
+            "title": f"gameplay {i}",
+            "channel_id": f"UCother{i}",
+            "channel_title": f"canal {i}",
+            "published_at": (generated - timedelta(hours=48)).isoformat(),
+            "metrics": {"views": 1000},
+        }
+        for i in range(20)
+    ]
+
+    async def fake_research(channel, game, platform):
+        return {
+            "generated_at": generated.isoformat(),
+            "channel_id": channel,
+            "brazilian_references": refs,
+            "international_references": [],
+        }
+
+    monkeypatch.setattr(improvement_commands, "RESEARCH_COLLECTOR", fake_research)
+    monkeypatch.setattr(improvement_commands, "CHANNEL_SERVICE_FACTORY", factory)
+    monkeypatch.setattr(improvement_commands, "THUMB_FETCHER", lambda url: None)
+    monkeypatch.delenv("VIDIQ_CREDITS", raising=False)
+    monkeypatch.delenv("VIDIQ_ALLOW_CREDIT_USAGE", raising=False)
+
+    result = improvement_commands.market_study(tmp_path, CHANNEL)
+
+    assert set(result["jogos"]) == {"arma_reforger", "gran_turismo_7"}
+    arma = result["jogos"]["arma_reforger"]
+    gt7 = result["jogos"]["gran_turismo_7"]
+    assert arma["canais"] == {"status": "OK", "canais": 1, "videos": 6, "erros": 0, "outliers": 1}
+    assert gt7["canais"]["videos"] == 6
+    assert (
+        json.loads((market / "2026-12-11-arma_reforger.json").read_text(encoding="utf-8"))[
+            "n_referencias"
+        ]
+        == 26
+    )  # 20 do research + 6 do canal de arma; o ps5 não entra
+    assert (market / "2026-12-11-gran_turismo_7.json").exists()
+    assert not (market / "2026-12-11.json").exists()  # o arquivo por jogo substitui o antigo
+    saved_arma = json.loads((market / "2026-12-11-arma_reforger.json").read_text(encoding="utf-8"))
+    assert saved_arma["vidiq"]["status"] == "SEM_CREDITO_OU_DESLIGADO"
+
+
+def test_vidiq_sem_verificador_de_creditos_nao_roda(tmp_path, monkeypatch, clock):
+    calls = []
+
+    async def fake_tool():
+        calls.append(1)
+        return {"ok": True}
+
+    async def no_research(channel, game, platform):
+        return {
+            "generated_at": NOW.isoformat(),
+            "channel_id": channel,
+            "brazilian_references": [],
+            "international_references": [],
+        }
+
+    monkeypatch.setattr(improvement_commands, "RESEARCH_COLLECTOR", no_research)
+    monkeypatch.setattr(
+        improvement_commands, "vidiq_tools", lambda game, platform: {"outliers": fake_tool}
+    )
+    monkeypatch.delenv("VIDIQ_CREDITS", raising=False)
+    monkeypatch.delenv("VIDIQ_ALLOW_CREDIT_USAGE", raising=False)
+
+    improvement_commands.market_study(tmp_path, CHANNEL)
+
+    assert calls == []
+    saved = json.loads(
+        (tmp_path / "market" / "2026-12-11-arma_reforger.json").read_text(encoding="utf-8")
+    )
+    assert saved["vidiq"]["status"] == "SEM_CREDITO_OU_DESLIGADO"
 
 
 # --- SEO ----------------------------------------------------------------------------

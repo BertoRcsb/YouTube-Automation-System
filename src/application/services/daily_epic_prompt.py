@@ -171,6 +171,9 @@ SEAL_TEXT = "AO VIVO"
 KINDS: tuple[str, ...] = ("live", "video", "short")
 KIND_SEALS: dict[str, str] = {"live": SEAL_TEXT, "video": "GAMEPLAY", "short": "SHORT"}
 STYLE_VERSION = "spec014"
+# Estilos opcionais de capa (spec 018, T13); bloco `estilos` do YAML. Sem estilo, vale STYLE_VERSION.
+ESTUDO = "estudo_018"
+ESTILOS: tuple[str, ...] = (ESTUDO,)
 _FORBIDDEN = (
     "VENCEMOS",
     "VITORIA",
@@ -234,10 +237,164 @@ def load_universe(path: str | Path = UNIVERSE_PATH) -> dict[str, Any]:
     return data
 
 
+SERIES_PATH = Path(__file__).resolve().parents[3] / "config" / "knowledge" / "series_templates.yaml"
+ARMA_UNIVERSE = "arma_reforger"
+NEUTRAL_UNIVERSE = "neutro"
+# Universos com bloco próprio em ``universos`` (o Arma usa as chaves de nível superior).
+GAME_UNIVERSES = ("arma_reforger", "gran_turismo_7")
+_GAMEPLAY_KEYS = (
+    "protagonista",
+    "composicao",
+    "acao",
+    "primeiro_plano",
+    "ambiente",
+    "climas",
+    "luz",
+    "escala",
+    "marca",
+    "assinatura",
+    "proibido",
+)
+
+
+def _read_universe_file(path: str | Path = UNIVERSE_PATH) -> dict[str, Any]:
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise EpicCopyError(f"thumbnail universe unreadable: {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise EpicCopyError(f"thumbnail universe is not a mapping: {path}")
+    return data
+
+
+def load_gameplay_universe(name: str, path: str | Path = UNIVERSE_PATH) -> dict[str, Any]:
+    """Universe block of a non-Arma game (``universos.<name>``), validated."""
+    block = (_read_universe_file(path).get("universos") or {}).get(name)
+    if not isinstance(block, dict):
+        raise EpicCopyError(f"thumbnail universe has no block for {name}: {path}")
+    missing = [key for key in _GAMEPLAY_KEYS if not block.get(key)]
+    if missing:
+        raise EpicCopyError(f"universe {name} missing keys: {', '.join(missing)} ({path})")
+    if not isinstance(block["primeiro_plano"], list) or not isinstance(block["proibido"], list):
+        raise EpicCopyError(f"universe {name}: primeiro_plano and proibido must be lists")
+    if not isinstance(block["climas"], dict):
+        raise EpicCopyError(f"universe {name}: climas must be a mapping")
+    return block
+
+
 def _fold(text: str) -> str:
     return "".join(
         c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c)
     )
+
+
+def _has_word(text: str, phrase: str, *, plural: bool = False) -> bool:
+    """``phrase`` as whole words in ``text`` (both already folded); ``plural`` also takes ``s``."""
+    suffix = "s?" if plural else ""
+    return re.search(rf"(?<!\w){re.escape(phrase)}{suffix}(?!\w)", text) is not None
+
+
+@lru_cache(maxsize=1)
+def _series_aliases() -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """(series key, folded names) from ``series_templates.yaml``; longest names first."""
+    try:
+        data = yaml.safe_load(SERIES_PATH.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        data = {}
+    table = []
+    for key, spec in (data.get("games") or {}).items():
+        if not isinstance(spec, dict):
+            continue
+        names = [str(key).replace("_", " "), str(spec.get("display_name") or "")]
+        names += [str(alias) for alias in spec.get("aliases") or []]
+        folded = {_fold(name).strip() for name in names if name.strip()}
+        table.append((str(key), tuple(sorted(folded, key=len, reverse=True))))
+    return tuple(table)
+
+
+def resolve_universe(game: str | None) -> str:
+    """Universe of a game name: ``arma_reforger`` (also when no name is given), ``gran_turismo_7``
+    or ``neutro`` (any game without its own universe)."""
+    if game is None or not str(game).strip():
+        return ARMA_UNIVERSE
+    folded = _fold(str(game))
+    for key, aliases in _series_aliases():
+        if any(_has_word(folded, alias) for alias in aliases):
+            return key if key in GAME_UNIVERSES else NEUTRAL_UNIVERSE
+    return NEUTRAL_UNIVERSE
+
+
+def _title_scene_entry(title: str | None, game: str | None = None) -> dict | None:
+    """First ``cenas_titulo`` entry of the game's universe that a word of the title matches.
+
+    The list order is the priority (spec 018, T14): papel, then lugar, then hora.
+    """
+    if not title or not str(title).strip():
+        return None
+    name = resolve_universe(game)
+    data = _read_universe_file()
+    if name == ARMA_UNIVERSE:
+        entries = data.get("cenas_titulo")
+    else:
+        block = (data.get("universos") or {}).get(name)
+        entries = block.get("cenas_titulo") if isinstance(block, dict) else None
+    folded = _fold(str(title))
+    for entry in entries or []:
+        if any(
+            _has_word(folded, _fold(str(word)), plural=True) for word in entry.get("palavras") or []
+        ):
+            return entry
+    return None
+
+
+def scene_from_title(
+    title: str | None, game: str | None = None, style: str | None = None
+) -> str | None:
+    """Scene phrase of the game's universe for a word of the title, or ``None`` when none matches.
+
+    ``style=estudo_018`` takes the entry's daytime version (``cena_dia``) when it has one.
+    """
+    entry = _title_scene_entry(title, game)
+    if entry is None:
+        return None
+    if style == ESTUDO and entry.get("cena_dia"):
+        return str(entry["cena_dia"]).strip()
+    return str(entry["cena"]).strip()
+
+
+def clima_from_title(title: str | None, game: str | None = None) -> str | None:
+    """Mood key that goes with the title's scene (``noite`` or ``dia_destruido``), or ``None``."""
+    entry = _title_scene_entry(title, game)
+    if entry is None or not entry.get("clima"):
+        return None
+    return str(entry["clima"])
+
+
+def _game_name(context: dict | None) -> str:
+    """Game of the context, else the channel profile's game (Arma Reforger)."""
+    return str((context or {}).get("game") or load_channel_profile().game)
+
+
+def _climas_of(game: str | None) -> dict[str, Any]:
+    """Mood names of the game's universe (Arma's are the top-level ones)."""
+    name = resolve_universe(game)
+    if name == ARMA_UNIVERSE:
+        return load_universe()["climas"]
+    return load_gameplay_universe(name)["climas"]
+
+
+def _gameplay_bank(universe_name: str, key: str) -> list[Any]:
+    """Optional bank of a gameplay universe (``cenas_banco``/``manchetes``); ``neutro`` as fallback."""
+    items = load_gameplay_universe(universe_name).get(key) or []
+    return list(items) or list(load_gameplay_universe(NEUTRAL_UNIVERSE).get(key) or [])
+
+
+def _scene_pool(game: str | None) -> list[tuple[str, str]]:
+    """(mood, scene) pairs of the fallback: Arma's ``SCENE_BANK`` or the game's own bank."""
+    name = resolve_universe(game)
+    if name == ARMA_UNIVERSE:
+        return list(SCENE_BANK)
+    return [(str(i["clima"]), str(i["cena"]).strip()) for i in _gameplay_bank(name, "cenas_banco")]
 
 
 def _context_text(context: dict | None) -> str:
@@ -278,8 +435,11 @@ def headline_key(copy: dict) -> str:
     return _fold(f"{copy.get('linha1', '')} {copy.get('linha2', '')}").strip()
 
 
-def validate_copy(raw: Any) -> dict[str, str]:
-    """Normalize the day's copy (uppercase lines) or raise ``EpicCopyError``."""
+def validate_copy(raw: Any, game: str | None = None) -> dict[str, str]:
+    """Normalize the day's copy (uppercase lines) or raise ``EpicCopyError``.
+
+    ``game`` (spec 018) picks the mood list of that game's universe; Arma by default.
+    """
     if not isinstance(raw, dict):
         raise EpicCopyError("copy is not an object")
     copy: dict[str, str] = {}
@@ -288,7 +448,7 @@ def validate_copy(raw: Any) -> dict[str, str]:
         if not isinstance(value, str) or not value.strip():
             raise EpicCopyError(f"missing field {field}")
         copy[field] = re.sub(r"\s+", " ", value.strip())
-    if copy["clima"] not in load_universe()["climas"]:
+    if copy["clima"] not in _climas_of(game):
         raise EpicCopyError(f"unknown mood {copy['clima']}")
     for field, (max_words, max_chars) in _LIMITS.items():
         copy[field] = copy[field].upper()
@@ -314,7 +474,11 @@ def _map_name(context: dict | None) -> str:
 
 def _headlines(context: dict | None) -> list[tuple[str, str]]:
     name = _map_name(context)
-    pool = (list(WINTER_HEADLINES) if is_winter(context) else []) + list(HEADLINE_BANK)
+    universe_name = resolve_universe(_game_name(context))
+    if universe_name == ARMA_UNIVERSE:
+        pool = (list(WINTER_HEADLINES) if is_winter(context) else []) + list(HEADLINE_BANK)
+    else:
+        pool = [(str(par[0]), str(par[1])) for par in _gameplay_bank(universe_name, "manchetes")]
     lines = []
     for line1, line2 in pool:
         if "{MAPA}" in line1 + line2 and not name:
@@ -330,12 +494,13 @@ def pick_fallback(
     used_scenes = {_fold(str(row.get("cena", ""))) for row in avoid}
     used_headlines = {headline_key(row) for row in avoid}
     headlines = _headlines(context)
+    scenes = _scene_pool(_game_name(context))
     digest = _digest(seed_key)
     choice: dict[str, str] = {}
-    for bump in range(len(SCENE_BANK) * len(headlines)):
+    for bump in range(len(scenes) * len(headlines)):
         n = digest + bump * 7919
-        mood, scene = SCENE_BANK[n % len(SCENE_BANK)]
-        line1, line2 = headlines[(n // len(SCENE_BANK)) % len(headlines)]
+        mood, scene = scenes[n % len(scenes)]
+        line1, line2 = headlines[(n // len(scenes)) % len(headlines)]
         choice = {
             "cena": scene,
             "clima": mood,
@@ -418,8 +583,18 @@ def build_epic_prompt(
     own_image: str | None = None,
     kind: str = "live",
     with_nvg_reference: bool = False,
+    game: str | None = None,
+    style: str | None = None,
 ) -> str:
     """Full Portuguese prompt; ``with_reference`` adds the lines about reference images.
+
+    ``style`` (spec 018, T13): ``None`` is the approved prompt, unchanged; ``estudo_018`` is the
+    daytime single-soldier cover of the study (Arma Reforger only, 16:9 only).
+
+    ``game`` (spec 018) picks the universe: Arma Reforger keeps the soldier, the GPNVG-18 and
+    the ARMA REFORGER mark; other games get their own gameplay universe (no soldier, no
+    weapon, no GPNVG-18) and unknown games a neutral one. Default: the context game or the
+    channel profile game, which is Arma Reforger.
 
     ``with_nvg_reference``: an image with the GPNVG-18 reference sheet is attached, so the
     prompt tells the generator to copy the goggles' shape from it (spec 017).
@@ -429,12 +604,41 @@ def build_epic_prompt(
     """
     if kind not in KINDS:
         raise ValueError(f"unknown cover kind: {kind}")
+    if style is not None and style not in ESTILOS:
+        raise ValueError(f"unknown cover style: {style}")
     context = context or {}
-    universe = universe or load_universe()
     profile = load_channel_profile()
     footer = footer or profile.signature_upper
-    game_name = str(context.get("game") or profile.game)
+    game_name = str(game or context.get("game") or profile.game)
     platform_name = str(context.get("platform") or profile.platform)
+    universe_name = resolve_universe(game_name)
+    if style is not None and universe_name != ARMA_UNIVERSE:
+        raise ValueError(f"cover style {style} exists only for {ARMA_UNIVERSE}")
+    if universe_name != ARMA_UNIVERSE:
+        return _gameplay_prompt(
+            copy,
+            context,
+            universe_name,
+            game_name=game_name,
+            platform_name=platform_name,
+            footer=footer,
+            kind=kind,
+            with_reference=with_reference,
+            own_image=own_image,
+        )
+    universe = universe or load_universe()
+    if style == ESTUDO:
+        return _estudo_prompt(
+            copy,
+            context,
+            universe,
+            game_name=game_name,
+            platform_name=platform_name,
+            kind=kind,
+            with_reference=with_reference,
+            own_image=own_image,
+            with_nvg_reference=with_nvg_reference,
+        )
     layout = LAYOUTS[copy.get("layout") or "L1"]
     tipo = TYPE_STYLES[copy.get("tipo") or "T1"]
     selo = copy.get("selo") or SEALS[0]
@@ -539,13 +743,246 @@ RODAPÉ: {signature}.
 NÃO inclua: {forbidden}."""
 
 
+def _estudo_prompt(
+    copy: dict[str, str],
+    context: dict,
+    universe: dict,
+    *,
+    game_name: str,
+    platform_name: str,
+    kind: str,
+    with_reference: bool,
+    own_image: str | None,
+    with_nvg_reference: bool,
+) -> str:
+    """Prompt of the ``estudo_018`` style (spec 018, T13): daytime, one soldier, short letreiro.
+
+    No seal, no brand bar and no channel name. The GPNVG-18 always uses ``nvg.prompt_abaixado``
+    (raised, as on the owner's sheet); the reference sheet, when attached, only copies its shape.
+    """
+    if kind == "short":
+        raise ValueError("estilo estudo_018 é só para capa 16:9 (live ou vídeo)")
+    style = universe["estilos"][ESTUDO]
+    what = "uma live" if kind == "live" else "um vídeo"
+    noun = "da live" if kind == "live" else "do vídeo"
+    letreiro = str(copy.get("linha2") or "").strip().upper()
+    if not letreiro:
+        raise ValueError("estudo_018 precisa do letreiro (linha2)")
+    seed = _digest(copy["cena"])
+    where = biome(context)
+    landmark = _landmark(context, universe, seed // 3)
+    weapons = universe["armas"]
+    ids = weapon_ids(universe)
+    weapon = (
+        weapons[ids.index(copy["arma"])]
+        if copy.get("arma") in ids
+        else weapons[seed % len(weapons)]
+    )
+    operator = "; ".join(
+        _cap(part)
+        for part in (
+            universe["operador"],
+            universe["camuflagem"][where],
+            universe["botas"][where],
+            universe["equipamento"],
+        )
+    )
+    nvg = universe.get("nvg") or {}
+    nvg_block = ""
+    # The flipped-up position made Codex draw four upright tubes ("candles") on 2026-12-11; the
+    # lowered position is the one generators draw right, so the study style uses it too.
+    if nvg.get("prompt_abaixado"):
+        nvg_block = (
+            f"\n\nÓCULOS DE VISÃO NOTURNA (modelo exato, abaixado na frente dos olhos, igual à ficha): "
+            f"{nvg['prompt_abaixado']}. NUNCA rebatido para cima, NUNCA tubos em pé sobre o capacete."
+        )
+        if with_nvg_reference and nvg.get("prompt_com_referencia"):
+            nvg_block += f" {nvg['prompt_com_referencia']}."
+    posture = universe.get("postura_cabeca")
+    posture_line = f" {_cap(posture)}." if posture else ""
+    facts = []
+    if context.get("map"):
+        facts.append(f"mapa {context['map']}")
+    if context.get("scenario"):
+        facts.append(f"cenário confirmado {noun}: {context['scenario']}")
+    place = f"\n- Fatos {noun} (a cena deve refletir): {'; '.join(facts)}." if facts else ""
+    winter = f"\n- Inverno: {universe['inverno']}." if where == "inverno" else ""
+    reference = (
+        "\nNo mesmo estilo visual das imagens de referência (linguagem gráfica, tipografia e posição dos logos), "
+        "mas com uma cena NOVA, sem copiar a cena delas."
+        if with_reference
+        else ""
+    )
+    if own_image:
+        reference += (
+            f"\nBASE OBRIGATÓRIA: use a imagem anexada ({own_image}) como base da capa. Mantenha o personagem, "
+            "o traço, o estilo e as cores principais dela; adapte a cena, o mapa e o texto de hoje "
+            "descritos abaixo. Não copie a imagem igual: ela é o ponto de partida."
+        )
+    marca = str(style["marca"]).replace("{plataforma}", platform_name.upper())
+    forbidden = ", ".join([*universe["proibido"], *style["proibido"]])
+    return f"""Thumbnail de YouTube 16:9 (1280x720) para {what} de {game_name} no {platform_name}: fotorrealista, estilo filme de guerra, cena de DIA, com brilho alto e contraste forte.{reference}
+
+COMPOSIÇÃO: {style["composicao"]}.
+
+OPERADOR: {operator}. Arma: {weapon}; {universe["empunhadura"]}. {_cap(universe["anatomia"])}.{posture_line}{nvg_block}
+
+CENA (uma história só, ligada ao papel do soldado):
+- Papel e ação: {copy["cena"]}.
+- Fundo: {landmark}; {style["figuras_fundo"]}.
+- Ambiente: {_by_biome(universe, "ambiente", where)}.{winter}{place}
+- Detalhe: {style["detalhe"]}.
+- Luz: {style["luz"]}.
+
+TEXTO (renderize EXATAMENTE estas palavras, em maiúsculas, sem nenhum outro texto), tipografia: {_cap(TYPE_STYLES["T5"])}, {style["letreiro"]}:
+- letreiro: "{letreiro}"
+
+MARCA: {marca}.
+
+NÃO inclua: {forbidden}."""
+
+
+def _gameplay_prompt(
+    copy: dict[str, str],
+    context: dict,
+    universe_name: str,
+    *,
+    game_name: str,
+    platform_name: str,
+    footer: str,
+    kind: str,
+    with_reference: bool,
+    own_image: str | None,
+) -> str:
+    """Prompt of a non-Arma game (spec 018): gameplay universe only, no soldier, weapon or NVG."""
+    block = load_gameplay_universe(universe_name)
+    layout = LAYOUTS[copy.get("layout") or "L1"]
+    tipo_key = copy.get("tipo") or "T1"
+    if tipo_key == "T4":  # the military stencil does not fit a racing cover
+        tipo_key = "T2"
+    tipo = TYPE_STYLES[tipo_key]
+    selo = copy.get("selo") or SEALS[0]
+    if kind == "live":
+        seal_text = copy["linha3"]
+        noun = "da live"
+    else:
+        seal_text = KIND_SEALS[kind]
+        noun = "do vídeo" if kind == "video" else "do Short"
+        if "AO VIVO" in f"{copy.get('linha1', '')} {copy.get('linha2', '')}".upper():
+            raise ValueError("AO VIVO só pode aparecer na capa de live")
+    texto_position = layout["texto"]
+    if kind == "short":
+        texto_position = (
+            "em duas linhas no terço superior da imagem, empilhadas, sem cobrir o rosto nem a arma"
+        )
+    seed = _digest(copy["cena"])
+    foreground = block["primeiro_plano"][seed % len(block["primeiro_plano"])]
+    climas = block["climas"]
+    weather = str(climas.get(copy.get("clima")) or next(iter(climas.values())))
+    facts = []
+    if context.get("map"):
+        facts.append(f"mapa {context['map']}")
+    if context.get("scenario"):
+        facts.append(f"cenário confirmado {noun}: {context['scenario']}")
+    place = f"\n- Fatos {noun} (a cena deve refletir): {'; '.join(facts)}." if facts else ""
+    reference = (
+        "\nNo mesmo estilo visual das imagens de referência (linguagem gráfica, tipografia e posição dos logos), "
+        "mas com uma cena NOVA, sem copiar a cena delas."
+        if with_reference
+        else ""
+    )
+    if own_image:
+        reference += (
+            f"\nBASE OBRIGATÓRIA: use a imagem anexada ({own_image}) como base da capa. Mantenha o estilo, "
+            "as cores principais e o personagem dela (se houver); adapte a cena, o mapa, o clima e o texto de hoje "
+            "descritos abaixo. Não copie a imagem igual: ela é o ponto de partida."
+        )
+    head_game = f"{game_name} no {platform_name}"
+    if kind == "short":
+        head = f"Capa vertical 9:16 de YouTube Short de {head_game}: fotorrealista e cinematográfica, fotografia de gameplay."
+        composition = f"{block['composicao']}, enquadramento vertical 9:16"
+    else:
+        what = "uma live" if kind == "live" else "um vídeo"
+        head = f"Thumbnail de YouTube 16:9 (1280x720) para {what} de {head_game}: fotorrealista e cinematográfica, fotografia de gameplay."
+        composition = str(block["composicao"])
+    marca = (
+        str(block["marca"])
+        .replace("{plataforma}", platform_name)
+        .replace("{jogo}", game_name.upper())
+    )
+    signature = str(block["assinatura"]).replace("{assinatura}", footer)
+    forbidden = ", ".join(block["proibido"])
+    return f"""{head}{reference}
+
+COMPOSIÇÃO: {composition}.
+
+PROTAGONISTA: {_cap(block["protagonista"])}. {_cap(block["acao"])}.
+
+CENA EM CAMADAS (uma história só, tudo ligado à mesma ação):
+- Primeiro plano: {foreground}.
+- Plano médio (ação): {copy["cena"]}.
+- Ambiente: {block["ambiente"]}.{place}
+- Escala: {block["escala"]}.
+- Hora e clima: {weather}.
+- Luz: {block["luz"]}.
+
+TEXTO (renderize EXATAMENTE estas palavras, em maiúsculas, sem nenhum outro texto), tipografia: {tipo}, só branco ou a cor do material da letra, {texto_position}:
+- linha pequena de abertura: "{copy["linha1"]}"
+- palavra principal ENORME: "{copy["linha2"]}"
+- selo pequeno, {selo}: "{seal_text}"
+
+MARCA: {marca}.
+RODAPÉ: {signature}.
+
+NÃO inclua: {forbidden}."""
+
+
 _SYSTEM = (
     "Você é diretor de arte de thumbnails de live de Arma Reforger (PT-BR). Responda SOMENTE com um objeto JSON "
     "com as chaves cena, clima, linha1, linha2, linha3, sem explicação."
 )
 
 
+def _system_for(game: str, universe_name: str) -> str:
+    """System text of the copy: the Arma one (unchanged) or the game's art director (spec 018)."""
+    if universe_name == ARMA_UNIVERSE:
+        return _SYSTEM
+    return (
+        f"Você é diretor de arte de thumbnails de live de {game} (PT-BR). Responda SOMENTE com um objeto JSON "
+        "com as chaves cena, clima, linha1, linha2, linha3, sem explicação."
+    )
+
+
+def _gameplay_instruction(
+    game: str, universe_name: str, context: dict, avoid: Sequence[dict]
+) -> str:
+    """Copy request of a non-Arma game: its moods and its own scene example, no soldiers."""
+    climas = ", ".join(load_gameplay_universe(universe_name)["climas"])
+    example = _scene_pool(game)[0][1]
+    recent = "; ".join(
+        f"{row.get('linha1', '')} {row.get('linha2', '')} | cena: {str(row.get('cena', ''))[:60]}"
+        for row in avoid[:5]
+    )
+    facts = {k: context.get(k) for k in ("map", "scenario", "campaign", "hook") if context.get(k)}
+    return (
+        "Escreva a ação e a headline da thumbnail de hoje.\n"
+        f"Fatos confirmados da live (não invente outros; a cena deve refletir o mapa e o cenário): "
+        f"{json.dumps(facts, ensure_ascii=False) or '{}'}\n"
+        f"Capas recentes a NÃO repetir (cena e headline): {recent or 'nenhuma'}\n"
+        f"clima: um de [{climas}].\n"
+        f"cena: uma frase com a AÇÃO central de {game} em foco (exemplo de tom: {example}), com um "
+        "destaque claro, sem texto, sem placas legíveis, sem sangue, sem nomes de grupos reais.\n"
+        "linha1: abertura pequena, até 3 palavras. linha2: a palavra principal, 1 ou 2 palavras (o mapa, "
+        "o carro ou o gancho). linha3: AO VIVO. Tudo em maiúsculas, em português do Brasil, gancho, "
+        "pergunta ou convite. Nunca afirme vitória, derrota ou resultado."
+    )
+
+
 def _instruction(context: dict, avoid: Sequence[dict]) -> str:
+    game = _game_name(context)
+    universe_name = resolve_universe(game)
+    if universe_name != ARMA_UNIVERSE:
+        return _gameplay_instruction(game, universe_name, context, avoid)
     climas = ", ".join(load_universe()["climas"])
     recent = "; ".join(
         f"{row.get('linha1', '')} {row.get('linha2', '')} | cena: {str(row.get('cena', ''))[:60]}"
@@ -598,13 +1035,15 @@ async def write_daily_copy(
     """
     reason: str | None = "text LLM unavailable"
     copy: dict[str, str] | None = None
+    game = _game_name(context)
+    universe_name = resolve_universe(game)
     if llm is not None:
         try:
             response = await llm.generate(
                 _instruction(context, avoid),
-                metadata={"system": _SYSTEM, "max_tokens": 500},
+                metadata={"system": _system_for(game, universe_name), "max_tokens": 500},
             )
-            candidate = validate_copy(_parse_json(response))
+            candidate = validate_copy(_parse_json(response), game)
             used = {headline_key(row) for row in avoid} | {
                 _fold(str(row.get("cena", ""))) for row in avoid
             }

@@ -17,6 +17,7 @@ from src.application.ports.providers import ImageGenerationProvider, LLMProvider
 from src.application.ports.secret_provider import SecretProvider
 from src.application.ports.vision_provider import VisionProvider
 from src.infrastructure.ai.anthropic_llm_provider import AnthropicLLMProvider
+from src.infrastructure.ai.cli_text_providers import ClaudeCliTextProvider, CodexCliTextProvider
 from src.infrastructure.ai.fallback import EnsembleVisionJudge, FallbackLLM
 from src.infrastructure.ai.gemini_providers import (
     GeminiImageProvider,
@@ -38,10 +39,17 @@ SECRET_KEY_BY_PROVIDER = {
 }
 
 _TEXT_PROVIDER_CLASSES: dict[str, type] = {
+    "claude-cli": ClaudeCliTextProvider,
+    "codex-cli": CodexCliTextProvider,
     "anthropic": AnthropicLLMProvider,
     "gemini": GeminiLLMProvider,
     "openai": OpenAILLMProvider,
 }
+
+# Text providers that authenticate through a local CLI login (no SecretProvider key).
+_KEYLESS_TEXT_PROVIDERS = frozenset({"claude-cli", "codex-cli"})
+_CLI_BIN_ENV = {"claude-cli": "CLAUDE_CLI_BIN", "codex-cli": "CODEX_CLI_BIN"}
+_CLI_TEXT_MODEL_ENV = {"claude-cli": "CLAUDE_CLI_TEXT_MODEL", "codex-cli": "CODEX_TEXT_MODEL"}
 
 _VISION_PROVIDER_CLASSES: dict[str, type] = {
     "gemini": GeminiVisionProvider,
@@ -54,7 +62,7 @@ _IMAGE_PROVIDER_CLASSES: dict[str, type] = {
     "openai": OpenAIImageProvider,
 }
 
-DEFAULT_TEXT_PROVIDERS = "anthropic,gemini,openai"
+DEFAULT_TEXT_PROVIDERS = "claude-cli,codex-cli,anthropic,gemini,openai"
 DEFAULT_VISION_PROVIDERS = "anthropic,gemini,openai"
 # vidIQ is handled out-of-band by ThumbnailStudio._maybe_build_vidiq_tools()
 # and does not participate in the registry composition
@@ -87,6 +95,15 @@ class ProviderRegistry:
             cls = _TEXT_PROVIDER_CLASSES.get(name)
             if cls is None:
                 logger.debug("provider_registry_unknown_text_provider", name=name)
+                continue
+            if name in _KEYLESS_TEXT_PROVIDERS:
+                cli_provider = cls(
+                    self.secret_provider, binary=self.env.get(_CLI_BIN_ENV[name]) or None
+                )
+                if await cli_provider.is_available():
+                    providers.append(cli_provider)
+                else:
+                    logger.debug("provider_registry_cli_text_unavailable", name=name)
                 continue
             secret_key = SECRET_KEY_BY_PROVIDER[name]
             if await self.secret_provider.exists(secret_key):
@@ -228,6 +245,25 @@ class ProviderRegistry:
                         "model": model,
                     }
                 )
+
+        for name, cls in (
+            ("claude-cli", ClaudeCliTextProvider),
+            ("codex-cli", CodexCliTextProvider),
+        ):
+            cli_provider = cls(
+                self.secret_provider, binary=self.env.get(_CLI_BIN_ENV[name]) or None
+            )
+            cli_available = await cli_provider.is_available()
+            results.append(
+                {
+                    "name": name,
+                    "kind": "text",
+                    "enabled": name in text_names and cli_available,
+                    "key_present": cli_available,
+                    "sdk_importable": cli_available,
+                    "model": self.env.get(_CLI_TEXT_MODEL_ENV[name]),
+                }
+            )
 
         from src.infrastructure.ai.codex_cli_image_provider import CodexCliImageProvider
 

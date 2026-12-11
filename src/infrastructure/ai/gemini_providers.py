@@ -13,8 +13,8 @@ from src.application.ports.secret_provider import SecretProvider
 
 logger = structlog.get_logger(__name__)
 
-DEFAULT_TEXT_MODEL = "gemini-2.5-flash"
-DEFAULT_VISION_MODEL = "gemini-2.5-flash"
+DEFAULT_TEXT_MODEL = "gemini-3.5-flash"
+DEFAULT_VISION_MODEL = "gemini-3.5-flash"
 # NOTE: this default image model name will need to be verified/updated against the
 # live Gemini API by someone running `doctor --probe` once real credentials exist.
 DEFAULT_IMAGE_MODEL = "gemini-2.5-flash-image"

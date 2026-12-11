@@ -228,3 +228,179 @@ proibido:
   - elementos soltos sem relação com a história
   - insígnias, bandeiras ou nomes de grupos reais além da bandeira do Brasil no ombro
   - marca d'água, bordas e interface de jogo
+
+# Estilos opcionais de capa (spec 018, T13). Sem `style` vale tudo acima, como sempre.
+# `estudo_018` é o teste do estilo do estudo (ordem do dono de 2026-12-11): cena de dia, um soldado em
+# destaque, letreiro curto, sem selo e sem barra de marca. O óculos usa `nvg.prompt_abaixado` (o rebatido saiu como tubos em pé).
+estilos:
+  estudo_018:
+    luz: >-
+      dia claro, luz natural do sol, céu visível e azul, cores naturais, brilho alto e contraste forte
+    composicao: >-
+      um soldado em destaque, em primeiro plano, enquadrado da cintura para cima, de três quartos, olhando para
+      a ação; ele ocupa cerca de um terço da imagem e a cena acontece atrás dele. O fuzil é uma peça rígida e
+      reta: coronha, corpo e cano formam UMA linha reta contínua, a coronha encostada no ombro e alinhada com o
+      cano, sem dobra nem degrau; o óculos de visão noturna fica reto e nivelado na frente dos olhos
+    figuras_fundo: >-
+      no máximo 2 figuras ao fundo, desfocadas; sem multidão e sem explosões espalhadas pela imagem
+    detalhe: >-
+      um detalhe pequeno de história, opcional, como uma distância "600M" ou a bandeira do Brasil no ombro
+    letreiro: >-
+      letreiro de 1 a 3 palavras, grande, branco com contorno escuro, no topo, em largura total ou na metade da imagem
+    marca: >-
+      num canto, pequeno, em branco, numa linha só: "{plataforma} | ARMA REFORGER"
+    proibido:
+      - selo ou pílula de qualquer tipo, em qualquer canto
+      - barra de marca no topo
+      - nome do canal
+      - rodapé com assinatura
+      - gradiente ou faixa de cor atrás do letreiro
+      - cena escura, pôr do sol escuro ou luz baixa
+      - multidão e explosões espalhadas pela imagem
+      - coronha torta, dobrada ou desalinhada do cano; fuzil curvado, quebrado ou com peças tortas
+      - óculos de visão noturna torto, inclinado ou com tubos em pé sobre o capacete
+
+# Cena tirada do título (spec 018, T3; prioridade do T14). A PRIMEIRA entrada que casar vence, então a
+# ordem é: papel (quem está na cena) > lugar > hora. Ex.: "noturna" + "luneta" vira atirador, não noite.
+# Sem casamento, vale o banco. Palavras sem acento e sem caixa, por palavra inteira (plural com "s" também casa).
+# `clima` acompanha a cena (chave de `climas`); `cena_dia` é a versão de dia usada no estilo estudo_018.
+cenas_titulo:
+  - palavras: [sniper, luneta, mira, atirador]
+    cena: atirador de precisão deitado com a luneta segura a posição no alto, de olho na linha inimiga
+    clima: dia_destruido
+  - palavras: [piloto]
+    cena: o piloto mantém o helicóptero no ar enquanto o esquadrão desembarca sob fogo
+    clima: dia_destruido
+  - palavras: [helicoptero, heli]
+    cena: helicóptero desembarca o esquadrão no meio do tiroteio
+    clima: dia_destruido
+  - palavras: [tanque, blindado]
+    cena: o esquadrão avança atrás de blindados sob fogo de tanques
+    clima: dia_destruido
+  - palavras: [amazonia, selva]
+    cena: o esquadrão avança pela selva densa, emboscado entre a vegetação
+    clima: dia_destruido
+  - palavras: [texas, fronteira]
+    cena: o esquadrão avança pela cerca da fronteira sob fogo inimigo
+    clima: dia_destruido
+  - palavras: [noite, noturna, noturno]
+    cena: o esquadrão avança na noite, iluminado por clarões de disparo
+    cena_dia: o esquadrão avança em campo aberto, à luz do dia, com a linha de árvores ao fundo
+    clima: noite
+
+# Universos por jogo (spec 018, T3). `arma_reforger: raiz` aponta para as chaves de nível superior
+# deste arquivo (o universo de sempre, com soldado, GPNVG-18 e marca ARMA REFORGER).
+# Os outros são só de gameplay: sem soldado, sem arma, sem GPNVG-18, sem militar.
+universos:
+  arma_reforger: raiz
+  gran_turismo_7:
+    protagonista: >-
+      um carro em destaque, de rua ou de corrida, sem piloto em primeiro plano: o carro é o protagonista
+    composicao: >-
+      foto realista de UM carro em destaque, visto de trás em três quartos ou de lado, em estrada, pista ou
+      cidade, à luz do dia, com cores naturais; como variação, dois carros lado a lado separados pela palavra
+      VS, com uma lista curta de testes em letra pequena
+    acao: o carro em destaque, em movimento, com a estrada ou a pista ao fundo
+    primeiro_plano:
+      - guard-rail e poste de iluminação na beira da estrada, em foco leve
+      - faixa de zebra e pneus na beira da curva, em foco leve
+      - placa de distância da pista, fora de foco e sem texto legível
+      - asfalto liso com marcas de pista, refletindo o céu
+    ambiente: >-
+      estrada, pista de circuito ou rua de cidade, com asfalto, guard-rails e árvores ou prédios ao fundo,
+      sem público nem multidão
+    climas:
+      dia_ensolarado: sol forte, céu azul, sombras nítidas no asfalto e cores naturais
+      dia_nublado: céu nublado, luz difusa e cores naturais, sem sombras duras
+      chuva_de_dia: chuva de dia, asfalto molhado refletindo o céu cinza, cores naturais
+    luz: >-
+      luz do dia como fonte principal (sol ou céu nublado), paleta realista, sem saturação exagerada
+    escala: >-
+      carro nítido em foco, fundo levemente borrado para dar sensação de velocidade, sem poeira exagerada
+    marca: >-
+      no canto superior esquerdo, pequeno e numa linha só, em branco: "PS5" e, ao lado, "GRAN TURISMO 7" em
+      letra pequena, nítido e sem deformar
+    assinatura: >-
+      no rodapé, pequeno, em branco condensado: "{assinatura}"
+    proibido:
+      - soldado
+      - arma
+      - fuzil
+      - GPNVG-18
+      - óculos de visão noturna
+      - militar
+      - capacete militar
+      - explosão
+      - marca ARMA REFORGER
+      - mão estendida para a câmera
+      - rosto à mostra
+      - logos grandes ou empilhados
+      - marca d'água, bordas e interface de jogo (HUD)
+      - cores, gradientes ou respingos coloridos nas letras
+    cenas_titulo:
+      - palavras: [chuva, molhada, molhado]
+        cena: carro na pista molhada de chuva, asfalto refletindo o céu cinza e cores naturais
+      - palavras: [nurburgring, nordschleife]
+        cena: um carro de corrida na curva da Nordschleife, à luz do dia, em alta velocidade
+      - palavras: [drift]
+        cena: um carro derrapando em drift na curva, fumaça de pneu e luz do dia
+      - palavras: [endurance, 24h, 24 horas]
+        cena: um carro de endurance na reta da pista, à luz do dia, com a pista ao fundo
+    cenas_banco:
+      - clima: dia_ensolarado
+        cena: um carro de rua em alta velocidade numa estrada reta, com o asfalto e os guard-rails ao fundo
+      - clima: dia_nublado
+        cena: um carro de corrida na curva do circuito, em alta velocidade, com a zebra e os pneus em primeiro plano
+      - clima: chuva_de_dia
+        cena: um carro de corrida na pista molhada, com o asfalto refletindo o céu cinza
+      - clima: dia_ensolarado
+        cena: dois carros lado a lado na reta de chegada, com a palavra VS entre eles
+    manchetes:
+      - [QUAL É O, "{MAPA}?"]
+      - [VELOCIDADE EM, "{MAPA}"]
+      - [A VOLTA DECISIVA, "{MAPA}"]
+      - [QUEM ACELERA, "MAIS?"]
+      - [QUAL É O, "SEU CARRO?"]
+      - [ESSE CARRO, "VALE?"]
+  neutro:
+    protagonista: >-
+      gameplay do jogo em ação, sem personagem humano em destaque
+    composicao: >-
+      cena de gameplay em primeiro plano em três quartos, com a ação do jogo ao fundo
+    acao: a ação central do jogo, com o cenário em foco
+    primeiro_plano:
+      - elemento de cenário em primeiro plano, iluminado pela luz da cena
+      - detalhe do próprio jogo em primeiro plano, fora de foco
+    ambiente: cenário do próprio jogo, sem elementos de outros jogos
+    climas:
+      padrao: luz e atmosfera do próprio jogo, sem clima forçado
+    cenas_banco:
+      - clima: padrao
+        cena: a ação central do próprio jogo em primeiro plano, com um destaque claro e o cenário ao fundo
+      - clima: padrao
+        cena: um detalhe do próprio jogo em destaque, com a ação acontecendo ao fundo
+    manchetes:
+      - [A MELHOR JOGADA, "{MAPA}"]
+      - [QUEM SEGURA, "{MAPA}?"]
+      - [A MELHOR JOGADA, HOJE]
+    luz: uma fonte de luz dominante e coerente com a cena, paleta realista, sem saturação exagerada
+    escala: ação e movimento do próprio jogo, em enquadramento de gameplay
+    marca: >-
+      no topo à esquerda, pequeno e numa linha só, em branco: "{plataforma} | {jogo}", nítido e sem deformar
+    assinatura: >-
+      no rodapé, pequeno, em branco condensado: "{assinatura}"
+    proibido:
+      - soldado
+      - arma
+      - fuzil
+      - GPNVG-18
+      - óculos de visão noturna
+      - militar
+      - capacete militar
+      - explosão
+      - marca ARMA REFORGER
+      - mão estendida para a câmera
+      - rosto à mostra
+      - logos grandes ou empilhados
+      - marca d'água, bordas e interface de jogo (HUD)
+      - cores, gradientes ou respingos coloridos nas letras

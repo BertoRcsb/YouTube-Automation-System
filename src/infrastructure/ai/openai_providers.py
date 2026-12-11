@@ -15,8 +15,8 @@ from src.application.ports.secret_provider import SecretProvider
 
 logger = structlog.get_logger(__name__)
 
-DEFAULT_TEXT_MODEL = "gpt-5"
-DEFAULT_VISION_MODEL = "gpt-5"
+DEFAULT_TEXT_MODEL = "gpt-5.4-mini"
+DEFAULT_VISION_MODEL = "gpt-5.4-mini"
 DEFAULT_IMAGE_MODEL = "gpt-image-1"
 DEFAULT_IMAGE_SIZE = "1536x1024"
 

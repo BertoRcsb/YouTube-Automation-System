@@ -1152,3 +1152,250 @@ async def test_letreiros_do_banco_nao_repetem_no_lote(tmp_path: Path):
         assert prompt_md.count("## Prompt") == 1
         copies[vid] = (copy["linha1"], copy["linha2"])
     assert copies["a"] != copies["b"]
+
+
+async def test_prepare_one_gt7_sem_gpnvg_e_cena_do_titulo(tmp_path: Path):
+    """Spec 018 (T4): GT7 takes its own universe, the title's scene and no GPNVG-18 reference."""
+    nvg = tmp_path / "reference_assets" / "nvg_gpnvg18"
+    nvg.mkdir(parents=True)
+    (nvg / "sheet.png").write_bytes(_png(42))
+
+    async def run(video_id: str, title: str, game: str):
+        return await _prepare_one(
+            video=_video_meta(video_id, title=title),
+            before_style="manual_out30",
+            previous=_png(900, (80, 45)),
+            storage=tmp_path,
+            root=tmp_path / "pk",
+            providers=[],
+            channel_id="UC",
+            game=game,
+            platform="PS5",
+            avoid=[],
+            recent_hashes=[],
+        )
+
+    await run("gt7", "Gran Turismo 7: chuva na Nordschleife", "Gran Turismo 7")
+    gt7 = (tmp_path / "cover_inbox" / "gt7" / "prompt.md").read_text(encoding="utf-8")
+    body = gt7.split("NÃO inclua:")[0]
+    assert "GRAN TURISMO 7" in gt7 and "carro na pista molhada de chuva" in body
+    assert "GPNVG" not in body and "soldado" not in body.lower()
+    assert not (tmp_path / "cover_inbox" / "gt7" / "referencia.png").exists()
+
+    await run("arma", "Arma Reforger: operação ao vivo", "Arma Reforger")
+    arma = (tmp_path / "cover_inbox" / "arma" / "prompt.md").read_text(encoding="utf-8")
+    assert "GPNVG-18" in arma and "ARMA REFORGER" in arma
+    assert (tmp_path / "cover_inbox" / "arma" / "referencia.png").is_file()
+
+
+# --- letreiro curto, --videos e --estilo (spec 018, T14 e T15) ------------------------
+
+
+def test_short_headline_papel_lugar_pergunta_e_banco():
+    game = "Arma Reforger"
+    short = flow_module.short_headline
+    assert short(
+        "Arma Reforger: Operação noturna numa base: na luneta com visão noturna, você atiraria?", game
+    ) == "SNIPER"
+    assert short("Arma Reforger: tanques na vila", game) == "BLINDADO"
+    assert short("Arma Reforger: helicóptero de transporte", game) == "HELICÓPTERO"
+    assert short("Arma Reforger: Selva da Amazônia noturna", game) == "AMAZÔNIA"
+    assert short("Arma Reforger: Você aguentaria?", game) == "VOCÊ AGUENTARIA?"
+    assert short("Arma Reforger: Operação Relâmpago PS5", game) == "OPERAÇÃO RELÂMPAGO"
+    assert short("Arma Reforger", game) is None
+
+
+async def test_video_ids_prepara_os_pedidos_mesmo_no_padrao(tmp_path: Path):
+    doc = _audit_doc(
+        ("v1", _row("v1", views=5, style=STYLE_VERSION)),
+        ("v2", _row("v2", views=50)),
+    )
+    title = "Arma Reforger: Operação no Texas ao vivo"
+    videos = {"v1": _video_meta("v1", title=title), "v2": _video_meta("v2", title=title)}
+
+    result = await prepare_covers(
+        tmp_path,
+        audit_doc=doc,
+        videos_by_id=videos,
+        providers=[FakeProvider()],
+        fetch_cover=lambda video: _png(5),
+        channel_id="UC",
+        out_dir=tmp_path / "pk",
+        auto_generate=False,
+        video_ids=["v1"],
+    )
+
+    assert result["quantidade_pedida"] == 1
+    assert (tmp_path / "cover_inbox" / "v1" / "prompt.md").is_file()
+    assert not (tmp_path / "cover_inbox" / "v2").exists()
+    assert [row["video_id"] for row in result["falhas"]] == ["v1"]
+    assert "aguardando a imagem do Gemini" in result["falhas"][0]["motivo"]
+
+
+async def test_video_ids_mantem_os_filtros_de_jogo_e_de_short(tmp_path: Path):
+    doc = _audit_doc(("a", _row("a")), ("s1", _row("s1", fmt="short")))
+    videos = {
+        "a": _video_meta("a", title="Gran Turismo 7: chuva na Nordschleife"),
+        "s1": _video_meta("s1", fmt="short", title="Arma Reforger: corte"),
+    }
+
+    result = await prepare_covers(
+        tmp_path,
+        audit_doc=doc,
+        videos_by_id=videos,
+        providers=[FakeProvider()],
+        fetch_cover=lambda video: _png(5),
+        channel_id="UC",
+        out_dir=tmp_path / "pk",
+        auto_generate=False,
+        video_ids=["a", "s1"],
+    )
+
+    assert result["pacotes"] == []
+    motivos = {row["video_id"]: row["motivo"] for row in result["falhas"]}
+    assert motivos["a"] == flow_module.OUTRO_JOGO_MOTIVO
+    assert "s1" in motivos and not (tmp_path / "cover_inbox" / "s1").exists()
+
+
+async def test_estilo_estudo_gera_pacote_com_style_version_e_pattern(tmp_path: Path):
+    _inbox_video(tmp_path, "v1", _png(10, (1600, 900)))
+    title = "Arma Reforger: Operação noturna numa base: na luneta com visão noturna, você atiraria?"
+
+    result = await prepare_covers(
+        tmp_path,
+        audit_doc=_audit_doc(("v1", _row("v1", views=5))),
+        videos_by_id={"v1": _video_meta("v1", title=title)},
+        providers=[],
+        fetch_cover=lambda video: _png(5),
+        channel_id="UC",
+        out_dir=tmp_path / "pk",
+        video_ids=["v1"],
+        style="estudo_018",
+    )
+
+    assert result["status"] == "PREPARADO", result
+    body = json.loads(Path(result["pacotes"][0]["package_path"]).read_text(encoding="utf-8"))
+    assert body["style_version"] == "estudo_018"
+    assert body["pattern_id"] == "cover:estudo_018"
+    assert "cena de DIA" in body["prompt"] and 'letreiro: "SNIPER"' in body["prompt"]
+    context = json.loads((tmp_path / "pk" / "v1" / "inbox.json").read_text(encoding="utf-8"))
+    assert context["style"] == "estudo_018"
+    assert context["copy"]["linha1"] == "" and context["copy"]["linha2"] == "SNIPER"
+    assert context["copy"]["clima"] == "dia_destruido"
+
+
+async def test_padrao_sem_estilo_nao_marca_pattern_nem_muda_style_version(tmp_path: Path):
+    _inbox_video(tmp_path, "v1", _png(10, (1600, 900)))
+    result = await prepare_covers(
+        tmp_path,
+        audit_doc=_audit_doc(("v1", _row("v1", views=5))),
+        videos_by_id={"v1": _video_meta("v1", title="Arma Reforger: Operação no Texas ao vivo")},
+        providers=[],
+        fetch_cover=lambda video: _png(5),
+        channel_id="UC",
+        out_dir=tmp_path / "pk",
+    )
+
+    body = json.loads(Path(result["pacotes"][0]["package_path"]).read_text(encoding="utf-8"))
+    assert body["style_version"] == STYLE_VERSION
+    assert "pattern_id" not in body
+
+
+async def test_estilo_desconhecido_levanta_antes_de_qualquer_escrita(tmp_path: Path):
+    with pytest.raises(ValueError, match="unknown cover style"):
+        await prepare_covers(
+            tmp_path,
+            audit_doc=_audit_doc(("v1", _row("v1"))),
+            videos_by_id={"v1": _video_meta("v1")},
+            providers=[],
+            fetch_cover=lambda video: _png(5),
+            channel_id="UC",
+            out_dir=tmp_path / "pk",
+            style="estilo_inexistente",
+        )
+    assert not (tmp_path / "pk").exists()
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("ARMA REFORGER PS5: O CAOS REALISTA NO SERVIDOR BRASILEIRO! (Gameplay PT-BR)", "CAOS!"),
+        ("Corte - Gameplay na live , combate com apoio de artilharia e aéreo . Arma reforger", "ARTILHARIA"),
+        ("ACERTARAM DOIS E O COMBATE VIROU GUERRILHA! Arma Reforger PS5 Gameplay", "GUERRILHA!"),
+        ("Operação Pôr do Sol: Tática e Ação Intensa no ARMA Reforger MILSIM", "PÔR DO SOL"),
+    ],
+)
+def test_short_headline_prefere_um_fato_do_titulo(title, expected):
+    from src.application.services.daily_cover_flow import short_headline
+
+    assert short_headline(title, "Arma Reforger") == expected
+
+
+async def test_preparar_capas_sem_estilo_usa_o_estilo_do_perfil(tmp_path: Path, monkeypatch):
+    """Spec 018 (T16): sem --estilo, prepare_covers usa thumbnail.estilo do perfil (Arma Reforger)."""
+    import yaml
+
+    from src.application.services import channel_profile
+
+    root = Path(__file__).resolve().parents[2]
+    data = yaml.safe_load((root / "config/channels/berto-rcsb-plays.yaml").read_text(encoding="utf-8"))
+    data["thumbnail"]["estilo"] = "estudo_018"
+    profile = tmp_path / "perfil-estudo.yaml"
+    profile.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    monkeypatch.setenv("CHANNEL_PROFILE", str(profile))
+    channel_profile._load_cached.cache_clear()
+
+    _inbox_video(tmp_path, "v1", _png(10, (1600, 900)))
+    title = "Arma Reforger: Operação noturna numa base: na luneta com visão noturna, você atiraria?"
+    result = await prepare_covers(
+        tmp_path,
+        audit_doc=_audit_doc(("v1", _row("v1", views=5))),
+        videos_by_id={"v1": _video_meta("v1", title=title)},
+        providers=[],
+        fetch_cover=lambda video: _png(5),
+        channel_id="UC",
+        out_dir=tmp_path / "pk",
+        video_ids=["v1"],
+    )
+
+    assert result["status"] == "PREPARADO", result
+    body = json.loads(Path(result["pacotes"][0]["package_path"]).read_text(encoding="utf-8"))
+    assert body["style_version"] == "estudo_018" and body["pattern_id"] == "cover:estudo_018"
+    assert "cena de DIA" in body["prompt"]
+
+
+async def test_prepare_covers_sem_pacote_e_so_aguardando_o_gemini_nao_e_falha(tmp_path: Path):
+    doc = _audit_doc(("arma", _row("arma")))
+    videos = {"arma": _video_meta("arma", title="Arma Reforger PS5: patrulha na neve")}
+
+    result = await prepare_covers(
+        tmp_path,
+        audit_doc=doc,
+        videos_by_id=videos,
+        providers=[FakeProvider()],
+        fetch_cover=lambda video: _png(5),
+        channel_id="UC",
+        out_dir=tmp_path / "pk",
+        auto_generate=False,
+    )
+
+    assert result["status"] == "AGUARDANDO_GEMINI"
+    assert result["pacotes"] == []
+
+
+async def test_prepare_covers_erro_de_geracao_continua_falhou(tmp_path: Path):
+    doc = _audit_doc(("arma", _row("arma")))
+    videos = {"arma": _video_meta("arma", title="Arma Reforger PS5: patrulha na neve")}
+
+    result = await prepare_covers(
+        tmp_path,
+        audit_doc=doc,
+        videos_by_id=videos,
+        providers=[FakeProvider(fail=True)],
+        fetch_cover=lambda video: _png(5),
+        channel_id="UC",
+        out_dir=tmp_path / "pk",
+        auto_generate=True,
+    )
+
+    assert result["status"] == "FALHOU"

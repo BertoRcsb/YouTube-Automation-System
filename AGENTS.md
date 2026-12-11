@@ -75,7 +75,10 @@ Quando a pessoa disser **configurar** (ou quando `<py> configurar` mostrar ✗):
 | `aplicar capas` | `<py> daily 'aplicar capas'` | **Sim**: só os pacotes de capa preparados |
 | `melhorar o canal --sombra` | `<py> daily 'melhorar o canal' --sombra` | Não (só prepara e relata) |
 | `melhorar o canal` | `<py> daily 'melhorar o canal'` | **Sim**: só dentro da ordem permanente |
-| `estudar o mercado` | `<py> daily 'estudar o mercado'` | Não (só leitura: outliers do nicho, capas e padrões candidatos) |
+| `estudar o mercado` | `<py> daily 'estudar o mercado'` | Não (só leitura: Arma e GT7, outliers pela mediana de cada canal de `storage/market/channels.json`, capas e padrões candidatos) |
+| `medir alcance` | `<py> daily 'medir alcance'` | Não (só leitura: impressões e CTR pela YouTube Reporting API; cria o job de relatório uma vez) |
+| `diagnosticar ia` | `<py> daily 'diagnosticar ia'` | Não (só leitura: uma frase curta a cada IA de texto e `is_available` das de imagem; grava `storage/improvement/health/`; nunca mostra chaves) |
+| `desfazer capa <id>` | `<py> daily 'desfazer capa <id>'` | **Sim**: devolve só a capa antiga guardada daquele vídeo |
 | `preparar otimização do vídeo <id>` | `<py> daily 'preparar otimização do vídeo <id>'` | Não (local, pacote `READY_FOR_REVIEW`) |
 | `aplicar otimização do vídeo <id>` | `<py> daily 'aplicar otimização do vídeo <id>'` | **Sim**: só o pacote preparado e revisado |
 | `autorizar melhoria contínua` | `<py> daily 'autorizar melhoria contínua' --confirmo-limites` | Não (grava a ordem permanente com os limites) |
@@ -98,6 +101,8 @@ Regras dessas frases:
   deve conferir no dia seguinte (veja o guia, parte 6).
 - `autorizar melhoria contínua`: só rode quando a pessoa disser essa frase na mensagem atual. Antes, rode sem a flag para ler os limites em voz alta (escopo, tetos, validade, modo sombra), pergunte "posso gravar?" e só depois rode com `--confirmo-limites`. Nunca por conta própria.
 - `aplicar otimização do vídeo` só roda quando a pessoa disser essa frase na mensagem atual.
+- `desfazer capa` só roda quando a pessoa disser essa frase na mensagem atual.
+- `preparar a live --primeira-linha "<frase>"` escreve a 1ª linha da descrição; sem ela, vale o título do dono, depois o cenário. Provedores de texto sem chave (`claude-cli`, `codex-cli`) vêm antes das APIs em `AI_TEXT_PROVIDERS`. Capa do GT7 nunca leva soldado nem GPNVG-18 (spec 018).
 - `aplicar capas` e `melhorar o canal` (sem `--sombra`) só podem ser rodados na mensagem
   atual da pessoa dona do canal ou por tarefa agendada coberta pela ordem permanente da
   spec 017. Nenhuma ordem nova autoriza mexer em visibilidade, exclusão, comentários,

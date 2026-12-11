@@ -10,6 +10,7 @@ from pathlib import Path
 
 from src.application.services.learned_patterns import SAO_PAULO, LearnedPatterns
 from src.application.services.market_study import market_hints, study_market
+from src.infrastructure.vidiq.credit_guard import CreditBudgetGuard, CreditPolicy
 from src.infrastructure.vidiq.credit_ledger import CreditLedger
 
 GEN = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
@@ -81,13 +82,28 @@ def _patterns(tmp_path: Path) -> LearnedPatterns:
     return LearnedPatterns(tmp_path / "learned_patterns.yaml", clock=lambda: NOW_SP)
 
 
-def _credits(tmp_path: Path, *, monthly: int = 100, daily: int = 10) -> CreditLedger:
-    return CreditLedger(
+def _guard(tmp_path: Path, *, monthly: int = 100, daily: int = 10, allow: bool = True):
+    """Guard como o do comando: VIDIQ_CREDITS (allow) e ledger persistente com tetos."""
+    ledger = CreditLedger(
         tmp_path / "credits.json",
         monthly_cap=monthly,
         daily_cap=daily,
         clock=lambda: NOW_SP,
     )
+    return CreditBudgetGuard(
+        policy=CreditPolicy(allow_credit_usage=allow),
+        persistent_ledger=ledger,
+    )
+
+
+def _fake(calls, resposta=None, erro=None):
+    async def call():
+        calls.append(1)
+        if erro is not None:
+            raise erro
+        return resposta if resposta is not None else {"ok": True}
+
+    return call
 
 
 def _run(tmp_path, refs, **kwargs):
@@ -196,37 +212,80 @@ async def test_id_repetido_nao_duplica(tmp_path):
     assert ids.count("mercado:titulo_com_pergunta") == 1
 
 
-async def test_vidiq_so_e_chamado_com_credito_e_registra_gasto(tmp_path):
+async def test_vidiq_so_e_chamado_com_credito_e_cobra_o_custo_da_tool(tmp_path):
     calls = []
+    guard = _guard(tmp_path, monthly=100, daily=10)
 
-    async def vidiq():
-        calls.append(1)
-        return {"ok": True, "tool": "fake"}
-
-    ledger = _credits(tmp_path, monthly=100, daily=10)
-
-    await _run(tmp_path, _pergunta_market(), vidiq=vidiq, credits=ledger, vidiq_cost=2)
+    await _run(
+        tmp_path, _pergunta_market(), vidiq={"outliers": _fake(calls, {"ok": True})}, guard=guard
+    )
 
     assert len(calls) == 1
-    assert ledger.remaining_month() == 98
-    assert _saved(tmp_path)["vidiq"] == {"ok": True, "tool": "fake"}
+    assert guard.persistent_ledger.remaining_month() == 95
+    saved = _saved(tmp_path)["vidiq"]
+    assert saved["status"] == "OK"
+    assert saved["tools"]["outliers"]["custo"] == 5.0
+    assert saved["tools"]["outliers"]["resultado"] == {"ok": True}
+
+
+async def test_cada_tool_paga_o_proprio_custo_e_teto_diario_recusa_a_que_passa(tmp_path):
+    calls_out, calls_trend, calls_kw = [], [], []
+    guard = _guard(tmp_path, monthly=100, daily=10)
+    vidiq = {
+        "outliers": _fake(calls_out),
+        "trending": _fake(calls_trend),
+        "keyword_research": _fake(calls_kw),
+    }
+
+    await _run(tmp_path, _pergunta_market(), vidiq=vidiq, guard=guard)
+
+    assert len(calls_out) == 1
+    assert len(calls_trend) == 1
+    assert calls_kw == []  # 5 + 5 = 10 = teto diário; a terceira tool nem roda
+    tools = _saved(tmp_path)["vidiq"]["tools"]
+    assert tools["keyword_research"]["status"] == "SEM_CREDITO_OU_DESLIGADO"
+    assert guard.persistent_ledger.remaining_month() == 90
+    assert guard.persistent_ledger.remaining_today() == 0
 
 
 async def test_vidiq_nao_e_chamado_sem_credito(tmp_path):
     calls = []
+    guard = _guard(tmp_path, monthly=1, daily=1)
 
-    async def vidiq():
-        calls.append(1)
-        return {"ok": True}
-
-    ledger = _credits(tmp_path, monthly=1, daily=1)
-
-    result = await _run(tmp_path, _pergunta_market(), vidiq=vidiq, credits=ledger, vidiq_cost=2)
+    result = await _run(tmp_path, _pergunta_market(), vidiq={"outliers": _fake(calls)}, guard=guard)
 
     assert calls == []
     assert result["status"] == "ESTUDADO"
     assert _saved(tmp_path)["vidiq"]["status"] == "SEM_CREDITO_OU_DESLIGADO"
-    assert ledger.remaining_month() == 1
+    assert guard.persistent_ledger.remaining_month() == 1
+
+
+async def test_vidiq_com_allow_desligado_nao_chama_nada(tmp_path):
+    calls = []
+    guard = _guard(tmp_path, allow=False)
+
+    await _run(tmp_path, _pergunta_market(), vidiq={"outliers": _fake(calls)}, guard=guard)
+
+    assert calls == []
+    assert _saved(tmp_path)["vidiq"]["status"] == "SEM_CREDITO_OU_DESLIGADO"
+    assert guard.persistent_ledger.remaining_month() == 100
+
+
+async def test_not_enough_credits_na_resposta_conta_como_sem_credito(tmp_path):
+    calls = []
+    guard = _guard(tmp_path, monthly=100, daily=10)
+    resposta = {"error": "Not enough credits to run this tool"}
+
+    result = await _run(
+        tmp_path, _pergunta_market(), vidiq={"outliers": _fake(calls, resposta)}, guard=guard
+    )
+
+    assert len(calls) == 1
+    assert result["status"] == "ESTUDADO"
+    saved = _saved(tmp_path)["vidiq"]
+    assert saved["status"] == "SEM_CREDITO_OU_DESLIGADO"
+    assert saved["tools"]["outliers"]["motivo"] == "Not enough credits"
+    assert guard.persistent_ledger.remaining_month() == 100
 
 
 async def test_vidiq_desligado_quando_nao_pedido(tmp_path):
@@ -236,16 +295,38 @@ async def test_vidiq_desligado_quando_nao_pedido(tmp_path):
 
 
 async def test_erro_do_vidiq_nao_derruba_o_estudo(tmp_path):
+    guard = _guard(tmp_path, monthly=100, daily=10)
+
     async def vidiq():
         raise RuntimeError("boom")
 
-    ledger = _credits(tmp_path, monthly=100, daily=10)
-
-    result = await _run(tmp_path, _pergunta_market(), vidiq=vidiq, credits=ledger, vidiq_cost=2)
+    result = await _run(tmp_path, _pergunta_market(), vidiq={"outliers": vidiq}, guard=guard)
 
     assert result["status"] == "ESTUDADO"
-    assert _saved(tmp_path)["vidiq"] == {"status": "ERRO", "motivo": "RuntimeError"}
-    assert ledger.remaining_month() == 100
+    assert _saved(tmp_path)["vidiq"]["tools"]["outliers"] == {
+        "status": "ERRO",
+        "motivo": "RuntimeError",
+    }
+    assert guard.persistent_ledger.remaining_month() == 100
+
+
+async def test_tool_sem_custo_conhecido_nao_e_cobrada_como_zero(tmp_path):
+    calls = []
+    guard = _guard(tmp_path, monthly=100, daily=10)
+
+    await _run(tmp_path, _pergunta_market(), vidiq={"desconhecida": _fake(calls)}, guard=guard)
+
+    assert calls == []
+    assert _saved(tmp_path)["vidiq"]["tools"]["desconhecida"]["status"] == "ERRO"
+    assert guard.persistent_ledger.remaining_month() == 100
+
+
+async def test_arquivo_por_jogo_nao_entra_nas_dicas_do_dia(tmp_path):
+    refs = _pergunta_market()
+    await _run(tmp_path, refs, file_stem="2026-12-11-gran_turismo_7")
+    market_dir = tmp_path / "storage" / "market"
+    assert (market_dir / "2026-12-11-gran_turismo_7.json").exists()
+    assert market_hints(tmp_path / "storage") == ""
 
 
 async def test_arquivo_do_dia_e_gravado_com_os_campos(tmp_path):

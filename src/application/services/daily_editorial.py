@@ -61,6 +61,35 @@ def pick_own_videos(own_history: Sequence[dict], game: str, *, limit: int = 6) -
     return chosen
 
 
+def live_opening_line(
+    *,
+    primeira_linha: str = "",
+    owner_title: str = "",
+    scenario: str = "",
+    platform: str = "",
+) -> str:
+    """Primeira linha escolhida pelo dono, ou "" para manter a frase de hoje.
+
+    Ordem: `--primeira-linha` exata; título do dono sem o sufixo após o último " | ";
+    cenário do dia. Sem nenhum deles, devolve "" (o chamador usa a frase padrão).
+    """
+    exact = str(primeira_linha or "")
+    if exact.strip():
+        return exact.strip()
+    on_platform = f" ao vivo no {platform}!" if platform else " ao vivo!"
+    title = " ".join(str(owner_title or "").split())
+    if title:
+        head = title.rsplit(" | ", 1)[0].strip() if " | " in title else title
+        if not head.endswith((".", "!", "?", "…")):
+            head += "."
+        suffix = on_platform.replace(" ao vivo", " Ao vivo", 1)
+        return f"{head}{suffix}"
+    cenario = " ".join(str(scenario or "").split()).rstrip(". ")
+    if cenario:
+        return f"{cenario[0].upper()}{cenario[1:]},{on_platform}"
+    return ""
+
+
 def build_editorial_description(
     *,
     display_game: str,
@@ -77,13 +106,14 @@ def build_editorial_description(
     channel_id: str,
     community_call: str,
     limit: int = 5_000,
+    opening_line: str = "",
 ) -> str:
     where = " ".join(part for part in (display_game, f"no {platform}" if platform else "") if part)
     facts = [f"Mapa confirmado: {map_name}." if map_name else "",
              f"Campanha desta sessão: {campaign}." if campaign else "",
              f"Modo confirmado: {mode}." if mode else "",
              f"Servidor: {server}." if server else ""]
-    opening = [f"Vem acompanhar {where} ao vivo!"]
+    opening = [opening_line or f"Vem acompanhar {where} ao vivo!"]
     if hook:
         opening.append(hook if hook.endswith(("?", "!", ".")) else hook + ".")
     if any(facts):

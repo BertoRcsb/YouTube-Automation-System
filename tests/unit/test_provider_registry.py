@@ -9,6 +9,7 @@ import pytest
 
 from src.application.ports.providers import GeneratedImage
 from src.infrastructure.ai.anthropic_llm_provider import AnthropicLLMProvider
+from src.infrastructure.ai.cli_text_providers import ClaudeCliTextProvider, CodexCliTextProvider
 from src.infrastructure.ai.fallback import EnsembleVisionJudge, FallbackLLM
 from src.infrastructure.ai.gemini_providers import GeminiImageProvider
 from src.infrastructure.ai.openai_providers import OpenAIImageProvider, OpenAILLMProvider
@@ -283,3 +284,68 @@ async def test_refiner_is_codex_when_available_and_can_be_disabled(monkeypatch):
 
     assert on is not None and on.name == "codex"
     assert off is None
+
+
+# ---------------------------------------------------------------------------
+# CLI text providers (claude-cli / codex-cli): no key, present only when available
+# ---------------------------------------------------------------------------
+
+
+def _patch_cli_available(monkeypatch, value: bool) -> None:
+    async def _available(self) -> bool:
+        return value
+
+    for cls in (ClaudeCliTextProvider, CodexCliTextProvider):
+        monkeypatch.setattr(cls, "is_available", _available)
+
+
+@pytest.mark.asyncio
+async def test_claude_cli_enters_without_key_when_available(monkeypatch):
+    _patch_cli_available(monkeypatch, True)
+    registry = ProviderRegistry(_FakeSecretProvider(), env={"AI_TEXT_PROVIDERS": "claude-cli"})
+    providers = await registry.text_providers()
+    assert [type(p) for p in providers] == [ClaudeCliTextProvider]
+
+
+@pytest.mark.asyncio
+async def test_codex_cli_enters_without_key_when_available(monkeypatch):
+    _patch_cli_available(monkeypatch, True)
+    registry = ProviderRegistry(_FakeSecretProvider(), env={"AI_TEXT_PROVIDERS": "codex-cli"})
+    providers = await registry.text_providers()
+    assert [type(p) for p in providers] == [CodexCliTextProvider]
+
+
+@pytest.mark.asyncio
+async def test_cli_text_provider_out_of_service_is_not_listed(monkeypatch):
+    _patch_cli_available(monkeypatch, False)
+    registry = ProviderRegistry(
+        _FakeSecretProvider({"anthropic_api_key"}),
+        env={"AI_TEXT_PROVIDERS": "claude-cli,codex-cli,anthropic"},
+    )
+    providers = await registry.text_providers()
+    assert [type(p) for p in providers] == [AnthropicLLMProvider]
+
+
+@pytest.mark.asyncio
+async def test_default_text_order_puts_cli_providers_first(monkeypatch):
+    _patch_cli_available(monkeypatch, True)
+    registry = ProviderRegistry(_FakeSecretProvider({"anthropic_api_key"}), env={})
+    providers = await registry.text_providers()
+    assert [type(p) for p in providers] == [
+        ClaudeCliTextProvider,
+        CodexCliTextProvider,
+        AnthropicLLMProvider,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_describe_lists_cli_text_providers(monkeypatch):
+    _patch_cli_available(monkeypatch, False)
+    registry = ProviderRegistry(_FakeSecretProvider(), env={})
+    rows = {(r["name"], r["kind"]): r for r in await registry.describe()}
+    assert rows[("claude-cli", "text")]["enabled"] is False
+    assert rows[("codex-cli", "text")]["enabled"] is False
+    _patch_cli_available(monkeypatch, True)
+    rows = {(r["name"], r["kind"]): r for r in await registry.describe()}
+    assert rows[("claude-cli", "text")]["enabled"] is True
+    assert rows[("codex-cli", "text")]["enabled"] is True

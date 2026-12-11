@@ -32,6 +32,7 @@ os.environ["CHANNEL_PROFILE"] = str(
 # Tests never spawn the real Codex CLI (it would generate images on the owner's ChatGPT
 # quota). Provider tests pass `binary=` explicitly or patch `is_available`/`subprocess`.
 os.environ["CODEX_CLI_BIN"] = "codex-disabled-in-tests"
+os.environ["CLAUDE_CLI_BIN"] = "claude-disabled-in-tests"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -158,8 +159,15 @@ def _improvement_offline(monkeypatch, tmp_path_factory):
     def no_fetch(_url):
         raise RuntimeError("rede desligada nos testes")
 
+    def no_vidiq_client(*_args, **_kwargs):
+        raise RuntimeError("vidIQ desligado nos testes")
+
     monkeypatch.setattr(improvement_commands, "METRICS_SOURCE_FACTORY", no_network)
     monkeypatch.setattr(improvement_commands, "RESEARCH_COLLECTOR", no_network)
+    monkeypatch.setattr(improvement_commands, "CHANNEL_SERVICE_FACTORY", no_network)
+    monkeypatch.setattr(improvement_commands, "REPORTING_CLIENT_FACTORY", no_network)
+    monkeypatch.setattr(improvement_commands, "AI_DIAGNOSE_REGISTRY_FACTORY", no_network)
+    monkeypatch.setattr(improvement_commands, "VIDIQ_CLIENT_FACTORY", no_vidiq_client)
     monkeypatch.setattr(improvement_commands, "THUMB_FETCHER", no_fetch)
     monkeypatch.setattr(
         improvement_commands,

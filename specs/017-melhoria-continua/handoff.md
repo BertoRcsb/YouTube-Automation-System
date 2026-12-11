@@ -93,5 +93,15 @@ Data: 2026-12-11 · Estado: **lotes 0 a 2 e partes dos lotes 3 a 6 implementados
 - **Pendente (do dono):** gerar as 4 capas no app do Gemini; `aplicar capas` (W1bMkC5y3t0); `autorizar melhoria contínua`; `hermes model`; decidir `prompt_epico` na capa da live; "pode commitar".
 - **Fora deste lote:** termos de busca, tráfego e retenção do Analytics nos ledgers; `medir redes` com 7 e 28 dias; vidIQ dentro da rotina (o estudo aceita a chamada, mas a rotina ainda não passa o cliente).
 
+## Adendo 2026-12-11 (fim da manhã): Hermes conectado ao Claude
+- **Feito:** o Hermes usa a Anthropic com o token de assinatura (`claude setup-token`), na conta Claude do dono, aprovada por ele. Modelo `claude-sonnet-5-5`, raciocínio `medium`. Teste `hermes -z` respondeu e listou as skills `canal-melhoria-diaria` e `capas-que-funcionam`.
+- **Lições de operação do Hermes:**
+  - O login é um programa separado do Claude Code: o Hermes não é uma skill e precisa do seu próprio login.
+  - Use um token próprio (`claude setup-token`) em vez de "pegar emprestado" `~/.claude/.credentials.json`, porque os refresh tokens giram e um programa pode deslogar o outro.
+  - No menu do `hermes model`, a opção Anthropic fica acima do que cabe na tela: suba com ↑.
+  - Token colado cortado (sem `sk-ant-oat01-`) vira `ANTHROPIC_TOKEN` em `~/.hermes/.env` e dá 401 `invalid x-api-key`. Confira o formato sem mostrar o valor.
+  - O pool de credenciais tenta a OAuth (`hermes_pkce`) primeiro. O token cortado foi removido com `hermes auth remove anthropic <id>` (limpa o `.env` e suprime a variável); sobra só a OAuth.
+- **Pendente:** tarefa semanal com agente (resumo do aprendizado), só com OK do dono.
+
 ## Prompt de retomada
 "Retome specs/017-melhoria-continua/handoff.md: lotes 0–7 prontos; pendências do dono no último adendo; próximos: Analytics (busca, tráfego e retenção) nos ledgers, `medir redes` 7/28 dias e vidIQ na rotina; commit só com 'pode commitar'."

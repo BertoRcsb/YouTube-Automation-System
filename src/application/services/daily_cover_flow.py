@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 from PIL import Image
 
 from src.application.services import daily_art, daily_epic_prompt, daily_thumbnail_ledger
+from src.application.services.channel_profile import load_channel_profile
 from src.application.services.daily_cover_audit import STYLE_VERSION, CoverAudit
 from src.application.services.daily_media_limits import SHORT_MAX
 from src.application.services.daily_title import is_live_title
@@ -68,6 +69,7 @@ INBOX_STEPS = (
 )
 QUOTA_MARK = "CodexQuotaError"
 RefineFn = Callable[[bytes], Awaitable[Any]]
+AGUARDA_GEMINI_MOTIVO = "aguardando a imagem do Gemini na caixa"
 SHORT_MOTIVO = "Short (vertical): capa 16:9 aparece cortada; fica fora das capas"
 OUTRO_JOGO_MOTIVO = "outro jogo: fora do universo de capas do canal"
 TITLE_BREAKS = re.compile(r"[:!?|(.]")
@@ -316,6 +318,74 @@ def title_headline(title: str, game: str) -> tuple[str, str] | None:
     return None
 
 
+# Letreiro curto (spec 018, T14): papel primeiro, depois lugar, depois a pergunta do título.
+PAPEL_LETREIRO: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("sniper", "snipers", "luneta", "lunetas", "mira", "atirador", "atiradores"), "SNIPER"),
+    (("piloto", "pilotos"), "PILOTO"),
+    (("helicoptero", "helicopteros", "heli"), "HELICÓPTERO"),
+    (("blindado", "blindados", "tanque", "tanques"), "BLINDADO"),
+)
+LUGAR_LETREIRO: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("amazonia",), "AMAZÔNIA"),
+    (("selva", "selvas"), "SELVA"),
+    (("texas",), "TEXAS"),
+    (("fronteira", "fronteiras"), "FRONTEIRA"),
+    (("kolguyev",), "KOLGUYEV"),
+    (("everon",), "EVERON"),
+    (("arland",), "ARLAND"),
+    (("gulbrand",), "GULBRAND"),
+    (("dagestan", "daguestao"), "DAGESTÃO"),
+    (("anizay",), "ANIZAY"),
+)
+# Fatos de história (spec 018): um fato concreto do título vence "as duas palavras mais longas".
+FATO_LETREIRO: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("capotou", "capotamos", "capotar"), "CAPOTAMOS!"),
+    (("artilharia",), "ARTILHARIA"),
+    (("guerrilha",), "GUERRILHA!"),
+    (("emboscada", "emboscadas"), "EMBOSCADA!"),
+    (("btr", "btr80"), "BTR-80"),
+    (("rpg",), "RPG!"),
+    (("extracao",), "EXTRAÇÃO"),
+    (("neve", "inverno"), "NEVE"),
+    (("caos",), "CAOS!"),
+    (("por do sol",), "PÔR DO SOL"),
+)
+SHORT_HEADLINE_WORDS = 3
+
+
+def short_headline(title: str, game: str) -> str | None:
+    """Letreiro de 1 a 3 palavras em maiúsculas, tirado do título; ``None`` se não houver.
+
+    Ordem: papel (SNIPER, PILOTO, HELICÓPTERO, BLINDADO), lugar (AMAZÔNIA, TEXAS...), a pergunta
+    curta do título (últimas palavras do trecho que termina em "?") e, por fim, as duas
+    palavras mais longas do primeiro trecho útil, sem o jogo e sem a plataforma.
+    """
+    text = str(title or "")
+    words = set(re.sub(r"[^a-z0-9]+", " ", _plain(text)).split())
+    for table in (PAPEL_LETREIRO, LUGAR_LETREIRO):
+        for keys, label in table:
+            if words & set(keys):
+                return label
+    folded = " ".join(re.sub(r"[^a-z0-9]+", " ", _plain(text)).split())
+    for keys, label in FATO_LETREIRO:
+        if any((" " in key and key in folded) or key in words for key in keys):
+            return label
+    if "?" in text:
+        before = text.split("?")[0]
+        segment = re.split(r"[:!|(.]", before)[-1]
+        asked = _clean_words(segment, game)[-SHORT_HEADLINE_WORDS:]
+        if asked:
+            return " ".join(word.upper() for word in asked) + "?"
+    for segment in TITLE_BREAKS.split(text):
+        found = [word.upper() for word in _clean_words(segment, game)]
+        if not found:
+            continue
+        longest = sorted(range(len(found)), key=lambda i: (-len(found[i]), i))
+        picked = sorted(longest[:2])
+        return " ".join(found[i] for i in picked)
+    return None
+
+
 # --- caixa de entrada (faixa Gemini por arquivo) -----------------------------------
 
 
@@ -430,9 +500,12 @@ async def _refine_bytes(
     return data, False, reason, metrics
 
 
-def _save_context(vdir: Path, prompt: str, copy_doc: dict) -> None:
-    """Guarda o prompt e a cópia usados, para o ``receive_covers`` montar o pacote depois."""
-    write_json_atomic(vdir / INBOX_CONTEXT, {"prompt": prompt, "copy": copy_doc})
+def _save_context(vdir: Path, prompt: str, copy_doc: dict, style: str | None = None) -> None:
+    """Guarda o prompt, a cópia e o estilo usados, para o ``receive_covers`` montar o pacote depois."""
+    context: dict[str, Any] = {"prompt": prompt, "copy": copy_doc}
+    if style:
+        context["style"] = style
+    write_json_atomic(vdir / INBOX_CONTEXT, context)
 
 
 def _finish_package(
@@ -450,10 +523,15 @@ def _finish_package(
     prompt: str,
     copy_doc: dict,
     extra: dict,
+    style: str | None = None,
 ) -> tuple[Path, dict]:
-    """Grava o ``package-*.json`` ao lado da capa nova e registra na memória de capas."""
+    """Grava o ``package-*.json`` ao lado da capa nova e registra na memória de capas.
+
+    ``style`` (spec 018, T15) marca o pacote com ``style_version`` e ``pattern_id`` do estilo.
+    """
     final_bytes = final_path.read_bytes()
     thumb_sha = hashlib.sha256(final_bytes).hexdigest()
+    style_fields = {"pattern_id": f"cover:{style}"} if style else {}
     package = {
         "kind": "cover",
         "existing_video_id": video_id,
@@ -465,7 +543,7 @@ def _finish_package(
         "thumbnail_sha256": thumb_sha,
         "previous_cover_path": str(previous_path),
         "previous_cover_sha256": hashlib.sha256(previous).hexdigest(),
-        "style_version": STYLE_VERSION,
+        "style_version": style or STYLE_VERSION,
         "provider": provider,
         "prompt": prompt,
         "report": {
@@ -473,6 +551,7 @@ def _finish_package(
             "before_style": before_style,
             "video_title": title,
         },
+        **style_fields,
         **extra,
     }
     body = json.dumps(package, ensure_ascii=False, indent=2)
@@ -521,6 +600,7 @@ async def _package_from_image(
     copy_doc: dict,
     channel_id: str,
     refine: RefineFn | None,
+    style: str | None = None,
 ) -> dict:
     """Pacote a partir da imagem que o dono salvou na caixa. Não chama provedor de geração."""
     video_id = str(video["id"])
@@ -557,6 +637,7 @@ async def _package_from_image(
             "refine_reason": reason,
             "refine_metrics": metrics,
         },
+        style=style,
     )
     write_json_atomic(
         source.parent / INBOX_PROCESSED,
@@ -592,6 +673,7 @@ async def _prepare_one(
     refine: RefineFn | None = None,
     auto_generate: bool = True,
     batch_avoid: list[dict] | None = None,
+    style: str | None = None,
 ) -> tuple[dict | None, str | None]:
     """Gera a capa nova de um vídeo. Devolve (pacote, None) ou (None, motivo); nunca levanta.
 
@@ -614,15 +696,39 @@ async def _prepare_one(
     copy_doc, _source, _reason = await daily_epic_prompt.write_daily_copy(
         None, context, [*avoid, *batch], seed_key=f"cover:{video_id}"
     )
-    headline = title_headline(title, game)
-    if headline is not None:
-        copy_doc["linha1"], copy_doc["linha2"] = headline
+    # Spec 018 (T14): the title's scene and mood go together (cena de noite -> noite).
+    scene = daily_epic_prompt.scene_from_title(title, game, style=style)
+    if scene is not None:
+        copy_doc["cena"] = scene
+        clima = daily_epic_prompt.clima_from_title(title, game)
+        if clima is not None:
+            copy_doc["clima"] = clima
+    if style == daily_epic_prompt.ESTUDO:
+        # Daytime only, and the letreiro is the short one (1 to 3 words), without a first line.
+        if copy_doc.get("clima") == "noite":
+            copy_doc["clima"] = "dia_destruido"
+        copy_doc["linha1"] = ""
+        copy_doc["linha2"] = short_headline(title, game) or copy_doc["linha2"]
+    else:
+        headline = title_headline(title, game)
+        if headline is not None:
+            copy_doc["linha1"], copy_doc["linha2"] = headline
     batch.append(copy_doc)
-    nvg_refs = daily_epic_prompt.nvg_reference_images(storage)
-    prompt = daily_epic_prompt.build_epic_prompt(
-        copy_doc, context, kind=kind, with_nvg_reference=bool(nvg_refs)
+    # The GPNVG-18 is an Arma Reforger item (spec 018): its reference sheet only goes to that universe.
+    nvg_refs = (
+        daily_epic_prompt.nvg_reference_images(storage)
+        if daily_epic_prompt.resolve_universe(game) == daily_epic_prompt.ARMA_UNIVERSE
+        else []
     )
-    _save_context(vdir, prompt, copy_doc)
+    prompt = daily_epic_prompt.build_epic_prompt(
+        copy_doc,
+        context,
+        kind=kind,
+        with_nvg_reference=bool(nvg_refs),
+        game=game,
+        style=style,
+    )
+    _save_context(vdir, prompt, copy_doc, style)
     write_inbox(storage, video=video, prompt=prompt, reference=nvg_refs[0] if nvg_refs else None)
 
     if (Path(storage) / INBOX_RELATIVE / video_id / "processed.json").is_file():
@@ -643,6 +749,7 @@ async def _prepare_one(
                 copy_doc=copy_doc,
                 channel_id=channel_id,
                 refine=refine,
+                style=style,
             )
         except Exception as exc:
             return None, f"imagem da caixa não lida: {type(exc).__name__}"
@@ -650,7 +757,7 @@ async def _prepare_one(
     if not auto_generate:
         # Owner's order of 2026-12-11: only Gemini creates the cover (and its GPNVG-18); no other
         # model draws it. The inbox is ready; the video waits for the owner's Gemini image.
-        return None, "aguardando a imagem do Gemini na caixa"
+        return None, AGUARDA_GEMINI_MOTIVO
 
     result = await daily_art.generate_daily_art(
         prompt=prompt,
@@ -684,12 +791,23 @@ async def _prepare_one(
         prompt=prompt,
         copy_doc=copy_doc,
         extra={},
+        style=style,
     )
     return {
         "video_id": video_id,
         "package_path": str(package_path),
         "provider": result.get("provider"),
     }, None
+
+
+def _listed(audit_doc: dict, video_ids: Sequence[str]) -> list[dict]:
+    """Linhas dos ids pedidos, sem repetir e na ordem dada; id fora da auditoria vira linha sem estilo."""
+    videos = audit_doc.get("videos") or {}
+    rows: list[dict] = []
+    for video_id in dict.fromkeys(str(item) for item in video_ids):
+        entry = videos.get(video_id)
+        rows.append({**(entry if isinstance(entry, dict) else {}), "video_id": video_id})
+    return rows
 
 
 async def prepare_covers(
@@ -707,16 +825,31 @@ async def prepare_covers(
     recent_hashes: Sequence[int] = (),
     refine: RefineFn | None = None,
     auto_generate: bool = True,
+    video_ids: Sequence[str] | None = None,
+    style: str | None = None,
 ) -> dict:
     """Prepara até ``quantity`` pacotes de capa nova para as capas fora do estilo spec014.
 
     Sem a capa antiga baixada o vídeo é pulado: sem ela não há como desfazer a troca.
     Falhas de geração viram itens em ``falhas`` e não levantam exceção. Erro de cota
     (``CodexQuotaError``) para o lote inteiro e vem em ``cota``.
+
+    ``video_ids`` (spec 018, T15): prepara só esses ids, na ordem dada, mesmo que a capa já esteja
+    no padrão; ``quantity`` então não vale. Os filtros de jogo e de Short continuam valendo.
+    ``style`` (ex.: ``estudo_018``) escolhe o estilo da capa e marca o pacote. Sem ``style``,
+    vale ``thumbnail.estilo`` do perfil (spec 018, T16), só para o universo do Arma Reforger.
     """
     storage = Path(storage)
     root = Path(out_dir) if out_dir is not None else storage / PACKAGES_RELATIVE
-    ordered = CoverAudit(path=_covers_path(storage)).outdated(audit_doc, formats=COVER_KINDS)
+    if style is None and daily_epic_prompt.resolve_universe(game) == daily_epic_prompt.ARMA_UNIVERSE:
+        style = load_channel_profile().thumbnail_style
+    if style is not None and style not in daily_epic_prompt.ESTILOS:
+        raise ValueError(f"unknown cover style: {style}")
+    if video_ids is not None:
+        ordered = _listed(audit_doc, video_ids)
+        quantity = len(ordered)
+    else:
+        ordered = CoverAudit(path=_covers_path(storage)).outdated(audit_doc, formats=COVER_KINDS)
     if not ordered:
         return {
             "status": "NADA_A_FAZER",
@@ -789,6 +922,7 @@ async def prepare_covers(
                 refine=refine,
                 auto_generate=auto_generate,
                 batch_avoid=batch_avoid,
+                style=style,
             )
         except Exception as exc:  # o fluxo nunca levanta por causa de um vídeo
             falhas.append(_falha(video_id, f"{type(exc).__name__}: {str(exc)[:120]}"))
@@ -806,8 +940,15 @@ async def prepare_covers(
 
     if cota is not None:
         status = "PARCIAL" if pacotes else "COTA_ESGOTADA"
+    elif pacotes:
+        status = "PREPARADO"
+    elif falhas and all(
+        f.get("motivo") in (AGUARDA_GEMINI_MOTIVO, OUTRO_JOGO_MOTIVO, SHORT_MOTIVO) for f in falhas
+    ) and any(f.get("motivo") == AGUARDA_GEMINI_MOTIVO for f in falhas):
+        # Waiting for the owner's Gemini image is a normal state, not a failure (Hermes proposal, 2026-12-11).
+        status = "AGUARDANDO_GEMINI"
     else:
-        status = "PREPARADO" if pacotes else "FALHOU"
+        status = "FALHOU"
     result: dict[str, Any] = {
         "status": status,
         "pacotes": pacotes,
@@ -885,6 +1026,7 @@ async def receive_covers(
                 copy_doc=context.get("copy") or {},
                 channel_id=channel_id,
                 refine=refine,
+                style=context.get("style"),
             )
         except Exception as exc:
             falhas.append(_falha(video_id, f"imagem da caixa não lida: {type(exc).__name__}"))

@@ -14,3 +14,22 @@ Código: `src/application/services/market_study.py` (+ `daily_research.collect_d
 - Saída: `storage/market/AAAA-MM-DD.json` e as dicas de `market_hints()` (entram nos prompts).
 
 Nunca copie título, texto ou arte de outro canal: o estudo extrai padrões, não conteúdo. Métrica privada de concorrente não existe aqui; o que não foi medido fica ausente.
+
+## Desde a spec 018
+- **Outlier por canal:**
+  - `src/application/services/channel_outliers.py`: os últimos 50 vídeos de cada canal de `storage/market/channels.json`;
+  - `ratio = views ÷ mediana do próprio canal`, no mesmo formato, com 3 dias ou mais; outlier = 2× ou mais;
+  - mais forte que views/hora.
+- **Grupos de canais:** Arma BR, Arma internacional, GT7 BR, GT7 internacional, PS5 BR, PS5 internacional e os concorrentes do vidIQ (`vidiq_list_competitors`, grátis). Roda para cada jogo do canal (Arma e GT7).
+- **vidIQ cobrado por tool** (`CreditBudgetGuard` + `CreditLedger`), só com `VIDIQ_CREDITS=1`. Saldo 0 até 13/12/2026; a parte paga (outliers, `vidiq_title_thumbnail_wins`, nota de capa) roda depois disso, no teto de 300 créditos do estudo.
+- **Achados de 2026-12-11** (`specs/018-estudo-o-que-funciona/estudo.md`):
+  - live quase nunca vira outlier; o alcance vem dos vídeos longos;
+  - título com história, papel e risco (sniper!) vence a descrição da partida;
+  - GT7: lista ou comparação com número.
+
+## Lições do Hermes
+- Grupo com menos de 5 outliers (ex.: lives de Arma BR, 6 de 77) é sinal fraco; confira o tema antes de tirar regra, porque quase todos eram GTA 6.
+- Antes de usar um traço de título de outro grupo, veja o assunto dos outliers: Shorts "GT7 BR" eram carros de GTA 6, não de GT7.
+- No Arma, o que separa outlier é o tema e o papel (sniper, piloto, civis), não a forma do título (pergunta, caixa alta, emoji: diferença < 12 pontos).
+- Lançamento forte (GTA 6) distorce PS5 BR inteiro; compare Arma e GT7 por grupo próprio.
+- Descoberta de canais por busca traz muito ruído fora do nicho; só proponha canal depois de checar o tema.

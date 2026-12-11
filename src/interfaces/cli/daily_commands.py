@@ -72,7 +72,19 @@ def extract_video_id(target: str) -> str | None:
     return candidate if candidate and VIDEO_ID.fullmatch(candidate) else None
 
 
-_SCENARIO = re.compile(r"(?:o\s+)?cen[aá]rio\s+de\s+hoje\s+[eé]:?\s+(.+)", re.IGNORECASE)
+def _parse_video_ids(raw: str | None) -> list[str] | None:
+    """`--videos` (spec 018, T15): ids separados por vírgula, cada um com o formato do YouTube."""
+    if raw is None:
+        return None
+    ids = [part.strip() for part in raw.split(",") if part.strip()]
+    if not ids or any(not VIDEO_ID.fullmatch(video_id) for video_id in ids):
+        raise DailySessionError(
+            "Use --videos com ids de vídeo do YouTube (11 caracteres) separados por vírgula."
+        )
+    return ids
+
+
+_SCENARIO =re.compile(r"(?:o\s+)?cen[aá]rio\s+de\s+hoje\s+[eé]:?\s+(.+)", re.IGNORECASE)
 
 SEGMENT_MIN_SECONDS = SHORT_MIN
 SEGMENT_MAX_SECONDS = SHORT_MAX
@@ -215,6 +227,14 @@ def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
                     "Informe o ID (11 caracteres) ou o link do YouTube do vídeo a otimizar."
                 )
             return optimize_action, (), {"video_id": video_id}
+    if undo := re.fullmatch(r"desfazer capa (\S+)", normalized):
+        target = original.split(" ")[-1]
+        video_id = extract_video_id(target)
+        if not video_id or _fold(target) != undo[1]:
+            raise DailySessionError(
+                "Informe o ID (11 caracteres) ou o link do YouTube do vídeo cuja capa será desfeita."
+            )
+        return "cover_undo", (), {"video_id": video_id}
     if normalized in {"usar o vidiq para otimizacao maxima", "use o vidiq para otimizacao maxima"}:
         return "vidiq", (), {}
     if normalized in {"status", "status da live"}:
@@ -260,6 +280,9 @@ def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
         "pausar melhoria continua": "standing_pause",
         "melhorar o canal": "improve",
         "estudar o mercado": "market_study",
+        "medir alcance": "reach_measure",
+        "diagnosticar ia": "ai_diagnose",
+        "diagnosticar as ias": "ai_diagnose",
     }
     if normalized in improvement_orders:
         return improvement_orders[normalized], (), {}
@@ -336,6 +359,11 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
     "--cenario", "scenario", help="Cenário confirmado da live (vira fato na descrição)."
 )
 @click.option(
+    "--primeira-linha",
+    "primeira_linha",
+    help="Primeira frase da descrição da live, exata (vale no lugar da frase padrão).",
+)
+@click.option(
     "--trecho",
     "segments",
     multiple=True,
@@ -395,6 +423,17 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
     "quantity",
     type=click.IntRange(min=1, max=50),
     help="Em `preparar lote nas redes`: quantos Shorts baixar (padrão: social_backfill.max_items).",
+)
+@click.option(
+    "--videos",
+    "videos",
+    help="Em `preparar capas`: ids dos vídeos separados por vírgula; prepara só eles, mesmo no padrão.",
+)
+@click.option(
+    "--estilo",
+    "estilo",
+    type=click.Choice(["estudo_018"]),
+    help="Em `preparar capas`: estilo da capa (estudo_018 = teste do estilo do estudo).",
 )
 @click.option("--reset-map", is_flag=True, help="Registra reset confirmado do mapa.")
 @click.option("--live-id", help="ID da live de origem ao encerrar, se necessário.")
@@ -459,6 +498,7 @@ def daily(
     hook,
     live_title,
     scenario,
+    primeira_linha,
     segments,
     short_title,
     cuts_spec,
@@ -489,6 +529,8 @@ def daily(
     so_encerrar,
     shadow,
     confirm_limits,
+    videos,
+    estilo,
 ):
     """Execute uma ordem do proprietário, como `daily 'preparar a live'`.
 
@@ -526,6 +568,9 @@ def daily(
             raise DailySessionError(
                 "Use --quantidade somente com `preparar lote nas redes` ou `preparar capas`."
             )
+        video_ids = _parse_video_ids(videos)
+        if (video_ids is not None or estilo) and action != "cover_prepare":
+            raise DailySessionError("Use --videos e --estilo somente com `preparar capas`.")
         if shadow and action != "improve":
             raise DailySessionError("Use --sombra somente com `melhorar o canal`.")
         if confirm_limits and action != "standing_authorize":
@@ -609,6 +654,7 @@ def daily(
                     "hook": hook,
                     "title": live_title,
                     "scenario": scenario or updates.get("scenario"),
+                    "primeira_linha": primeira_linha or updates.get("primeira_linha"),
                     "reset": True if reset_map else updates.get("reset"),
                 }
             )
@@ -635,6 +681,9 @@ def daily(
             "standing_pause",
             "improve",
             "market_study",
+            "cover_undo",
+            "reach_measure",
+            "ai_diagnose",
         }:
             from src.application.services.daily_publication import DailyPublication
             from src.interfaces.cli import improvement_commands
@@ -650,6 +699,9 @@ def daily(
                     confirm_limits=confirm_limits,
                     read_client=_read_client,
                     publication=lambda: _publication(DailyPublication, store),
+                    video_id=updates.get("video_id"),
+                    video_ids=video_ids,
+                    style=estilo or None,
                 )
             )
             return
@@ -970,6 +1022,33 @@ def _show_cover_prompt(art: dict, directory: Path) -> None:
     )
 
 
+def _channel_cover_style(game: str) -> str | None:
+    """Spec 018 (T16): the profile's ``thumbnail.estilo``, only for the Arma Reforger universe."""
+    from src.application.services import daily_epic_prompt
+
+    style = load_channel_profile().thumbnail_style
+    if style and daily_epic_prompt.resolve_universe(game) == daily_epic_prompt.ARMA_UNIVERSE:
+        return style
+    return None
+
+
+def _study_copy(copy: dict, texts, game: str) -> dict:
+    """Spec 018 (T16), estilo ``estudo_018``: letreiro curto (o primeiro texto que render), sem
+    primeira linha e de dia (noite vira dia_destruido)."""
+    from src.application.services.daily_cover_flow import short_headline
+
+    headline = None
+    for text in texts:
+        if text and (headline := short_headline(str(text), game)):
+            break
+    updated = {**copy, "linha1": ""}
+    if headline:
+        updated["linha2"] = headline
+    if updated.get("clima") == "noite":
+        updated["clima"] = "dia_destruido"
+    return updated
+
+
 def _auto_art(
     workflow, store, session_id: str, *, mode: str = "ia_automatica", own_image: str | None = None
 ) -> dict:
@@ -1002,11 +1081,18 @@ def _auto_art(
             pass
         avoid = daily_thumbnail_ledger.recent_entries(storage, 5)
         recent_hashes = [int(row["dhash"]) for row in avoid if row.get("dhash") is not None]
+        # Spec 018: the live's game picks the universe; the Arma references (epic covers and the
+        # GPNVG-18 sheet) only go to Arma Reforger.
+        game = str(context.get("game") or load_channel_profile().game)
+        arma = daily_epic_prompt.resolve_universe(game) == daily_epic_prompt.ARMA_UNIVERSE
         refs = [
             path.read_bytes()
             for path in sorted(Path("assets/thumbnail_references").glob("epic_*.png"))
-        ]
-        nvg_refs = daily_epic_prompt.nvg_reference_images(storage)
+        ] if arma else []
+        nvg_refs = daily_epic_prompt.nvg_reference_images(storage) if arma else []
+        # A live has no title: its hook, campaign and map name the scene (spec 018).
+        live_title = " ".join(str(context.get(k) or "") for k in ("hook", "campaign", "map")).strip()
+        style = _channel_cover_style(game)
 
         async def run():
             from src.infrastructure.ai.registry import ProviderRegistry
@@ -1020,10 +1106,20 @@ def _auto_art(
             copy, source, reason = await daily_epic_prompt.write_daily_copy(
                 llm, context, avoid, seed_key=state["date"] + session_id
             )
+            scene = daily_epic_prompt.scene_from_title(live_title, game, style=style)
+            if scene is not None:
+                copy = {**copy, "cena": scene}
+            if style == daily_epic_prompt.ESTUDO:
+                copy = _study_copy(
+                    copy, [context.get("title"), context.get("scenario"), context.get("map"), context.get("hook")],
+                    game,
+                )
             prompt = daily_epic_prompt.build_epic_prompt(
                 copy, context, with_reference=bool(refs) and mode == "ia_automatica",
                 own_image=Path(own_image).name if own_image else None,
                 with_nvg_reference=bool(nvg_refs) and mode == "ia_automatica",
+                game=game,
+                style=style,
             )
             providers = await registry.image_providers() if mode == "ia_automatica" else []
             result = await daily_art.generate_daily_art(
@@ -1052,6 +1148,11 @@ def _auto_art(
             encoding="utf-8",
         )
         result = {**result, "prompt": prompt, "copy": copy, "copy_source": source, "copy_reason": reason}
+        if style:
+            # Spec 018 (T16): the live's package and attestation carry the style they were made in.
+            result["style_version"] = style
+            if isinstance(result.get("attestation"), dict):
+                result["attestation"] = {**result["attestation"], "style_version": style}
         if mode != "ia_automatica":
             result["status"] = "PROMPT_PARA_COLAR"
             result["own_image"] = own_image
@@ -1217,6 +1318,8 @@ def _optimize_art(prepared: dict, game: str, workdir: Path) -> dict:
     video_key = str(package.get("existing_video_id") or title)
     storage = Path(os.getenv("STORAGE_PATH", "storage")).resolve()
     context = {"game": game, "platform": load_channel_profile().platform, "scenario": title, "hook": headline}
+    # Spec 018 (T16): the channel's cover style, when the profile sets it (Arma Reforger only).
+    style = _channel_cover_style(game)
     try:
         # Spec 017: same grammar and universe as the live cover (spec 014), seal GAMEPLAY.
         avoid = daily_thumbnail_ledger.recent_entries(storage, 5)
@@ -1233,9 +1336,19 @@ def _optimize_art(prepared: dict, game: str, workdir: Path) -> dict:
         copy, _source, _reason = await daily_epic_prompt.write_daily_copy(
             None, context, avoid, seed_key=f"optimize:{video_key}"
         )
-        nvg_refs = daily_epic_prompt.nvg_reference_images(storage)
+        scene = daily_epic_prompt.scene_from_title(title, game, style=style)
+        if scene is not None:
+            copy = {**copy, "cena": scene}
+        if style == daily_epic_prompt.ESTUDO:
+            copy = _study_copy(copy, [title], game)
+        # GPNVG-18 is an Arma Reforger item (spec 018): its reference sheet only goes to that universe.
+        nvg_refs = (
+            daily_epic_prompt.nvg_reference_images(storage)
+            if daily_epic_prompt.resolve_universe(game) == daily_epic_prompt.ARMA_UNIVERSE
+            else []
+        )
         prompt = daily_epic_prompt.build_epic_prompt(
-            copy, context, kind="video", with_nvg_reference=bool(nvg_refs)
+            copy, context, kind="video", with_nvg_reference=bool(nvg_refs), game=game, style=style
         )
         providers = await registry.image_providers()
         result = await daily_art.generate_daily_art(
@@ -1259,6 +1372,8 @@ def _optimize_art(prepared: dict, game: str, workdir: Path) -> dict:
         copy, _prompt, result = asyncio.run(run())
     except Exception as exc:
         result = {"status": "FALLBACK_PROMPT", "reasons": [f"{type(exc).__name__}: {exc}"[:200]]}
+    if style:
+        result["style_version"] = style
     if result.get("status") != "GENERATED":
         return result
     with contextlib.suppress(Exception):  # memory of covers is best-effort

@@ -154,3 +154,19 @@ def test_set_env_value_replaces_commented_keys(tmp_path):
     set_env_value("YOUTUBE_EXPECTED_CHANNEL_ID", "UCx", env)
     set_env_value("NOVA", "v", env)
     assert env.read_text(encoding="utf-8") == "A=1\nYOUTUBE_EXPECTED_CHANNEL_ID=UCx\nB=2\nNOVA=v\n"
+
+
+def test_reference_profile_has_no_thumbnail_style():
+    """Spec 018 (T16): without thumbnail.estilo the cover is the approved style, as before."""
+    assert load_channel_profile().thumbnail_style is None
+
+
+def test_thumbnail_estilo_estudo_018_is_read(tmp_path, monkeypatch):
+    _profile(tmp_path, monkeypatch, thumbnail={"estilo": "estudo_018"})
+    assert load_channel_profile().thumbnail_style == "estudo_018"
+
+
+def test_thumbnail_estilo_desconhecido_falha(tmp_path, monkeypatch):
+    _profile(tmp_path, monkeypatch, thumbnail={"estilo": "outro"})
+    with pytest.raises(ChannelProfileError, match="thumbnail.estilo"):
+        load_channel_profile()

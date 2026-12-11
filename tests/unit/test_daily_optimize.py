@@ -327,3 +327,98 @@ def test_apply_refuses_package_changed_after_review(tmp_path, monkeypatch):
     assert out.exit_code != 0
     assert "O pacote mudou depois da revisão; prepare de novo" in out.output
     assert not any(e[0] == "update_video_metadata" for e in client.events)
+
+
+def test_optimize_art_takes_the_game_universe_and_the_gpnvg_only_for_arma(tmp_path, monkeypatch):
+    """Spec 018 (T4): the detected game picks the universe; the GPNVG-18 sheet is Arma-only."""
+    from src.application.services import daily_art
+    from src.interfaces.cli import daily_commands
+
+    nvg = tmp_path / "reference_assets" / "nvg_gpnvg18"
+    nvg.mkdir(parents=True)
+    (nvg / "sheet.png").write_bytes(b"sheet")
+    monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
+    monkeypatch.delenv("DAILY_ART_AI", raising=False)
+    calls: list[dict] = []
+
+    class _Registry:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        async def image_providers(self):
+            return []
+
+    async def _fake_generate(**kwargs):
+        calls.append(kwargs)
+        return {"status": "FALLBACK_PROMPT", "reasons": ["teste"]}
+
+    monkeypatch.setattr("src.infrastructure.ai.registry.ProviderRegistry", _Registry)
+    monkeypatch.setattr("src.infrastructure.secrets.get_secret_provider", lambda: None)
+    monkeypatch.setattr(daily_art, "generate_daily_art", _fake_generate)
+
+    def prepared(title):
+        return {"package": {"title": title, "existing_video_id": title[:6]}}
+
+    gt7 = daily_commands._optimize_art(
+        prepared("Gran Turismo 7: chuva na Nordschleife"), "Gran Turismo 7", tmp_path
+    )
+    assert gt7["status"] == "FALLBACK_PROMPT"
+    gt7_body = calls[-1]["prompt"].split("NÃO inclua:")[0]
+    assert "GRAN TURISMO 7" in calls[-1]["prompt"] and "GPNVG" not in gt7_body
+    assert "carro na pista molhada de chuva" in gt7_body
+    assert calls[-1]["references"] == []
+
+    daily_commands._optimize_art(
+        prepared("Arma Reforger: operação ao vivo"), "Arma Reforger", tmp_path
+    )
+    assert "GPNVG-18" in calls[-1]["prompt"] and "ARMA REFORGER" in calls[-1]["prompt"]
+    assert calls[-1]["references"] == [b"sheet"]
+
+
+def test_optimize_art_segue_o_estilo_do_perfil_so_para_arma(tmp_path, monkeypatch):
+    """Spec 018 (T16): thumbnail.estilo do perfil vale na capa do vídeo; GT7 usa o próprio universo."""
+    import yaml
+
+    from src.application.services import channel_profile, daily_art
+    from src.interfaces.cli import daily_commands
+
+    root = Path(__file__).resolve().parents[2]
+    data = yaml.safe_load((root / "config/channels/berto-rcsb-plays.yaml").read_text(encoding="utf-8"))
+    data["thumbnail"]["estilo"] = "estudo_018"
+    profile = tmp_path / "perfil-estudo.yaml"
+    profile.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    monkeypatch.setenv("CHANNEL_PROFILE", str(profile))
+    channel_profile._load_cached.cache_clear()
+    monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
+    monkeypatch.delenv("DAILY_ART_AI", raising=False)
+    calls: list[dict] = []
+
+    class _Registry:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        async def image_providers(self):
+            return []
+
+    async def _fake_generate(**kwargs):
+        calls.append(kwargs)
+        return {"status": "FALLBACK_PROMPT", "reasons": ["teste"]}
+
+    monkeypatch.setattr("src.infrastructure.ai.registry.ProviderRegistry", _Registry)
+    monkeypatch.setattr("src.infrastructure.secrets.get_secret_provider", lambda: None)
+    monkeypatch.setattr(daily_art, "generate_daily_art", _fake_generate)
+
+    def prepared(title):
+        return {"package": {"title": title, "existing_video_id": title[:6]}}
+
+    arma = daily_commands._optimize_art(
+        prepared("Arma Reforger: Operação noturna na luneta, você atiraria?"), "Arma Reforger", tmp_path
+    )
+    assert arma["style_version"] == "estudo_018"
+    assert "cena de DIA" in calls[-1]["prompt"] and "BERTO RCSB" not in calls[-1]["prompt"]
+
+    gt7 = daily_commands._optimize_art(
+        prepared("Gran Turismo 7: chuva na Nordschleife"), "Gran Turismo 7", tmp_path
+    )
+    assert "style_version" not in gt7
+    assert "cena de DIA" not in calls[-1]["prompt"] and "GRAN TURISMO 7" in calls[-1]["prompt"]

@@ -13,3 +13,10 @@ Contrato: `origins.md` ("Melhoria contínua" e "Aprendizado e limpeza"). Código
 4. **Aprender:** só depois da 3ª promoção do mesmo padrão ele vira base em `config/knowledge/learned_patterns.yaml`. Um sucesso isolado é observação, não regra.
 
 Regras: 1 troca de título por vídeo; 28 dias de descanso por vídeo; o GPNVG-18 da capa é o do Gemini e nunca é "experimentado" por outro modelo. Nada é desfeito sem ordem do dono ou ordem permanente.
+
+## Lições do Hermes
+- Coleta parcial (janelas pendentes) torna frágil qualquer comparação entre períodos; rode a medição de novo antes de concluir.
+- Alta do canal inteiro não é crédito de uma troca; só o controle do canal separa as duas coisas.
+- Baseline com 1 a 4 views é sinal fraco; não declare vitória nem derrota com ele.
+- Sem CTR, o efeito de uma capa só aparece em views; ative a Reporting API para medir de verdade.
+- Padrões de mercado são candidatos; só viram base após 3 promoções no nosso canal.

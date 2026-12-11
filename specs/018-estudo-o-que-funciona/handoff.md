@@ -1,0 +1,72 @@
+# Handoff — spec 018 (2026-12-11)
+
+## Feito
+- **Estudo:** `estudo.md`, com 3.812 vídeos de 80 canais (Arma BR e internacional, GT7 BR e internacional, PS5 BR e internacional, 12 concorrentes do vidIQ e o próprio canal). Outlier = views ≥ 2× a mediana do canal; 720 outliers.
+  - Dados em `storage/market/` (`channels.json`, `study-2026-12-11.json`, `analysis-*.json`, `thumbs/`).
+- **Código (T1–T8):**
+  - `channel_outliers.py`;
+  - Reporting API + `learning/reach.py` (CTR em `channel_performance`, chaves `reach:*`; o contrato mantém exatamente 6 ledgers);
+  - universo por jogo + `scene_from_title` + universo do GT7 pelos dados;
+  - trava de jogo em `_auto_art`, `_optimize_art` e `_prepare_one` (GPNVG-18 só no Arma);
+  - vidIQ cobrado por tool (`CreditBudgetGuard` + `CreditLedger`) com chamadas reais atrás de `VIDIQ_CREDITS=1`;
+  - estudo multi-jogo;
+  - ordens `desfazer capa <id>` e `medir alcance`, e o passo `alcance` dentro do `improve`.
+- **Docs:** AGENTS.md e origins.md (ordens novas); skills `capas-que-funcionam` e `mercado-que-funciona` com os achados, espelhadas em `.hermes/skills/`.
+- **Prévias (não aplicadas)** em `storage/previews/018/`:
+  - GT7: um BMW M3 de trás em 3/4, pista molhada, sem soldado;
+  - Arma: estilo aprovado de hoje, cena do título.
+
+## Verificado
+- Suíte unitária completa: **3.205 passaram, 5 puladas** (rodada pelo executor da T5/T7 depois de todas as mudanças). Ruff limpo nos arquivos novos e alterados; continuam só os 2 erros antigos de `test_daily_optimize.py`.
+- Nenhuma imagem do Codex foi gerada pelos testes (28 antes e depois). As 2 prévias foram geradas pelo script do orquestrador.
+- **Real:**
+  - `vidiq_balance` = 0 (renova em 13/12 23:28 UTC); `vidiq_list_competitors` rodou de graça;
+  - `medir alcance` → `API_DESATIVADA`, com o link de ativação;
+  - coleta pública: ~1.200 unidades de cota (9 buscas + canais e playlists).
+
+## Pendente
+- **Dono:**
+  - ativar a YouTube Reporting API: https://console.developers.google.com/apis/api/youtubereporting.googleapis.com/overview?project=697322053041
+  - depois, `medir alcance` cria o job; o CTR chega em ~1–2 dias.
+- **Depois de 13/12** (≤ 300 créditos):
+  - `VIDIQ_CREDITS=1` + `estudar o mercado`;
+  - `vidiq_title_thumbnail_wins` e nota das capas (`vidiq_score_thumbnail`).
+- **Ajustes vistos nas prévias:**
+  - `title_headline` em títulos longos do GT7 gera letreiro comprido (o estudo pede 1 a 3 palavras);
+  - `scene_from_title` escolhe "noite" quando o título também tem "luneta/sniper" (o papel deveria vencer);
+  - o clima não acompanha a cena do título.
+- **Decisão do dono:** levar o Arma ao estilo que o estudo aponta (dia, um assunto, 1 a 3 palavras, mais claro) ou manter o estilo aprovado; testar os padrões candidatos em 3 a 5 longos.
+- **Commit:** só com "pode commitar". Separar de novo as mudanças da outra sessão em `daily_commands.py` (`--agora`/`--republicar`).
+
+## Adendo 2026-12-11 (tarde): teste do estilo do estudo, Hermes pesquisador e lives
+- **Estilo `estudo_018` (T13–T16):**
+  - dia claro, um soldado com papel, letreiro de 1 a 3 palavras (`short_headline`: papel > lugar > fato > pergunta), sem selo nem barra, logo pequeno;
+  - óculos **abaixado** (o rebatido saiu como "tubos em pé" no Codex) e fuzil reto (regra no prompt e nos proibidos);
+  - `preparar capas --videos ... --estilo estudo_018`;
+  - perfil `thumbnail.estilo: estudo_018`, já ligado em `config/channel.yaml` (local): `preparar a live` passa a gerar a capa da live nesse estilo.
+- **Aplicado no canal** (ordem do dono "aplicar capas"): 5eHz6PjGxaA (GUERRILHA!), AXZVU7RdySw (ARTILHARIA), Oz2FOZu9dDE (EVERON) e sg1wxADzIPA (PÔR DO SOL), todas VERIFIED.
+  - Experimentos abertos para as 3 primeiras (`cover:estudo_018`); o último ficou sem base, com 0 views.
+  - **1G5IxQvr4qY (CAOS!) recusado com 403** ("thumbnail can't be set"). Confirmado pelo dono: "Testar e comparar" ativo no Studio. O vídeo está em `storage/channel_inventory/hold.json` e o pacote foi guardado em `cover_packages/1G5IxQvr4qY/aguardando-teste/`, fora da fila. Quando o teste acabar, mover o pacote de volta para a pasta do vídeo, tirar do hold e rodar `aplicar capas`.
+- **Hermes:**
+  - `canal-estudo-semanal` (segunda 9h, com modelo): relatório em `storage/improvement/weekly/` e lições em `aprendizado-experimentos`;
+  - `canal-pesquisa-mercado` (domingo 10h): `scripts/estudo_canais.py` + análise com visão; estudo em `storage/market/estudo-hermes-<data>.md` e lições em `mercado-que-funciona` e `capas-que-funcionam`.
+  - As duas rodaram com sucesso em 2026-12-11 e só escreveram os arquivos permitidos. As lições foram espelhadas em `.claude/skills/`.
+- **Títulos com história propostos** (não aplicados): ver a tabela da conversa. A recomendação é testar em outros vídeos, separados das capas.
+- **Prévia de live** no novo estilo: `storage/previews/018/live_estudo.png` (FRONTEIRA).
+
+## Adendo 2026-12-11 (noite): erros da preparação da live (Lote 6, T17–T21)
+- **Causas e correções:**
+  - Anthropic 401: chave de 23 caracteres (truncada). Fora da cadeia até o dono regravar com `<py> secrets set anthropic_api_key` no terminal.
+  - Gemini: o SDK não estava instalado e `gemini-flash-latest` / `gemini-2.5-*` não existem mais para a conta. Instalado `google-genai`; padrão `gemini-3.5-flash` (código, `.env`, `.env.example`).
+  - OpenAI: `gpt-5` descontinuado → `gpt-5.4-mini`. A conta continua **sem crédito (429)**: decisão do dono.
+  - Provedores de texto **sem chave** (`src/infrastructure/ai/cli_text_providers.py`): `claude-cli` (`claude -p`) e `codex-cli` (`codex exec`). Cadeia padrão `claude-cli,codex-cli,gemini,openai`. O `claude -p` falhava dentro de uma sessão do Claude Code ("Credit balance is too low"): o provedor agora limpa `CLAUDECODE` e `CLAUDE_CODE_*` do ambiente do filho e mostra o motivo real da CLI.
+  - Agendador do Hermes não enxergava o `codex` (PATH sem `/home/linuxbrew/.linuxbrew/bin`): os scripts em `~/.hermes/scripts/` e `scripts/hermes_melhoria_diaria.sh` exportam o PATH.
+  - 1ª linha da descrição: `--primeira-linha`, senão o título do dono, senão o cenário (`daily_editorial.live_opening_line`).
+  - `preparar capas` sem pacote e só "aguardando a imagem do Gemini" agora sai `AGUARDANDO_GEMINI`, não `FALHOU` (proposta do Hermes).
+- **Ordem nova `diagnosticar ia`** e tarefa do Hermes **`canal-saude`** (todo dia 8h30): relatório em `storage/improvement/health/`; skill `saude-do-sistema` criada por ele e revisada.
+- **Hermes, tarefas agora:** `canal-melhoria-diaria` (8h), `canal-saude` (8h30), `canal-pesquisa-mercado` (domingo 10h), `canal-estudo-semanal` (segunda 9h).
+- **Live de hoje (2026-12-11-1)** preparada de novo: título da Opção A, 1ª linha com o título, `copy_source: llm`, capa EVERON conferida. Nada publicado; falta "live ativa".
+- **Pendente (dono):** crédito da OpenAI; regravar a chave da Anthropic; ativar a Reporting API (CTR); "live ativa" com a transmissão no ar; "pode commitar".
+
+## Prompt de retomada
+"Retome specs/018-estudo-o-que-funciona/handoff.md: estudo e código prontos; falta a Reporting API (dono ativa), o vidIQ pago depois de 13/12, os 3 ajustes das prévias e a decisão do estilo do Arma; commit só com 'pode commitar'."

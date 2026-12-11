@@ -6,11 +6,13 @@ Tudo roda em ``tmp_path``. Nada chama YouTube, Codex, Gemini ou OpenAI: a public
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
 import re
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -18,7 +20,10 @@ import pytest
 from PIL import Image
 
 from src.application.services.daily_session_store import DailySessionError
+from src.application.services.learning import reach
+from src.application.services.market_study import VIDIQ_TOOL_COSTS
 from src.application.services.standing_order import StandingOrderStore
+from src.infrastructure.youtube.youtube_reporting_client import ReportingApiDisabled
 from src.interfaces.cli import daily_commands, improvement_commands
 from src.interfaces.cli.daily_commands import parse_order
 from src.interfaces.cli.improvement_commands import (
@@ -511,3 +516,563 @@ def test_receber_capas_sem_imagem_na_caixa_nada_na_caixa(tmp_path, monkeypatch):
     )
 
     assert out == {"status": "NADA_NA_CAIXA", "pacotes": [], "falhas": []}
+
+
+# --- 8. desfazer capa (spec 018, T5) -------------------------------------------------
+
+UNDO_VIDEO = "UNDO0000001"
+
+
+def _write_undo_folder(storage) -> Path:
+    """Pasta de um vídeo com capa antiga, capa nova e um pacote anterior (live, estilo manual_out30)."""
+    folder = storage / "cover_packages" / UNDO_VIDEO
+    folder.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (64, 36), (10, 10, 200)).save(folder / "previous-cover.jpg", "JPEG")
+    Image.new("RGB", (64, 36), (200, 200, 10)).save(folder / "cover-new.jpg", "JPEG")
+    package = {
+        "kind": "cover",
+        "existing_video_id": UNDO_VIDEO,
+        "channel_id": CHANNEL,
+        "session_id": f"cover-{UNDO_VIDEO}",
+        "run_id": f"cover-{UNDO_VIDEO}",
+        "local_date": datetime.now(SP).date().isoformat(),
+        "thumbnail_path": str(folder / "cover-new.jpg"),
+        "thumbnail_sha256": hashlib.sha256((folder / "cover-new.jpg").read_bytes()).hexdigest(),
+        "style_version": "spec014",
+        "report": {
+            "status": "READY_FOR_REVIEW",
+            "before_style": "manual_out30",
+            "video_title": "Live de teste",
+        },
+    }
+    (folder / "package-1.json").write_text(json.dumps(package), encoding="utf-8")
+    return folder
+
+
+def _no_experiments(*_args, **_kwargs):
+    raise AssertionError("desfazer capa não abre experimento")
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        f"desfazer capa {UNDO_VIDEO}",
+        f"Desfazer capa https://www.youtube.com/watch?v={UNDO_VIDEO}",
+        f"desfazer capa https://youtu.be/{UNDO_VIDEO}",
+    ],
+)
+def test_parse_order_desfazer_capa_aceita_id_ou_link(phrase):
+    assert daily_commands.parse_order(phrase) == ("cover_undo", (), {"video_id": UNDO_VIDEO})
+
+
+def test_parse_order_desfazer_capa_rejeita_alvo_invalido():
+    with pytest.raises(DailySessionError, match="ID"):
+        daily_commands.parse_order("desfazer capa abc")
+
+
+def test_desfazer_capa_restaura_a_antiga_sem_abrir_experimento(cli_env, monkeypatch):
+    _write_covers(cli_env, {UNDO_VIDEO: {"format": "live", "style": "spec014"}})
+    _write_videos(cli_env, [{"id": UNDO_VIDEO, "title": "Live de teste", "format": "live"}])
+    folder = _write_undo_folder(cli_env)
+    old_bytes = (folder / "previous-cover.jpg").read_bytes()
+    monkeypatch.setattr(improvement_commands, "open_cover_experiments", _no_experiments)
+    publication = FakePublication()
+
+    out = improvement_commands.cover_undo(cli_env, UNDO_VIDEO, lambda: publication)
+
+    assert out == {"status": "VERIFIED", "video_id": UNDO_VIDEO, "order_id": "order-1"}
+    assert publication.applied == [("order-1", UNDO_VIDEO)]
+    restored = json.loads(Path(publication.registered[0]).read_text(encoding="utf-8"))
+    assert restored["style_version"] == "restauracao" and restored["restauracao"] is True
+    assert restored["provider"] == "restauracao"
+    assert restored["thumbnail_path"] == str(folder / "cover-restore.jpg")
+    assert (folder / "cover-restore.jpg").read_bytes() == old_bytes
+    assert (
+        restored["previous_cover_sha256"]
+        == hashlib.sha256((folder / "cover-new.jpg").read_bytes()).hexdigest()
+    )
+    applied = json.loads((folder / "applied.json").read_text(encoding="utf-8"))
+    assert applied["result"]["status"] == "VERIFIED"
+    covers = json.loads((cli_env / "channel_inventory" / "covers.json").read_text(encoding="utf-8"))
+    assert covers["videos"][UNDO_VIDEO]["style"] == "manual_out30"
+    assert "applied" not in covers["videos"][UNDO_VIDEO]
+
+
+def test_desfazer_capa_sem_capa_antiga_da_erro(cli_env):
+    (cli_env / "cover_packages" / UNDO_VIDEO).mkdir(parents=True)
+    publication = FakePublication()
+
+    with pytest.raises(DailySessionError, match="sem capa antiga guardada para este vídeo"):
+        improvement_commands.cover_undo(cli_env, UNDO_VIDEO, lambda: publication)
+    assert publication.registered == [] and publication.applied == []
+
+
+def test_desfazer_capa_com_readback_ruim_nao_marca_aplicada(cli_env, monkeypatch):
+    _write_covers(cli_env, {UNDO_VIDEO: {"format": "live", "style": "spec014"}})
+    folder = _write_undo_folder(cli_env)
+    publication = FakePublication(error=RuntimeError("readback falhou"))
+    monkeypatch.setattr(improvement_commands, "open_cover_experiments", _no_experiments)
+
+    out = improvement_commands.cover_undo(cli_env, UNDO_VIDEO, lambda: publication)
+
+    assert out["status"] == "FALHOU"
+    assert out["motivo"].startswith("RuntimeError")
+    assert not (folder / "applied.json").exists()
+
+
+def test_cli_desfazer_capa_passa_o_video_ao_run(cli_env, monkeypatch):
+    from click.testing import CliRunner
+
+    received: list[tuple[str, dict]] = []
+
+    def fake_run(action, **kwargs):
+        received.append((action, kwargs))
+        return {"status": "VERIFIED"}
+
+    monkeypatch.setattr(improvement_commands, "run", fake_run)
+    out = CliRunner().invoke(daily_commands.daily, [f"desfazer capa https://youtu.be/{UNDO_VIDEO}"])
+
+    assert out.exit_code == 0, out.output
+    action, kwargs = received[0]
+    assert action == "cover_undo"
+    assert kwargs["video_id"] == UNDO_VIDEO
+
+
+# --- 9. medir alcance (spec 018, T7) -------------------------------------------------
+
+REACH_CSV = (
+    "date,video_id,video_thumbnail_impressions,video_thumbnail_impressions_ctr\n"
+    f"20261201,{UNDO_VIDEO},1000,0.05\n"
+)
+
+
+class FakeReporting:
+    """Substitui o YouTubeReportingClient: registra as chamadas e nunca toca a API."""
+
+    def __init__(self, *, reports=None, disabled=None):
+        self.reports = (
+            [{"id": "rep-1", "downloadUrl": "https://example.invalid/r1"}]
+            if reports is None
+            else reports
+        )
+        self.disabled = disabled
+        self.jobs = 0
+        self.downloads: list[str] = []
+
+    async def ensure_job(self, report_type="channel_reach_basic_a1"):
+        if self.disabled is not None:
+            raise self.disabled
+        self.jobs += 1
+        return "job-1"
+
+    async def list_reports(self, job_id, created_after=None):
+        return list(self.reports)
+
+    async def download(self, report):
+        self.downloads.append(report["id"])
+        return REACH_CSV
+
+
+def _use_reporting(monkeypatch, fake: FakeReporting) -> None:
+    async def factory():
+        return fake
+
+    monkeypatch.setattr(improvement_commands, "REPORTING_CLIENT_FACTORY", factory)
+
+
+def test_medir_alcance_grava_no_ledger_e_nao_repete(tmp_path, monkeypatch):
+    storage = tmp_path / "storage"
+    fake = FakeReporting()
+    _use_reporting(monkeypatch, fake)
+
+    out = improvement_commands.reach_measure(storage)
+
+    assert out["status"] == "OK"
+    assert out["job_id"] == "job-1"
+    assert out["relatorios_novos"] == 1
+    assert out["ativar"] is None
+    ctr = reach.ctr_by_video(storage / "learning", "2026-12-01", "2026-12-01")
+    assert ctr[UNDO_VIDEO]["impressions"] == 1000
+    done = json.loads((storage / "learning" / "reach_reports_done.json").read_text("utf-8"))
+    assert done["ids"] == ["rep-1"]
+
+    again = improvement_commands.reach_measure(storage)
+
+    assert again["status"] == "OK"
+    assert again["relatorios_novos"] == 0
+    assert fake.downloads == ["rep-1"]  # o relatório já processado não é baixado de novo
+
+
+def test_medir_alcance_com_api_desativada_nao_levanta(tmp_path, monkeypatch):
+    url = "https://console.example.invalid/ativar"
+    _use_reporting(
+        monkeypatch,
+        FakeReporting(disabled=ReportingApiDisabled("desativada", activation_url=url)),
+    )
+
+    out = improvement_commands.reach_measure(tmp_path / "storage")
+
+    assert out["status"] == "API_DESATIVADA"
+    assert out["ativar"] == url
+    assert out["relatorios_novos"] == 0
+
+
+def test_medir_alcance_sem_relatorios_ainda(tmp_path, monkeypatch):
+    _use_reporting(monkeypatch, FakeReporting(reports=[]))
+
+    out = improvement_commands.reach_measure(tmp_path / "storage")
+
+    assert out["status"] == "SEM_RELATORIOS"
+    assert out["job_id"] == "job-1"
+    assert out["relatorios_novos"] == 0
+
+
+def test_parse_order_medir_alcance():
+    assert daily_commands.parse_order("medir alcance") == ("reach_measure", (), {})
+
+
+def test_melhorar_roda_o_passo_alcance_depois_de_medir(tmp_path, steps, monkeypatch):
+    monkeypatch.setattr(improvement_commands, "reach_measure", lambda storage: {"status": "OK"})
+
+    report = _improve(tmp_path / "storage")
+
+    assert list(report["passos"])[:3] == ["medir", "alcance", "experimentos"]
+    assert report["passos"]["alcance"] == {"status": "OK"}
+
+
+# --- 10. vidIQ real (spec 018) -------------------------------------------------------
+
+
+class FakeVidIQClient:
+    """Cliente do vidIQ falso: registra as chamadas com o nome real da tool."""
+
+    names = {
+        "outliers": "tool_outliers",
+        "trending_videos": "tool_trending",
+        "keyword_research": "tool_keywords",
+    }
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc_info):
+        return None
+
+    async def list_tools(self):
+        return self.discovered_tools()
+
+    def discovered_tools(self):
+        return [SimpleNamespace(name=name, input_schema=None) for name in self.names.values()]
+
+    def capabilities(self):
+        return SimpleNamespace(resolve=lambda capability: self.names.get(capability))
+
+    async def call_tool(self, name, arguments=None):
+        self.calls.append((name, dict(arguments or {})))
+        return SimpleNamespace(
+            is_error=False, text="", as_dict=lambda: {"tool": name, "is_error": False, "data": {}}
+        )
+
+
+def test_vidiq_tools_chama_as_tres_tools_reais_com_os_custos_do_estudo(monkeypatch):
+    client = FakeVidIQClient()
+    monkeypatch.setattr(improvement_commands, "VIDIQ_CLIENT_FACTORY", lambda: client)
+
+    tools = improvement_commands.vidiq_tools("Arma Reforger", "PS5")
+
+    assert set(tools) == set(VIDIQ_TOOL_COSTS)  # as chaves são as que o estudo cobra
+    for call in tools.values():
+        asyncio.run(call())
+    assert [name for name, _ in client.calls] == ["tool_outliers", "tool_trending", "tool_keywords"]
+    assert client.calls[0][1]["keyword"] == "Arma Reforger PS5"
+    assert client.calls[0][1]["contentType"] == "long"
+
+
+def test_vidiq_sem_credits_no_ambiente_nao_monta_cliente(monkeypatch):
+    monkeypatch.delenv("VIDIQ_CREDITS", raising=False)
+
+    with pytest.raises(RuntimeError, match="VIDIQ_CREDITS"):
+        improvement_commands._vidiq_client()
+
+
+# --- preparar capas com --videos e --estilo (spec 018, T15) -------------------------
+
+
+def test_cover_prepare_repassa_ids_e_estilo(tmp_path, monkeypatch):
+    storage = tmp_path / "storage"
+    _write_covers(storage, {"VID00000001": {"format": "live", "style": "manual_out30"}})
+
+    async def no_providers(self):
+        return []
+
+    monkeypatch.setattr(
+        "src.infrastructure.ai.registry.ProviderRegistry.image_providers", no_providers
+    )
+    monkeypatch.setattr("src.infrastructure.secrets.get_secret_provider", lambda: None)
+    monkeypatch.setattr(
+        improvement_commands,
+        "load_channel_profile",
+        lambda: SimpleNamespace(platform="PS5", game="Arma Reforger"),
+    )
+    calls = {}
+
+    async def fake_prepare(storage_arg, **kwargs):
+        calls.update(kwargs)
+        return {"status": "FALHOU", "pacotes": [], "falhas": []}
+
+    monkeypatch.setattr("src.application.services.daily_cover_flow.prepare_covers", fake_prepare)
+
+    cover_prepare(storage, CHANNEL, None, video_ids=["VID00000001"], style="estudo_018")
+
+    assert calls["video_ids"] == ["VID00000001"]
+    assert calls["style"] == "estudo_018"
+
+
+def test_cli_videos_e_estilo_em_preparar_capas(cli_env, monkeypatch):
+    from click.testing import CliRunner
+
+    received: list[tuple[str, dict]] = []
+
+    def fake_run(action, **kwargs):
+        received.append((action, kwargs))
+        return {"ok": True}
+
+    monkeypatch.setattr(improvement_commands, "run", fake_run)
+    out = CliRunner().invoke(
+        daily_commands.daily,
+        ["preparar capas", "--videos", "VID00000001, VID00000002", "--estilo", "estudo_018"],
+    )
+
+    assert out.exit_code == 0, out.output
+    action, kwargs = received[0]
+    assert action == "cover_prepare"
+    assert kwargs["video_ids"] == ["VID00000001", "VID00000002"]
+    assert kwargs["style"] == "estudo_018"
+
+
+def test_cli_sem_videos_nem_estilo_repassa_none(cli_env, monkeypatch):
+    from click.testing import CliRunner
+
+    received: list[dict] = []
+    monkeypatch.setattr(
+        improvement_commands, "run", lambda action, **kwargs: received.append(kwargs) or {"ok": 1}
+    )
+    out = CliRunner().invoke(daily_commands.daily, ["preparar capas"])
+
+    assert out.exit_code == 0, out.output
+    assert received[0]["video_ids"] is None and received[0]["style"] is None
+
+
+def test_cli_videos_com_id_invalido_da_erro(cli_env):
+    from click.testing import CliRunner
+
+    out = CliRunner().invoke(daily_commands.daily, ["preparar capas", "--videos", "curto,VID00000001"])
+
+    assert out.exit_code != 0
+    assert "ids de vídeo do YouTube (11 caracteres)" in out.output
+
+
+def test_cli_videos_e_estilo_so_com_preparar_capas(cli_env):
+    from click.testing import CliRunner
+
+    out = CliRunner().invoke(daily_commands.daily, ["status", "--estilo", "estudo_018"])
+    assert out.exit_code != 0
+    assert "Use --videos e --estilo somente com `preparar capas`" in out.output
+
+    out = CliRunner().invoke(daily_commands.daily, ["status", "--videos", "VID00000001"])
+    assert out.exit_code != 0
+    assert "Use --videos e --estilo somente com `preparar capas`" in out.output
+
+
+def test_cli_estilo_desconhecido_da_erro(cli_env):
+    from click.testing import CliRunner
+
+    out = CliRunner().invoke(daily_commands.daily, ["preparar capas", "--estilo", "outro"])
+    assert out.exit_code != 0
+    assert "outro" in out.output
+
+
+# --- diagnosticar ia (T19: só leitura, sem rede) ----------------------------------
+
+FAKE_KEY = "sk-proj-ABCDEFGHIJKLMNOPQRSTUVWX"
+FAKE_GOOGLE_KEY = "AIzaSyD1234567890abcdefghijklmnopqrs"
+
+
+class _FakeTextProvider:
+    def __init__(self, name, *, error=None, delay=0.0):
+        self.name = name
+        self.error = error
+        self.delay = delay
+        self.prompts = []
+
+    async def generate(self, prompt, *, metadata=None):
+        self.prompts.append((prompt, metadata))
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.error is not None:
+            raise self.error
+        return {"text": "OK", "provider": self.name, "model": "fake", "usage": {}}
+
+
+class _FakeImageProvider:
+    def __init__(self, name):
+        self.name = name
+
+    async def generate(self, *args, **kwargs):  # pragma: no cover - não pode ser chamado
+        raise AssertionError("diagnosticar ia não gera imagem")
+
+
+class _FakeRegistry:
+    def __init__(self, env, texts=(), images=()):
+        self.env = env
+        self._texts = list(texts)
+        self._images = list(images)
+
+    async def text_providers(self):
+        return list(self._texts)
+
+    async def image_providers(self):
+        return list(self._images)
+
+
+def _use_registry(monkeypatch, registry):
+    async def factory():
+        return registry
+
+    monkeypatch.setattr(improvement_commands, "AI_DIAGNOSE_REGISTRY_FACTORY", factory)
+
+
+@pytest.mark.parametrize(
+    "phrase", ["diagnosticar ia", "diagnosticar as ias", "Diagnosticar IA.", "diagnosticar as IAs"]
+)
+def test_parse_order_diagnosticar_ia(phrase):
+    assert parse_order(phrase) == ("ai_diagnose", (), {})
+
+
+def test_ai_diagnose_status_atencao_e_mascara_chaves(cli_env, monkeypatch):
+    leaky = RuntimeError(f"401 invalid key {FAKE_KEY} em {FAKE_GOOGLE_KEY} Bearer tok_123")
+    anthropic = _FakeTextProvider("anthropic")
+    gemini = _FakeTextProvider("gemini", error=leaky)
+    registry = _FakeRegistry(
+        {
+            "AI_TEXT_PROVIDERS": "anthropic,gemini,openai,claude-cli",
+            "THUMBNAIL_IMAGE_PROVIDERS": "codex,gemini",
+        },
+        texts=[anthropic, gemini],
+        images=[_FakeImageProvider("gemini")],
+    )
+    _use_registry(monkeypatch, registry)
+
+    result = improvement_commands.ai_diagnose(cli_env)
+
+    assert result["status"] == "ATENCAO"
+    by_name = {row["provider"]: row for row in result["texto"]}
+    assert by_name["anthropic"]["status"] == "OK"
+    assert by_name["anthropic"]["motivo"] == "respondeu"
+    assert by_name["gemini"]["status"] == "FALHOU"
+    assert by_name["gemini"]["motivo"].startswith("RuntimeError: ")
+    assert by_name["openai"]["status"] == "SEM_CHAVE"
+    assert by_name["claude-cli"]["status"] == "FORA_DO_AR"
+    assert all(isinstance(row["segundos"], float) for row in result["texto"])
+    assert anthropic.prompts == [("Responda apenas OK.", {"max_tokens": 16})]
+
+    image = {row["provider"]: row["status"] for row in result["imagem"]}
+    assert image == {"codex": "FORA_DO_AR", "gemini": "DISPONIVEL"}
+
+    assert result["resumo"].startswith("ATENCAO: texto 1 de 4 OK")
+    dumped = json.dumps(result, ensure_ascii=False)
+    for secret in (FAKE_KEY, FAKE_GOOGLE_KEY, "tok_123"):
+        assert secret not in dumped
+    assert "…" in by_name["gemini"]["motivo"]
+
+
+def test_ai_diagnose_ok_e_falhou(cli_env, monkeypatch):
+    env = {"AI_TEXT_PROVIDERS": "anthropic,gemini", "THUMBNAIL_IMAGE_PROVIDERS": "gemini"}
+
+    _use_registry(
+        monkeypatch,
+        _FakeRegistry(env, texts=[_FakeTextProvider("anthropic"), _FakeTextProvider("gemini")]),
+    )
+    assert improvement_commands.ai_diagnose(cli_env)["status"] == "OK"
+
+    _use_registry(
+        monkeypatch,
+        _FakeRegistry(env, texts=[_FakeTextProvider("gemini", error=ValueError("boom"))]),
+    )
+    result = improvement_commands.ai_diagnose(cli_env)
+    assert result["status"] == "FALHOU"
+    assert {row["provider"]: row["status"] for row in result["texto"]} == {
+        "anthropic": "SEM_CHAVE",
+        "gemini": "FALHOU",
+    }
+    assert result["imagem"] == [{"provider": "gemini", "status": "SEM_CHAVE"}]
+
+
+def test_ai_diagnose_timeout_vira_falhou(cli_env, monkeypatch):
+    monkeypatch.setattr(improvement_commands, "AI_DIAGNOSE_TIMEOUT_SECONDS", 0.05)
+    slow = _FakeTextProvider("anthropic", delay=5.0)
+    _use_registry(
+        monkeypatch,
+        _FakeRegistry({"AI_TEXT_PROVIDERS": "anthropic"}, texts=[slow]),
+    )
+
+    result = improvement_commands.ai_diagnose(cli_env)
+
+    assert result["status"] == "FALHOU"
+    assert result["texto"][0]["status"] == "FALHOU"
+    assert result["texto"][0]["motivo"].startswith("TimeoutError")
+
+
+def test_ai_diagnose_grava_arquivo_do_dia(cli_env, monkeypatch):
+    _use_registry(
+        monkeypatch,
+        _FakeRegistry(
+            {"AI_TEXT_PROVIDERS": "anthropic"},
+            texts=[_FakeTextProvider("anthropic")],
+        ),
+    )
+
+    result = improvement_commands.ai_diagnose(cli_env)
+
+    today = improvement_commands._now().date().isoformat()
+    path = cli_env / "improvement" / "health" / f"{today}-ia.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["status"] == result["status"] == "OK"
+    assert saved["texto"] == result["texto"]
+    assert "gerado_em" in saved
+
+
+def test_ai_diagnose_falha_ao_montar_registry_nao_derruba(cli_env, monkeypatch):
+    async def broken():
+        raise RuntimeError(f"cofre fora do ar, chave {FAKE_KEY}")
+
+    monkeypatch.setattr(improvement_commands, "AI_DIAGNOSE_REGISTRY_FACTORY", broken)
+
+    result = improvement_commands.ai_diagnose(cli_env)
+
+    assert result["status"] == "FALHOU"
+    assert result["texto"] == [] and result["imagem"] == []
+    assert FAKE_KEY not in result["resumo"]
+
+
+def test_run_ai_diagnose_despacha_para_a_funcao(cli_env, monkeypatch):
+    _use_registry(
+        monkeypatch,
+        _FakeRegistry({"AI_TEXT_PROVIDERS": "anthropic"}, texts=[_FakeTextProvider("anthropic")]),
+    )
+
+    result = improvement_commands.run(
+        "ai_diagnose",
+        store=None,
+        storage=cli_env,
+        channel=CHANNEL,
+        quantity=None,
+        shadow=False,
+        read_client=None,
+        publication=None,
+    )
+
+    assert result["status"] == "OK"

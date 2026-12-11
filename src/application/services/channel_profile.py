@@ -25,6 +25,8 @@ LOCAL_PATH = Path("config/channel.yaml")
 EXAMPLE_PATH = Path("config/channel.example.yaml")
 PLATFORMS = ("PC", "PS5", "PS4", "Xbox")
 THUMBNAIL_MODES = ("prompt_epico", "imagem_propria", "fixa", "ia_automatica")
+# Spec 018 (T16): optional cover styles. Absent (None) is the approved style, as before.
+THUMBNAIL_STYLES = ("estudo_018",)
 
 
 class ChannelProfileError(ValueError):
@@ -46,6 +48,7 @@ class ChannelProfile:
     thumbnail_mode: str = "prompt_epico"
     thumbnail_own_image: str = ""
     thumbnail_fixed: str = ""
+    thumbnail_style: str | None = None
     instagram: bool = False
     series: dict = field(default_factory=dict, compare=False)
     source: str = field(default="", compare=False)
@@ -124,6 +127,10 @@ def _parse(data: dict, source: str) -> ChannelProfile:
     mode = str(thumb.get("modo") or "prompt_epico").strip()
     if mode not in THUMBNAIL_MODES:
         raise ChannelProfileError(f"{source}: thumbnail.modo deve ser um de {', '.join(THUMBNAIL_MODES)}.")
+    style = thumb.get("estilo")
+    style = str(style).strip() if style not in (None, "") else None
+    if style is not None and style not in THUMBNAIL_STYLES:
+        raise ChannelProfileError(f"{source}: thumbnail.estilo deve ser um de {', '.join(THUMBNAIL_STYLES)}.")
     formats = post_live.get("formatos")
     per_live = post_live.get("shorts_por_live")
     return ChannelProfile(
@@ -140,6 +147,7 @@ def _parse(data: dict, source: str) -> ChannelProfile:
         thumbnail_mode=mode,
         thumbnail_own_image=str(thumb.get("imagem_propria") or "").strip(),
         thumbnail_fixed=str(thumb.get("capa_fixa") or "").strip(),
+        thumbnail_style=style,
         instagram=bool(social.get("instagram", False)),
         series=data.get("series") if isinstance(data.get("series"), dict) else {},
         source=source,
