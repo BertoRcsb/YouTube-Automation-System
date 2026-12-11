@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import unicodedata
 from collections.abc import Sequence
@@ -27,18 +28,50 @@ import yaml
 
 from src.application.services.channel_profile import load_channel_profile
 
-UNIVERSE_PATH = Path(__file__).resolve().parents[3] / "config" / "knowledge" / "thumbnail_universe.yaml"
+UNIVERSE_PATH = (
+    Path(__file__).resolve().parents[3] / "config" / "knowledge" / "thumbnail_universe.yaml"
+)
 
 _UNIVERSE_KEYS = (
-    "operador", "equipamento", "camuflagem", "botas", "armas", "empunhadura", "anatomia", "esquadrao",
-    "inimigo", "escala", "ambiente", "climas", "inverno", "luz", "primeiro_plano", "marcos", "marca",
-    "assinatura", "proibido",
+    "operador",
+    "equipamento",
+    "camuflagem",
+    "botas",
+    "armas",
+    "empunhadura",
+    "anatomia",
+    "esquadrao",
+    "inimigo",
+    "escala",
+    "ambiente",
+    "climas",
+    "inverno",
+    "luz",
+    "primeiro_plano",
+    "marcos",
+    "marca",
+    "assinatura",
+    "proibido",
 )
 BIOMES = ("inverno", "mata", "deserto", "oriente_medio")
 _DESERT = ("texas", "deserto", "fronteira", "areia", "arido")
 _MIDDLE_EAST = (
-    "oriente medio", "oriente-medio", "iraque", "iraq", "siria", "afeganistao", "afghan", "takistan",
-    "zargabad", "mosul", "faluja", "fallujah", "cabul", "kabul", "kandahar", "arabe",
+    "oriente medio",
+    "oriente-medio",
+    "iraque",
+    "iraq",
+    "siria",
+    "afeganistao",
+    "afghan",
+    "takistan",
+    "zargabad",
+    "mosul",
+    "faluja",
+    "fallujah",
+    "cabul",
+    "kabul",
+    "kandahar",
+    "arabe",
 )
 
 # Composition archetypes measured on the approved covers (see the approved/README.md).
@@ -80,14 +113,38 @@ SEALS: tuple[str, ...] = (
 
 # Action of the middle ground: epic scale, the squad against a numerous enemy.
 SCENE_BANK: tuple[tuple[str, str], ...] = (
-    ("noite", "o esquadrão segura a posição atrás de um blindado enquanto dezenas de inimigos avançam pela estrada com um tanque"),
-    ("noite", "helicóptero de transporte desembarca o esquadrão no meio do tiroteio, inimigos atirando da linha de árvores"),
-    ("dia_destruido", "comboio de blindados aliados avança sob fogo, operadores desembarcando e atirando contra a linha inimiga"),
-    ("noite", "tanque inimigo em chamas no meio da rua, o esquadrão avançando entre os destroços sob tracers"),
-    ("dia_destruido", "o esquadrão assalta trincheiras inimigas com metralhadoras, sob fumaça de artilharia"),
-    ("noite", "helicóptero de ataque dispara foguetes contra blindados inimigos enquanto o esquadrão avança por baixo"),
-    ("dia_destruido", "base inimiga invadida, torre de vigia desabando, operadores entrando pelo portão destruído"),
-    ("noite", "ponte disputada, blindados dos dois lados trocando tiros, o esquadrão cruzando sob cortina de fumaça"),
+    (
+        "noite",
+        "o esquadrão segura a posição atrás de um blindado enquanto dezenas de inimigos avançam pela estrada com um tanque",
+    ),
+    (
+        "noite",
+        "helicóptero de transporte desembarca o esquadrão no meio do tiroteio, inimigos atirando da linha de árvores",
+    ),
+    (
+        "dia_destruido",
+        "comboio de blindados aliados avança sob fogo, operadores desembarcando e atirando contra a linha inimiga",
+    ),
+    (
+        "noite",
+        "tanque inimigo em chamas no meio da rua, o esquadrão avançando entre os destroços sob tracers",
+    ),
+    (
+        "dia_destruido",
+        "o esquadrão assalta trincheiras inimigas com metralhadoras, sob fumaça de artilharia",
+    ),
+    (
+        "noite",
+        "helicóptero de ataque dispara foguetes contra blindados inimigos enquanto o esquadrão avança por baixo",
+    ),
+    (
+        "dia_destruido",
+        "base inimiga invadida, torre de vigia desabando, operadores entrando pelo portão destruído",
+    ),
+    (
+        "noite",
+        "ponte disputada, blindados dos dois lados trocando tiros, o esquadrão cruzando sob cortina de fumaça",
+    ),
 )
 
 # (abertura, principal). "{MAPA}" is replaced by the confirmed map; skipped without one.
@@ -110,7 +167,22 @@ WINTER_HEADLINES: tuple[tuple[str, str], ...] = (
 )
 
 SEAL_TEXT = "AO VIVO"
-_FORBIDDEN = ("VENCEMOS", "VITORIA", "VITÓRIA", "GANHAMOS", "MORREU", "MORREMOS", "DERROTA", "PERDEMOS", "GANHOU", "WAGNER")
+# Cover kinds: "live" (default, the daily live cover), "video" (long video) and "short" (vertical Short).
+KINDS: tuple[str, ...] = ("live", "video", "short")
+KIND_SEALS: dict[str, str] = {"live": SEAL_TEXT, "video": "GAMEPLAY", "short": "SHORT"}
+STYLE_VERSION = "spec014"
+_FORBIDDEN = (
+    "VENCEMOS",
+    "VITORIA",
+    "VITÓRIA",
+    "GANHAMOS",
+    "MORREU",
+    "MORREMOS",
+    "DERROTA",
+    "PERDEMOS",
+    "GANHOU",
+    "WAGNER",
+)
 _LIMITS = {"linha1": (5, 28), "linha2": (2, 16), "linha3": (3, 16)}
 _REQUIRED = ("cena", "clima", "linha1", "linha2", "linha3")
 _WINTER = ("inverno", "neve", "nevasca", "frio", "gelo", "congel")
@@ -121,6 +193,26 @@ class EpicCopyError(ValueError):
 
 
 @lru_cache(maxsize=4)
+def nvg_reference_images(
+    storage: str | Path | None = None, universe: dict | None = None
+) -> list[bytes]:
+    """The GPNVG-18 reference sheet as image bytes, or ``[]`` when it is not on this machine.
+
+    The sheet holds third-party photos, so it lives under ``storage/`` (never in Git); other
+    creators simply get no reference and the text description alone.
+    """
+    try:
+        relative = ((universe or load_universe()).get("nvg") or {}).get("referencia_visual")
+    except EpicCopyError:
+        return []
+    if not relative:
+        return []
+    root = Path(storage) if storage is not None else Path(os.getenv("STORAGE_PATH", "storage"))
+    parts = Path(relative).parts
+    path = root.joinpath(*parts[1:]) if parts[:1] == ("storage",) else Path(relative)
+    return [path.read_bytes()] if path.is_file() else []
+
+
 def load_universe(path: str | Path = UNIVERSE_PATH) -> dict[str, Any]:
     """Channel universe; raises ``EpicCopyError`` naming the missing key."""
     try:
@@ -150,7 +242,9 @@ def _fold(text: str) -> str:
 
 def _context_text(context: dict | None) -> str:
     context = context or {}
-    return _fold(" ".join(str(context.get(k) or "") for k in ("scenario", "map", "campaign", "hook")))
+    return _fold(
+        " ".join(str(context.get(k) or "") for k in ("scenario", "map", "campaign", "hook"))
+    )
 
 
 def is_winter(context: dict | None) -> bool:
@@ -229,7 +323,9 @@ def _headlines(context: dict | None) -> list[tuple[str, str]]:
     return lines
 
 
-def pick_fallback(seed_key: str, avoid: Sequence[dict] = (), context: dict | None = None) -> dict[str, str]:
+def pick_fallback(
+    seed_key: str, avoid: Sequence[dict] = (), context: dict | None = None
+) -> dict[str, str]:
     """Deterministic action + headline from the bank, avoiding recent ones."""
     used_scenes = {_fold(str(row.get("cena", ""))) for row in avoid}
     used_headlines = {headline_key(row) for row in avoid}
@@ -240,7 +336,13 @@ def pick_fallback(seed_key: str, avoid: Sequence[dict] = (), context: dict | Non
         n = digest + bump * 7919
         mood, scene = SCENE_BANK[n % len(SCENE_BANK)]
         line1, line2 = headlines[(n // len(SCENE_BANK)) % len(headlines)]
-        choice = {"cena": scene, "clima": mood, "linha1": line1, "linha2": line2, "linha3": SEAL_TEXT}
+        choice = {
+            "cena": scene,
+            "clima": mood,
+            "linha1": line1,
+            "linha2": line2,
+            "linha3": SEAL_TEXT,
+        }
         if _fold(scene) not in used_scenes and headline_key(choice) not in used_headlines:
             return choice
     return choice
@@ -260,10 +362,21 @@ def weapon_ids(universe: dict | None = None) -> list[str]:
 def pick_style(seed_key: str, avoid: Sequence[dict] = ()) -> dict[str, str]:
     """Layout, typography, seal and rifle variant that differ from the recent covers."""
     digest = _digest(f"style:{seed_key}")
-    layout = _rotate(list(LAYOUTS), [str(row.get("layout")) for row in avoid if row.get("layout")], digest)
-    tipo = _rotate(list(TYPE_STYLES), [str(row.get("tipo")) for row in avoid if row.get("tipo")], digest // 7)
-    arma = _rotate(weapon_ids(), [str(row.get("arma")) for row in avoid if row.get("arma")], digest // 343)
-    return {"layout": layout, "tipo": tipo, "selo": SEALS[(digest // 49) % len(SEALS)], "arma": arma}
+    layout = _rotate(
+        list(LAYOUTS), [str(row.get("layout")) for row in avoid if row.get("layout")], digest
+    )
+    tipo = _rotate(
+        list(TYPE_STYLES), [str(row.get("tipo")) for row in avoid if row.get("tipo")], digest // 7
+    )
+    arma = _rotate(
+        weapon_ids(), [str(row.get("arma")) for row in avoid if row.get("arma")], digest // 343
+    )
+    return {
+        "layout": layout,
+        "tipo": tipo,
+        "selo": SEALS[(digest // 49) % len(SEALS)],
+        "arma": arma,
+    }
 
 
 def _cap(text: Any) -> str:
@@ -274,8 +387,25 @@ def _cap(text: Any) -> str:
 def _landmark(context: dict | None, universe: dict, seed: int) -> str:
     marcos = universe["marcos"]
     key = _fold(str((context or {}).get("map") or ""))
-    options = next((v for k, v in marcos.items() if k != "padrao" and k in key), None) or marcos.get("padrao") or []
+    options = (
+        next((v for k, v in marcos.items() if k != "padrao" and k in key), None)
+        or marcos.get("padrao")
+        or []
+    )
     return str(options[seed % len(options)]) if options else ""
+
+
+def nvg_position(universe: dict | None, seed_key: str = "") -> str:
+    """``abaixado`` or ``rebatido`` for the GPNVG-18 goggles (spec 017).
+
+    ``variar`` alternates deterministically by ``seed_key`` (even digest = ``abaixado``). Any
+    other or missing value falls back to ``rebatido``, the position used before spec 017.
+    """
+    nvg = (universe or load_universe()).get("nvg") or {}
+    position = str(nvg.get("posicao") or "").strip().lower()
+    if position == "variar":
+        return "abaixado" if _digest(seed_key) % 2 == 0 else "rebatido"
+    return position if position in ("abaixado", "rebatido") else "rebatido"
 
 
 def build_epic_prompt(
@@ -286,8 +416,19 @@ def build_epic_prompt(
     footer: str | None = None,
     universe: dict | None = None,
     own_image: str | None = None,
+    kind: str = "live",
+    with_nvg_reference: bool = False,
 ) -> str:
-    """Full Portuguese prompt; ``with_reference`` adds the lines about reference images."""
+    """Full Portuguese prompt; ``with_reference`` adds the lines about reference images.
+
+    ``with_nvg_reference``: an image with the GPNVG-18 reference sheet is attached, so the
+    prompt tells the generator to copy the goggles' shape from it (spec 017).
+
+    ``kind``: ``live`` (default, "AO VIVO" seal), ``video`` (seal "GAMEPLAY") or
+    ``short`` (seal "SHORT", vertical 9:16). Only ``live`` may mention "AO VIVO".
+    """
+    if kind not in KINDS:
+        raise ValueError(f"unknown cover kind: {kind}")
     context = context or {}
     universe = universe or load_universe()
     profile = load_channel_profile()
@@ -297,6 +438,19 @@ def build_epic_prompt(
     layout = LAYOUTS[copy.get("layout") or "L1"]
     tipo = TYPE_STYLES[copy.get("tipo") or "T1"]
     selo = copy.get("selo") or SEALS[0]
+    if kind == "live":
+        seal_text = copy["linha3"]
+        noun = "da live"
+    else:
+        seal_text = KIND_SEALS[kind]
+        noun = "do vídeo" if kind == "video" else "do Short"
+        if "AO VIVO" in f"{copy.get('linha1', '')} {copy.get('linha2', '')}".upper():
+            raise ValueError("AO VIVO só pode aparecer na capa de live")
+    texto_position = layout["texto"]
+    if kind == "short":
+        texto_position = (
+            "em duas linhas no terço superior da imagem, empilhadas, sem cobrir o rosto nem a arma"
+        )
     seed = _digest(copy["cena"])
     foreground = universe["primeiro_plano"][seed % len(universe["primeiro_plano"])]
     if copy.get("layout") == "L5":
@@ -308,7 +462,11 @@ def build_epic_prompt(
         weather = f"{weather}; {universe['inverno']}"
     weapons = universe["armas"]
     ids = weapon_ids(universe)
-    weapon = weapons[ids.index(copy["arma"])] if copy.get("arma") in ids else weapons[seed % len(weapons)]
+    weapon = (
+        weapons[ids.index(copy["arma"])]
+        if copy.get("arma") in ids
+        else weapons[seed % len(weapons)]
+    )
     operator = "; ".join(
         _cap(part)
         for part in (
@@ -319,12 +477,21 @@ def build_epic_prompt(
         )
     )
     weapon_line = f"Arma: {weapon}; {universe['empunhadura']}"
+    nvg = universe.get("nvg") or {}
+    nvg_text = nvg.get(f"prompt_{nvg_position(universe, copy.get('cena', ''))}")
+    nvg_block = ""
+    if nvg_text:
+        nvg_block = f"\n\nÓCULOS DE VISÃO NOTURNA (modelo exato, siga a forma): {nvg_text}."
+        if with_nvg_reference and nvg.get("prompt_com_referencia"):
+            nvg_block += f" {nvg['prompt_com_referencia']}."
+    posture = universe.get("postura_cabeca")
+    posture_line = f" {_cap(posture)}." if posture else ""
     facts = []
     if context.get("map"):
         facts.append(f"mapa {context['map']}")
     if context.get("scenario"):
-        facts.append(f"cenário confirmado da live: {context['scenario']}")
-    place = f"\n- Fatos da live (a cena deve refletir): {'; '.join(facts)}." if facts else ""
+        facts.append(f"cenário confirmado {noun}: {context['scenario']}")
+    place = f"\n- Fatos {noun} (a cena deve refletir): {'; '.join(facts)}." if facts else ""
     reference = (
         "\nNo mesmo estilo visual das imagens de referência (linguagem gráfica, tipografia e posição dos logos), "
         "mas com uma cena NOVA, sem copiar a cena delas."
@@ -339,11 +506,18 @@ def build_epic_prompt(
         )
     forbidden = ", ".join(universe["proibido"])
     signature = str(universe["assinatura"]).replace("{assinatura}", footer)
-    return f"""Thumbnail de YouTube 16:9 (1280x720) para uma live de {game_name} no {platform_name}: fotorrealista e cinematográfica, estilo filme de guerra.{reference}
+    if kind == "short":
+        head = f"Capa vertical 9:16 de YouTube Short de {game_name} no {platform_name}: fotorrealista e cinematográfica, estilo filme de guerra."
+        composition = f"{layout['cena']}, enquadramento vertical 9:16"
+    else:
+        what = "uma live" if kind == "live" else "um vídeo"
+        head = f"Thumbnail de YouTube 16:9 (1280x720) para {what} de {game_name} no {platform_name}: fotorrealista e cinematográfica, estilo filme de guerra."
+        composition = layout["cena"]
+    return f"""{head}{reference}
 
-COMPOSIÇÃO: {layout["cena"]}.
+COMPOSIÇÃO: {composition}.
 
-OPERADOR: {operator}. {weapon_line}. {_cap(universe["anatomia"])}.
+OPERADOR: {operator}. {weapon_line}. {_cap(universe["anatomia"])}.{posture_line}{nvg_block}
 
 CENA EM CAMADAS (uma história só, tudo ligado à mesma batalha):
 - Primeiro plano: {foreground}.
@@ -354,15 +528,16 @@ CENA EM CAMADAS (uma história só, tudo ligado à mesma batalha):
 - Hora e clima: {weather}.
 - Luz: {universe["luz"]}.
 
-TEXTO (renderize EXATAMENTE estas palavras, em maiúsculas, sem nenhum outro texto), tipografia: {tipo}, só branco ou a cor do material da letra, {layout["texto"]}:
+TEXTO (renderize EXATAMENTE estas palavras, em maiúsculas, sem nenhum outro texto), tipografia: {tipo}, só branco ou a cor do material da letra, {texto_position}:
 - linha pequena de abertura: "{copy["linha1"]}"
 - palavra principal ENORME: "{copy["linha2"]}"
-- selo pequeno, {selo}: "{copy["linha3"]}"
+- selo pequeno, {selo}: "{seal_text}"
 
 MARCA: {_brand(universe, platform_name)}.
 RODAPÉ: {signature}.
 
 NÃO inclua: {forbidden}."""
+
 
 _SYSTEM = (
     "Você é diretor de arte de thumbnails de live de Arma Reforger (PT-BR). Responda SOMENTE com um objeto JSON "
@@ -373,7 +548,8 @@ _SYSTEM = (
 def _instruction(context: dict, avoid: Sequence[dict]) -> str:
     climas = ", ".join(load_universe()["climas"])
     recent = "; ".join(
-        f"{row.get('linha1', '')} {row.get('linha2', '')} | cena: {str(row.get('cena', ''))[:60]}" for row in avoid[:5]
+        f"{row.get('linha1', '')} {row.get('linha2', '')} | cena: {str(row.get('cena', ''))[:60]}"
+        for row in avoid[:5]
     )
     facts = {k: context.get(k) for k in ("map", "scenario", "campaign", "hook") if context.get(k)}
     return (
@@ -429,7 +605,9 @@ async def write_daily_copy(
                 metadata={"system": _SYSTEM, "max_tokens": 500},
             )
             candidate = validate_copy(_parse_json(response))
-            used = {headline_key(row) for row in avoid} | {_fold(str(row.get("cena", ""))) for row in avoid}
+            used = {headline_key(row) for row in avoid} | {
+                _fold(str(row.get("cena", ""))) for row in avoid
+            }
             if headline_key(candidate) in used or _fold(candidate["cena"]) in used:
                 reason = "LLM repeated a recent cover"
             else:

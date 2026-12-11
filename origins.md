@@ -8,8 +8,10 @@ sessão, agentes e pessoas desenvolvedoras devem ler, nesta ordem:
 3. o código relacionado à tarefa.
 
 Para otimizar vídeos reais, siga o skill `.skills/youtube-max-optimizer/SKILL.md`.
-No canal de referência, leia também `docs/AGENTS_NOTES.md` e confira
-`storage/working/channel_audit/apply_progress.json`.
+No canal de referência, leia também `docs/AGENTS_NOTES.md`. A auditoria de
+2026-10-30 (`storage/working/channel_audit/`) não existe mais; o estado atual
+das capas está em `storage/channel_inventory/covers.json` e o das mudanças
+aplicadas, nos experimentos de `storage/learning/seo_packaging.json` (spec 017).
 
 ## Autoridade e precedência
 
@@ -95,6 +97,14 @@ Execute as ordens por `python -m src.interfaces.cli.main daily '<ordem>'`.
 | `usar o vidIQ para otimização máxima` | `daily 'usar o vidIQ para otimização máxima'` | Consulta vidIQ para a sessão selecionada quando disponível e dentro do orçamento autorizado. |
 | `anexar thumbnail` | `daily 'anexar thumbnail' --thumbnail <arquivo>` | Valida a imagem devolvida pelo proprietário e associa a versão válida à live ou ao candidato exato. Sem atestação externa, uma imagem fora do padrão (proporção, WebP, mais de 2 MB) é recortada ao centro para 1280×720 (1080×1920 no Short) em JPEG antes da validação; imagem já válida não muda. |
 | `otimizar o vídeo <id ou link>` | `daily 'otimizar o vídeo <id|link>' [--game <jogo>] [--source <arquivo>]` | Para vídeo próprio privado, não listado ou público: analisa o conteúdo real (fonte local ou download do próprio vídeo), pesquisa e prepara título, descrição com capítulos e tags; aplica metadados e uma thumbnail nova no padrão das referências pela API, com snapshot, `OrderLedger`, readback e rollback dos metadados. Nunca altera a visibilidade. Se a arte não for gerada, mantém a capa atual e entrega o prompt; se a API recusar a capa, os metadados verificados permanecem e a recusa é relatada. Exige evidência do conteúdo; sem ela, nada é escrito. |
+| `auditar as capas` | `daily 'auditar as capas'` | Spec 017. Só leitura: lista os vídeos do canal, baixa a capa oficial de cada um, classifica o estilo e grava `storage/channel_inventory/covers.json`. |
+| `preparar capas [--quantidade N]` | `daily 'preparar capas'` | Spec 017. Local: gera a capa nova no padrão atual (provider `codex` primeiro) para os vídeos fora do padrão, guarda a capa antiga baixada e deixa pacotes `READY_FOR_REVIEW` só de capa. |
+| `receber capas` | `daily 'receber capas'` | Spec 017. Local: pega as imagens que o dono salvou em `storage/cover_inbox/<vídeo>/` (geradas de graça no app do Gemini a partir do `prompt.md` da pasta), refina os detalhes pelo Codex com trava de estrutura e monta os pacotes de capa. Não gera imagem nova nem escreve no canal. |
+| `aplicar capas` | `daily 'aplicar capas'` | Spec 017. Ordem do dono: aplica só os pacotes de capa preparados, com `OrderLedger`, snapshot, readback e desfazer. Não muda metadados nem visibilidade. |
+| `melhorar o canal [--sombra]` | `daily 'melhorar o canal'` | Spec 017. Rotina diária: mede, pesquisa, ranqueia, prepara e, dentro da ordem permanente, aplica. Com `--sombra` só prepara e relata. |
+| `estudar o mercado` | `daily 'estudar o mercado'` | Spec 017. Só leitura: pesquisa pública de 10 canais BR e 10 internacionais, outliers por views/hora (piso de 6 h), perfil das capas dos outliers e padrões **candidatos** em `config/knowledge/learned_patterns.yaml` (só viram base depois de 3 experimentos vencedores). Grava `storage/market/`. Também roda dentro de `melhorar o canal`. |
+| `preparar otimização do vídeo <id>` / `aplicar otimização do vídeo <id>` | `daily 'preparar otimização do vídeo <id>'` / `daily 'aplicar otimização do vídeo <id>'` | Spec 017. `otimizar o vídeo` em duas etapas: preparar é local e grava `storage/optimizations/<id>/latest.json` com o SHA-256 do pacote; aplicar confere o hash (pacote mudou → recusa) e escreve com as mesmas travas de `otimizar o vídeo`. Aplicar só com a frase do dono na mensagem atual. |
+| `autorizar melhoria contínua` / `pausar melhoria contínua` | `daily '<ordem>'` | Spec 017. Só o dono: grava ou desliga a ordem permanente (limites e validade). Gravar exige terminal interativo ou `--confirmo-limites`, depois de os limites serem mostrados ao dono. |
 | `status` | `daily status` | Exibe sessão, fontes, candidatos e bloqueios sem mudar estado. |
 | `\S` | comando do console da sessão | Analisa exatamente `[agora - 300s, agora]` e cria candidatos factuais. |
 | `publicar` | `daily publicar` | Publica os candidatos elegíveis já preparados, com staging privado, readback e capa padrão se faltar arte válida. |
@@ -237,6 +247,60 @@ continua condicionada à ordem autorizadora exata descrita abaixo.
 - O resultado de `publicar` lista em `tarefas_studio` o "Vídeo relacionado" de
   cada Short, apontando para o vídeo da semana público mais recente; a tarefa é
   feita à mão no Studio.
+
+### Melhoria contínua (spec 017)
+
+Por ordem do dono de 2026-12-11, o canal (YouTube e Instagram) tem um ciclo diário de
+medir, pesquisar, ranquear, preparar, aplicar e aprender, operado por um time de agentes
+(Hermes, Claude e Codex). Os agentes nunca chamam o YouTube nem o Instagram: só ordens da
+CLI, e só a CLI escreve.
+
+- **Ordem permanente.** Só vale depois de o dono rodar `autorizar melhoria contínua`, que
+  grava escopo, limites e validade (30 dias, renovável) em `storage/authority/standing/`
+  com SHA-256. `pausar melhoria contínua` desliga na hora. Cada escrita feita sob ela ainda
+  registra uma ordem própria no `OrderLedger`, com snapshot, readback e rollback; a ordem
+  permanente só dispensa a frase do dono a cada vez, nunca essas verificações.
+- **Escopo permitido.** Título, descrição, capítulos, tags e hashtags de vídeos e Shorts do
+  próprio canal; capa de vídeos e lives; palavras-chave, descrição e idioma do canal (pacote
+  de `aplicar o canal`). Fora: visibilidade, exclusão, comentários, banner, trailer, seções e
+  qualquer edição de Reel já publicado. Short não aceita capa pela API (tarefa do Studio).
+- **Limites padrão** (o dono os confirma ao gravar a ordem): 3 vídeos com metadados por dia;
+  5 capas por dia; no máximo 1 troca de título por vídeo; 28 dias de descanso por vídeo
+  depois de qualquer mudança; vídeo com menos de 7 dias ou em "Testar e comparar" do Studio
+  não é tocado; primeiros 3 dias em modo sombra (prepara e relata, não aplica).
+- **Evidência.** Mudança só com dado: posição do vídeo na coorte do formato e da idade
+  (`medir o canal`, Analytics, `medir redes`), pesquisa do nicho e conteúdo real do vídeo.
+  Dado ausente continua ausente. `otimizar o vídeo` e o `youtube-max-optimizer` continuam
+  valendo para metadados; título e descrição nunca saem só dos metadados antigos.
+- **Aprendizado.** Cada mudança aplicada é um experimento em `seo_packaging.json` (antes,
+  depois, data, padrão). A mesma idade é lida de novo depois. A regra de promoção de
+  "Aprendizado e limpeza" decide: o padrão que melhora ao menos 10% sem piora crítica acima
+  de 5% vira base em `config/knowledge/learned_patterns.yaml`; piora crítica desfaz a
+  mudança a partir do snapshot. Um sucesso isolado é observação, não regra.
+- **vidIQ.** Passa a poder rodar na rotina, dentro de 2.000 créditos por mês e 70 por dia,
+  com contagem persistida em `storage/vidiq/credits.json`. Ao bater o teto, a rotina segue
+  sem vidIQ; vidIQ nunca bloqueia a esteira.
+- **Capa única.** A gramática da spec 014 vale para live, vídeo e Short (com o selo do
+  formato); o provider `codex` (`codex exec` com `image_gen`, sem chave de API) é o primeiro
+  da cadeia `codex,gemini,openai`.
+- **Faixa Gemini (ordem do dono de 2026-12-11).** O gerador principal é o Gemini, de graça no app
+  da conta Google do dono: `preparar capas` grava em `storage/cover_inbox/<vídeo>/` o prompt e a folha
+  de referência do óculos; o dono gera e salva `gemini.png`; `receber capas` (ou o próximo `preparar
+  capas`) usa essa imagem. Depois, o GPT (Codex) refina só os detalhes, sem mexer na estrutura: se o
+  hash perceptivo ou a luminância mudarem além do limite, a versão refinada é descartada e fica a do
+  Gemini. Imagem do Gemini por API exige cobrança e fica fora da cadeia padrão. Cota do Codex
+  esgotada (`CodexQuotaError`) encerra o lote com o motivo no relatório; `CODEX_IMAGE_DAILY_LIMIT`
+  limita as gerações por dia. O Gemini CLI segue `GEMINI.md`, que remete a `AGENTS.md`.
+- **Óculos travado (ordem do dono de 2026-12-11).** O GPNVG-18 da capa é o que o Gemini desenhou.
+  Nenhum outro modelo (GPT/Codex, Canva…) redesenha, redimensiona ou corrige o óculos: o refino recebe
+  a proibição e, quando a caixa tem `protect.json`, os pixels originais dessa região são devolvidos
+  depois do refino. Nas capas, a geração automática por outro modelo fica desligada
+  (`CAPA_GERACAO_AUTOMATICA=1` religa); sem a imagem do Gemini, o vídeo aguarda na caixa. Vale até
+  existir um método certo de desenhar o GPNVG-18. O recorte de referência está em
+  `storage/reference_assets/nvg_gpnvg18/canonico-gemini-recorte.png`. Toda capa aplicada registra `provider`, hash da imagem e
+  `style_version` em `live_thumbnails.json`.
+- Mudança de código nunca é automática: o time propõe spec, o dono dá o OK e o commit só sai
+  com "pode commitar".
 
 ### Aprendizado e limpeza
 

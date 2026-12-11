@@ -10,7 +10,7 @@ import pytest
 from src.application.ports.providers import GeneratedImage
 from src.infrastructure.ai.anthropic_llm_provider import AnthropicLLMProvider
 from src.infrastructure.ai.fallback import EnsembleVisionJudge, FallbackLLM
-from src.infrastructure.ai.gemini_providers import GeminiImageProvider, GeminiLLMProvider
+from src.infrastructure.ai.gemini_providers import GeminiImageProvider
 from src.infrastructure.ai.openai_providers import OpenAIImageProvider, OpenAILLMProvider
 from src.infrastructure.ai.registry import ProviderRegistry
 
@@ -37,7 +37,15 @@ class _FakeSecretProvider:
 
 
 @pytest.mark.asyncio
-async def test_no_secrets_no_env_everything_empty():
+async def test_no_secrets_no_env_everything_empty(monkeypatch):
+    # Hermetic: the Codex CLI login is machine state, not a secret (spec 017).
+    async def _codex_unavailable(self) -> bool:
+        return False
+
+    monkeypatch.setattr(
+        "src.infrastructure.ai.codex_cli_image_provider.CodexCliImageProvider.is_available",
+        _codex_unavailable,
+    )
     registry = ProviderRegistry(_FakeSecretProvider(), env={})
     assert await registry.text_providers() == []
     assert await registry.vision_providers() == []
@@ -189,3 +197,89 @@ def test_generated_image_defaults():
     )
     assert image.request_id is None
     assert image.raw == {}
+
+
+# ---------------------------------------------------------------------------
+# Spec 017: "codex" image provider (Codex CLI login, no API key)
+# ---------------------------------------------------------------------------
+
+
+def _codex_available(monkeypatch, available: bool) -> None:
+    from src.infrastructure.ai.codex_cli_image_provider import CodexCliImageProvider
+
+    async def fake_is_available(self) -> bool:
+        return available
+
+    monkeypatch.setattr(CodexCliImageProvider, "is_available", fake_is_available)
+
+
+@pytest.mark.asyncio
+async def test_codex_image_provider_selected_without_secret(monkeypatch):
+    from src.infrastructure.ai.codex_cli_image_provider import CodexCliImageProvider
+
+    _codex_available(monkeypatch, True)
+    registry = ProviderRegistry(_FakeSecretProvider(), env={"THUMBNAIL_IMAGE_PROVIDERS": "codex"})
+    providers = await registry.image_providers()
+    assert len(providers) == 1
+    assert isinstance(providers[0], CodexCliImageProvider)
+    assert providers[0].name == "codex"
+
+
+@pytest.mark.asyncio
+async def test_codex_image_provider_skipped_when_unavailable(monkeypatch):
+    _codex_available(monkeypatch, False)
+    registry = ProviderRegistry(_FakeSecretProvider(), env={"THUMBNAIL_IMAGE_PROVIDERS": "codex"})
+    assert await registry.image_providers() == []
+
+
+@pytest.mark.asyncio
+async def test_codex_listed_before_gemini_when_available(monkeypatch):
+    from src.infrastructure.ai.codex_cli_image_provider import CodexCliImageProvider
+
+    _codex_available(monkeypatch, True)
+    secrets = _FakeSecretProvider({"gemini_api_key"})
+    registry = ProviderRegistry(secrets, env={"THUMBNAIL_IMAGE_PROVIDERS": "codex,gemini"})
+    providers = await registry.image_providers()
+    assert [type(p) for p in providers] == [CodexCliImageProvider, GeminiImageProvider]
+    assert providers[0].name == "codex"
+
+
+@pytest.mark.asyncio
+async def test_default_image_order_starts_with_codex_when_available(monkeypatch):
+    from src.infrastructure.ai.codex_cli_image_provider import CodexCliImageProvider
+
+    _codex_available(monkeypatch, True)
+    secrets = _FakeSecretProvider({"gemini_api_key", "openai_api_key"})
+    registry = ProviderRegistry(secrets, env={})
+    providers = await registry.image_providers()
+    assert [type(p) for p in providers] == [
+        CodexCliImageProvider,
+        GeminiImageProvider,
+        OpenAIImageProvider,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_describe_includes_codex_image_row(monkeypatch):
+    _codex_available(monkeypatch, True)
+    registry = ProviderRegistry(_FakeSecretProvider(), env={})
+    entries = await registry.describe()
+    codex_rows = [e for e in entries if e["name"] == "codex"]
+    assert len(codex_rows) == 1
+    assert codex_rows[0]["kind"] == "image"
+    assert codex_rows[0]["enabled"] is True
+
+
+@pytest.mark.asyncio
+async def test_refiner_is_codex_when_available_and_can_be_disabled(monkeypatch):
+    async def available(self) -> bool:
+        return True
+
+    monkeypatch.setattr(
+        "src.infrastructure.ai.codex_cli_image_provider.CodexCliImageProvider.is_available", available
+    )
+    on = await ProviderRegistry(_FakeSecretProvider(), env={}).refiner()
+    off = await ProviderRegistry(_FakeSecretProvider(), env={"THUMBNAIL_REFINER": ""}).refiner()
+
+    assert on is not None and on.name == "codex"
+    assert off is None

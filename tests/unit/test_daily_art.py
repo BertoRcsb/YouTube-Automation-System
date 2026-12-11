@@ -1,5 +1,6 @@
 import asyncio
 import io
+
 from PIL import Image
 
 from src.application.ports.providers import GeneratedImage
@@ -107,3 +108,66 @@ def test_epic_generation_marks_text_by_ai(tmp_path):
     assert result["attestation"]["official_logos_verified"] is False
     assert result["attestation"]["text_by_ai"] is True
     assert Image.open(result["path"]).size == (1280, 720)
+
+
+# --- refino pelo GPT/Codex (spec 017) ---------------------------------------------
+
+
+class _Outcome:
+    def __init__(self, image_bytes, refined, reason=None):
+        self.image_bytes, self.refined, self.reason, self.metrics = image_bytes, refined, reason, {"hash_bits": 3}
+
+
+def _run_refined(provider, tmp_path, refine):
+    return asyncio.run(generate_daily_art(
+        prompt="PROMPT", references=[], providers=[provider], recent_hashes=(),
+        out_path=tmp_path / "art.jpg", headline="Guerra urbana", game_label="", live=True, refine=refine,
+    ))
+
+
+def test_accepted_refinement_replaces_the_image_and_marks_the_provider(tmp_path):
+    seen = []
+
+    async def refine(image):
+        seen.append(image)
+        return _Outcome(_png((20, 200, 20), noise=True), True)
+
+    result = _run_refined(Provider([_png((200, 20, 20), noise=True)]), tmp_path, refine)
+
+    assert result["status"] == "GENERATED"
+    assert result["provider"] == "fake+codex" and result["refined"] is True
+    assert seen  # the generated image was sent to the refiner
+
+
+def test_discarded_refinement_keeps_the_original(tmp_path):
+    async def refine(image):
+        return _Outcome(image, False, "estrutura mudou: hash_bits=90")
+
+    result = _run_refined(Provider([_png((200, 20, 20), noise=True)]), tmp_path, refine)
+
+    assert result["provider"] == "fake" and result["refined"] is False
+    assert "estrutura mudou" in result["refine_reason"]
+
+
+def test_refiner_failure_never_costs_the_image(tmp_path):
+    async def refine(image):
+        raise RuntimeError("CodexQuotaError: cota")
+
+    result = _run_refined(Provider([_png((200, 20, 20), noise=True)]), tmp_path, refine)
+
+    assert result["status"] == "GENERATED" and result["refined"] is False
+
+
+def test_codex_images_are_not_refined_again(tmp_path):
+    calls = []
+
+    async def refine(image):
+        calls.append(1)
+        return _Outcome(image, True)
+
+    provider = Provider([_png((200, 20, 20), noise=True)])
+    provider.name = "codex"
+
+    result = _run_refined(provider, tmp_path, refine)
+
+    assert calls == [] and result["provider"] == "codex" and "refined" not in result

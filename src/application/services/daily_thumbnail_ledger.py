@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from src.application.services.daily_epic_prompt import KINDS, STYLE_VERSION
 from src.application.services.learning.ledger_store import write_json_atomic
 
 LEDGER_FILE = "live_thumbnails.json"
@@ -45,10 +46,32 @@ def recent_entries(storage: Path, limit: int = RECENT) -> list[dict]:
     return rows[-limit:]
 
 
-def record(storage: Path, entry: dict) -> None:
-    """Add or replace the entry with the same ``key`` (idempotent per session/video)."""
+def record(
+    storage: Path,
+    entry: dict,
+    *,
+    provider: str | None = None,
+    image_sha256: str | None = None,
+    style_version: str | None = STYLE_VERSION,
+    kind: str = "live",
+) -> None:
+    """Add or replace the entry with the same ``key`` (idempotent per session/video).
+
+    New fields are optional: ``provider`` and ``image_sha256`` record the image provider and
+    the file digest; ``style_version`` defaults to the current cover style and ``kind`` to
+    ``live`` (``video`` and ``short`` are the other kinds). Pass ``style_version=None`` for
+    covers whose style is unknown. Keys already present in ``entry`` take precedence.
+    """
+    if kind not in KINDS:
+        raise ValueError(f"unknown cover kind: {kind}")
+    fields = {
+        "provider": provider,
+        "image_sha256": image_sha256,
+        "style_version": style_version,
+        "kind": kind,
+    }
     entries = [row for row in load_entries(storage) if row.get("key") != entry.get("key")]
-    entries.append({"recorded_at": datetime.now(UTC).isoformat(), **entry})
+    entries.append({"recorded_at": datetime.now(UTC).isoformat(), **fields, **entry})
     _save(storage, entries)
 
 
@@ -56,7 +79,11 @@ def _thumbnail_url(thumbnails: Any) -> str | None:
     if not isinstance(thumbnails, dict):
         return None
     for size in ("maxres", "standard", "high", "medium", "default"):
-        url = (thumbnails.get(size) or {}).get("url") if isinstance(thumbnails.get(size), dict) else None
+        url = (
+            (thumbnails.get(size) or {}).get("url")
+            if isinstance(thumbnails.get(size), dict)
+            else None
+        )
         if url:
             return str(url)
     return None
@@ -74,8 +101,11 @@ def seed_from_channel(
     """Read-only: remember the covers of the channel's latest lives. Returns entries added."""
     known = {row.get("key") for row in load_entries(storage)}
     lives = [
-        row for row in own_history
-        if isinstance(row, dict) and row.get("video_id") and is_live_title(str(row.get("title") or ""))
+        row
+        for row in own_history
+        if isinstance(row, dict)
+        and row.get("video_id")
+        and is_live_title(str(row.get("title") or ""))
     ]
     lives.sort(key=lambda row: str(row.get("published_at") or ""), reverse=True)
     added = 0
@@ -91,10 +121,17 @@ def seed_from_channel(
             digest = hasher(image)
         except Exception:  # network/format problems only skip this cover
             continue
-        record(storage, {
-            "key": key, "source": "channel", "video_id": row["video_id"],
-            "title": row.get("title"), "date": str(row.get("published_at") or "")[:10],
-            "dhash": digest,
-        })
+        record(
+            storage,
+            {
+                "key": key,
+                "source": "channel",
+                "video_id": row["video_id"],
+                "title": row.get("title"),
+                "date": str(row.get("published_at") or "")[:10],
+                "dhash": digest,
+            },
+            style_version=None,
+        )  # the channel's past covers were not made under spec 014
         added += 1
     return added

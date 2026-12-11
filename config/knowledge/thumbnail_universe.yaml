@@ -5,9 +5,79 @@
 
 operador: >-
   rosto coberto por balaclava escura e óculos balísticos de lente espelhada refletindo a luz da cena;
-  capacete FAST high-cut; no suporte frontal, o óculos de visão noturna GPNVG-18 (quatro tubos curtos)
-  REBATIDO PARA CIMA, compacto e proporcional ao capacete, tubos voltados para cima, nunca para a frente;
+  capacete FAST high-cut; no suporte frontal, o óculos de visão noturna GPNVG-18
+  (posição e modelo exato descritos no bloco ÓCULOS DE VISÃO NOTURNA);
   pack de bateria de contrapeso atrás do capacete; headset tático; patch da bandeira do Brasil no ombro
+
+# Ficha do óculos de visão noturna (mapeada das 13 fotos do dono em 2026-12-11 e da ficha da L3Harris).
+# `posicao` escolhe entre `prompt_abaixado` e `prompt_rebatido`, que entram no prompt das capas;
+# o resto é documentação para quem for ajustar.
+nvg:
+  modelo: L3Harris GPNVG-18 (Ground Panoramic Night Vision Goggle), o mesmo item do Arma Reforger
+  # Ordem do dono de 2026-12-11: o GPNVG-18 é o que o Gemini desenhar. Nenhum outro modelo (GPT/Codex,
+  # Canva...) redesenha, redimensiona ou "corrige" o óculos até existir um método certo de desenhá-lo.
+  travado: true
+  canonico: storage/reference_assets/nvg_gpnvg18/canonico-gemini-recorte.png
+  posicao: abaixado
+  fonte_oficial: >-
+    L3Harris, spec sheet de jan/2025 (l3harris.com): 4 tubos de 18 mm, campo de visão 97° x 40°,
+    23,11 x 11,68 x 10,41 cm (largura da barra de tubos x profundidade x altura), menos de 800 g,
+    quatro pilhas CR123A num pack separado
+  forma:
+    tubos: quatro corpos cilíndricos lado a lado; os dois do centro maiores e paralelos, os dois das pontas
+      um pouco menores e anguladas para fora e levemente mais recuadas
+    corpo: uma barra larga e baixa; os quatro tubos saem de um corpo-ponte único (não são peças soltas)
+    lentes: objetivas com anel serrilhado/ranhurado e vidro escuro côncavo (reflexo azul ou verde só ao
+      olhar de frente); oculares voltados para o rosto
+    montagem: braço articulado preso a uma placa metálica na frente do capacete (acima da testa); um cabo
+      fino leva ao pack de bateria atrás do capacete
+    encaixe: >-
+      (das fotos 02, 03, 04, 07, 09 do dono) um shroud de NVG é parafusado no centro da frente da casca; o braço
+      de montagem trava no shroud; abaixo do braço corre uma barra horizontal, paralela à linha da testa, com os
+      quatro tubos pendurados em fileira diante dos olhos, à frente da aba do capacete; os dois tubos de dentro
+      apontam para a frente e os das pontas ficam levemente anguladas para fora; às vezes há um iluminador ou
+      laser sobre o braço, e o cabo corre pelo topo do capacete até o pack de bateria atrás
+    orientacao: >-
+      o conjunto acompanha a rotação da cabeça: em vista de três quartos o shroud, a barra, a fileira de lentes,
+      a linha dos óculos balísticos e a testa do capacete compartilham a MESMA perspectiva e o mesmo ponto de
+      fuga; a barra fica esquadrejada com o capacete (sem rolar nem pender para um lado) e os tubos apontam
+      exatamente para onde o soldado olha, os mais próximos maiores e os mais distantes em escorço; nunca de
+      frente para a câmera com a cabeça virada
+    cor: preto fosco, coiote (tan) ou verde oliva, plástico e alumínio texturizados, sem brilho
+  proporcoes:
+    observacao: medidas da L3Harris para o aparelho; as relações com o capacete são estimativas visuais das fotos
+    largura_barra_vs_capacete: de 85% a 95% (a barra tem quase a largura do capacete)
+    objetiva_vs_barra: cada objetiva tem cerca de um quinto da largura da barra
+    abaixado: as quatro lentes em fileira diante dos olhos, a 2 a 4 cm do rosto; de perfil aparecem três a quatro
+      barris em fila que avançam uns 12 cm à frente da testa
+    rebatido: o braço gira para cima e para trás; a barra fica deitada sobre a frente do capacete com as lentes
+      apontando para cima e um pouco para a frente (50 a 70 graus); de frente ou de três quartos parece um V raso
+      de dois pequenos binóculos lado a lado; sobe de 30% a 40% da altura do capacete acima da casca; cada tubo tem
+      cerca de um terço do comprimento do capacete
+  referencia_visual: storage/reference_assets/nvg_gpnvg18/sheet.png
+  prompt_abaixado: >-
+    L3Harris GPNVG-18 de QUATRO tubos na posição ABAIXADA, em uso: barra horizontal presa por um braço curto ao
+    shroud no centro da frente do capacete, logo acima da testa; os quatro tubos numa só fileira reta e nivelada
+    diante dos olhos, colados ao rosto, os dois do centro apontando para a frente e os das pontas levemente
+    angulados para fora, todos na mesma altura; a fileira é paralela à linha dos olhos e ao horizonte e acompanha
+    a mesma perspectiva do rosto e do capacete; objetivas com anel serrilhado e vidro escuro com reflexo azulado;
+    cabo fino até o pack de bateria atrás do capacete. NUNCA inclinado, caído para um lado, girado ou apontado
+    para baixo; NUNCA tubos soltos em pé
+  prompt_rebatido: >-
+    L3Harris GPNVG-18 de QUATRO tubos na posição REBATIDA: uma barra larga e baixa, preta fosca (ou coiote),
+    com quatro corpos cilíndricos de tubo lado a lado ligados por um corpo-ponte único (os dois do centro
+    maiores e paralelos, os dois das pontas menores e anguladas para fora), objetivas com anel serrilhado e
+    vidro escuro, presa por um braço articulado a uma placa na frente do capacete. Rebatida, a barra fica deitada
+    sobre a frente do capacete com as quatro lentes apontando para CIMA e um pouco para a frente (uns 50 a 70
+    graus), parecendo dois pequenos binóculos lado a lado num V raso; a largura da barra é quase a largura do
+    capacete (85 a 95%), sobe cerca de um terço da altura do capacete acima da casca, e cada tubo tem cerca de
+    um terço do comprimento do capacete; um cabo fino desce até o pack de bateria atrás do capacete.
+    NUNCA quatro cilindros soltos em pé, NUNCA um único binóculo pequeno, NUNCA apontado para o rosto, NUNCA
+    lentes verdes brilhantes
+  prompt_com_referencia: >-
+    A imagem anexa é a folha de referência do óculos: a foto grande à esquerda é o modelo principal.
+    Copie a FORMA, o ENCAIXE no capacete e as proporções do óculos na posição pedida acima, sem copiar
+    fundo, rosto, capacete, camuflagem nem nenhum texto da folha
 
 equipamento: >-
   colete porta-placas extremamente pesado, cheio de carregadores, rádio e equipamentos; joelheiras
@@ -49,6 +119,12 @@ empunhadura: >-
 anatomia: >-
   proporções anatômicas reais, cabeça proporcional ao capacete e ao tronco, os dois braços do mesmo tamanho,
   cinco dedos em cada mão, nenhum gesto para a câmera
+
+# Postura da cabeça (chave opcional, entra no parágrafo do OPERADOR). Evita o capacete inclinado,
+# que deixava o óculos torto (rejeitado pelo dono em 2026-12-11).
+postura_cabeca: >-
+  cabeça NIVELADA e ereta, olhar na horizontal para a frente; a linha dos olhos, a aba do capacete e a fileira
+  de lentes do óculos paralelas ao horizonte; o capacete não pende para a frente nem para os lados
 
 esquadrao: >-
   vários operadores aliados igualmente equipados (mesmo capacete, óptica, balaclava e armamento), em ação coordenada
@@ -141,7 +217,8 @@ assinatura: >-
 proibido:
   - mão estendida para a câmera
   - rosto à mostra
-  - NVG grande, derretido ou apontado para a frente
+  - NVG desproporcional, derretido, inclinado, caído para um lado ou apontado para baixo
+  - NVG como quatro cilindros ou tubos soltos em pé, parecendo velas ou um candelabro sobre o capacete
   - armas tortas ou irreconhecíveis
   - cores, gradientes ou respingos coloridos nas letras
   - logos grandes ou empilhados

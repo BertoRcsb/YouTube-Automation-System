@@ -1,8 +1,10 @@
 import asyncio
 import json
+from copy import deepcopy
 
 import pytest
 
+from src.application.services import daily_epic_prompt
 from src.application.services.daily_epic_prompt import (
     LAYOUTS,
     TYPE_STYLES,
@@ -12,6 +14,7 @@ from src.application.services.daily_epic_prompt import (
     headline_key,
     is_winter,
     load_universe,
+    nvg_position,
     pick_fallback,
     pick_style,
     validate_copy,
@@ -102,16 +105,36 @@ def test_build_epic_prompt_winter_universe_and_grammar():
     copy = {**validate_copy(GOOD), **pick_style("k")}
     prompt = build_epic_prompt(copy, WINTER)
     for needle in (
-        "O ESQUADRÃO VOLTA PRA", "EVERON", "AO VIVO", "Everon no inverno", "neve", "GPNVG-18",
-        "REBATIDO PARA CIMA", "FAST high-cut", "balaclava", "PS5", "ARMA REFORGER",
-        "MultiCam Alpine", "Botas de gelo", "joelheiras", "morteiros", "vilas europeias",
-        "BERTO RCSB PLAYS | J4CKASS", "sem insígnias",
+        "O ESQUADRÃO VOLTA PRA",
+        "EVERON",
+        "AO VIVO",
+        "Everon no inverno",
+        "neve",
+        "GPNVG-18",
+        "ÓCULOS DE VISÃO NOTURNA",
+        "FAST high-cut",
+        "balaclava",
+        "PS5",
+        "ARMA REFORGER",
+        "MultiCam Alpine",
+        "Botas de gelo",
+        "joelheiras",
+        "morteiros",
+        "vilas europeias",
+        "BERTO RCSB PLAYS | J4CKASS",
+        "sem insígnias",
     ):
         assert needle in prompt, needle
     assert any(mark in prompt for mark in load_universe()["marcos"]["everon"])
     body = _body(prompt)
     for banned in (
-        "gradiente AMARELO", "respingo/respingo", "VERMELHA atrás", "estendendo", "fumaça colorida", "Wagner", "sangue",
+        "gradiente AMARELO",
+        "respingo/respingo",
+        "VERMELHA atrás",
+        "estendendo",
+        "fumaça colorida",
+        "Wagner",
+        "sangue",
     ):
         assert banned not in body, banned
     assert "sangue" in prompt.split("NÃO inclua:")[1]
@@ -156,7 +179,8 @@ def test_weapon_variants_reachable_and_rotate():
 
 
 @pytest.mark.parametrize(
-    ("map_name", "needle"), [("Gulbrand", "Gulbrand"), ("Dagestan", "Dagestan"), ("Daguestão", "Daguestão")]
+    ("map_name", "needle"),
+    [("Gulbrand", "Gulbrand"), ("Dagestan", "Dagestan"), ("Daguestão", "Daguestão")],
 )
 def test_new_maps_use_own_landmarks(map_name, needle):
     prompt = build_epic_prompt(validate_copy(GOOD), {"map": map_name})
@@ -204,4 +228,162 @@ def test_write_daily_copy_bank_cases_with_reason():
     assert _write(FakeLLM(error=RuntimeError("boom")))[2].startswith("LLM failed: RuntimeError")
     assert _write(None)[2] == "text LLM unavailable"
     repeated = validate_copy(GOOD)
-    assert _write(FakeLLM({"text": json.dumps(GOOD)}), avoid=[repeated])[2] == "LLM repeated a recent cover"
+    assert (
+        _write(FakeLLM({"text": json.dumps(GOOD)}), avoid=[repeated])[2]
+        == "LLM repeated a recent cover"
+    )
+
+
+def _kind_copy():
+    return {**validate_copy(GOOD), **pick_style("kind-test")}
+
+
+def test_default_kind_is_live_and_identical():
+    copy = _kind_copy()
+    assert build_epic_prompt(copy, WINTER) == build_epic_prompt(copy, WINTER, kind="live")
+    assert "selo pequeno, " in build_epic_prompt(copy, WINTER) and '"AO VIVO"' in build_epic_prompt(
+        copy, WINTER
+    )
+
+
+@pytest.mark.parametrize(("kind", "seal"), [("video", "GAMEPLAY"), ("short", "SHORT")])
+def test_video_and_short_seal_and_no_ao_vivo(kind, seal):
+    prompt = build_epic_prompt(_kind_copy(), WINTER, kind=kind)
+    assert f'"{seal}"' in prompt
+    assert "AO VIVO" not in prompt and "ao vivo" not in prompt.lower()
+    other = "SHORT" if kind == "video" else "GAMEPLAY"
+    assert f'"{other}"' not in prompt
+    assert "uma live" not in prompt
+
+
+def test_live_kind_is_the_only_one_with_ao_vivo_seal():
+    copy = _kind_copy()
+    assert '"AO VIVO"' in build_epic_prompt(copy, WINTER, kind="live")
+    assert '"GAMEPLAY"' not in build_epic_prompt(copy, WINTER, kind="live")
+
+
+def test_nine_sixteen_only_on_short():
+    copy = _kind_copy()
+    short = build_epic_prompt(copy, WINTER, kind="short")
+    assert "9:16" in short and "terço superior" in short
+    assert "9:16" not in build_epic_prompt(copy, WINTER, kind="live")
+    assert "9:16" not in build_epic_prompt(copy, WINTER, kind="video")
+    assert "16:9" in build_epic_prompt(copy, WINTER, kind="video")
+
+
+def test_kind_keeps_brand_signature_and_rejects_bad_input():
+    copy = _kind_copy()
+    for kind in ("video", "short"):
+        prompt = build_epic_prompt(copy, WINTER, kind=kind)
+        assert prompt.index("MARCA:") < prompt.index("RODAPÉ:")
+        assert "Botas de gelo" in prompt and "MultiCam Alpine" in prompt
+    with pytest.raises(ValueError):
+        build_epic_prompt(copy, WINTER, kind="clip")
+    with pytest.raises(ValueError, match="AO VIVO"):
+        build_epic_prompt({**copy, "linha2": "AO VIVO"}, WINTER, kind="video")
+
+
+# --- GPNVG-18 sheet (spec 017) -------------------------------------------------
+
+
+def _nvg_copy():
+    copy, _source, _reason = asyncio.run(
+        daily_epic_prompt.write_daily_copy(None, {"game": "Arma Reforger"}, [], seed_key="nvg")
+    )
+    return copy
+
+
+def _nvg_universe(posicao) -> dict:
+    universe = deepcopy(load_universe())
+    universe["nvg"]["posicao"] = posicao
+    return universe
+
+
+def _operator_paragraph(prompt: str) -> str:
+    return prompt.split("OPERADOR:")[1].split("CENA EM CAMADAS")[0]
+
+
+@pytest.mark.parametrize("kind", ["live", "video", "short"])
+def test_prompt_carries_the_exact_nvg_model(kind):
+    prompt = daily_epic_prompt.build_epic_prompt(
+        _nvg_copy(), {"game": "Arma Reforger"}, kind=kind, universe=_nvg_universe("rebatido")
+    )
+
+    assert "ÓCULOS DE VISÃO NOTURNA (modelo exato" in prompt
+    assert "GPNVG-18 de QUATRO tubos" in prompt
+    assert "dois pequenos binóculos lado a lado" in prompt
+    assert "folha de referência" not in prompt
+
+
+def test_abaixado_uses_the_lowered_text_not_the_raised_one():
+    prompt = daily_epic_prompt.build_epic_prompt(
+        _nvg_copy(), {"game": "Arma Reforger"}, universe=_nvg_universe("abaixado")
+    )
+
+    assert "posição ABAIXADA" in prompt
+    assert "posição REBATIDA" not in prompt
+    assert "dois pequenos binóculos" not in prompt
+
+
+def test_rebatido_uses_the_raised_text_not_the_lowered_one():
+    prompt = daily_epic_prompt.build_epic_prompt(
+        _nvg_copy(), {"game": "Arma Reforger"}, universe=_nvg_universe("rebatido")
+    )
+
+    assert "posição REBATIDA" in prompt
+    assert "posição ABAIXADA" not in prompt
+
+
+def test_variar_alternates_between_seeds_and_is_stable_for_the_same_seed():
+    universe = _nvg_universe("variar")
+    seeds = [f"cena {n}" for n in range(12)]
+
+    positions = [nvg_position(universe, seed) for seed in seeds]
+
+    assert set(positions) == {"abaixado", "rebatido"}
+    assert positions == [nvg_position(universe, seed) for seed in seeds]
+
+
+@pytest.mark.parametrize("posicao", ["torto", "", None])
+def test_invalid_position_falls_back_to_rebatido(posicao):
+    assert nvg_position(_nvg_universe(posicao), "qualquer") == "rebatido"
+
+
+def test_missing_position_falls_back_to_rebatido():
+    universe = deepcopy(load_universe())
+    del universe["nvg"]["posicao"]
+
+    assert nvg_position(universe, "qualquer") == "rebatido"
+
+
+def test_posture_line_is_in_the_operator_paragraph():
+    prompt = daily_epic_prompt.build_epic_prompt(_nvg_copy(), {"game": "Arma Reforger"})
+    operator = _operator_paragraph(prompt)
+
+    assert "Cabeça NIVELADA e ereta" in operator
+    assert "o capacete não pende para a frente nem para os lados" in operator
+
+
+def test_operator_paragraph_no_longer_says_rebatido_para_cima():
+    prompt = daily_epic_prompt.build_epic_prompt(_nvg_copy(), {"game": "Arma Reforger"})
+    operator = _operator_paragraph(prompt)
+
+    assert "REBATIDO PARA CIMA" not in operator
+    assert "GPNVG-18" in operator
+
+
+def test_nvg_reference_sentence_only_when_the_sheet_is_attached():
+    copy = _nvg_copy()
+
+    with_sheet = daily_epic_prompt.build_epic_prompt(copy, {}, with_nvg_reference=True)
+
+    assert "folha de referência do óculos" in with_sheet
+
+
+def test_nvg_reference_images_reads_the_sheet_from_the_storage_root(tmp_path):
+    sheet = tmp_path / "reference_assets" / "nvg_gpnvg18" / "sheet.png"
+    sheet.parent.mkdir(parents=True)
+    sheet.write_bytes(b"png-bytes")
+
+    assert daily_epic_prompt.nvg_reference_images(tmp_path) == [b"png-bytes"]
+    assert daily_epic_prompt.nvg_reference_images(tmp_path / "other") == []

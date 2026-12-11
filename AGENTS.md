@@ -69,6 +69,17 @@ Quando a pessoa disser **configurar** (ou quando `<py> configurar` mostrar ✗):
 | `publicar` | `<py> daily publicar` | **Sim**: itens já preparados da sessão |
 | `status` | `<py> daily status` | Não |
 | `medir o canal` | `<py> daily 'medir o canal'` | Não (só leitura) |
+| `auditar as capas` | `<py> daily 'auditar as capas'` | Não (só leitura) |
+| `preparar capas` | `<py> daily 'preparar capas'` | Não (local) |
+| `receber capas` | `<py> daily 'receber capas'` | Não (local: imagens do app do Gemini → refino → pacote) |
+| `aplicar capas` | `<py> daily 'aplicar capas'` | **Sim**: só os pacotes de capa preparados |
+| `melhorar o canal --sombra` | `<py> daily 'melhorar o canal' --sombra` | Não (só prepara e relata) |
+| `melhorar o canal` | `<py> daily 'melhorar o canal'` | **Sim**: só dentro da ordem permanente |
+| `estudar o mercado` | `<py> daily 'estudar o mercado'` | Não (só leitura: outliers do nicho, capas e padrões candidatos) |
+| `preparar otimização do vídeo <id>` | `<py> daily 'preparar otimização do vídeo <id>'` | Não (local, pacote `READY_FOR_REVIEW`) |
+| `aplicar otimização do vídeo <id>` | `<py> daily 'aplicar otimização do vídeo <id>'` | **Sim**: só o pacote preparado e revisado |
+| `autorizar melhoria contínua` | `<py> daily 'autorizar melhoria contínua' --confirmo-limites` | Não (grava a ordem permanente com os limites) |
+| `pausar melhoria contínua` | `<py> daily 'pausar melhoria contínua'` | Não (desliga a ordem permanente) |
 
 Regras dessas frases:
 
@@ -85,6 +96,19 @@ Regras dessas frases:
 - `live ativa` só encontra a live que **já está no ar** (OBS transmitindo).
 - Depois de `live finalizada`, resuma: o que foi agendado, horários e o que ela
   deve conferir no dia seguinte (veja o guia, parte 6).
+- `autorizar melhoria contínua`: só rode quando a pessoa disser essa frase na mensagem atual. Antes, rode sem a flag para ler os limites em voz alta (escopo, tetos, validade, modo sombra), pergunte "posso gravar?" e só depois rode com `--confirmo-limites`. Nunca por conta própria.
+- `aplicar otimização do vídeo` só roda quando a pessoa disser essa frase na mensagem atual.
+- `aplicar capas` e `melhorar o canal` (sem `--sombra`) só podem ser rodados na mensagem
+  atual da pessoa dona do canal ou por tarefa agendada coberta pela ordem permanente da
+  spec 017. Nenhuma ordem nova autoriza mexer em visibilidade, exclusão, comentários,
+  banner ou trailer.
+
+## Capas: Gemini gratuito + refino pelo GPT (spec 017)
+
+Depois de `preparar capas`, mostre à pessoa a pasta `storage/cover_inbox/<vídeo>/`: ela abre o app do
+Gemini, anexa `referencia.png`, cola o `prompt.md` e salva a imagem como `gemini.png` na mesma pasta.
+Depois rode `receber capas` e mostre a capa refinada. Nunca peça chave paga do Gemini sem ela pedir.
+O Gemini CLI, quando usado, segue `GEMINI.md`.
 
 ## vidIQ e operações avançadas
 

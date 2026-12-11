@@ -71,7 +71,7 @@ Implementation: `src/infrastructure/youtube/youtube_oauth.py`
 
 **Deleted**: 2 broken uploads
 - `lPB5KqQcgJI`, `9DvXGOlIQwQ` (0 views, filename as title)
-- Full backup: 2.3GB in `storage/working/channel_audit/deleted_backup/`
+- Full backup: 2.3GB in `storage/working/channel_audit/deleted_backup/` (arquivo removido)
 
 ### Live Schedule Change
 
@@ -82,12 +82,12 @@ Implementation: `src/infrastructure/youtube/youtube_oauth.py`
 
 ### Data Files for Reference
 
-All session artifacts are untracked (`.gitignore`), stored in `storage/working/channel_audit/`:
+All session artifacts are untracked (`.gitignore`), stored in `storage/working/channel_audit/` (arquivo removido):
 
 - `SESSION_2026-10-30_HANDOFF.md` — Full technical handoff (this doc summarizes it)
 - `videos.json` — Complete 494-video inventory with metrics
 - `review_full.json` — Before/after metadata for 227 videos
-- `apply_progress.json` — Idempotent application progress tracker
+- `apply_progress.json` — Idempotent application progress tracker (arquivo removido)
 - `comments_audit.json` — All channel comments (comprehensive audit)
 - `pin_checklist.csv` — 52 owner comments to pin (Ronan, manual)
 - `studio_checklist.md` — Remaining manual tasks (end screens, cards, trim, etc.)
@@ -104,9 +104,9 @@ All session artifacts are untracked (`.gitignore`), stored in `storage/working/c
 
 ### Important Notes for Agents
 
+- **Pasta removida**: a pasta `storage/working/channel_audit/` não existe mais; confira `storage/channel_inventory/covers.json` e os experimentos em `storage/learning/seo_packaging.json` (spec 017)
 - **YouTubeMaxOptimizer**: Required before any real YouTube metadata changes (see AGENTS.md)
 - **Dry-run always**: Unless explicitly authorized, use `--dry-run` flag
-- **Check apply_progress.json**: Before re-running scripts, verify idempotent state
 - **Never copy-paste**: Seed comments, pins, descriptions must be varied per video
 - **Wait for signals**: Ronan must end the Studio tests before applying pending titles
 - **Shorts editorial**: See `storage/live_capture/SHORTS_EDITORIAL_STANDARD.md` + `config/knowledge/shorts_editorial.yaml`

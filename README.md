@@ -206,6 +206,15 @@ aplica o pacote preparado: ordem no `OrderLedger`, snapshot do `brandingSettings
 palavras-chave, descrição e idioma padrão, readback de cada campo e desfazer se divergir. A
 escrita exige o login do YouTube com escopo de escrita (`YOUTUBE_OAUTH_MODE=write`).
 
+**Melhoria contínua (spec 017)** (capas, ordem permanente e rotina diária já existem; aprendizado e Instagram em construção):
+`auditar as capas`, `preparar capas`, `aplicar capas`, `melhorar o canal [--sombra]`,
+`autorizar melhoria contínua`, `pausar melhoria contínua` e `receber capas` (imagem gerada de graça
+no app do Gemini, refinada pelo Codex sem mexer na estrutura). O time de agentes só chama a CLI;
+nenhum agente escreve no canal por conta própria. A ordem permanente tem escopo, limites e
+validade, e pode ser pausada com uma frase. Regras completas em
+[`origins.md`](origins.md) e passo a passo em
+[`specs/017-melhoria-continua/quickstart.md`](specs/017-melhoria-continua/quickstart.md).
+
 
 Para uma live que saiu em partes, `daily 'preparar a gameplay gigante' --partes
 <sessão>,<sessão>,...` (spec 005) monta uma gameplay única com os melhores trechos de

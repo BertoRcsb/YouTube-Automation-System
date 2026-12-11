@@ -58,7 +58,10 @@ DEFAULT_TEXT_PROVIDERS = "anthropic,gemini,openai"
 DEFAULT_VISION_PROVIDERS = "anthropic,gemini,openai"
 # vidIQ is handled out-of-band by ThumbnailStudio._maybe_build_vidiq_tools()
 # and does not participate in the registry composition
-DEFAULT_IMAGE_PROVIDERS = "gemini,openai"
+# Spec 017: "codex" (Codex CLI, ChatGPT login, no API key) goes first.
+DEFAULT_IMAGE_PROVIDERS = "codex,gemini,openai"
+# Providers that authenticate outside the SecretProvider (CLI login).
+_KEYLESS_IMAGE_PROVIDERS = frozenset({"codex"})
 
 
 def _parse_provider_names(raw: str) -> list[str]:
@@ -95,7 +98,9 @@ class ProviderRegistry:
         providers: list[VisionProvider] = []
         for name in names:
             if name == "anthropic":
-                from src.infrastructure.ai.claude_vision_image_provider import ClaudeVisionImageProvider
+                from src.infrastructure.ai.claude_vision_image_provider import (
+                    ClaudeVisionImageProvider,
+                )
 
                 cls: Any = ClaudeVisionImageProvider
             else:
@@ -111,9 +116,20 @@ class ProviderRegistry:
         return providers
 
     async def image_providers(self) -> list[ImageGenerationProvider]:
-        names = _parse_provider_names(self.env.get("THUMBNAIL_IMAGE_PROVIDERS", DEFAULT_IMAGE_PROVIDERS))
+        names = _parse_provider_names(
+            self.env.get("THUMBNAIL_IMAGE_PROVIDERS", DEFAULT_IMAGE_PROVIDERS)
+        )
         providers: list[ImageGenerationProvider] = []
         for name in names:
+            if name in _KEYLESS_IMAGE_PROVIDERS:
+                from src.infrastructure.ai.codex_cli_image_provider import CodexCliImageProvider
+
+                codex = CodexCliImageProvider(self.secret_provider)
+                if await codex.is_available():
+                    providers.append(codex)
+                else:
+                    logger.debug("provider_registry_codex_unavailable")
+                continue
             cls = _IMAGE_PROVIDER_CLASSES.get(name)
             if cls is None:
                 logger.debug("provider_registry_unknown_image_provider", name=name)
@@ -122,6 +138,16 @@ class ProviderRegistry:
             if await self.secret_provider.exists(secret_key):
                 providers.append(cls(self.secret_provider))
         return providers
+
+    async def refiner(self) -> ImageGenerationProvider | None:
+        """Detail-only image refiner (spec 017): ``THUMBNAIL_REFINER=codex`` (default) or empty to disable."""
+        name = self.env.get("THUMBNAIL_REFINER", "codex").strip().lower()
+        if name != "codex":
+            return None
+        from src.infrastructure.ai.codex_cli_image_provider import CodexCliImageProvider
+
+        codex = CodexCliImageProvider(self.secret_provider)
+        return codex if await codex.is_available() else None
 
     async def primary_text(self) -> LLMProvider | None:
         providers = await self.text_providers()
@@ -140,9 +166,17 @@ class ProviderRegistry:
         """Describe every known provider x kind for `doctor` diagnostics."""
         results: list[dict[str, Any]] = []
 
-        text_names = set(_parse_provider_names(self.env.get("AI_TEXT_PROVIDERS", DEFAULT_TEXT_PROVIDERS)))
-        vision_names = set(_parse_provider_names(self.env.get("AI_VISION_PROVIDERS", DEFAULT_VISION_PROVIDERS)))
-        image_names = set(_parse_provider_names(self.env.get("THUMBNAIL_IMAGE_PROVIDERS", DEFAULT_IMAGE_PROVIDERS)))
+        text_names = set(
+            _parse_provider_names(self.env.get("AI_TEXT_PROVIDERS", DEFAULT_TEXT_PROVIDERS))
+        )
+        vision_names = set(
+            _parse_provider_names(self.env.get("AI_VISION_PROVIDERS", DEFAULT_VISION_PROVIDERS))
+        )
+        image_names = set(
+            _parse_provider_names(
+                self.env.get("THUMBNAIL_IMAGE_PROVIDERS", DEFAULT_IMAGE_PROVIDERS)
+            )
+        )
 
         for name, secret_key in SECRET_KEY_BY_PROVIDER.items():
             try:
@@ -151,9 +185,29 @@ class ProviderRegistry:
                 key_present = False
 
             for kind, enabled_names, model_env in (
-                ("text", text_names, {"anthropic": "ANTHROPIC_TEXT_MODEL", "gemini": "GEMINI_TEXT_MODEL", "openai": "OPENAI_TEXT_MODEL"}),
-                ("vision", vision_names, {"anthropic": None, "gemini": "GEMINI_VISION_MODEL", "openai": "OPENAI_VISION_MODEL"}),
-                ("image", image_names, {"gemini": "GEMINI_IMAGE_MODEL", "openai": "OPENAI_IMAGE_MODEL"}),
+                (
+                    "text",
+                    text_names,
+                    {
+                        "anthropic": "ANTHROPIC_TEXT_MODEL",
+                        "gemini": "GEMINI_TEXT_MODEL",
+                        "openai": "OPENAI_TEXT_MODEL",
+                    },
+                ),
+                (
+                    "vision",
+                    vision_names,
+                    {
+                        "anthropic": None,
+                        "gemini": "GEMINI_VISION_MODEL",
+                        "openai": "OPENAI_VISION_MODEL",
+                    },
+                ),
+                (
+                    "image",
+                    image_names,
+                    {"gemini": "GEMINI_IMAGE_MODEL", "openai": "OPENAI_IMAGE_MODEL"},
+                ),
             ):
                 if kind == "image" and name == "anthropic":
                     continue
@@ -174,6 +228,20 @@ class ProviderRegistry:
                         "model": model,
                     }
                 )
+
+        from src.infrastructure.ai.codex_cli_image_provider import CodexCliImageProvider
+
+        codex_available = await CodexCliImageProvider(self.secret_provider).is_available()
+        results.append(
+            {
+                "name": "codex",
+                "kind": "image",
+                "enabled": "codex" in image_names and codex_available,
+                "key_present": codex_available,
+                "sdk_importable": codex_available,
+                "model": self.env.get("CODEX_IMAGE_MODEL"),
+            }
+        )
         return results
 
     @staticmethod

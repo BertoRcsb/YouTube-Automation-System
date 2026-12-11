@@ -29,6 +29,9 @@ os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 os.environ["CHANNEL_PROFILE"] = str(
     Path(__file__).resolve().parents[1] / "config" / "channels" / "berto-rcsb-plays.yaml"
 )
+# Tests never spawn the real Codex CLI (it would generate images on the owner's ChatGPT
+# quota). Provider tests pass `binary=` explicitly or patch `is_available`/`subprocess`.
+os.environ["CODEX_CLI_BIN"] = "codex-disabled-in-tests"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -141,3 +144,25 @@ async def db_session(db_engine):
 
     async with async_session() as session:
         yield session
+
+
+@pytest.fixture(autouse=True)
+def _improvement_offline(monkeypatch, tmp_path_factory):
+    """The daily routine never reaches Analytics, public search or ytimg from the suite,
+    and never writes the real config/knowledge/learned_patterns.yaml."""
+    from src.interfaces.cli import improvement_commands
+
+    async def no_network(*_args, **_kwargs):
+        raise RuntimeError("rede desligada nos testes")
+
+    def no_fetch(_url):
+        raise RuntimeError("rede desligada nos testes")
+
+    monkeypatch.setattr(improvement_commands, "METRICS_SOURCE_FACTORY", no_network)
+    monkeypatch.setattr(improvement_commands, "RESEARCH_COLLECTOR", no_network)
+    monkeypatch.setattr(improvement_commands, "THUMB_FETCHER", no_fetch)
+    monkeypatch.setattr(
+        improvement_commands,
+        "PATTERNS_PATH",
+        tmp_path_factory.mktemp("patterns") / "learned_patterns.yaml",
+    )

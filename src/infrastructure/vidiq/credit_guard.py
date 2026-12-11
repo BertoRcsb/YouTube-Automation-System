@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 
 import structlog
 
+from src.infrastructure.vidiq.credit_ledger import CreditLedger
+
 logger = structlog.get_logger(__name__)
 
 
@@ -53,6 +55,9 @@ class CreditBudgetGuard:
     balance: float | None = None
     spent: float = 0.0
     ledger: list[dict] = field(default_factory=list)
+    # Spec 017: monthly/daily caps that survive between runs. None keeps the
+    # historical per-run behaviour. Refunds are not credited back (conservative).
+    persistent_ledger: CreditLedger | None = None
 
     def initialize_run(self, balance: float | None = None) -> None:
         """Reset guard state for a new analysis run.
@@ -99,11 +104,18 @@ class CreditBudgetGuard:
                 f"{self.policy.min_credit_reserve} (balance {self.balance}, spent {self.spent})"
             )
 
+        if self.persistent_ledger is not None:
+            allowed, reason = self.persistent_ledger.can_spend(cost)
+            if not allowed:
+                raise InsufficientCreditsError(f"Tool '{tool}' cost {cost} refused: {reason}")
+
     def record(self, tool: str, cost: float | None) -> None:
         """Record a completed credited call."""
         charged = self.policy.assumed_unknown_cost if cost is None else cost
         self.ledger.append({"tool": tool, "cost": cost, "charged": charged})
         self.spent += charged
+        if self.persistent_ledger is not None:
+            self.persistent_ledger.record(tool, charged, source="server" if cost is not None else "observed")
         logger.info("vidiq_credit_recorded", tool=tool, cost=cost, spent=self.spent)
 
     def restore(self, tool: str, cost: float | None) -> None:

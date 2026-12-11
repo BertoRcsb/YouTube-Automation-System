@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import io
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageDraw
 
@@ -21,21 +22,31 @@ MAX_BYTES = 2_000_000
 
 AXES: dict[str, tuple[str, ...]] = {
     "gesture": (
-        "operador apontando para o objetivo", "operador agachado recarregando",
-        "operador avançando com a arma em posição baixa", "operador olhando para trás em alerta",
-        "operador usando o rádio com a mão levantada", "operador correndo em direção à câmera",
+        "operador apontando para o objetivo",
+        "operador agachado recarregando",
+        "operador avançando com a arma em posição baixa",
+        "operador olhando para trás em alerta",
+        "operador usando o rádio com a mão levantada",
+        "operador correndo em direção à câmera",
     ),
     "framing": (
-        "plano médio com o operador à direita", "contra-plongée dramático",
-        "plano aberto com o operador pequeno no terço direito", "close no rosto e capacete com cenário desfocado",
+        "plano médio com o operador à direita",
+        "contra-plongée dramático",
+        "plano aberto com o operador pequeno no terço direito",
+        "close no rosto e capacete com cenário desfocado",
     ),
     "atmosphere": (
-        "poeira densa e luz lateral quente", "neblina fria ao amanhecer", "fumaça espessa no horizonte",
-        "chuva fina com reflexos", "céu de tempestade com raios de luz",
+        "poeira densa e luz lateral quente",
+        "neblina fria ao amanhecer",
+        "fumaça espessa no horizonte",
+        "chuva fina com reflexos",
+        "céu de tempestade com raios de luz",
     ),
     "palette": (
-        "azul frio contra laranja de fogo distante", "verde-oliva com contraluz dourado",
-        "cinza urbano com acentos vermelhos", "ciano profundo com brasas alaranjadas",
+        "azul frio contra laranja de fogo distante",
+        "verde-oliva com contraluz dourado",
+        "cinza urbano com acentos vermelhos",
+        "ciano profundo com brasas alaranjadas",
     ),
 }
 
@@ -44,7 +55,9 @@ def pick_variation(seed_key: str, recent: Sequence[dict]) -> dict:
     """Deterministic per-day variation that avoids the combos of recent covers."""
     used = {tuple(sorted(r.items())) for r in recent}
     digest = int(hashlib.sha256(seed_key.encode()).hexdigest(), 16)
-    for bump in range(len(AXES["gesture"]) * len(AXES["framing"]) * len(AXES["atmosphere"]) * len(AXES["palette"])):
+    for bump in range(
+        len(AXES["gesture"]) * len(AXES["framing"]) * len(AXES["atmosphere"]) * len(AXES["palette"])
+    ):
         n, choice = digest + bump * 7919, {}
         for axis, options in AXES.items():
             choice[axis] = options[n % len(options)]
@@ -62,7 +75,9 @@ def variation_text(variation: dict) -> str:
     )
 
 
-def novelty_ok(image: Image.Image, recent_hashes: Sequence[int], *, min_distance: int = MIN_NOVELTY_DISTANCE) -> bool:
+def novelty_ok(
+    image: Image.Image, recent_hashes: Sequence[int], *, min_distance: int = MIN_NOVELTY_DISTANCE
+) -> bool:
     from src.infrastructure.imaging.metrics import dhash, hash_distance
 
     value = dhash(image)
@@ -176,7 +191,12 @@ def _logos(canvas: Image.Image, layout: dict, game_label: str) -> Image.Image:
     if not assets:
         # Without the official files the header is plain text; the art is then
         # flagged official_logos_verified=False and the owner is told.
-        return _draw_text(canvas, game_label.upper(), (x, y, x + width // 2, y + h), _font("Oswald-Bold.ttf", int(h * 0.9)))
+        return _draw_text(
+            canvas,
+            game_label.upper(),
+            (x, y, x + width // 2, y + h),
+            _font("Oswald-Bold.ttf", int(h * 0.9)),
+        )
     gap = int(row.get("gap", 0.014) * width)
     for index, name in enumerate(("ps5", "arma_reforger")):
         logo = Image.open(assets[name]["path"]).convert("RGBA")
@@ -184,7 +204,9 @@ def _logos(canvas: Image.Image, layout: dict, game_label: str) -> Image.Image:
         canvas.paste(logo, (x, y), logo)
         x += logo.width + gap
         if index == 0 and row.get("divider"):
-            ImageDraw.Draw(canvas).line((x, y + h // 8, x, y + h - h // 8), fill=(255, 255, 255), width=2)
+            ImageDraw.Draw(canvas).line(
+                (x, y + h // 8, x, y + h - h // 8), fill=(255, 255, 255), width=2
+            )
             x += gap
     return canvas
 
@@ -213,7 +235,9 @@ def compose_final(
     small, big = (headline, focus) if focus else ("", headline)
     if small:
         box = boxes["headline_small"]
-        font = _fit_font(small.upper(), layout["headline_small"]["font"], box[2] - box[0], box[3] - box[1])
+        font = _fit_font(
+            small.upper(), layout["headline_small"]["font"], box[2] - box[0], box[3] - box[1]
+        )
         canvas = _draw_text(canvas, small.upper(), box, font)
     box = boxes["headline_big"]
     font = _fit_font(big.upper(), layout["headline_big"]["font"], box[2] - box[0], box[3] - box[1])
@@ -223,10 +247,20 @@ def compose_final(
     if live:
         box = boxes["live_badge"]
         text = layout["live_badge"].get("text", "AO VIVO")
-        canvas = _draw_text(canvas, text, box, _fit_font(text, layout["live_badge"]["font"], box[2] - box[0], box[3] - box[1]))
+        canvas = _draw_text(
+            canvas,
+            text,
+            box,
+            _fit_font(text, layout["live_badge"]["font"], box[2] - box[0], box[3] - box[1]),
+        )
     box = boxes["footer"]
     text = layout["footer"]["text"]
-    return _draw_text(canvas, text, box, _fit_font(text, layout["footer"]["font"], box[2] - box[0], box[3] - box[1]))
+    return _draw_text(
+        canvas,
+        text,
+        box,
+        _fit_font(text, layout["footer"]["font"], box[2] - box[0], box[3] - box[1]),
+    )
 
 
 def crop_to_canvas(art: Image.Image, **_ignored) -> Image.Image:
@@ -271,8 +305,15 @@ async def generate_daily_art(
     max_attempts: int = MAX_ATTEMPTS,
     focus: str | None = None,
     text_by_ai: bool = False,
+    refine: Callable[[bytes], Awaitable[Any]] | None = None,
 ) -> dict:
-    """Try up to ``max_attempts`` generations; always returns a result dict (never raises)."""
+    """Try up to ``max_attempts`` generations; always returns a result dict (never raises).
+
+    ``refine`` (spec 017): an accepted image goes through a detail-only pass (the GPT/Codex
+    refiner from ``image_refine.refine_image``); a refinement that changes the structure is
+    discarded by that function, and the original image is kept. Images made by Codex itself
+    are not refined again.
+    """
     reasons: list[str] = []
     attempts = 0
     for provider in providers:
@@ -303,6 +344,22 @@ async def generate_daily_art(
             if not novelty_ok(raw, recent_hashes):
                 reasons.append(f"{provider.name}: parecida demais com as últimas capas")
                 continue
+            refine_info: dict[str, Any] = {}
+            if refine is not None and provider.name != "codex":
+                try:
+                    outcome = await refine(images[0].image_bytes)
+                    refine_info = {
+                        "refined": bool(outcome.refined),
+                        "refine_reason": outcome.reason,
+                        "refine_metrics": outcome.metrics,
+                    }
+                    if outcome.refined:
+                        raw = Image.open(io.BytesIO(outcome.image_bytes)).convert("RGB")
+                except Exception as exc:  # the refinement never costs the accepted image
+                    refine_info = {
+                        "refined": False,
+                        "refine_reason": f"{type(exc).__name__}: {str(exc)[:160]}",
+                    }
             final = compose(raw, headline=headline, game_label=game_label, live=live, focus=focus)
             data = _jpeg_under_limit(final)
             out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -313,11 +370,13 @@ async def generate_daily_art(
                 "path": str(out_path),
                 "sha256": digest,
                 "attempts": attempts,
-                "provider": provider.name,
+                "provider": provider.name + ("+codex" if refine_info.get("refined") else ""),
+                **refine_info,
                 # Machine-verified quality; official ARMA logo asset is not in the repo, so
                 # logos stay un-attested and the warning is surfaced to the owner.
                 "attestation": {
-                    "sha256": digest, "reviewer": "daily_art_machine_checks",
+                    "sha256": digest,
+                    "reviewer": "daily_art_machine_checks",
                     "quality_verified": True,
                     # True only when the hash-bound official logo files were composed;
                     # never when the AI drew the logos itself (spec 004).

@@ -730,6 +730,103 @@ class DailyPublication:
             digest=digest,
         )
 
+    # Spec 017: seconds to wait before re-checking a cover the CDN may still serve stale.
+    cover_retry_seconds: float = 15.0
+
+    def register_cover(self, *, state: dict[str, Any], package_path: str) -> str:
+        """Order to replace ONLY the cover of one existing owned video (spec 017).
+
+        The package must be ``kind: "cover"``, READY_FOR_REVIEW and bound to the image by
+        SHA-256. The order carries the single operation ``thumbnail``: no metadata and
+        no visibility can be written under it.
+        """
+        path, package, digest = self._package(package_path)
+        self._verify_package_session(package, state)
+        if package.get("kind") != "cover":
+            raise ValueError("cover package kind must be 'cover'")
+        if not VIDEO_ID.fullmatch(str(package.get("existing_video_id", ""))):
+            raise ValueError("existing_video_id is invalid")
+        if not package.get("thumbnail_path") or _sha256(package["thumbnail_path"]) != package.get(
+            "thumbnail_sha256"
+        ):
+            raise ValueError("thumbnail changed after review")
+        return self._register(
+            state=state,
+            target=package["existing_video_id"],
+            operations={"thumbnail"},
+            path=path,
+            digest=digest,
+        )
+
+    def apply_cover(self, *, order_id: str, state: dict[str, Any], video_id: str) -> dict[str, Any]:
+        """Apply a reviewed cover to one existing owned video; metadata and visibility untouched.
+
+        Snapshot, ledger authorization and readback come from the gateway. A readback
+        mismatch is re-checked once after ``cover_retry_seconds`` (CDN lag, see
+        docs/AGENTS_NOTES.md); the order is finalized only after a verified readback.
+        """
+        if not VIDEO_ID.fullmatch(video_id):
+            raise ValueError("video ID is invalid")
+        record, raw = self.ledger.load_package(order_id)
+        package = json.loads(raw)
+        self._verify_package_session(package, state)
+        if (
+            package.get("kind") != "cover"
+            or package.get("existing_video_id") != video_id
+            or record["target"] != video_id
+        ):
+            raise ValueError("cover order does not match the target video")
+        if record["channel_id"] != state["channel_id"]:
+            raise ValueError("cover order does not match the channel")
+        if record.get("finalized_at"):
+            return {"status": "VERIFIED", "video_id": video_id, "idempotent": True}
+        if _sha256(package["thumbnail_path"]) != package.get("thumbnail_sha256"):
+            raise ValueError("thumbnail changed after review")
+        auth = self.ledger.authorization_for(order_id)
+        self.ledger.check(
+            auth, channel_id=state["channel_id"], operation="set_thumbnail", target=video_id
+        )
+        session_id = state["session_id"]
+        client, api, gateway = self._remote(session_id, state)
+        remote = api.get_video(video_id)
+        if remote.get("channel_id") != state["channel_id"]:
+            raise ValueError("video belongs to another channel")
+        self._snapshot(session_id, order_id, video_id, remote)
+        intent = PublicationIntent(
+            record["owner_order_hash"],
+            state["channel_id"],
+            video_id,
+            video_id,
+            "set_thumbnail",
+            (video_id,),
+            thumbnail_sha256=package["thumbnail_sha256"],
+            thumbnail_path=package["thumbnail_path"],
+            order_id=order_id,
+        )
+        gateway.seed_existing_video(intent, video_id=video_id)
+        error: str | None = None
+        applied = False
+        for attempt in range(2):
+            try:
+                applied = bool(gateway.apply(intent, authorization=auth).readback_matches)
+                error = None if applied else "REMOTE_THUMBNAIL_MISMATCH"
+            except Exception as exc:  # the cover is reported; nothing else was written
+                applied, error = False, " ".join(f"{type(exc).__name__}: {exc}".split())[:300]
+            if applied or attempt == 1:
+                break
+            time.sleep(self.cover_retry_seconds)
+        after = api.get_video(video_id)
+        if after.get("privacy_status") != remote.get("privacy_status"):
+            raise ValueError("cover change must not change the video visibility")
+        if not applied:
+            return {"status": "PENDING", "video_id": video_id, "reason": error}
+        self.ledger.finalize(order_id)
+        return {
+            "status": "VERIFIED",
+            "video_id": video_id,
+            "thumbnail": {"applied": True, "sha256": package["thumbnail_sha256"]},
+        }
+
     def publish_candidate(self, *, order_id: str, session_id: str) -> dict[str, Any]:
         state = self._session(session_id)
         live_id = state.get("live_id")

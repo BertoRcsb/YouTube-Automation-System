@@ -202,16 +202,19 @@ def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
         "finalizei a live",
     }:
         return "finish", (), {}
-    if optimize := re.fullmatch(
-        r"(?:otimizar o video|otimizacao maxima do video|otimize o video) (\S+)", normalized
+    for optimize_prefix, optimize_action in (
+        (r"(?:otimizar o video|otimizacao maxima do video|otimize o video)", "optimize"),
+        (r"preparar otimizacao do video", "optimize_prepare"),
+        (r"aplicar otimizacao do video", "optimize_apply"),
     ):
-        target = original.split(" ")[-1]
-        video_id = extract_video_id(target)
-        if not video_id or _fold(target) != optimize[1]:
-            raise DailySessionError(
-                "Informe o ID (11 caracteres) ou o link do YouTube do vídeo a otimizar."
-            )
-        return "optimize", (), {"video_id": video_id}
+        if optimize := re.fullmatch(optimize_prefix + r" (\S+)", normalized):
+            target = original.split(" ")[-1]
+            video_id = extract_video_id(target)
+            if not video_id or _fold(target) != optimize[1]:
+                raise DailySessionError(
+                    "Informe o ID (11 caracteres) ou o link do YouTube do vídeo a otimizar."
+                )
+            return optimize_action, (), {"video_id": video_id}
     if normalized in {"usar o vidiq para otimizacao maxima", "use o vidiq para otimizacao maxima"}:
         return "vidiq", (), {}
     if normalized in {"status", "status da live"}:
@@ -248,6 +251,18 @@ def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
         return social_orders[normalized], (), {}
     if normalized == "medir o canal":
         return "measure", (), {}
+    improvement_orders = {
+        "auditar as capas": "cover_audit",
+        "preparar capas": "cover_prepare",
+        "receber capas": "cover_receive",
+        "aplicar capas": "cover_apply",
+        "autorizar melhoria continua": "standing_authorize",
+        "pausar melhoria continua": "standing_pause",
+        "melhorar o canal": "improve",
+        "estudar o mercado": "market_study",
+    }
+    if normalized in improvement_orders:
+        return improvement_orders[normalized], (), {}
     if normalized in {"preparar o canal", "prepare o canal", "prepara o canal"}:
         return "channel_prepare", (), {}
     if normalized == "aplicar o canal":
@@ -418,6 +433,18 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
     is_flag=True,
     help="Em `live finalizada`, apenas encerra a sessão (sem VOD, derivados ou publicação).",
 )
+@click.option(
+    "--sombra",
+    "shadow",
+    is_flag=True,
+    help="Em `melhorar o canal`, só prepara e relata, sem escrever no canal.",
+)
+@click.option(
+    "--confirmo-limites",
+    "confirm_limits",
+    is_flag=True,
+    help="Em `autorizar melhoria contínua`, confirma os limites mostrados (sem terminal interativo).",
+)
 @click.option("--wait-seconds", default=120, type=click.IntRange(0, 900), show_default=True)
 def daily(
     order,
@@ -460,6 +487,8 @@ def daily(
     social_review,
     no_publish,
     so_encerrar,
+    shadow,
+    confirm_limits,
 ):
     """Execute uma ordem do proprietário, como `daily 'preparar a live'`.
 
@@ -469,7 +498,9 @@ def daily(
     publicar nas redes, preparar lote nas redes [--quantidade N] (baixa os melhores Shorts, só local),
     publicar lote nas redes --social-review <arquivo> (agenda Reels no Instagram), usar o vidIQ para otimização máxima, anexar thumbnail,
     medir o canal (só leitura no canal), preparar o canal (local: palavras-chave,
-    descrição e idioma do canal), aplicar o canal (escrita, exige o pacote preparado) e status.
+    descrição e idioma do canal), aplicar o canal (escrita, exige o pacote preparado),
+    auditar as capas (só leitura), preparar capas [--quantidade N] (local), aplicar capas (escrita),
+    melhorar o canal [--sombra], autorizar melhoria contínua, pausar melhoria contínua (spec 017) e status.
     """
     if not structlog.is_configured():
         structlog.configure(logger_factory=lambda *_: structlog.PrintLogger(file=sys.stderr))
@@ -491,8 +522,14 @@ def daily(
                 "Use --social-review com `publicar nas redes`, `publicar lote nas redes` "
                 "ou `medir redes`."
             )
-        if quantity is not None and action != "social_backfill_prepare":
-            raise DailySessionError("Use --quantidade somente com `preparar lote nas redes`.")
+        if quantity is not None and action not in {"social_backfill_prepare", "cover_prepare"}:
+            raise DailySessionError(
+                "Use --quantidade somente com `preparar lote nas redes` ou `preparar capas`."
+            )
+        if shadow and action != "improve":
+            raise DailySessionError("Use --sombra somente com `melhorar o canal`.")
+        if confirm_limits and action != "standing_authorize":
+            raise DailySessionError("Use --confirmo-limites somente com `autorizar melhoria contínua`.")
         if action in {
             "social_publish",
             "social_inventory",
@@ -579,8 +616,42 @@ def daily(
             result = _optimize(store, channel, updates["video_id"], game, source, wait_seconds)
             _emit(result)
             return
+        if action == "optimize_prepare":
+            result = _optimize_prepare(store, channel, updates["video_id"], game, source, wait_seconds)
+            _emit(result)
+            return
+        if action == "optimize_apply":
+            _emit(_optimize_apply(store, channel, updates["video_id"]))
+            return
         if action == "measure":
             _emit(_measure(storage, channel))
+            return
+        if action in {
+            "cover_audit",
+            "cover_prepare",
+            "cover_receive",
+            "cover_apply",
+            "standing_authorize",
+            "standing_pause",
+            "improve",
+            "market_study",
+        }:
+            from src.application.services.daily_publication import DailyPublication
+            from src.interfaces.cli import improvement_commands
+
+            _emit(
+                improvement_commands.run(
+                    action,
+                    store=store,
+                    storage=storage,
+                    channel=channel,
+                    quantity=quantity,
+                    shadow=shadow,
+                    confirm_limits=confirm_limits,
+                    read_client=_read_client,
+                    publication=lambda: _publication(DailyPublication, store),
+                )
+            )
             return
         if action in {"channel_prepare", "channel_apply"}:
             _emit(_channel(action, storage, channel))
@@ -935,6 +1006,7 @@ def _auto_art(
             path.read_bytes()
             for path in sorted(Path("assets/thumbnail_references").glob("epic_*.png"))
         ]
+        nvg_refs = daily_epic_prompt.nvg_reference_images(storage)
 
         async def run():
             from src.infrastructure.ai.registry import ProviderRegistry
@@ -951,11 +1023,12 @@ def _auto_art(
             prompt = daily_epic_prompt.build_epic_prompt(
                 copy, context, with_reference=bool(refs) and mode == "ia_automatica",
                 own_image=Path(own_image).name if own_image else None,
+                with_nvg_reference=bool(nvg_refs) and mode == "ia_automatica",
             )
             providers = await registry.image_providers() if mode == "ia_automatica" else []
             result = await daily_art.generate_daily_art(
                 prompt=prompt,
-                references=refs,
+                references=refs + (nvg_refs if mode == "ia_automatica" else []),
                 providers=providers,
                 recent_hashes=recent_hashes,
                 out_path=directory / "thumbnail-auto.jpg",
@@ -999,6 +1072,7 @@ def _auto_art(
                 owner_confirmed=False,
             )
             entry["provider"] = result["provider"]
+            entry["image_sha256"] = result.get("sha256")
             entry["dhash"] = dhash(Image.open(result["path"]))
         daily_thumbnail_ledger.record(storage, entry)
         return result
@@ -1008,8 +1082,26 @@ def _auto_art(
 
 def _optimize(store, channel: str, video_id: str, game: str | None, sources, wait_seconds: int) -> dict:
     """`otimizar o vídeo`: prepare from real content, then apply with readback (one order)."""
+    _optimize_prepare(store, channel, video_id, game, sources, wait_seconds)
+    return _optimize_apply(store, channel, video_id)
+
+
+def _optimize_workdir(store, video_id: str) -> Path:
+    return store.root.parent / "optimizations" / video_id
+
+
+def _file_sha256(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _optimize_prepare(store, channel: str, video_id: str, game: str | None, sources, wait_seconds: int) -> dict:
+    """`preparar otimização do vídeo`: package and cover from real content. No order, no write.
+
+    Records the reviewed package (path and sha256) in `latest.json` for `aplicar otimização`.
+    """
     from src.application.services import daily_media, daily_optimize
-    from src.application.services.daily_publication import DailyPublication
     from src.application.services.daily_vod import fetch_own_vod
     from src.application.services.series_templates import SeriesTemplates
 
@@ -1024,7 +1116,7 @@ def _optimize(store, channel: str, video_id: str, game: str | None, sources, wai
     )
     if not detected:
         raise DailySessionError("Jogo não identificado pelo título; informe --game.")
-    workdir = store.root.parent / "optimizations" / video_id
+    workdir = _optimize_workdir(store, video_id)
 
     def research(ctx: dict) -> dict:
         try:
@@ -1050,19 +1142,52 @@ def _optimize(store, channel: str, video_id: str, game: str | None, sources, wai
         research=research,
     )
     art = _optimize_art(prepared, detected, workdir)
-    state = daily_optimize.synthetic_state(prepared["package"])
+    package = prepared["package"]
+    summary = {
+        "status": "READY_FOR_REVIEW",
+        "video_id": video_id,
+        "package": prepared["package_path"],
+        "before": package["report"]["before"],
+        "after": {k: package[k] for k in ("title", "description", "tags")},
+        "art": art,
+    }
+    latest = {**summary, "package_sha256": _file_sha256(Path(prepared["package_path"]))}
+    (workdir / "latest.json").write_text(
+        json.dumps(latest, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
+    )
+    return summary
+
+
+def _optimize_apply(store, channel: str, video_id: str) -> dict:
+    """`aplicar otimização do vídeo`: applies only the package reviewed by `preparar`."""
+    from src.application.services import daily_optimize
+    from src.application.services.daily_publication import DailyPublication
+
+    client = asyncio.run(_read_client())
+    own = asyncio.run(client.get_authenticated_channel())
+    if own.youtube_channel_id != channel:
+        raise DailySessionError("A conta conectada pertence a outro canal.")
+    latest_path = _optimize_workdir(store, video_id) / "latest.json"
+    if not latest_path.is_file():
+        raise DailySessionError("Sem otimização preparada para este vídeo: prepare a otimização antes.")
+    latest = json.loads(latest_path.read_text(encoding="utf-8"))
+    package_path = Path(latest["package"])
+    if not package_path.is_file() or _file_sha256(package_path) != latest.get("package_sha256"):
+        raise DailySessionError("O pacote mudou depois da revisão; prepare de novo.")
+    package = json.loads(package_path.read_text(encoding="utf-8"))
+    state = daily_optimize.synthetic_state(package)
     publication = _publication(DailyPublication, store)
-    order_id = publication.register_optimization(state=state, package_path=prepared["package_path"])
+    order_id = publication.register_optimization(state=state, package_path=str(package_path))
     applied = publication.apply_optimization(order_id=order_id, state=state, video_id=video_id)
     return {
         "run_id": state["session_id"],
         "status": applied["status"],
         "video_id": video_id,
         "order_id": order_id,
-        "package": prepared["package_path"],
-        "before": prepared["package"]["report"]["before"],
-        "after": {k: prepared["package"][k] for k in ("title", "description", "tags")},
-        "art": art,
+        "package": str(package_path),
+        "before": latest["before"],
+        "after": latest["after"],
+        "art": latest["art"],
         "result": applied,
     }
 
@@ -1074,50 +1199,83 @@ def _optimize_art(prepared: dict, game: str, workdir: Path) -> dict:
     authorizes `set_thumbnail`); on failure the current cover stays and the exact
     prompt is returned. Never raises.
     """
+    import contextlib
     import hashlib as _hashlib
+    from zoneinfo import ZoneInfo
 
-    from src.application.services import daily_art
+    from PIL import Image
+
+    from src.application.services import daily_art, daily_epic_prompt, daily_thumbnail_ledger
     from src.application.services.daily_research import _title_hook
-    from src.application.services.daily_visuals import build_daily_prompts
+    from src.infrastructure.imaging.metrics import dhash
 
     if os.getenv("DAILY_ART_AI", "1") == "0":
         return {"status": "SKIPPED", "reasons": ["DAILY_ART_AI=0"]}
     package = prepared["package"]
     title = str(package.get("title") or "")
     headline = _title_hook(title, game) or title
+    video_key = str(package.get("existing_video_id") or title)
+    storage = Path(os.getenv("STORAGE_PATH", "storage")).resolve()
+    context = {"game": game, "platform": load_channel_profile().platform, "scenario": title, "hook": headline}
     try:
-        refs = sorted(Path("assets/thumbnail_references").glob("arma_reforger_*.png"))
-        prompt = build_daily_prompts(
-            {"game": game, "platform": load_channel_profile().platform, "hook": headline}, refs, kind="video"
-        )["prompts"][0]["prompt"]
-    except Exception as exc:
-        return {"status": "FALLBACK_PROMPT", "reasons": [f"prompt: {type(exc).__name__}: {exc}"[:200]]}
+        # Spec 017: same grammar and universe as the live cover (spec 014), seal GAMEPLAY.
+        avoid = daily_thumbnail_ledger.recent_entries(storage, 5)
+    except Exception:
+        avoid = []
+    recent_hashes = [int(row["dhash"]) for row in avoid if row.get("dhash") is not None]
 
     async def run():
         from src.infrastructure.ai.registry import ProviderRegistry
         from src.infrastructure.secrets import get_secret_provider
 
         registry = ProviderRegistry(get_secret_provider())
-        providers = [p for p in await registry.image_providers() if getattr(p, "name", "") == "gemini"]
-        return await daily_art.generate_daily_art(
-            prompt=prompt,
-            references=[path.read_bytes() for path in refs],
-            providers=providers,
-            recent_hashes=[],
-            out_path=workdir / "thumbnail-optimize.jpg",
-            headline=headline,
-            game_label=f"{load_channel_profile().platform} | {game}",
-            live=False,
+        # Deterministic copy from the bank: no text-LLM cost and nothing printed by a provider.
+        copy, _source, _reason = await daily_epic_prompt.write_daily_copy(
+            None, context, avoid, seed_key=f"optimize:{video_key}"
         )
+        nvg_refs = daily_epic_prompt.nvg_reference_images(storage)
+        prompt = daily_epic_prompt.build_epic_prompt(
+            copy, context, kind="video", with_nvg_reference=bool(nvg_refs)
+        )
+        providers = await registry.image_providers()
+        result = await daily_art.generate_daily_art(
+            prompt=prompt,
+            references=nvg_refs,
+            providers=providers,
+            recent_hashes=recent_hashes,
+            out_path=workdir / "thumbnail-optimize.jpg",
+            headline=copy["linha2"],
+            game_label="",
+            live=False,
+            compose=daily_art.crop_to_canvas,
+            text_by_ai=True,
+        )
+        result.setdefault("prompt", prompt)
+        return copy, prompt, result
 
     result: dict
+    copy: dict = {}
     try:
-        result = asyncio.run(run())
+        copy, _prompt, result = asyncio.run(run())
     except Exception as exc:
-        result = {"status": "FALLBACK_PROMPT", "reasons": [f"{type(exc).__name__}: {exc}"[:200]], "prompt": prompt}
+        result = {"status": "FALLBACK_PROMPT", "reasons": [f"{type(exc).__name__}: {exc}"[:200]]}
     if result.get("status") != "GENERATED":
-        result.setdefault("prompt", prompt)
         return result
+    with contextlib.suppress(Exception):  # memory of covers is best-effort
+        daily_thumbnail_ledger.record(
+            storage,
+            {
+                "key": f"generated:optimize:{video_key}", "source": "generated",
+                "date": datetime.now(ZoneInfo("America/Sao_Paulo")).date().isoformat(),
+                "session_id": f"optimize:{video_key}", "cena": copy.get("cena"), "clima": copy.get("clima"),
+                "linha1": copy.get("linha1"), "linha2": copy.get("linha2"), "linha3": copy.get("linha3"),
+                "layout": copy.get("layout"), "tipo": copy.get("tipo"), "arma": copy.get("arma"),
+                "prompt": result.get("prompt"), "dhash": dhash(Image.open(result["path"])),
+            },
+            provider=result.get("provider"),
+            image_sha256=result.get("sha256"),
+            kind="video",
+        )
     package = {**package, "thumbnail_path": result["path"], "thumbnail_sha256": result["sha256"],
                "thumbnail_policy": "custom"}
     body = json.dumps(package, ensure_ascii=False, indent=2)
