@@ -26,7 +26,12 @@ from src.application.services.short_composition import (
     ShortCopyPlanner,
     build_sticker_manifest,
 )
-from src.application.services.shorts_experiment import BRASILIA, END_DAY, FIRST_DAY, experiment_slots
+from src.application.services.shorts_experiment import (
+    BRASILIA,
+    END_DAY,
+    FIRST_DAY,
+    experiment_slots,
+)
 from src.application.services.shorts_metadata_generator import (
     ShortsMetadataError,
     build_shorts_metadata,
@@ -642,7 +647,7 @@ def render_command(live_id: str, package_path: Path, execute: bool) -> None:
                 raise click.ClickException(f"Metadata is missing for approved candidate: {candidate_id}")
             if str(item_metadata.get("layout_mode", "honest_graphic")) != "honest_graphic":
                 raise click.ClickException(
-                    f"BertoRCSBPlays requires layout_mode=honest_graphic: {candidate_id}"
+                    f"The channel requires layout_mode=honest_graphic: {candidate_id}"
                 )
 
             output = pipeline.workspace / "renders" / f"{candidate_id}.mp4"

@@ -15,13 +15,13 @@ from pathlib import Path
 
 from PIL import Image, ImageFilter, ImageStat
 
+from src.application.services.channel_profile import load_channel_profile
 from src.application.services.daily_art import _draw_text, _fit_font
 from src.infrastructure.video.ffprobe import FFProbeWrapper
 
 COVER_SIZE = (1080, 1920)
 SAMPLES = 8
 MAX_BYTES = 2_000_000
-SIGNATURE = "BERTO RCSB PLAYS | J4CKASS"
 
 
 def _sharpness(image: Image.Image) -> float:
@@ -72,7 +72,8 @@ def make_short_cover(video_path: str | Path, out_path: str | Path, *, title: str
         box = (int(width * 0.06), int(height * 0.07), int(width * 0.94), int(height * 0.16))
         canvas = _draw_text(canvas, headline, box, _fit_font(headline, "Anton-Regular.ttf", box[2] - box[0], box[3] - box[1]))
     box = (int(width * 0.06), int(height * 0.93), int(width * 0.94), int(height * 0.955))
-    canvas = _draw_text(canvas, SIGNATURE, box, _fit_font(SIGNATURE, "Oswald-Bold.ttf", box[2] - box[0], box[3] - box[1]))
+    signature = load_channel_profile().signature_upper
+    canvas = _draw_text(canvas, signature, box, _fit_font(signature, "Oswald-Bold.ttf", box[2] - box[0], box[3] - box[1]))
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     for quality in (92, 86, 80, 72):

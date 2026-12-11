@@ -53,7 +53,7 @@ services:
       VIDIQ_MAX_CREDITS_PER_VIDEO: ${VIDIQ_MAX_CREDITS_PER_VIDEO:-50}
       VIDIQ_MIN_CREDIT_RESERVE: ${VIDIQ_MIN_CREDIT_RESERVE:-0}
       VIDIQ_DEFAULT_CREDIT_COST: ${VIDIQ_DEFAULT_CREDIT_COST:-5}
-      VIDIQ_EXPECTED_CHANNEL_ID: ${VIDIQ_EXPECTED_CHANNEL_ID:-UC6nfEaEIdeBvJzt_jTfE0Dw}
+      VIDIQ_EXPECTED_CHANNEL_ID: ${VIDIQ_EXPECTED_CHANNEL_ID:-${YOUTUBE_EXPECTED_CHANNEL_ID:-}}
       VIDIQ_OAUTH_CALLBACK_PORT: "8889"
       VIDIQ_OAUTH_REDIRECT_BASE: ${VIDIQ_OAUTH_REDIRECT_BASE:-http://localhost:8889}
     ports:
@@ -68,7 +68,7 @@ services:
     volumes:
       - .:/app
       - /app/__pycache__
-      - ${YT_CONFIG_DIR}:/root/.config/youtube-automation
+      - ${YT_CONFIG_DIR:-./.config/youtube-automation}:/root/.config/youtube-automation
       - youtube_keyring_data:/root/.local/share/python_keyring
     command: python -m uvicorn src.interfaces.api.main:app --host 0.0.0.0 --port 8000 --reload
     healthcheck:
@@ -100,7 +100,7 @@ services:
       VIDIQ_MAX_CREDITS_PER_VIDEO: ${VIDIQ_MAX_CREDITS_PER_VIDEO:-50}
       VIDIQ_MIN_CREDIT_RESERVE: ${VIDIQ_MIN_CREDIT_RESERVE:-0}
       VIDIQ_DEFAULT_CREDIT_COST: ${VIDIQ_DEFAULT_CREDIT_COST:-5}
-      VIDIQ_EXPECTED_CHANNEL_ID: ${VIDIQ_EXPECTED_CHANNEL_ID:-UC6nfEaEIdeBvJzt_jTfE0Dw}
+      VIDIQ_EXPECTED_CHANNEL_ID: ${VIDIQ_EXPECTED_CHANNEL_ID:-${YOUTUBE_EXPECTED_CHANNEL_ID:-}}
       ANTHROPIC_API_KEY_SECRET: ${ANTHROPIC_API_KEY_SECRET:-ANTHROPIC_API_KEY}
       CLAUDE_VISION_MODEL: ${CLAUDE_VISION_MODEL:-claude-sonnet-4-5}
       WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-small}
@@ -116,7 +116,7 @@ services:
       - /app/__pycache__
       - ./storage:/app/storage
       - ./storage/models:/home/user/.cache/huggingface
-      - ${YT_CONFIG_DIR}:/root/.config/youtube-automation
+      - ${YT_CONFIG_DIR:-./.config/youtube-automation}:/root/.config/youtube-automation
       - youtube_keyring_data:/root/.local/share/python_keyring
     command: python -m dramatiq src.interfaces.cli.tasks --queues default --processes 1 --threads 4
     healthcheck:
@@ -142,7 +142,7 @@ services:
     volumes:
       - .:/app
       - ./storage:/app/storage
-      - ${YT_CONFIG_DIR}:/root/.config/youtube-automation
+      - ${YT_CONFIG_DIR:-./.config/youtube-automation}:/root/.config/youtube-automation
       - youtube_keyring_data:/root/.local/share/python_keyring
     command: >
       /bin/sh -c 'while true; do python -m src.interfaces.cli.main daily "publicar nas redes" || true; sleep 300; done'

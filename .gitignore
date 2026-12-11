@@ -71,3 +71,9 @@ work/
 :memory:.ses
 .coverage
 youtube_automation.egg-info/
+
+# Perfil local do canal (spec 016)
+config/channel.yaml
+CLAUDE.local.md
+assets/minha_thumbnail/*
+!assets/minha_thumbnail/LEIA-ME.md

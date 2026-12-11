@@ -19,6 +19,7 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.application.services.channel_profile import load_channel_profile
 from src.application.services.daily_agent_store import DailyAdvisoryStore
 
 _MARKET_PROVIDER_COST_USD = 0.01
@@ -843,7 +844,7 @@ def review_packaging(kind: str, metadata: dict, prompts: dict, advisory: dict) -
         == {"action", "tension", "objective"},
         "prompt_expected_aspect": bool(texts) and all(aspect in prompt for prompt in texts),
         "prompt_exact_signature": bool(texts)
-        and all("BERTO RCSB PLAYS | J4CKASS" in prompt for prompt in texts),
+        and all(load_channel_profile().signature_upper in prompt for prompt in texts),
         "prompt_live_marker": bool(texts) and all(live_label in prompt for prompt in texts),
     }
     # Spec 002 RF-02/RF-04: coherence and human-title gates travel with the review.

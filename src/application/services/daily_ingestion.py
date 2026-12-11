@@ -46,8 +46,14 @@ def select_recording(
     session_dir: Path,
     session_id: str,
     live_id: str | None,
+    not_before: datetime | None = None,
 ) -> dict | None:
-    """Choose the best stable recording, hashing and probing without copying it."""
+    """Choose the best stable recording, hashing and probing without copying it.
+
+    Spec 016: ``DAILY_RECORDINGS_ROOT`` may also be the flat folder OBS records
+    into; then only files written after ``not_before`` (the session preparation)
+    are this live's recording candidates.
+    """
     candidates = [(path, 2) for path in sources]
     root_name = os.getenv("DAILY_RECORDINGS_ROOT")
     if root_name:
@@ -62,6 +68,13 @@ def select_recording(
                 candidates.extend(
                     (p, 3) for p in directory.iterdir() if p.is_file() and not p.is_symlink()
                 )
+        if not_before is not None and root.is_dir():
+            floor = not_before.timestamp()
+            candidates.extend(
+                (p, 3)
+                for p in root.iterdir()
+                if p.is_file() and not p.is_symlink() and p.stat().st_mtime >= floor
+            )
     local = session_dir / "source"
     if local.is_dir() and not local.is_symlink():
         candidates.extend((p, 0) for p in local.iterdir() if p.is_file() and not p.is_symlink())

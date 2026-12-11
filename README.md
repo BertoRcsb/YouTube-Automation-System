@@ -31,31 +31,45 @@ See `origins.md` for the complete command contract, workflow, and invariants.
 - **Testing**: Pytest
 - **Quality**: Ruff, mypy
 
-## Quick Start
+## Comece aqui
 
-### Setup
+**Não programa?** Siga o guia [`docs/COMECE_AQUI.md`](docs/COMECE_AQUI.md): baixar,
+rodar o instalador, abrir o Claude Code ou o Codex na pasta e dizer `configurar`.
+
+Resumo técnico do modo diário (não precisa de Docker, Postgres nem Redis):
+
+```bash
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -File scripts\instalar_windows.ps1
+# Linux, WSL ou macOS
+bash scripts/instalar_linux_mac.sh
+
+# depois, com o Python da .venv:
+python -m src.interfaces.cli.main configurar            # o que falta
+python -m src.interfaces.cli.main configurar perfil --nome "Meu Canal" --plataforma PC
+python -m src.interfaces.cli.main configurar google --abrir
+python -m src.interfaces.cli.main configurar login      # OAuth publicar + métricas, detecta o canal
+```
+
+O perfil do canal fica em `config/channel.yaml` (local, fora do Git; modelo em
+[`config/channel.example.yaml`](config/channel.example.yaml)): nome, comunidade,
+plataforma (PC, PS5, PS4, Xbox), jogo, formatos do pós-live e modo da capa
+(`prompt_epico`, `imagem_propria`, `fixa`, `ia_automatica`). Os textos de jogo em
+`config/knowledge/series_templates.yaml` usam marcadores (`<<plataforma>>`,
+`<<canal>>`) preenchidos pelo perfil, e o perfil pode substituir qualquer chave
+em `series.<jogo>`. O canal de referência, onde o sistema nasceu, está em
+[`config/channels/berto-rcsb-plays.yaml`](config/channels/berto-rcsb-plays.yaml);
+os testes rodam com ele.
+
+### Modo servidor (avançado, Docker)
+
+A API FastAPI, o worker e o agendador de redes rodam em Docker com Postgres e
+Redis. Não são necessários para o fluxo diário.
 
 ```bash
 make setup
-```
-
-### Development
-
-```bash
-make dev
-```
-
-Services will be running:
-- API: http://localhost:8000
-- PostgreSQL: localhost:5432
-- Redis: localhost:6379
-
-### First Time Setup
-
-```bash
-make oauth        # Authenticate with YouTube
-make health       # Verify all dependencies
-make sync         # Sync existing YouTube videos
+make dev          # API http://localhost:8000, PostgreSQL 5432, Redis 6379
+make health
 ```
 
 ## Project Structure

@@ -9,6 +9,16 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from src.application.services.channel_profile import load_channel_profile
+
+
+def _welcome() -> str:
+    """Opening of the newcomer section, from the channel profile."""
+    profile = load_channel_profile()
+    host = f"Aqui é o {profile.host_name}. " if profile.host_name else ""
+    community = f", com a comunidade {profile.community}" if profile.community else ""
+    return f"{host}A transmissão é em português do Brasil{community}. "
+
 TARGET_MIN_BYTES = 4_500
 CHANNEL_STREAMS_URL = "https://www.youtube.com/channel/{channel_id}/streams"
 
@@ -118,8 +128,8 @@ def build_editorial_description(
     ))
     sections.append((
         "PRA QUEM ESTÁ CHEGANDO AGORA",
-        "Aqui é o Berto. A transmissão é em português do Brasil, com a comunidade J4CKASS. "
-        "Pode chegar no meio da operação e perguntar onde a gente está: alguém do chat "
+        _welcome()
+        + "Pode chegar no meio da operação e perguntar onde a gente está: alguém do chat "
         "responde. Se uma sigla do rádio passar rápido demais, escreve do jeito que você ouviu.",
         True,
     ))
@@ -139,7 +149,7 @@ def build_editorial_description(
         True,
     ))
     sections.append((
-        "MAIS DO BERTO RCSB PLAYS",
+        f"MAIS DO {load_channel_profile().name.upper()}",
         "A aba Ao vivo reúne as transmissões do canal: é por lá que você acha as outras noites "
         "e salva o replay pra depois. " + CHANNEL_STREAMS_URL.format(channel_id=channel_id),
         False,

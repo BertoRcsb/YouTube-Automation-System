@@ -13,6 +13,8 @@ from typing import Any
 
 from PIL import Image, ImageFilter, ImageStat, UnidentifiedImageError
 
+from src.application.services.channel_profile import load_channel_profile
+
 _VARIANTS = (
     (
         "action",
@@ -275,9 +277,9 @@ def build_daily_prompts(
             )
         else:
             derivation = "A combinação das duas referências depende de ambas as imagens aprovadas."
-        logos = "Compor depois da geração usando arquivos oficiais PS5 e ARMA REFORGER, sem redesenho nem deformação."
+        logos = f"Compor depois da geração usando arquivos oficiais {platform} e ARMA REFORGER, sem redesenho nem deformação."
         game_direction = "Operador com patch do Brasil à direita, rosto e silhueta reconhecíveis; cenário com terreno e construções em camadas; fogo alaranjado distante opcional, apenas estético."
-        logo_position = "logos oficiais PS5 e Arma Reforger juntas no alto à esquerda"
+        logo_position = f"logos oficiais {platform} e Arma Reforger juntas no alto à esquerda"
     else:
         derivation = "Use referências apenas para tratamento cinematográfico, contraste e hierarquia; adapte a cena ao jogo confirmado."
         logos = (
@@ -306,7 +308,7 @@ def build_daily_prompts(
     else:
         format_name = "thumbnail de vídeo"
         live_label = "Não incluir AO VIVO."
-    signature = "BERTO RCSB PLAYS | J4CKASS"
+    signature = load_channel_profile().signature_upper
     prompts = []
     for variant, label, direction in _VARIANTS:
         prompts.append(

@@ -13,8 +13,9 @@ import re
 import subprocess
 from pathlib import Path
 
+from src.application.services.channel_profile import load_channel_profile
+
 CAPTION_LIMIT = 2200
-SIGNATURE = "Berto RCSB Plays | J4CKASS"
 
 
 def _probe(path: Path) -> dict:
@@ -51,7 +52,7 @@ def _hashtags(tags: list[str], limit: int = 5) -> list[str]:
 def captions(title: str, tags: list[str]) -> dict:
     clean = " ".join(re.sub(r"#\w+", "", title).split())
     tags_line = " ".join(_hashtags(tags))
-    body = f"{clean}\n\nMais no YouTube: {SIGNATURE}\n\n{tags_line}".strip()
+    body = f"{clean}\n\nMais no YouTube: {load_channel_profile().signature}\n\n{tags_line}".strip()
     return {
         "instagram": body[:CAPTION_LIMIT],
         "tiktok": f"{clean} {tags_line}".strip()[:CAPTION_LIMIT],

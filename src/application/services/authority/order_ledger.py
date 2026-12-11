@@ -27,7 +27,6 @@ fabricating its own approval for its own write -- not local-host compromise.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -40,6 +39,7 @@ from typing import Any
 
 from src.application.services.write_barrier import MasterAuthorization
 from src.domain.value_objects.owner_order import OwnerOrder, normalize_and_hash
+from src.infrastructure import file_locks
 
 _ORDER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
@@ -285,12 +285,8 @@ class OrderLedger:
     def _locked(self):
         self.root.mkdir(parents=True, exist_ok=True)
         lock_path = self.root / ".register.lock"
-        with open(lock_path, "a") as handle:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        with open(lock_path, "a") as handle, file_locks.locked(handle):
+            yield
 
     def _load(self, order_id: str) -> dict[str, Any]:
         path = self._path(order_id)

@@ -273,7 +273,6 @@ def _measuring_daily(monkeypatch, tmp_path, measure=None) -> tuple[list, dict]:
 def test_medir_o_canal_measures_into_the_learning_folder_without_touching_a_session(
     monkeypatch, tmp_path
 ):
-    from src.interfaces.cli import daily_commands
 
     calls, seen = _measuring_daily(monkeypatch, tmp_path)
 
@@ -281,7 +280,7 @@ def test_medir_o_canal_measures_into_the_learning_folder_without_touching_a_sess
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["status"] == "MEDIDO"
-    assert seen["channel_id"] == daily_commands.DEFAULT_CHANNEL
+    assert seen["channel_id"] == "UC6nfEaEIdeBvJzt_jTfE0Dw"
     assert seen["base_dir"] == tmp_path.resolve() / "learning"
     assert isinstance(seen["analytics"], seen["analytics_class"])
     assert seen["credentials"] == "credenciais"
@@ -318,7 +317,7 @@ def test_medir_o_canal_records_numbers_and_a_second_order_adds_nothing(monkeypat
 
         async def get_authenticated_channel(self):
             return YouTubeChannelData(
-                daily_commands.DEFAULT_CHANNEL, "Canal", uploads_playlist_id="UU_envios"
+                "UC6nfEaEIdeBvJzt_jTfE0Dw", "Canal", uploads_playlist_id="UU_envios"
             )
 
         async def list_channel_videos(self, _uploads):
@@ -393,7 +392,7 @@ def test_medir_o_canal_with_analytics_down_is_partial_and_never_an_error(monkeyp
 
         async def get_authenticated_channel(self):
             return SimpleNamespace(
-                youtube_channel_id=daily_commands.DEFAULT_CHANNEL, uploads_playlist_id="UU_envios"
+                youtube_channel_id="UC6nfEaEIdeBvJzt_jTfE0Dw", uploads_playlist_id="UU_envios"
             )
 
     async def read_client():

@@ -8,8 +8,10 @@
 # dia ocupado, o próximo Short vai para o dia seguinte. Sem a chave post_live voltam
 # os três formatos e o limite antigo; sem max_per_day, os dois horários por dia.
 timezone: America/Sao_Paulo
+# Padrão do sistema (spec 016): os três formatos. O perfil do canal
+# (config/channel.yaml, chave pos_live) sobrescreve; o canal de referência usa só shorts.
 post_live:
-  formats: [shorts]
+  formats: [shorts, cuts, gameplay]
   shorts_per_live: 1
 shorts:
   times: ["12:00", "19:00"]

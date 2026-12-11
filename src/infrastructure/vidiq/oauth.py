@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import fcntl
-import os
 import tempfile
 import time
 from collections.abc import AsyncIterator, Callable
@@ -15,6 +13,7 @@ import httpx
 import structlog
 
 from src.application.ports.secret_provider import SecretProvider
+from src.infrastructure import file_locks
 from src.infrastructure.vidiq.settings import VidIQSettings
 from src.infrastructure.vidiq.token_storage import (
     SecretProviderMcpTokenStorage,
@@ -205,12 +204,12 @@ async def _refresh_lock(timeout: float) -> AsyncIterator[None]:
     Two renewals at once would spend the same refresh token twice, and a server
     that rotates refresh tokens rejects the second one.
     """
-    path = Path(tempfile.gettempdir()) / f"vidiq-mcp-token-refresh-{os.getuid()}.lock"
+    path = Path(tempfile.gettempdir()) / f"vidiq-mcp-token-refresh-{file_locks.user_token()}.lock"
     deadline = time.monotonic() + timeout
     with path.open("a") as handle:
         while True:
             try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                file_locks.lock(handle, blocking=False)
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
@@ -221,7 +220,7 @@ async def _refresh_lock(timeout: float) -> AsyncIterator[None]:
         try:
             yield
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            file_locks.unlock(handle)
 
 
 async def refresh_stored_tokens(

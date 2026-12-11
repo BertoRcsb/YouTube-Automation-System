@@ -67,7 +67,7 @@ health:
 	docker compose exec -T api python3 -m src.interfaces.cli.main health
 
 health-local:
-	. venv/bin/activate && $(PY) -m src.interfaces.cli.main health
+	. .venv/bin/activate && $(PY) -m src.interfaces.cli.main health
 
 sync:
 	docker compose exec -T api python3 -m src.interfaces.cli.main sync

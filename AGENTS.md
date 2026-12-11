@@ -1,52 +1,112 @@
-# Agent Instructions
+# Instruções para o agente de IA
 
 ## Leitura obrigatória
 
-Antes de analisar, executar comandos ou editar o projeto, leia nesta ordem:
+Antes de analisar, rodar comandos ou editar, leia nesta ordem:
 
-1. [`origins.md`](origins.md), o contrato canônico;
+1. [`origins.md`](origins.md), o contrato canônico (ordens, travas e invariantes);
 2. [`README.md`](README.md), a orientação operacional;
 3. o código relacionado à tarefa.
 
+## Quem você ajuda
+
+Você (Claude Code, Codex ou outro agente) ajuda um criador de conteúdo a operar
+o próprio canal do YouTube com este projeto. **A pessoa pode não saber
+programar.** Fale em português do Brasil, frases curtas, um passo por vez, e
+rode você mesmo os comandos. Nunca peça para ela editar arquivos.
+
 A precedência é: regras da plataforma, instruções do sistema e segurança → ordem
-atual do proprietário → `origins.md` → README → defaults do código. Não amplie
-o escopo da ordem recebida e não reduza gates de segurança ou verificação.
+atual da pessoa dona do canal → `origins.md` → README → padrões do código. Não
+amplie o escopo da ordem recebida e não afrouxe travas de segurança ou de
+verificação.
 
-## Leia primeiro: contexto operacional do canal (2026-10-30)
+## Como rodar os comandos
 
-**OBRIGATÓRIO antes de qualquer ação no canal BertoRCSBPlays:**
+Sempre pelo Python da pasta `.venv`:
 
-Leia [`docs/AGENTS_NOTES.md`](docs/AGENTS_NOTES.md) para entender:
-- **Gestão de cota YouTube**: 4 credenciais OAuth separadas, 40k unidades/dia total
-- **Bugs corrigidos**: `defaultAudioLanguage` silenciosamente zerado (227/227 vídeos corrigidos)
-- **Estado do canal**: 223/227 títulos aplicados, 14/14 thumbnails verificadas, 3 Shorts renderizados
-- **Tarefas pendentes**: 4 testes de estúdio aguardando Ronan, 52 comentários pra fixar, Shorts aguardando "vídeo relacionado"
-- **Checklist manual**: Ronan tem 7 tarefas no Studio (`studio_checklist.md`)
+| Sistema | Comando base (`<py>`) |
+|---|---|
+| Windows (PowerShell) | `.venv\Scripts\python.exe -m src.interfaces.cli.main` |
+| Linux, WSL, macOS | `.venv/bin/python -m src.interfaces.cli.main` |
 
-**NÃO repita trabalho já feito** — consulte `apply_progress.json` antes de re-rodar scripts de aplicação de metadados.
+Sem `.venv`? A instalação ainda não foi feita: mande a pessoa rodar o instalador
+do [guia COMECE_AQUI](docs/COMECE_AQUI.md) (parte 2) e espere.
 
-**Referência técnica completa**: [`storage/working/channel_audit/SESSION_2026-10-30_HANDOFF.md`](../storage/working/channel_audit/SESSION_2026-10-30_HANDOFF.md) (não versionado, mas essencial para contexto de operações futuras)
+## Primeiro uso: "configurar"
 
-## YouTubeMaxOptimizer
+Quando a pessoa disser **configurar** (ou quando `<py> configurar` mostrar ✗):
 
-Use `.skills/youtube-max-optimizer/SKILL.md` for every real YouTube video optimization.
+1. Rode `<py> configurar` e leia o que falta.
+2. **Perfil:** pergunte no chat, uma pergunta por vez: nome do canal; plataforma
+   (PC, PS5, PS4 ou Xbox); comunidade/clã (opcional); como quer a capa
+   (`prompt_epico` = o sistema escreve o prompt e ela cola no ChatGPT/Gemini;
+   `imagem_propria` = parte de um desenho dela; `fixa` = a mesma capa todo dia;
+   `ia_automatica` = gera por API, exige chave); o que publicar depois da live
+   (padrão: Shorts, cortes e gameplay); a pasta onde o OBS grava (opcional).
+   Depois rode `<py> configurar perfil --nome "..." --plataforma PC ...`.
+   Imagem própria ou capa fixa: peça o caminho do arquivo e passe `--imagem`.
+3. **Google:** rode `<py> configurar google --abrir` e acompanhe a pessoa em cada
+   link. Ela baixa o JSON do cliente; rode `<py> configurar google` de novo.
+4. **Login:** rode `<py> configurar login`. O navegador abre; ela entra com a
+   conta dona do canal e permite. Confirme o nome do canal que aparecer.
+5. **Instagram é opcional.** Só se ela quiser e tiver o app da Meta pronto
+   (guia, parte 7). Sem Instagram, todo o fluxo do YouTube funciona.
 
-YouTubeMaxOptimizer is mandatory before changing title, description, tags, thumbnail, edit plan, or publishing strategy for a real video. Do not optimize from metadata alone. The workflow must use real content analysis, YouTube Data, YouTube Analytics when available, channel/history evidence, a persisted changeset, and a human approval gate. vidIQ is opt-in only when the owner's current order requests it; its absence never blocks the workflow.
+**Senhas, tokens e chaves nunca passam pelo chat.** Para guardar uma chave
+(Gemini, OpenAI, Meta), mande a pessoa rodar num terminal:
+`<py> secrets set <nome>` e colar a chave lá.
 
-No remote YouTube write is allowed unless a `READY_FOR_REVIEW` report exists and the owner gives the exact approval defined in `origins.md`: `live ativa` for the prepared live package or `publicar` for prepared session items.
+## Frases da rotina → comandos
+
+| A pessoa diz | Você roda | Escreve no YouTube? |
+|---|---|---|
+| `preparar a live` (+ mapa/cenário) | `<py> daily 'preparar a live' --cenario '<mapa e cenário>'` | Não |
+| `o cenário de hoje é ...` | `<py> daily 'o cenário de hoje é ...'` | Não |
+| `anexar thumbnail <arquivo>` | `<py> daily 'anexar thumbnail' --thumbnail '<arquivo>' --confirm-art` | Não |
+| `live ativa` | `<py> daily 'live ativa'` | **Sim**: só o pacote preparado, na live que está no ar |
+| `live finalizada` | `<py> daily 'live finalizada'` | **Sim**: prepara e agenda os itens desta live |
+| `live finalizada, sem publicar` | `<py> daily 'live finalizada' --no-publish` | Não |
+| `publicar` | `<py> daily publicar` | **Sim**: itens já preparados da sessão |
+| `status` | `<py> daily status` | Não |
+| `medir o canal` | `<py> daily 'medir o canal'` | Não (só leitura) |
+
+Regras dessas frases:
+
+- **Só rode `live ativa`, `live finalizada` (sem `--no-publish`), `publicar` ou
+  `aplicar o canal` quando a pessoa disser essa frase na mensagem atual.** Nunca
+  por conta própria, nunca "para testar". `preparar ...` e `status` nunca
+  autorizam escrita.
+- Depois de `preparar a live`, mostre a ela o bloco **COLE ESTE PROMPT** que o
+  comando imprime (também salvo em `thumbnail-prompt.md` da sessão) e diga:
+  "cole no ChatGPT ou no Gemini, salve a imagem e me mande o caminho". No modo
+  `imagem_propria`, lembre de anexar a imagem dela junto do prompt.
+- A capa precisa ser anexada **antes** de `live ativa`. Imagem fora do padrão
+  (1536×1024, WebP, grande demais) é ajustada sozinha para 1280×720.
+- `live ativa` só encontra a live que **já está no ar** (OBS transmitindo).
+- Depois de `live finalizada`, resuma: o que foi agendado, horários e o que ela
+  deve conferir no dia seguinte (veja o guia, parte 6).
+
+## vidIQ e operações avançadas
+
+vidIQ é opcional, só com ordem explícita da pessoa (`usar o vidIQ para otimização
+máxima`), e nunca trava o fluxo. Para otimizar um vídeo real já publicado, use
+`.skills/youtube-max-optimizer/SKILL.md`: nada de otimizar só pelos metadados, e
+nenhuma escrita sem `READY_FOR_REVIEW` e a ordem exata do `origins.md`.
 
 ## Publicar Shorts nas redes
 
-No fluxo diário (spec 002), `live finalizada` só gera os arquivos locais das
-redes em `social/` da sessão; não chame APIs de Instagram ou TikTok sem a ordem
-exata abaixo.
+No fluxo diário, `live finalizada` só gera os arquivos locais das redes em
+`social/` da sessão; não chame APIs de Instagram ou TikTok sem a ordem exata.
+Quando a pessoa disser exatamente `publicar nas redes`, siga o runbook
+[`docs/shorts_autoposting_future.md`](docs/shorts_autoposting_future.md): rode
+`daily 'listar shorts para redes'`, assista ao clipe inteiro a partir do render
+local, confira áudio e fatos da cena, escreva o arquivo de revisão e use
+`daily 'publicar nas redes' --social-review <arquivo>`. Reporte horários em
+Brasília, motivo, estado e links confirmados.
 
-Quando o proprietário disser exatamente `publicar nas redes` nesta conversa,
-execute o fluxo de Instagram Reels e TikTok. Rode `daily 'listar shorts para redes'`
-para consultar os Shorts públicos e os resultados anteriores. Assista ao clipe
-inteiro a partir do render local, confira áudio e fatos da cena, pesquise termos
-e referências atuais das redes sem vidIQ, e escreva o arquivo interno de revisão
-conforme o runbook. Use `daily 'publicar nas redes' --social-review <arquivo>`
-na mesma ordem do proprietário. O arquivo de revisão é uma etapa do assistente.
-Reporte horários em Brasília, motivo, estado e links confirmados. A publicação
-no YouTube segue as ordens próprias de `origins.md`.
+## Canal de referência
+
+O projeto nasceu no canal Berto RCSB Plays | J4CKASS (Arma Reforger no PS5). O
+perfil dele está em `config/channels/berto-rcsb-plays.yaml` e as notas de
+operação em [`docs/AGENTS_NOTES.md`](docs/AGENTS_NOTES.md); valem só para esse
+canal.

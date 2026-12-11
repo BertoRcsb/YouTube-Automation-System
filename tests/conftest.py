@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -24,6 +25,10 @@ def _test_database_url() -> str:
     return db_url
 # Configure Dramatiq with AsyncIO middleware for async actor tests
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
+# Tests run against the reference channel profile, never the local config/channel.yaml.
+os.environ["CHANNEL_PROFILE"] = str(
+    Path(__file__).resolve().parents[1] / "config" / "channels" / "berto-rcsb-plays.yaml"
+)
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -26,7 +26,7 @@ def build_receipt(request: "StudioRequest", *, chosen_archetype: str | None = No
     return ResearchReceipt(
         niche=payload.get("niche") or request.game or "gaming",
         game=request.game,
-        platform=identity.get("platform") or "PS5",
+        platform=identity.get("platform") or _profile_platform(),
         video_subject=request.title,
         research_date=datetime.now(UTC).date().isoformat(),
         queries_used=queries,
@@ -49,3 +49,9 @@ def write_receipt(receipt: ResearchReceipt, path: str | Path) -> None:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(receipt.to_dict(), indent=2, default=str))
+
+
+def _profile_platform() -> str:
+    from src.application.services.channel_profile import load_channel_profile
+
+    return load_channel_profile().platform

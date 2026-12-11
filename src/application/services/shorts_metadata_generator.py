@@ -99,7 +99,7 @@ def build_description(
     *,
     factual_summary: str,
     cta: str,
-    body: str = "Gameplay real de PS5, direto da live, sem corte de enfeite.",
+    body: str | None = None,
     max_hashtags: int = DEFAULT_MAX_HASHTAGS,
     game: str | None = None,
 ) -> str:
@@ -111,6 +111,11 @@ def build_description(
 
     `game` selects the hashtag block via series_templates.yaml.
     """
+    if body is None:
+        from src.application.services.channel_profile import load_channel_profile
+
+        platform = load_channel_profile().platform
+        body = f"Gameplay real de {platform}, direto da live, sem corte de enfeite."
     summary = str(factual_summary).strip()
     action = str(cta).strip()
     if not summary:

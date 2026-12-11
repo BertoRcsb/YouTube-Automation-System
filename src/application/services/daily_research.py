@@ -13,6 +13,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from src.application.services.channel_profile import load_channel_profile
 from src.application.services.daily_editorial import build_editorial_description, pick_own_videos
 from src.application.services.shorts_metadata_generator import tag_list_cost as _tag_cost
 
@@ -974,7 +975,7 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     context_block = ". ".join(confirmed_context_parts) + ("." if confirmed_context_parts else "")
 
     community_call = (
-        "Curtiu a live? Deixe o like, inscreva-se no Berto RCSB Plays | J4CKASS "
+        f"Curtiu a live? Deixe o like, inscreva-se no {load_channel_profile().signature} "
         "e ative o sino para saber quando a próxima live começar."
     )
 
@@ -1023,7 +1024,10 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     paragraphs.extend(dict.fromkeys(_clean_text(detail) for detail in details if detail))
 
     live_template = profile.get("live_description_template")
-    if live_template and mode and not details:
+    # Spec 016: a channel without own history (no editorial description below) still
+    # gets the long game template when the day's scenario/details are known.
+    own_history = bool(research.get("own_history"))
+    if live_template and ((mode and not details) or (details and not own_history)):
         search_terms: list[str] = []
         seen_terms: set[str] = set()
         curated = [_clean_text(raw) for raw in profile.get("tags_core", []) or []]
@@ -1041,7 +1045,10 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
             f"Procurando por: {', '.join(search_terms)}." if search_terms else ""
         )
 
-        slots = {"payoff": opening_call, "context": context_block, "cta": "", "hashtags": ""}
+        context_slot = "\n\n".join(
+            filter(None, [context_block, *dict.fromkeys(_clean_text(d) for d in details if d)])
+        )
+        slots = {"payoff": opening_call, "context": context_slot, "cta": "", "hashtags": ""}
         if "{keywords}" in live_template:
             slots["keywords"] = seo_paragraph
         try:
@@ -1244,7 +1251,7 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         "hashtags": hashtags,
         "opening_call": opening_call,
         "community_call": community_call,
-        "promo_text": f"{title}. Acompanhe a live no Berto RCSB Plays | J4CKASS.",
+        "promo_text": f"{title}. Acompanhe a live no {load_channel_profile().signature}.",
         "category_id": str(context.get("category_id") or "20"),
         "default_language": language,
         "default_audio_language": audio_language,

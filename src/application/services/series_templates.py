@@ -37,6 +37,8 @@ class SeriesTemplates:
             return cls(games={}, defaults={})
         games = data.get("games") or {}
         defaults = data.get("defaults") or {}
+        if file_path == DEFAULT_PATH and isinstance(games, dict):
+            games, defaults = _apply_channel_profile(games, defaults if isinstance(defaults, dict) else {})
         return cls(
             games=games if isinstance(games, dict) else {},
             defaults=defaults if isinstance(defaults, dict) else {},
@@ -93,3 +95,23 @@ class SeriesTemplates:
 
         safe_slots = defaultdict(str, **slots)
         return template.format_map(safe_slots)
+
+
+def _apply_channel_profile(games: dict, defaults: dict) -> tuple[dict, dict]:
+    """Merge the channel's own game texts and fill the profile tokens (spec 016)."""
+    from src.application.services.channel_profile import (
+        ChannelProfileError,
+        deep_merge,
+        fill_tokens,
+        load_channel_profile,
+    )
+
+    try:
+        profile = load_channel_profile()
+    except ChannelProfileError:
+        return games, defaults
+    for slug, override in profile.series.items():
+        if isinstance(override, dict):
+            games = {**games, slug: deep_merge(games.get(slug) or {}, override)}
+    tokens = profile.tokens()
+    return fill_tokens(games, tokens), fill_tokens(defaults, tokens)

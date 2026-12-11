@@ -1,0 +1,150 @@
+# Perfil de referência: o canal Berto RCSB Plays | J4CKASS (PS5), onde o
+# sistema nasceu. Os testes usam este perfil; serve de exemplo preenchido.
+
+canal:
+  nome: "Berto RCSB Plays"
+  comunidade: "J4CKASS"
+  apresentador: "Berto"
+  handle: "bertorcsb"
+  id: "UC6nfEaEIdeBvJzt_jTfE0Dw"
+
+live:
+  plataforma: PS5
+  jogo: "Arma Reforger"
+  fuso: "America/Sao_Paulo"
+
+pos_live:
+  formatos: [shorts]
+  shorts_por_live: 1
+
+thumbnail:
+  modo: ia_automatica
+  imagem_propria: ""
+  capa_fixa: ""
+
+redes:
+  instagram: true
+
+# Textos do jogo próprios deste canal (servidor J4CKASS, PS5). Substituem, chave a chave,
+# o perfil genérico do jogo em config/knowledge/series_templates.yaml.
+series:
+  arma_reforger:
+    aliases: ["arma reforger", "reforger", "arma"]
+    display_name: "Arma Reforger"
+    platform: "PS5"
+    language: "pt-BR"
+    title_patterns:
+      - "ARMA REFORGER PS5: {hook}"
+      - "ARMA REFORGER PS5: {hook} ({context})"
+    live_title_patterns:
+      - "ARMA REFORGER PS5 AO VIVO | {hook} 🇧🇷"
+    description_template: |
+      {payoff}
+      {context}
+      Servidor: [BR] J4CKASS MISSIONS [PVE][CROSSPLAY] · Modo: Conflict PvE · PS5 direto do console
+      Gameplay no PS5, servidor {server}. {cta}
+      {chapters}
+      {hashtags}
+    live_description_template: |
+      {payoff}
+
+      {context}
+
+      SOBRE ESTA TRANSMISSÃO
+
+      Arma Reforger ao vivo direto do PlayStation 5, sem captura intermediária, no servidor brasileiro [BR] J4CKASS MISSIONS [PVE][CROSSPLAY], modo Conflict PvE. A campanha é contínua: o que o esquadrão conquista em uma noite é o ponto de partida da seguinte, e o que se perde precisa ser retomado.
+
+      CURTE PVP? TESTA O NOSSO PVE HARDCORE
+
+      Se você curte PVP, vale testar o nosso PVE hardcore também: dificuldade e intensidade na medida certa pra sentir adrenalina de verdade, sem abrir mão da emoção do PVP quando bater a vontade. Aqui a comunidade joga por diversão, seja PVE ou PVP, e o que importa é se divertir junto. Quem vem do Conflict PVP, de servidores de combate aberto ou de partidas competitivas costuma encontrar aqui o mesmo nível de tensão, com a diferença de que o inimigo é a missão e o relógio.
+
+      O QUE ESPERAR DE UMA LIVE MILSIM
+
+      Arma Reforger é simulação militar, não um shooter de partida rápida. Aqui o avanço depende de reconhecimento, posicionamento, cobertura, comunicação por rádio e paciência. Um deslocamento mal planejado custa caro, e uma base tomada só se segura com o time inteiro trabalhando junto. É esse ritmo de combate realista, FPS tático e estratégia militar que define as nossas transmissões.
+
+      COMO FUNCIONA A CAMPANHA CONFLICT
+
+      No modo Conflict, o mapa é disputado base por base. Cada ponto capturado precisa de rádio, suprimento e defesa, e a logística é tão decisiva quanto o tiroteio: alguém tem que dirigir o caminhão, levar munição, montar o posto avançado e manter a linha de frente abastecida. Veículos, armamento e equipamento são conquistados ao longo da partida, então uma decisão ruim no começo da noite ainda cobra o preço três objetivos depois.
+
+      PS5, CROSSPLAY E COMUNIDADE BRASILEIRA
+
+      Tudo o que você vê é gameplay de PS5 em um servidor BR com crossplay ativo, então o esquadrão mistura jogadores de console e PC. A comunidade J4CKASS é o coração disso: gente brasileira que gosta de jogos de guerra, campanhas militares, operações cooperativas e da conversa que acontece entre um objetivo e outro. Tem tensão, tem erro, tem fogo amigo e tem risada.
+
+      SE VOCÊ JOGA ARMA 3, SQUAD, HELL LET LOOSE OU DAYZ
+
+      Quem já passou por Arma 3, Squad, Hell Let Loose, Insurgency Sandstorm, Ghost Recon ou DayZ reconhece o terreno: mira sem HUD generoso, dano realista, deslocamento longo, rádio funcional e consequência real pra cada erro. A diferença é que aqui tudo isso roda no console, em português, com um esquadrão brasileiro no comunicador. Se você procurava simulador militar no PS5, gameplay tático em PT-BR ou uma campanha de guerra cooperativa pra acompanhar todo dia, é esse o lugar.
+
+      PERGUNTAS FREQUENTES
+
+      Precisa de PC? Não: a transmissão é PS5, direto do console, e o servidor tem crossplay.
+      Como entro no servidor? Procure por [BR] J4CKASS MISSIONS no navegador de servidores do Arma Reforger.
+      É PvP? O servidor é PvE, então a disputa é contra a IA e contra o relógio, com dificuldade alta.
+      Dá pra jogar junto? Dá: chega no chat, fala com a galera e combina o próximo objetivo com o esquadrão.
+      Tem live todo dia? Sim, a campanha continua diariamente e cada transmissão começa de onde a anterior parou.
+
+      SOBRE O CANAL BERTO RCSB PLAYS
+
+      O canal é sobre amizade, jogos e cultura nerd em português. A base é Arma Reforger no PS5 com o pessoal do J4CKASS, e também rolam cortes das melhores operações, Shorts dos momentos mais tensos e gameplay editada pra quem não acompanhou a live inteira. Aqui ninguém precisa ser o melhor jogador da sala, só precisa querer jogar junto.
+
+      COMO ACOMPANHAR A CAMPANHA
+
+      Cada transmissão é um capítulo da mesma campanha. Nos cortes e nos Shorts do canal estão os momentos decisivos de cada noite: emboscadas, resgates, assaltos a base e deslocamentos sob fogo.
+
+      PARTICIPE DA LIVE
+
+      O chat faz parte da operação. Chama no chat para indicar movimentação, sugerir o próximo objetivo ou só acompanhar. Deixa o like se a transmissão estiver boa, se inscreve no canal para não perder as próximas lives e ativa o sino para saber quando a campanha continuar.
+
+      Lives todo dia às 21h no J4CKASS.
+
+      {cta}
+
+      {keywords}
+
+      Berto RCSB Plays | Arma Reforger Brasil | Comunidade J4CKASS
+
+      {hashtags}
+    # Identity/brand tags reserved before market research phrases compete for the
+    # 500-character budget: without the reservation the harvested competitor tags
+    # crowd out the server and channel terms we must always rank for.
+    # "pvp" is intentionally absent: the owner wants PVP search terms in the tag
+    # field even on PvE nights, with the description's PVP-bridge paragraph
+    # keeping the editorial claim honest.
+    live_tag_terms_requiring_context: ["pve", "pvpve", "anizay", "j4ckass"]
+    tags_core: ["arma reforger ps5", "arma reforger brasil", "arma reforger ao vivo", "arma reforger pve", "j4ckass", "servidor j4ckass", "Berto RCSB Plays", "servidor brasileiro", "milsim", "simulador militar", "gameplay ps5", "gameplay em português"]
+    tags_base: ["arma reforger", "arma reforger ps5", "arma reforger brasil", "arma reforger ao vivo", "arma reforger gameplay", "arma reforger pve", "arma reforger pvp", "arma reforger milsim", "arma reforger anizay", "anizay", "j4ckass", "servidor j4ckass", "servidor brasileiro", "ps5", "playstation 5", "gameplay ps5", "milsim", "milsim brasil", "simulador militar", "fps tatico", "tactical shooter", "combate realista", "jogos de guerra", "hardcore gaming", "live gameplay", "cultura geek", "comunidade gamer", "lifestyle gamer", "gaming", "videogames"]
+    hashtags: ["#ArmaReforger", "#ArmaReforgerPS5", "#PS5", "#MilSim", "#Anizay", "#Everon", "#J4CKASS", "#AoVivo", "#GameplayPS5"]
+    # Hashtags measured on the 20 reference videos of the niche (2026-12-04): #armareforger
+    # in 10/10 channels with hashtags, then #arma, #armareforgergameplay, #milsim, #gaming.
+    # Always added, in lowercase, regardless of PVP/PVE (owner order). Reach hashtags of
+    # neighbouring games (#arma3, #squad, #arma4) entered by owner order on 2026-12-05
+    # (spec 006); #hellletloose stays out (not measured in the niche sample).
+    hashtags_market: ["#arma", "#armareforgergameplay", "#gaming", "#armareforgerbrasil", "#arma3", "#squad", "#arma4"]
+    # Fixed niche tags (spec 006), measured on 95 Arma Reforger videos of the last 90 days
+    # (YouTube Data API, 2026-12-05; specs/006-nicho-titulos-tags/research-youtube-2026-12-05.json).
+    # Order is priority inside the 500-character budget: the tail is dropped first.
+    # They enter after the day's ranked research terms and before `tags_base`.
+    tags_market: ["arma reforger gameplay", "arma reforger pvp", "arma 3", "squad", "arma 4", "simulação de guerra", "jogos de guerra", "arma reforger mods", "arma reforger conflito moderno", "arma reforger realismo", "arma reforger server br", "arma reforger jogo", "arma reforger dicas", "arma reforger update", "arma reforger realistic gameplay", "arma reforger cinematic"]
+    # Community names for a map, taken from competitor tags (e.g. "texas border" on 5 channels).
+    map_tag_aliases:
+      texas: ["texas border", "arma reforger texas border", "texas border map", "arma texas border", "fronteira texas méxico"]
+    # Shorts-specific packaging (src/application/services/shorts_metadata_generator.py).
+    # Kept distinct from the generic `hashtags`/`title_patterns` above (those feed
+    # longform/live titles and descriptions, a different gate and budget) and set to
+    # the exact values this module hardcoded before it became config-driven, so
+    # Arma Reforger Shorts output is unchanged byte-for-byte.
+    shorts_title_prefix: "ARMA REFORGER PS5: "
+    # Daily-flow Shorts titles end with the niche hashtags (spec 006): measured on 64 Shorts,
+    # #armareforger 69, #gaming 47, #milsim 22, #ps5 22. The first one is never dropped.
+    shorts_title_hashtags: ["#armareforger", "#gaming", "#milsim", "#ps5"]
+    shorts_title_strip_prefixes: ["arma reforger ps5:", "arma reforger ps5", "arma reforger:", "arma reforger"]
+    shorts_hashtags: ["#armareforger", "#armareforgerps5", "#ps5", "#shorts", "#fps", "#milsim", "#gameplay", "#games", "#gaming", "#guerra", "#squad"]
+    shorts_recording_objective: "Demonstrar uma ação de Arma Reforger com resultado legível"
+    playlist_title: "Arma Reforger PS5"
+    comment_cta: "Qual foi o melhor momento? Capítulos no vídeo."
+    thumbnail:
+      header: {text: "ARMA REFORGER", accent_word: "REFORGER", accent_rgb: [46, 123, 255]}
+      badge: "no_ps5"
+      grading: "teal_orange"
+      hero_seed: "photorealistic cinematic cold early-morning scene in an arid Middle Eastern village of mud-brick and stone, Brazilian special forces operator in weathered olive camo and plate carrier, helmet with headset, Brazilian flag patch on the shoulder, suppressed marksman rifle, kneeling in a braced firing position on a low stone step, head turned toward the valley, second operator covering behind him in partial shadow, stone courtyard between adobe houses with a side staircase and arched doorways, distant buildings burning low on the horizon with grey smoke columns, pale overcast dawn sky, cold diffuse light with warm ember bounce, desaturated cinematic grade, left third kept calm and uncluttered for typography"
+      hero_negative: "text, letters, words, captions, typography, numbers, watermark, signature, logo, brand mark, UI, HUD, crosshair, cartoon, anime, illustration, painterly, 3d render look, plastic skin, low detail, blurry, deformed hands, extra limbs, extra fingers, duplicated operator, wrong flag, night scene, heavy darkness, warm sunset, washed out, flat lighting, cluttered left third, modern city, snow, green forest, jungle"
+      pov_variants: ["third_person", "first_person_holosight"]

@@ -793,6 +793,7 @@ class DailyWorkflow:
                 session_dir=self.store.directory(state["session_id"]),
                 session_id=state["session_id"],
                 live_id=state.get("live_id"),
+                not_before=_parse_time(state.get("created_at")),
             )
         except (ValueError, RuntimeError, OSError) as exc:
             state["source_error"] = type(exc).__name__
@@ -1366,3 +1367,15 @@ class DailyWorkflow:
         state["cleaned_at"] = datetime.now(UTC).isoformat()
         state["publish_result"].update(phase="CLEANED", cleaned_at=state["cleaned_at"])
         self.store.record(state, "limpeza", "CLEANED", result={"removed": removed})
+
+
+def _parse_time(value):
+    """ISO timestamp of the session (``created_at``) as an aware datetime, or None."""
+    from datetime import datetime
+
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value))
+    except ValueError:
+        return None

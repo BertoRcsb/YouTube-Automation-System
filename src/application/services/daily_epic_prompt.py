@@ -25,6 +25,8 @@ from typing import Any
 
 import yaml
 
+from src.application.services.channel_profile import load_channel_profile
+
 UNIVERSE_PATH = Path(__file__).resolve().parents[3] / "config" / "knowledge" / "thumbnail_universe.yaml"
 
 _UNIVERSE_KEYS = (
@@ -32,8 +34,12 @@ _UNIVERSE_KEYS = (
     "inimigo", "escala", "ambiente", "climas", "inverno", "luz", "primeiro_plano", "marcos", "marca",
     "assinatura", "proibido",
 )
-BIOMES = ("inverno", "mata", "deserto")
+BIOMES = ("inverno", "mata", "deserto", "oriente_medio")
 _DESERT = ("texas", "deserto", "fronteira", "areia", "arido")
+_MIDDLE_EAST = (
+    "oriente medio", "oriente-medio", "iraque", "iraq", "siria", "afeganistao", "afghan", "takistan",
+    "zargabad", "mosul", "faluja", "fallujah", "cabul", "kabul", "kandahar", "arabe",
+)
 
 # Composition archetypes measured on the approved covers (see the approved/README.md).
 LAYOUTS: dict[str, dict[str, str]] = {
@@ -152,12 +158,26 @@ def is_winter(context: dict | None) -> bool:
 
 
 def biome(context: dict | None) -> str:
-    """``inverno``, ``deserto`` or ``mata`` (default), from the confirmed map and scenario."""
+    """``inverno``, ``oriente_medio``, ``deserto`` or ``mata`` (default), from map and scenario."""
     if is_winter(context):
         return "inverno"
+    if any(word in _context_text(context) for word in _MIDDLE_EAST):
+        return "oriente_medio"
     if any(word in _context_text(context) for word in _DESERT):
         return "deserto"
     return "mata"
+
+
+def _by_biome(universe: dict, key: str, where: str) -> str:
+    """``<key>_por_bioma`` when the universe has a line for this biome, else ``<key>``."""
+    by_biome = universe.get(f"{key}_por_bioma") or {}
+    return str(by_biome.get(where) or universe[key])
+
+
+def _brand(universe: dict, platform: str) -> str:
+    """The logo line for the live platform (``marca_por_plataforma``), else ``marca``."""
+    by_platform = universe.get("marca_por_plataforma") or {}
+    return str(by_platform.get(platform) or universe["marca"])
 
 
 def headline_key(copy: dict) -> str:
@@ -263,12 +283,17 @@ def build_epic_prompt(
     context: dict | None = None,
     *,
     with_reference: bool = False,
-    footer: str = "BERTO RCSB PLAYS | J4CKASS",
+    footer: str | None = None,
     universe: dict | None = None,
+    own_image: str | None = None,
 ) -> str:
     """Full Portuguese prompt; ``with_reference`` adds the lines about reference images."""
     context = context or {}
     universe = universe or load_universe()
+    profile = load_channel_profile()
+    footer = footer or profile.signature_upper
+    game_name = str(context.get("game") or profile.game)
+    platform_name = str(context.get("platform") or profile.platform)
     layout = LAYOUTS[copy.get("layout") or "L1"]
     tipo = TYPE_STYLES[copy.get("tipo") or "T1"]
     selo = copy.get("selo") or SEALS[0]
@@ -306,9 +331,15 @@ def build_epic_prompt(
         if with_reference
         else ""
     )
+    if own_image:
+        reference += (
+            f"\nBASE OBRIGATÓRIA: use a imagem anexada ({own_image}) como base da capa. Mantenha o personagem, "
+            "o traço, o estilo e as cores principais dela; adapte a cena, o mapa, o clima e o texto de hoje "
+            "descritos abaixo. Não copie a imagem igual: ela é o ponto de partida."
+        )
     forbidden = ", ".join(universe["proibido"])
     signature = str(universe["assinatura"]).replace("{assinatura}", footer)
-    return f"""Thumbnail de YouTube 16:9 (1280x720) para uma live de Arma Reforger no PS5: fotorrealista e cinematográfica, estilo filme de guerra.{reference}
+    return f"""Thumbnail de YouTube 16:9 (1280x720) para uma live de {game_name} no {platform_name}: fotorrealista e cinematográfica, estilo filme de guerra.{reference}
 
 COMPOSIÇÃO: {layout["cena"]}.
 
@@ -316,9 +347,9 @@ OPERADOR: {operator}. {weapon_line}. {_cap(universe["anatomia"])}.
 
 CENA EM CAMADAS (uma história só, tudo ligado à mesma batalha):
 - Primeiro plano: {foreground}.
-- Plano médio (ação): {copy["cena"]}; {universe["esquadrao"]}; {universe["inimigo"]}.
+- Plano médio (ação): {copy["cena"]}; {universe["esquadrao"]}; {_by_biome(universe, "inimigo", where)}.
 - Fundo: {landmark}.
-- Ambiente: {universe["ambiente"]}.{place}
+- Ambiente: {_by_biome(universe, "ambiente", where)}.{place}
 - Escala: {universe["escala"]}.
 - Hora e clima: {weather}.
 - Luz: {universe["luz"]}.
@@ -328,13 +359,13 @@ TEXTO (renderize EXATAMENTE estas palavras, em maiúsculas, sem nenhum outro tex
 - palavra principal ENORME: "{copy["linha2"]}"
 - selo pequeno, {selo}: "{copy["linha3"]}"
 
-MARCA: {universe["marca"]}.
+MARCA: {_brand(universe, platform_name)}.
 RODAPÉ: {signature}.
 
 NÃO inclua: {forbidden}."""
 
 _SYSTEM = (
-    "Você é diretor de arte de thumbnails de live de Arma Reforger (PS5, PT-BR). Responda SOMENTE com um objeto JSON "
+    "Você é diretor de arte de thumbnails de live de Arma Reforger (PT-BR). Responda SOMENTE com um objeto JSON "
     "com as chaves cena, clima, linha1, linha2, linha3, sem explicação."
 )
 

@@ -17,11 +17,13 @@ camuflagem:
   inverno: uniforme camuflado MultiCam Alpine ou Marpat de neve, com neve e gelo no tecido
   mata: uniforme camuflado Marpat Woodland
   deserto: uniforme camuflado Marpat Desert
+  oriente_medio: uniforme camuflado MultiCam Arid, lenço shemagh no pescoço, poeira fina no tecido
 
 botas:
   inverno: botas de gelo
   mata: botas táticas
   deserto: botas táticas de deserto
+  oriente_medio: botas táticas de deserto
 
 # Armamento padrão do grupo (ordem do dono de 2026-12-09). Uma variante por capa, em rodízio.
 armas:
@@ -62,6 +64,18 @@ escala: >-
 
 ambiente: >-
   vilas europeias com bairros, ruas estreitas e mata ao redor, simulando um combate atual na Europa
+
+# Ambiente e inimigo por bioma (spec 016). Sem linha para o bioma, valem `ambiente` e `inimigo`.
+ambiente_por_bioma:
+  deserto: >-
+    terreno árido e aberto com vilarejos de concreto, cercas, postos de controle e estradas de terra, sob poeira
+  oriente_medio: >-
+    cidade do Oriente Médio com casas de adobe e concreto de telhado plano, becos estreitos, mercados abandonados
+    e minaretes ao fundo, simulando um combate atual na região
+inimigo_por_bioma:
+  oriente_medio: >-
+    muitos combatentes inimigos genéricos de uniforme e lenço, sem insígnias nem símbolos reais, em grande número,
+    apoiados por picapes armadas e blindados
 
 climas:
   noite: >-
@@ -111,6 +125,15 @@ marcos:
 marca: >-
   no topo à esquerda, pequeno e numa linha só: o símbolo da PlayStation seguido de "PS5", um traço vertical fino,
   e o logo "ARMA REFORGER" ("ARMA" com asas estilizadas, "REFORGER" menor embaixo), tudo em branco, nítido e sem deformar
+
+# Linha de marca por plataforma do perfil do canal (spec 016). Sem linha para a plataforma, vale `marca`.
+marca_por_plataforma:
+  PC: >-
+    no topo à esquerda, pequeno e numa linha só: a palavra "PC" em branco condensado, um traço vertical fino,
+    e o logo "ARMA REFORGER" ("ARMA" com asas estilizadas, "REFORGER" menor embaixo), tudo em branco, nítido e sem deformar
+  Xbox: >-
+    no topo à esquerda, pequeno e numa linha só: o símbolo do Xbox, um traço vertical fino,
+    e o logo "ARMA REFORGER" ("ARMA" com asas estilizadas, "REFORGER" menor embaixo), tudo em branco, nítido e sem deformar
 
 assinatura: >-
   no rodapé, pequeno, em branco condensado: "{assinatura}"

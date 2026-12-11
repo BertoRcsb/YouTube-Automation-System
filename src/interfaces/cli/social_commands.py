@@ -2,13 +2,15 @@
 
 import asyncio
 import os
+import re
 from datetime import UTC, datetime
 
+from src.application.services import social_backfill, social_publication
+from src.application.services.channel_profile import load_channel_profile
 from src.application.services.daily_session_store import read_json, write_json
+from src.application.services.learning.ledger_store import load_ledger
 from src.application.services.publication_schedule import social_backfill_policy
 from src.application.services.series_templates import SeriesTemplates
-from src.application.services import social_backfill, social_publication
-from src.application.services.learning.ledger_store import load_ledger
 from src.application.services.social_inventory import inventory
 from src.application.services.social_publication import NETWORKS, SocialPublication
 from src.infrastructure.secrets import get_secret_provider
@@ -17,15 +19,16 @@ from src.infrastructure.social.direct import DirectSocialPublisher
 from src.infrastructure.youtube.youtube_analytics_client import YouTubeAnalyticsClient
 from src.infrastructure.youtube.youtube_client import YouTubeApiError
 
-PERSONAL_GAMING_OWNER = "seu-email-de-games@exemplo.com"
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _automatic_review(sources):
     """Create a conservative, auditable first caption from verified own Shorts."""
     rows = []
     for source in sources.values():
-        title = " ".join((source.get("title") or "Gameplay no PS5").split())
-        base = f"{title}\n\n#Gaming #PS5 #Games"
+        platform = load_channel_profile().platform
+        title = " ".join((source.get("title") or f"Gameplay no {platform}").split())
+        base = f"{title}\n\n#Gaming #{platform} #Games"
         rows.append(
             {
                 "video_id": source["video_id"],
@@ -134,9 +137,10 @@ async def execute_social(action, store, read_youtube, review_path=None, quantity
                 },
             }
 
-    if os.getenv("SOCIAL_OWNER_EMAIL", "").strip().casefold() != PERSONAL_GAMING_OWNER:
+    if not _EMAIL.match(os.getenv("SOCIAL_OWNER_EMAIL", "").strip()):
         raise RuntimeError(
-            "Configure SOCIAL_OWNER_EMAIL exclusivamente com a conta pessoal de games autorizada."
+            "Configure SOCIAL_OWNER_EMAIL com o e-mail da sua conta pessoal de games "
+            "(a mesma dona do app da Meta)."
         )
     # A network takes part only when both its ID and handle are configured.
     accounts = {}

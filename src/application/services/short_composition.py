@@ -16,6 +16,15 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from src.application.services.channel_profile import load_channel_profile
+
+
+def _server_pattern() -> str:
+    """``servidor`` or the channel's community name (e.g. J4CKASS) as a server call."""
+    community = load_channel_profile().community.casefold().strip()
+    names = ["servidor", *([re.escape(community)] if community else [])]
+    return r"\b(" + "|".join(names) + r")\b"
+
 
 class CompositionGateError(ValueError):
     """Raised when a v3 narrative or source-quality gate fails."""
@@ -353,7 +362,7 @@ def _cta_action_categories(action_segment: str) -> set[str]:
         categories.add("subscribe")
     call_verbs = r"\b(acesse|entre|jogue|jogar|participe|participar|venha|vem|chega)\b"
     has_call = bool(re.search(call_verbs, action_segment))
-    names_server = bool(re.search(r"\b(servidor|j4ckass)\b", action_segment))
+    names_server = bool(re.search(_server_pattern(), action_segment))
     names_group = bool(re.search(r"\b(comunidade|tropa)\b", action_segment))
     names_live = bool(re.search(r"\b(live|lives)\b", action_segment))
     if has_call and (names_server or names_group):

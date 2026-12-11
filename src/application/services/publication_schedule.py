@@ -31,8 +31,11 @@ def post_live_policy(schedule: dict | None = None) -> dict:
     Read from the optional ``post_live`` key. Without it the previous behaviour
     stands: the three formats and no explicit limit (``shorts_per_live`` is None).
     """
+    from_config = schedule is None
     schedule = schedule or load_schedule()
     policy = schedule.get("post_live")
+    if from_config:
+        policy = _profile_post_live(policy)
     if policy is None:
         return {"formats": DERIVATIVE_FORMATS, "shorts_per_live": None}
     if not isinstance(policy, dict):
@@ -50,6 +53,24 @@ def post_live_policy(schedule: dict | None = None) -> dict:
     if per_live is not None:
         per_live = _positive_int(per_live, "post_live.shorts_per_live")
     return {"formats": tuple(dict.fromkeys(formats)), "shorts_per_live": per_live}
+
+
+def _profile_post_live(policy: dict | None) -> dict | None:
+    """The channel profile (``pos_live``) overrides the system default (spec 016)."""
+    from src.application.services.channel_profile import ChannelProfileError, load_channel_profile
+
+    try:
+        profile = load_channel_profile()
+    except ChannelProfileError:
+        return policy
+    if profile.post_live_formats is None and profile.shorts_per_live is None:
+        return policy
+    merged = dict(policy or {})
+    if profile.post_live_formats is not None:
+        merged["formats"] = list(profile.post_live_formats)
+    if profile.shorts_per_live is not None:
+        merged["shorts_per_live"] = profile.shorts_per_live
+    return merged
 
 
 def social_backfill_policy(schedule: dict | None = None) -> dict:

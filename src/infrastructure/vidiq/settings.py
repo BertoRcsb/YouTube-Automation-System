@@ -87,7 +87,7 @@ class VidIQSettings:
         default_factory=lambda: _env_bool("VIDIQ_RETRY_PAID_JOB", False)
     )
     expected_channel_id: str = field(
-        default_factory=lambda: os.getenv("VIDIQ_EXPECTED_CHANNEL_ID", "UC6nfEaEIdeBvJzt_jTfE0Dw")
+        default_factory=lambda: os.getenv("VIDIQ_EXPECTED_CHANNEL_ID") or os.getenv("YOUTUBE_EXPECTED_CHANNEL_ID", "")
     )
     # The OAuth callback listens inside the `api` container; docker-compose
     # publishes this port to the host so the operator's browser can reach it.

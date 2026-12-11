@@ -283,7 +283,7 @@ def storage_usage_cmd() -> None:
     dir_sizes: dict[str, int] = {}
     all_files: list[tuple[int, Path]] = []
     not_owned = 0
-    current_uid = os.getuid()
+    current_uid = os.getuid() if hasattr(os, "getuid") else None
 
     for top in sorted(storage_root.iterdir()):
         if not top.is_dir():
@@ -298,7 +298,7 @@ def storage_usage_cmd() -> None:
                 continue
             total += stat.st_size
             all_files.append((stat.st_size, path))
-            if stat.st_uid != current_uid:
+            if current_uid is not None and stat.st_uid != current_uid:
                 not_owned += 1
         dir_sizes[top.name] = total
 

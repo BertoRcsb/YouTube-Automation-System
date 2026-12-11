@@ -14,6 +14,11 @@ from pathlib import Path
 import click
 import structlog
 
+from src.application.services.channel_profile import (
+    ChannelProfileError,
+    expected_channel_id,
+    load_channel_profile,
+)
 from src.application.services.daily_media_limits import (
     CUT_MAX,
     CUT_MIN,
@@ -32,8 +37,6 @@ from src.application.services.daily_session_store import (
     read_json,
 )
 from src.application.services.daily_workflow import DailyWorkflow
-
-DEFAULT_CHANNEL = "UC6nfEaEIdeBvJzt_jTfE0Dw"
 
 
 def _fold(phrase: str) -> str:
@@ -262,9 +265,8 @@ async def _read_client():
 
 def _emit(payload: dict) -> None:
     if payload.get("status") == "THUMBNAIL_PROMPTS":
-        click.echo(f"Prompts da thumbnail · {payload['session_id']}", err=True)
-        for variant in payload["prompts"].get("prompts", []):
-            click.echo(f"\n{variant['label']}\n{variant['prompt']}\n", err=True)
+        # The variants stay in the session files; the prompt to paste is the epic
+        # cover prompt, shown once by `_show_cover_prompt` (spec 016).
         return
     if payload.get("research_status") == "INCOMPLETA":
         reason = payload.get("research_error") or "motivo não registrado"
@@ -472,7 +474,10 @@ def daily(
     if not structlog.is_configured():
         structlog.configure(logger_factory=lambda *_: structlog.PrintLogger(file=sys.stderr))
     storage = Path(os.getenv("STORAGE_PATH", "storage")).resolve()
-    channel = os.getenv("YOUTUBE_EXPECTED_CHANNEL_ID") or DEFAULT_CHANNEL
+    try:
+        channel = expected_channel_id()
+    except ChannelProfileError as exc:
+        raise click.ClickException(str(exc)) from exc
     store = DailySessionStore(storage / "live_sessions", channel)
     workflow = DailyWorkflow(store, _read_client, _emit)
     try:
@@ -619,11 +624,33 @@ def daily(
             result = workflow.prepare(
                 session_id, context=updates, references=reference, sources=source
             )
+            cover = load_channel_profile()
+            if (
+                not thumbnail
+                and not art_attestation
+                and cover.thumbnail_mode == "fixa"
+                and cover.thumbnail_fixed
+            ):
+                # The creator's fixed cover, approved in `configurar` and bound to its hash.
+                from src.interfaces.cli.setup_commands import fixed_cover_attestation
+
+                thumbnail = Path(cover.thumbnail_fixed)
+                art_attestation = fixed_cover_attestation(thumbnail)
+                if not art_attestation.is_file():
+                    raise DailySessionError(
+                        "A capa fixa não tem aprovação registrada. Rode: configurar perfil "
+                        "--thumbnail fixa --imagem <arquivo>"
+                    )
             if not thumbnail and os.getenv("DAILY_ART_AI", "1") != "0":
-                result["art_auto"] = _auto_art(workflow, store, result["session_id"])
+                result["art_auto"] = _auto_art(
+                    workflow, store, result["session_id"],
+                    mode=cover.thumbnail_mode, own_image=cover.thumbnail_own_image or None,
+                )
+                _show_cover_prompt(result["art_auto"], store.directory(result["session_id"]))
                 if package := store.load(result["session_id"]).get("live_package"):
                     result["package"] = package
             if thumbnail:
+                thumbnail = _fit_cover(thumbnail, store.directory(result["session_id"]), "live", art_attestation)
                 art = workflow.attach_art(
                     result["session_id"],
                     path=thumbnail,
@@ -671,6 +698,7 @@ def daily(
             elif action == "attach":
                 if thumbnail is None:
                     raise DailySessionError("Informe o arquivo em --thumbnail.")
+                thumbnail = _fit_cover(thumbnail, store.directory(selected), kind, art_attestation)
                 result = workflow.attach_art(
                     selected,
                     path=thumbnail,
@@ -839,8 +867,46 @@ def _art_headline(context: dict) -> str:
     return "Ao vivo" if not context.get("map") else "Operação em"
 
 
-def _auto_art(workflow, store, session_id: str) -> dict:
-    """Try to generate the epic live cover by AI (spec 004); never raises, falls back to the prompt."""
+def _fit_cover(path: Path, directory: Path, kind: str, attestation_file) -> Path:
+    """Crop/convert the creator's image for YouTube; an attested file is never altered."""
+    if attestation_file:
+        return path
+    from src.application.services.daily_cover_fit import fit_cover
+
+    try:
+        return fit_cover(Path(path), directory, "short" if kind == "short" else "live")
+    except ValueError as exc:
+        raise DailySessionError(str(exc)) from exc
+
+
+def _show_cover_prompt(art: dict, directory: Path) -> None:
+    """Print the one cover prompt to paste in ChatGPT/Gemini when no image was generated."""
+    if not isinstance(art, dict) or art.get("status") == "GENERATED" or not art.get("prompt"):
+        return
+    line = "=" * 78
+    own = art.get("own_image")
+    click.echo(
+        f"\n{line}\n COLE ESTE PROMPT NO CHATGPT OU NO GEMINI PARA GERAR A CAPA DA LIVE\n{line}\n",
+        err=True,
+    )
+    if own:
+        click.echo(f"(Anexe também a sua imagem: {own})\n", err=True)
+    click.echo(art["prompt"], err=True)
+    click.echo(
+        f"\n{line}\nDepois salve a imagem e diga: anexar thumbnail <arquivo>"
+        f"\n(o prompt também ficou salvo em {directory / 'thumbnail-prompt.md'})\n{line}\n",
+        err=True,
+    )
+
+
+def _auto_art(
+    workflow, store, session_id: str, *, mode: str = "ia_automatica", own_image: str | None = None
+) -> dict:
+    """Try to generate the epic live cover by AI (spec 004); never raises, falls back to the prompt.
+
+    Spec 016: in ``prompt_epico`` and ``imagem_propria`` modes no image API is called;
+    the prompt is written for the creator to paste in ChatGPT/Gemini.
+    """
     from PIL import Image
 
     from src.application.services import daily_art, daily_epic_prompt, daily_thumbnail_ledger
@@ -882,8 +948,11 @@ def _auto_art(workflow, store, session_id: str) -> dict:
             copy, source, reason = await daily_epic_prompt.write_daily_copy(
                 llm, context, avoid, seed_key=state["date"] + session_id
             )
-            prompt = daily_epic_prompt.build_epic_prompt(copy, context, with_reference=bool(refs))
-            providers = await registry.image_providers()
+            prompt = daily_epic_prompt.build_epic_prompt(
+                copy, context, with_reference=bool(refs) and mode == "ia_automatica",
+                own_image=Path(own_image).name if own_image else None,
+            )
+            providers = await registry.image_providers() if mode == "ia_automatica" else []
             result = await daily_art.generate_daily_art(
                 prompt=prompt,
                 references=refs,
@@ -910,6 +979,9 @@ def _auto_art(workflow, store, session_id: str) -> dict:
             encoding="utf-8",
         )
         result = {**result, "prompt": prompt, "copy": copy, "copy_source": source, "copy_reason": reason}
+        if mode != "ia_automatica":
+            result["status"] = "PROMPT_PARA_COLAR"
+            result["own_image"] = own_image
         entry = {
             "key": f"generated:{session_id}", "source": "generated", "date": state["date"],
             "session_id": session_id, "cena": copy["cena"], "clima": copy["clima"],
@@ -959,7 +1031,7 @@ def _optimize(store, channel: str, video_id: str, game: str | None, sources, wai
             from src.application.services.daily_research import collect_daily_research
 
             return asyncio.run(
-                collect_daily_research(client, channel_id=channel, game=detected, platform="PS5")
+                collect_daily_research(client, channel_id=channel, game=detected, platform=load_channel_profile().platform)
             )
         except Exception:  # research is best-effort evidence; content analysis is mandatory
             return {}
@@ -1016,7 +1088,7 @@ def _optimize_art(prepared: dict, game: str, workdir: Path) -> dict:
     try:
         refs = sorted(Path("assets/thumbnail_references").glob("arma_reforger_*.png"))
         prompt = build_daily_prompts(
-            {"game": game, "platform": "PS5", "hook": headline}, refs, kind="video"
+            {"game": game, "platform": load_channel_profile().platform, "hook": headline}, refs, kind="video"
         )["prompts"][0]["prompt"]
     except Exception as exc:
         return {"status": "FALLBACK_PROMPT", "reasons": [f"prompt: {type(exc).__name__}: {exc}"[:200]]}
@@ -1034,7 +1106,7 @@ def _optimize_art(prepared: dict, game: str, workdir: Path) -> dict:
             recent_hashes=[],
             out_path=workdir / "thumbnail-optimize.jpg",
             headline=headline,
-            game_label=f"PS5 | {game}",
+            game_label=f"{load_channel_profile().platform} | {game}",
             live=False,
         )
 

@@ -45,15 +45,11 @@ def read_json(path: Path) -> dict:
 
 @contextmanager
 def file_lock(path: Path) -> Iterator[None]:
-    import fcntl
+    from src.infrastructure.file_locks import locked
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+    with path.open("a", encoding="utf-8") as handle, locked(handle):
+        yield
 
 
 @dataclass(frozen=True)
@@ -265,7 +261,7 @@ class DailySessionStore:
             previous_context = previous["context"] if previous else {}
             context = {
                 "game": game,
-                "platform": platform or "PS5",
+                "platform": platform or _profile_platform(),
                 **{
                     field: previous_context.get(field)
                     for field in ("map", "map_pending", "server", "campaign", "campaign_pending")
@@ -296,3 +292,9 @@ class DailySessionStore:
                 }
             )
             return session_id
+
+
+def _profile_platform() -> str:
+    from src.application.services.channel_profile import load_channel_profile
+
+    return load_channel_profile().platform

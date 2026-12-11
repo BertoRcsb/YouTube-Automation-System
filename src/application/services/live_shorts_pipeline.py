@@ -972,7 +972,7 @@ class LiveShortsPipeline:
             )
         if layout_mode != "honest_graphic":
             raise PipelineGateError(
-                f"BertoRCSBPlays Shorts require layout_mode=honest_graphic for "
+                f"Channel Shorts require layout_mode=honest_graphic for "
                 f"{candidate['candidate_id']}"
             )
         display_name = _game_display_name(candidate.get("game"))

@@ -1,5 +1,8 @@
 # Agent Notes: Channel Operations Context
 
+> **Canal de referência.** Estas notas são do canal Berto RCSB Plays | J4CKASS, onde o
+> sistema nasceu. Para o seu canal, siga `docs/COMECE_AQUI.md` e `AGENTS.md`.
+
 **Last Updated**: 2026-10-30 (Session handoff document)
 **Channel**: BertoRCSBPlays (UC6nfEaEIdeBvJzt_jTfE0Dw)
 

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from src.application.services import daily_media
+from src.application.services.channel_profile import load_channel_profile
 from src.application.services.daily_media_limits import is_provisional_title
 from src.application.services.daily_session_store import (
     SAO_PAULO,
@@ -29,6 +30,11 @@ from src.application.services.daily_session_store import (
 )
 from src.application.services.shorts_metadata_generator import fit_tags, tag_list_cost
 from src.infrastructure.video.ffprobe import FFProbeWrapper
+
+
+def _brand_tags() -> list[str]:
+    profile = load_channel_profile()
+    return [tag for tag in (profile.community, profile.name) if tag]
 
 TARGET_DEFAULT_MINUTES = 60
 TARGET_MIN_MINUTES = 20
@@ -661,8 +667,8 @@ def build_gigante_metadata(
         description = _utf8(description, 5000)
     tags = fit_tags([
         game, f"{game} gameplay", f"{game} {platform}".strip(), "gameplay gigante",
-        f"{game} melhores momentos", "melhores momentos", "gameplay PS5", "live",
-        "J4CKASS", "Berto RCSB Plays", "gameplay em português", "ps5",
+        f"{game} melhores momentos", "melhores momentos", f"gameplay {platform}".strip(), "live",
+        *_brand_tags(), "gameplay em português", platform.casefold(),
     ])
     assert tag_list_cost(tags) <= 500
     return title, description, tags

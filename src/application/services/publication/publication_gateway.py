@@ -21,7 +21,6 @@ Key guarantees enforced here, matching 00_LEIA_PRIMEIRO_PLANO_MESTRE.md T07:
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -46,6 +45,7 @@ from src.domain.value_objects.publication_intent import (
     PublicationReceipt,
     idempotency_key,
 )
+from src.infrastructure import file_locks
 
 
 class RemoteWriteApi(Protocol):
@@ -264,8 +264,7 @@ class PublicationGateway:
             else:
                 stable_key = hashlib.sha256(json.dumps(self._candidate_key(intent)).encode()).hexdigest()
                 self.receipt_root.mkdir(parents=True, exist_ok=True)
-                with (self.receipt_root / f"{stable_key}.lock").open("a") as lock:
-                    fcntl.flock(lock, fcntl.LOCK_EX)
+                with (self.receipt_root / f"{stable_key}.lock").open("a") as lock, file_locks.locked(lock):
                     receipt = self._apply_upload(intent, stable_key)
         elif intent.operation == "update_metadata":
             receipt = self._apply_update_metadata(intent, key)

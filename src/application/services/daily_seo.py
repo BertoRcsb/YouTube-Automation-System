@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from src.application.services.channel_profile import load_channel_profile
 from src.application.services.daily_research import (
     YOUTUBE_DESCRIPTION_LIMIT,
     YOUTUBE_TAGS_LIMIT,
@@ -71,7 +72,7 @@ def build_media_metadata(
     else:
         # Spec 006: hook first, game last, as the niche leaders do.
         title = _utf8_limit(f"{hook} | {game}", YOUTUBE_TITLE_LIMIT)
-    intro = f"{format_name} de {game} no Berto RCSB Plays | J4CKASS."
+    intro = f"{format_name} de {game} no {load_channel_profile().signature}."
     parts = [summary or f"“{quotes[0]}”", intro]
     cta = "Qual foi sua impressão deste trecho? Deixe seu comentário e inscreva-se para acompanhar mais vídeos do canal."
     body_limit = YOUTUBE_DESCRIPTION_LIMIT - len(("\n\n" + cta).encode("utf-8"))
