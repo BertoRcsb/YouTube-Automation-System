@@ -972,6 +972,8 @@ def test_live_finalizada_follows_the_post_live_policy(
     if post_live:
         schedule["post_live"] = post_live
     monkeypatch.setattr(publication_schedule, "load_schedule", lambda *_: schedule)
+    # Spec 016: the channel profile may override `post_live`; this test is about the schedule.
+    monkeypatch.setattr(publication_schedule, "_profile_post_live", lambda policy: policy)
     _, source = _prepared_session(monkeypatch, tmp_path, "policy-session")
     digests = {"shorts": "a", "cuts": "b", "gameplay": "c"}
     limits = {}

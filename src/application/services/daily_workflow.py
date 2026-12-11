@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import shutil
 import time
 from collections.abc import Callable, Sequence
@@ -788,12 +789,16 @@ class DailyWorkflow:
         if prior and any(row.get("order_id") for row in state["candidates"].values()):
             return prior if Path(prior["path"]).is_file() else None
         try:
+            window = {}
+            if os.getenv("DAILY_RECORDINGS_ROOT"):
+                # Flat OBS folder (spec 016): only recordings written after preparation.
+                window["not_before"] = _parse_time(state.get("created_at"))
             selected = select_recording(
                 sources=[Path(name) for name in state["sources"]],
                 session_dir=self.store.directory(state["session_id"]),
                 session_id=state["session_id"],
                 live_id=state.get("live_id"),
-                not_before=_parse_time(state.get("created_at")),
+                **window,
             )
         except (ValueError, RuntimeError, OSError) as exc:
             state["source_error"] = type(exc).__name__
