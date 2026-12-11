@@ -1,0 +1,312 @@
+# Contrato canônico do YouTube Automation System
+
+Este documento define o comportamento obrigatório do projeto. Ao iniciar uma
+sessão, agentes e pessoas desenvolvedoras devem ler, nesta ordem:
+
+1. `origins.md`;
+2. `README.md`;
+3. o código relacionado à tarefa.
+
+Para otimizar vídeos reais, siga o skill `.skills/youtube-max-optimizer/SKILL.md`.
+No canal de referência, leia também `docs/AGENTS_NOTES.md` e confira
+`storage/working/channel_audit/apply_progress.json`.
+
+## Autoridade e precedência
+
+Em caso de conflito, use esta precedência, da maior para a menor autoridade:
+
+1. regras da plataforma, instruções do sistema e requisitos de segurança;
+2. ordem atual e explícita do proprietário;
+3. este `origins.md`;
+4. `README.md`;
+5. defaults e comportamento herdado do código.
+
+Uma ordem nova do proprietário pode substituir escolhas anteriores do projeto,
+mas não pode desativar limites da plataforma, controles de acesso, proteção de
+segredos ou verificações necessárias para impedir escrita no canal errado. O
+sistema executa somente o que foi pedido e não amplia silenciosamente o escopo.
+
+## Fluxo oficial
+
+```mermaid
+flowchart LR
+    A[preparar a live] --> B[Pesquisa própria e de mercado]
+    A --> E[Quatro famílias de thumbnail]
+    B --> F[Pacote e READY_FOR_REVIEW automático]
+    F -->|live ativa| I[Aplicar pacote na live]
+    I -->|live finalizou| G[Selecionar melhor fonte própria e resumir pesquisa]
+    G -->|preparar formato| K[Short, corte ou gameplay local]
+    K --> L[READY_FOR_REVIEW automático]
+    L -->|publicar| M[Staging privado]
+    M --> N[Aplicar metadados pela API]
+    N --> O[Readback pela API]
+    O --> P[VERIFIED]
+    P --> S[Tarefas pendentes no Studio manual]
+    P --> Q[Consolidar aprendizado]
+    Q -->|primeiro lote bem-sucedido| R[Limpar temporários da sessão]
+```
+
+Cada sessão diária usa `America/Sao_Paulo` e Python 3.14 em `.venv`. O estado,
+os pacotes, a pesquisa e os artefatos mantêm os mesmos `session_id`,
+`package_id` e IDs de candidato/evidência ao longo do fluxo. Mapa, servidor,
+reset e objetivo devem vir de contexto confirmado.
+
+### Perfil do canal (spec 016)
+
+Quem é o canal fica fora do código, em `config/channel.yaml` (local, criado por
+`configurar`; modelo `config/channel.example.yaml`): nome, comunidade,
+apresentador, ID do canal, plataforma (PC, PS5, PS4, Xbox), jogo padrão,
+formatos do pós-live e modo da capa. O ID do canal das travas de escrita vem de
+`YOUTUBE_EXPECTED_CHANNEL_ID` ou do perfil; sem nenhum dos dois, as ordens
+recusam e mandam rodar `configurar`, nunca caem em outro canal. Os perfis de jogo
+de `config/knowledge/series_templates.yaml` são genéricos, com marcadores
+preenchidos pelo perfil, que pode substituí-los chave a chave em `series`.
+
+O **canal de referência** é o Berto RCSB Plays | J4CKASS
+(`config/channels/berto-rcsb-plays.yaml`): Arma Reforger no PS5, só Shorts no
+pós-live e capa gerada por IA. Ele promove amizade, jogos e cultura nerd em
+PT-BR, sem pauta política, religiosa ou provocação gratuita. As ordens do dono
+citadas abaixo (specs 004 a 014) valem para esse canal; para os demais, o
+padrão do sistema é o do perfil.
+
+`configurar` (e seus passos `perfil`, `google`, `login`, `instagram`) só escreve
+arquivos locais e o cofre de segredos; `login` lê o canal autenticado
+(`channels.list mine`) e não escreve no YouTube. Instagram é opcional: sem ele,
+o fluxo do YouTube roda inteiro e as redes ficam só como arquivos locais.
+
+## Comandos canônicos
+
+Execute as ordens por `python -m src.interfaces.cli.main daily '<ordem>'`.
+
+| Ordem natural | Interface determinística | Efeito autorizado |
+|---|---|---|
+| `configurar` | `configurar [perfil|google|login|instagram]` | Configuração inicial (spec 016): perfil do canal, cliente OAuth, login com escopos de publicação e Analytics e detecção do canal. Só local e leitura no YouTube. |
+| `preparar a live [sobre <jogo>]` | `daily 'preparar a live' [--cenario <texto>]` | Abre ou retoma a sessão sem exigir ID de live, coleta pesquisa e prepara o pacote local mais prompts para as quatro famílias visuais. Pesquisa incompleta é avisada em destaque, com a mensagem do erro. Pelo modo da capa do perfil: `ia_automatica` tenta gerar a imagem; `prompt_epico` e `imagem_propria` imprimem em destaque o prompt para colar no ChatGPT/Gemini (o segundo usa a imagem do dono como base); `fixa` anexa a capa fixa do perfil. |
+| `o cenário de hoje é <texto>` | `daily 'o cenário de hoje é <texto>'` | Registra o cenário confirmado da live; ele vira fato na descrição e diferencial do título. Não escreve no canal. |
+| `live ativa` | `daily 'live ativa'` | Aplica o pacote preparado à única live válida do canal autorizado e exige readback. Quando falta arte válida, usa a capa atual. |
+| `live finalizada` (também `live finalizou`) | `daily 'live finalizada' [--no-publish] [--so-encerrar] [--trecho HH:MM:SS-HH:MM:SS ...]` | Encerra a sessão, obtém a fonte (gravação local ou VOD do próprio canal), substitui a pesquisa bruta por resumo, prepara os formatos definidos em `post_live` de `config/knowledge/publication_schedule.yaml` e, sem `--no-publish`, publica os itens da sessão de forma agendada e escalonada. O padrão do sistema são os três formatos (shorts, cortes e gameplay); o perfil do canal (`pos_live`) sobrescreve. No canal de referência, por ordem do dono de 2026-12-06 (spec 007), é só Shorts: 1 por live e no máximo 1 por dia, às 12:00 ou às 19:00. Os Shorts seguem a ordem: trechos do dono (`--trecho`, 3 s a 3 minutos), depois cenas revisadas e os confrontos confirmados de maior pontuação, cada automático com 15 a 45 segundos começando 1 segundo antes da ação, e brincadeiras com reação quando faltar confronto. Registrar o saldo quando faltar evidência. Também gera, só localmente, os arquivos de Instagram e TikTok em `social/`. Esta ordem autoriza somente os itens desta sessão. |
+| `preparar os shorts`, `preparar os cortes`, `preparar a gameplay` | `daily '<ordem>'` | Analisa e renderiza somente os formatos pedidos. Shorts em 9:16 de 3 segundos a 3 minutos, cortes de 4 a 15 minutos e gameplay de 20 a 35 minutos (a seleção automática de gameplay continua mirando 20 a 25). Na gameplay escolhida pelo dono (`--gameplay <trechos>`), `--abertura HH:MM:SS-HH:MM:SS` põe de 8 a 15 segundos no início, pode repetir um momento do arco e vira o capítulo `00:00 Abertura`; vale para uma única `--gameplay` e a soma não passa de 2100 s (35 min). |
+| `preparar lote nas redes` | `daily 'preparar lote nas redes' [--quantidade N]` | Só local e leitura: ranqueia os melhores Shorts públicos do canal por views, baixa os próprios e grava registro e rascunho de revisão para o lote de Reels. Não escreve em rede social. |
+| `publicar lote nas redes` | `daily 'publicar lote nas redes' --social-review <arquivo>` | Ordem do dono: agenda os Reels revisados no Instagram, nos horários de `social_backfill.times`, com mídia, hash e leitura de volta do link. |
+| `medir o canal` | `daily 'medir o canal'` | Lê o YouTube Analytics e grava, por vídeo público, as métricas com 2, 7 e 28 dias nos seis ledgers; imprime o placar da semana. Só leitura: não escreve no canal e não roda dentro de `preparar a live`. |
+| `preparar o canal` | `daily 'preparar o canal'` | Lê o canal pela API (só leitura) e grava o pacote local `channel_branding` com palavras-chave, descrição e idioma padrão de `config/knowledge/channel_profile.yaml`, mostrando antes, depois e diferença. Não escreve no canal. |
+| `aplicar o canal` | `daily 'aplicar o canal'` | Ordem do dono para aplicar o pacote preparado: registra a ordem no `OrderLedger` (SHA-256 do pacote), grava snapshot completo do `brandingSettings`, escreve só palavras-chave, descrição e idioma padrão pelo `PublicationGateway`, confere cada campo por readback e restaura o snapshot se divergir. Recusa se o canal mudou desde a preparação. País, trailer, banner e seções ficam fora. |
+| `preparar a gameplay gigante` | `daily 'preparar a gameplay gigante' --partes <sessão>,<sessão> [--alvo-min 20-75] [--foco intensidade|combate] [--reabrir]` | Junta os melhores trechos de várias partes de uma live num vídeo só, em ordem cronológica, com capítulos por parte. Parte sem VOD pronto fica pendente e não trava as outras. Local: não escreve no canal; publicar continua com `publicar`. O gate de publicação aceita gameplay de no máximo 2100 s; a compilação desta ordem (sessão `compilacao-*`) é aceita até 4500 s. Com `--alvo-min 30` a ordem exige pelo menos 22,5 min de trechos bons. |
+| `usar o vidIQ para otimização máxima` | `daily 'usar o vidIQ para otimização máxima'` | Consulta vidIQ para a sessão selecionada quando disponível e dentro do orçamento autorizado. |
+| `anexar thumbnail` | `daily 'anexar thumbnail' --thumbnail <arquivo>` | Valida a imagem devolvida pelo proprietário e associa a versão válida à live ou ao candidato exato. Sem atestação externa, uma imagem fora do padrão (proporção, WebP, mais de 2 MB) é recortada ao centro para 1280×720 (1080×1920 no Short) em JPEG antes da validação; imagem já válida não muda. |
+| `otimizar o vídeo <id ou link>` | `daily 'otimizar o vídeo <id|link>' [--game <jogo>] [--source <arquivo>]` | Para vídeo próprio privado, não listado ou público: analisa o conteúdo real (fonte local ou download do próprio vídeo), pesquisa e prepara título, descrição com capítulos e tags; aplica metadados e uma thumbnail nova no padrão das referências pela API, com snapshot, `OrderLedger`, readback e rollback dos metadados. Nunca altera a visibilidade. Se a arte não for gerada, mantém a capa atual e entrega o prompt; se a API recusar a capa, os metadados verificados permanecem e a recusa é relatada. Exige evidência do conteúdo; sem ela, nada é escrito. |
+| `status` | `daily status` | Exibe sessão, fontes, candidatos e bloqueios sem mudar estado. |
+| `\S` | comando do console da sessão | Analisa exatamente `[agora - 300s, agora]` e cria candidatos factuais. |
+| `publicar` | `daily publicar` | Publica os candidatos elegíveis já preparados, com staging privado, readback e capa padrão se faltar arte válida. |
+| confirmação de sucesso ou `pode apagar` | `make acknowledge-success` | Comando de limpeza do fluxo legado, após verificação e consolidação. Não é gate intermediário do fluxo diário. |
+
+A CLI diária aceita `--session-id` quando houver mais de uma sessão elegível.
+Os comandos técnicos existentes continuam disponíveis para os fluxos legados.
+O fluxo diário não pede confirmações intermediárias entre preparação, análise
+e render local. `READY_FOR_REVIEW` é produzido automaticamente; escrita remota
+continua condicionada à ordem autorizadora exata descrita abaixo.
+
+## Invariantes
+
+### Evidência e pesquisa
+
+- Cada preparação combina histórico próprio com referências brasileiras e
+  internacionais atuais, separando live, vídeo e Short por idade de publicação.
+- A pesquisa registra `search_region` (geografia da consulta) separada de
+  `channel_country` (país declarado pelo canal); região de busca nunca é usada
+  como prova de localização do canal. Evidências, cobertura e falhas ficam
+  associadas aos IDs da sessão.
+- Cada pesquisa de live exige dez canais brasileiros e dez internacionais distintos.
+  Cobertura insuficiente fica registrada e permite que os trabalhos independentes continuem.
+- Dados ausentes continuam ausentes; nunca são convertidos em zero nem
+  inventados. Métricas privadas de concorrentes não são inferidas.
+- A adaptação entre PvP e PvE pode aproveitar linguagem e necessidades do
+  público, mas nunca promete um modo que o conteúdo não entrega.
+- vidIQ é complementar, estritamente opt-in por ordem atual do proprietário e
+  nunca bloqueia a esteira quando estiver ausente ou sem crédito.
+- Títulos, descrições, tags, thumbnails e cortes devem ser rastreáveis às
+  evidências do conteúdo ou da pesquisa.
+- Por ordem do dono de 2026-12-05 (spec 006), a lista fixa `tags_market` do
+  perfil do jogo (`config/knowledge/series_templates.yaml`), medida na pesquisa
+  pública do nicho, entra nas tags da live e dos derivados sem depender de
+  evidência no conteúdo, e as hashtags de alcance de jogos vizinhos (`#arma3`,
+  `#squad`, `#arma4`) entram na descrição da live. Títulos e descrições continuam
+  sem afirmar o que o conteúdo não entrega. Títulos de cortes e gameplay saem como
+  `<gancho> | <jogo>`; os de Shorts terminam com as hashtags do nicho. Cada
+  derivado registra em `title_niche_check` o que falta para o padrão dos líderes;
+  é aviso para a revisão editorial e não bloqueia.
+- Na preparação de cada live, use os detalhes editoriais da sessão para chegar
+  o mais perto possível de 5.000 bytes na descrição. Apresente o jogo e o
+  contexto confirmado logo na abertura, incorpore os termos de busca na
+  redação e inclua chamadas para o chat e a inscrição. Use hashtags relevantes
+  em minúsculas. Aproveite também o campo separado de 500 caracteres de tags
+  com termos pertinentes. Prefira referências próprias e parágrafos completos
+  quando o espaço restante for pequeno.
+
+### Pacotes, identidade e qualidade
+
+- O mesmo `session_id`, `package_id` e hash acompanha pesquisa, pacote, mídia,
+  publicação, aprendizado e limpeza.
+- Um pacote de live segue `PREPARED -> READY_FOR_REVIEW -> CLAIMED -> APPLIED
+  -> VERIFIED`; sucesso remoto exige leitura de volta.
+- O fluxo mantém quatro famílias de thumbnail: live, Short, cortes e gameplay.
+  Para Arma Reforger, deriva em conjunto das duas referências aprovadas
+  `arma_reforger_anizay_incendio.png` e
+  `arma_reforger_operador_tempestade_poeira.png`, identificadas por hash; são
+  referências de composição, não fatos da sessão. IA pode gerar personagem,
+  veículo ou cenário, mas não texto ou logos. Logos oficiais sem deformação e
+  texto determinístico são aplicados na composição final. Exceção, por ordem do
+  dono de 2026-12-04 (spec 004): na capa da **live**, a IA desenha cena,
+  texto e logos PS5 e ARMA REFORGER dentro da imagem, com prompt escrito por
+  dia; a atestação marca `text_by_ai=true` e `official_logos_verified=false`
+  até o dono conferir. Por ordem do dono de 2026-12-09 (spec 014), o prompt
+  segue a gramática das capas aprovadas em
+  `assets/thumbnail_references/approved/` (barra de marca pequena no topo,
+  assinatura pequena no rodapé, texto em três níveis só em branco ou na cor do
+  material, cena em três camadas com uma história, layout e tipografia em
+  rodízio) e o universo do canal em `config/knowledge/thumbnail_universe.yaml`
+  (escala de guerra total, inimigo genérico sem insígnias, operador e
+  armamento padrão do grupo, cenário confirmado da live). A capa atual da live
+  é mantida se não houver arte válida. Cortes e gameplay sem arte válida ficam
+  privados e sem agendamento até `anexar thumbnail`; Shorts não dependem de capa.
+  Cada derivado recebe a capa verificada da live de origem com o selo SHORT,
+  CORTE ou GAMEPLAY no lugar do selo da live. Uma recusa da capa de Short
+  vira tarefa manual do Studio. A composição da live segue o
+  gabarito `config/knowledge/thumbnail_layout.yaml`, medido nas duas referências;
+  os logos oficiais vêm de `assets/branding/logo_ps5.png` e
+  `logo_arma_reforger.png` e, sem eles, a arte sai com
+  `official_logos_verified=false`.
+  A arte diária é gerada por IA com variação diária e checagem de novidade contra
+  as últimas cinco capas; se a geração falhar, o prompt exato é entregue ao proprietário.
+  O bioma do prompt (inverno, Oriente Médio, deserto ou mata) vem do mapa e do
+  cenário confirmados e escolhe camuflagem, ambiente e inimigo; a linha de marca
+  segue a plataforma do perfil (PC sem logo PlayStation) (spec 016).
+- A fonte de vídeo do fluxo diário é gravação própria, exportação local
+  autorizada ou, por ordem do proprietário, o VOD da própria live do canal
+  autorizado (resolução mínima 720p, `channel_id` verificado antes do download).
+  `DAILY_RECORDINGS_ROOT` pode ser uma pasta por sessão ou a pasta comum onde o
+  OBS grava; nesta, só contam arquivos gravados depois da preparação da sessão.
+  Não buscar nem importar gravações de terceiros, de outras pastas ou serviços.
+- Gameplay não recebe super-resolution, preenchimento generativo ou ampliação
+  acima de `1.0`. Resolução e FPS declarados nunca excedem a fonte real.
+- Captura, análise, console e health check são independentes; uma falha de
+  análise não pode interromper a captura recuperável.
+
+### Escrita remota e publicação
+
+- `prepara a live`, `status` e `\S` nunca autorizam escrita remota.
+- Somente a ordem explícita `live ativa` autoriza aplicar o pacote exato à live;
+  somente `publicar` autoriza os itens preparados da sessão atual. Por ordem do
+  proprietário, `live finalizada` (sem `--no-publish`) é o `publicar` encadeado: autoriza
+  exatamente os mesmos itens da sessão, cada um com seu registro no `OrderLedger`.
+- `READY_FOR_REVIEW` é um comprovante técnico gerado automaticamente. Na interface
+  diária, a ordem explícita `live ativa` ou `publicar` registra a autorização no
+  `OrderLedger` antes de chamar o executor. O executor recebe o ID da ordem e
+  revalida canal, alvo, operação, validade e SHA-256 do pacote a cada escrita.
+  O registro local pressupõe acesso ao disco controlado. Alterar o pacote exige
+  uma ordem nova. A interface técnica mantém o registro `live-session order`.
+- Antes de qualquer alteração, o sistema valida canal, destino, sessão e hash e
+  cria snapshot completo. Campos não alterados, inclusive
+  `defaultAudioLanguage`, são preservados.
+- Toda escrita é idempotente, possui claim atômico, rollback quando aplicável e
+  readback. Erro, quota esgotada, seletor divergente ou resposta parcial nunca é
+  registrado como sucesso.
+- Uploads começam privados. Promoção ocorre após processamento, confirmação de
+  formato e operações obrigatórias verificadas pela API do YouTube. Operações
+  suportadas pela API usam somente a API oficial, com snapshot e readback.
+  Configurações e extras disponíveis apenas no YouTube Studio são manuais e
+  aparecem como tarefas pendentes; não automatizar o navegador. Edição do
+  original permanece fora do fluxo diário e segue o procedimento legado com
+  alvo e intervalos explícitos.
+
+### Cadência (spec 007)
+
+- Por ordem do dono de 2026-12-06, o canal publica dois vídeos da semana e um
+  Short por dia. Cada vídeo da semana tem até 30 minutos: um arco de uma live,
+  montado com `preparar a gameplay --gameplay ... --abertura ...`, ou os melhores
+  trechos de várias lives, montado com `preparar a gameplay gigante --partes ...
+  --alvo-min 30`. Recebe título e capa aprovados pelo dono e sai por
+  `publicar --publish-at`. Dias do ritual:
+  quarta e sábado (escolha do dono em 2026-12-07; a quarta junta as lives de domingo a terça, o sábado as de quarta a sexta); o placar de `medir o canal` confirma ou troca.
+  Cortes e gameplay automáticos por live ficam desligados enquanto
+  `post_live.formats` for `[shorts]`; pedidos à mão continuam valendo.
+- Um horário de publicação já passado nunca é reaproveitado: o item recebe o
+  próximo horário livre, respeitando `max_per_day` do formato.
+- Todo pacote novo de derivado declara o idioma do perfil do jogo (`pt-BR`) no
+  texto e no áudio. A transcrição do fluxo diário usa esse mesmo idioma.
+- O resultado de `publicar` lista em `tarefas_studio` o "Vídeo relacionado" de
+  cada Short, apontando para o vídeo da semana público mais recente; a tarefa é
+  feita à mão no Studio.
+
+### Aprendizado e limpeza
+
+- Permanecem exatamente seis ledgers: `channel_performance.json`,
+  `market_benchmarks.json`, `seo_packaging.json`, `live_performance.json`,
+  `video_performance.json` e `shorts_performance.json`.
+- Resultados são comparados apenas entre formatos equivalentes e na mesma idade
+  de publicação. Estratégias só substituem a base quando melhoram pelo menos
+  10% sem piora crítica superior a 5%.
+- `live finalizou` permite substituir pesquisa bruta por resumo com fontes para
+  os derivados. Após o primeiro lote diário com publicação verificada e
+  consolidação nos seis ledgers, limpar os temporários pertencentes à sessão e
+  o resumo; não aguardar confirmação adicional do proprietário. Antes desse
+  sucesso, preservar os artefatos necessários para retomar o lote.
+- A limpeza alcança apenas temporários com ownership comprovado da sessão.
+  Credenciais, referências visuais, fontes, logos, ledgers, snapshots e outros
+  runs são preservados.
+
+## Gate para operações reais
+
+Antes de otimizar ou escrever em um vídeo real, analise o conteúdo real, use
+dados disponíveis do YouTube e do histórico do canal, persista um changeset e
+produza um relatório `READY_FOR_REVIEW`. Nenhum teste ou golden flow local faz
+write real. Uma escrita remota exige a ordem explícita correspondente e termina
+somente após readback verificável.
+
+## Reaproveitamento de Shorts em redes sociais
+
+Por decisão do proprietário (2026-12-01, spec 002), o fluxo diário só prepara
+os arquivos das redes (`storage/live_sessions/<sessão>/social/`: MP4 9:16
+recodificado no FPS da fonte e legendas de Instagram e TikTok); o envio é feito
+pelo proprietário nos aplicativos. A ordem abaixo continua disponível quando
+os perfis estiverem configurados.
+
+`publicar nas redes` autoriza um lote de até três Shorts públicos próprios para
+os perfis vinculados de Instagram e TikTok. O primeiro lote tem um Short. O
+assistente executa a revisão editorial local e o projeto persiste um
+`READY_FOR_REVIEW` com mídia e hash, identidade de origem e destino, texto
+e horário antes de enviar mídia ou agendar. A autorização cobre apenas esse
+lote, com um registro por Short, rede e conta. Em caso de resposta ambígua,
+reconciliar com o agendador antes de tentar criar outra publicação. As ordens
+`listar shorts para redes` e `medir redes` não agendam posts. O agendador confirma
+a publicação com estado enviado e link no destino.
+
+### Lote de Reels com os melhores Shorts já publicados (spec 010)
+
+Por ordem do dono de 2026-12-08, existe um segundo fluxo, temporário, para o Instagram
+não esperar a equalização com o Short do dia. Ele não substitui nem altera o fluxo
+acima: quando o Short do dia sair no YouTube e no Instagram no mesmo dia, o lote deixa
+de ser usado.
+
+- `preparar lote nas redes [--quantidade N]` é só leitura nas plataformas: ranqueia os
+  Shorts públicos próprios do jogo de `social_backfill.game` pelas views do YouTube
+  Analytics (`creatorContentType==shorts`), confere o `channel_id`, a visibilidade
+  pública e os 180 s no YouTube ANTES de baixar, baixa cada um para
+  `storage/social_shorts/backfill/`, valida 9:16 com áudio, registra o hash em
+  `registry.json` e grava `review-draft.json` (com `audio_authorized: false`). Baixar o
+  Short público do próprio canal por esta ordem é permitido; não se baixa conteúdo de
+  terceiros.
+- O registro do lote não entra no inventário do fluxo normal: o agendador automático
+  (`publicar nas redes`) nunca publica um Short do lote com a legenda automática.
+- `publicar lote nas redes --social-review <arquivo>` autoriza exatamente os itens da
+  revisão (cena observada, motivo, legenda e `audio_authorized: true`, conferidos por
+  quadros). Agenda só no Instagram, nos horários de `social_backfill.times`
+  (`config/knowledge/publication_schedule.yaml`, America/Sao_Paulo), sem repetir Short
+  já registrado nem ocupar um horário já agendado. As travas de 1 por dia, 7 por semana
+  e 10 na fila do fluxo normal não valem aqui, por ordem do dono. Sem bucket de entrega,
+  o Reel tem no máximo `social_backfill.instagram_max_seconds` (a Meta recusa o envio
+  direto acima de ~40 s); a ordem recusa um clipe maior antes de enviar.
+- O pacote registra `owner_order: "publicar lote nas redes"` com mídia, hash e horário. O
+  agendador (`social-scheduler`) publica no horário e só marca `PUBLISHED` com a leitura
+  de volta do link no Instagram; `UNCERTAIN` nunca é reenviado.
+

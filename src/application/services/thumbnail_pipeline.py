@@ -373,7 +373,7 @@ class ThumbnailResearchService:
     ) -> dict[str, Any]:
         labeled = [(f"Competitor thumbnail (video {video_id}):", data) for video_id, data in images]
         prompt = (
-            f"These are top-performing YouTube gaming thumbnails in the {game or 'gaming'} niche. "
+            f"These are top-performing YouTube thumbnails related to {game or 'the detected subject'}. "
             "Extract the shared winning PATTERNS (never assets) so a designer can mirror the style "
             "with their own branding. Answer ONLY with JSON: "
             '{"layout": "...", "text_style": {"case": "...", "max_words": 3, "placement": "...", '
@@ -407,7 +407,7 @@ class ThumbnailResearchService:
             research_cfg = self.config.get("research", {}) or {}
             max_thumbnails = int(research_cfg.get("max_thumbnails", 8))
 
-            queries = [" ".join(part for part in [game, content_type] if part).strip() or (title or "gaming")]
+            queries = [" ".join(part for part in [game, content_type] if part).strip() or (title or "video")]
             queries += [f"{channel} {game or ''}".strip() for channel in self._reference_channels_for(game)]
 
             results: list[dict[str, Any]] = []
@@ -517,40 +517,62 @@ class ThumbnailResearchService:
 
 
 class ThumbnailConceptService:
-    def build(self, *, run_id: str, video_id: str, title: str, research: dict[str, Any], evidence_ids: list[str]) -> ThumbnailConceptSet:
+    def build(
+        self,
+        *,
+        run_id: str,
+        video_id: str,
+        title: str,
+        research: dict[str, Any],
+        evidence_ids: list[str],
+        profile: dict[str, Any] | None = None,
+    ) -> ThumbnailConceptSet:
+        content_type = str((profile or {}).get("content_type") or "GENERAL").casefold()
+        if any(kind in content_type for kind in ("interview", "podcast", "talk")):
+            subjects = ("principal participant", "participant reaction", "two-person interaction")
+            contexts = ("clean studio context", "contrasting reaction", "conversation context")
+        elif any(kind in content_type for kind in ("tutorial", "review", "demonstration")):
+            subjects = ("final result", "problem or starting state", "key object or step")
+            contexts = ("clear transformation", "before-and-after contrast", "demonstration context")
+        elif any(kind in content_type for kind in ("music", "performance")):
+            subjects = ("performer or visual identity", "expressive performance moment", "signature scene")
+            contexts = ("stage or visual world", "lighting and emotion", "clean branded context")
+        else:
+            subjects = ("clearest high-value subject", "subject under tension", "visible consequence or result")
+            contexts = ("faithful source context", "contextual threat or obstacle", "clean supporting context")
         concepts: list[dict[str, Any]] = [
             {
                 "concept_id": "A",
-                "intent": "action_impact",
+                "intent": "subject_impact",
                 "primary_emotion": "impact",
-                "visual_story": "single strong subject under threat",
-                "foreground": "operator / weapon",
-                "midground": "battlefield action",
-                "background": "real gameplay environment",
+                "visual_story": "one immediately understandable subject and event",
+                "foreground": subjects[0],
+                "midground": contexts[0],
+                "background": "faithful source environment",
                 "text_strategy": "0-3 words",
-                "expected_click_reason": "clear conflict",
+                "expected_click_reason": "clear subject and value",
             },
             {
                 "concept_id": "B",
                 "intent": "tension_curiosity",
-                "primary_emotion": "spectacle",
-                "visual_story": "large battlefield scale with vehicle or helicopter context",
-                "foreground": "vehicle / weapon",
-                "midground": "enemy action",
-                "background": "terrain and sky",
+                "primary_emotion": "tension",
+                "visual_story": "unresolved moment with a visible source of tension",
+                "foreground": subjects[1],
+                "midground": contexts[1],
+                "background": "simplified contextual environment",
                 "text_strategy": "short label",
-                "expected_click_reason": "big scene",
+                "expected_click_reason": "specific open question",
             },
             {
                 "concept_id": "C",
                 "intent": "payoff_objective",
                 "primary_emotion": "surprise",
-                "visual_story": "unexpected but faithful moment from the video",
-                "foreground": "best frame",
-                "midground": "supporting action",
+                "visual_story": "visible outcome or transformation supported by the video",
+                "foreground": subjects[2],
+                "midground": contexts[2],
                 "background": "kept clean",
                 "text_strategy": "minimal text",
-                "expected_click_reason": "oddity",
+                "expected_click_reason": "clear payoff",
             },
         ]
         scores = self._score_concepts(title, concepts, research)

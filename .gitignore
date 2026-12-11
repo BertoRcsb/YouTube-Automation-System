@@ -12,27 +12,13 @@ client_secret*.json
 token.json
 tokens.json
 
-secrets/
+/secrets/
 .secret/
 credentials/
 oauth/
 .auth/
 
-storage/incoming/*
-storage/working/*
-storage/rendered/*
-storage/shorts/*
-storage/thumbnails/*
-storage/transcripts/*
-storage/exports/*
-storage/changesets/*
-storage/analysis_runs/*
-storage/vidiq_jobs/*
-storage/cache/*
-storage/frames/*
-storage/tmp/*
-storage/models/*
-
+storage/*
 !storage/**/.gitkeep
 
 __pycache__/
@@ -80,7 +66,14 @@ work/
 *.mp4
 *.mkv
 *.mov
-storage/pipeline_runs/
-storage/rendered/
-storage/analytics/
-storage/thumbnails_generated/
+
+# Session artifacts (not versioned)
+:memory:.ses
+.coverage
+youtube_automation.egg-info/
+
+# Perfil local do canal (spec 016)
+config/channel.yaml
+CLAUDE.local.md
+assets/minha_thumbnail/*
+!assets/minha_thumbnail/LEIA-ME.md

@@ -29,6 +29,12 @@ class AgentOutput:
     result: AgentTaskResult
 
 
+def _subject(video: dict[str, Any]) -> str:
+    """Return a neutral subject; niche-specific defaults are forbidden."""
+    title = str(video.get("title") or "").strip()
+    return title or "the video content"
+
+
 class VideoForensicsAgent:
     def run(self, task: AgentTaskInput, *, video: dict[str, Any], analysis: dict[str, Any] | None = None) -> AgentOutput:
         duration = float(video.get("duration_seconds") or 0.0)
@@ -66,83 +72,15 @@ class VideoForensicsAgent:
         )
 
 
-class NicheResearchAgent:
-    def run(self, task: AgentTaskInput, *, video: dict[str, Any], market: str = "GLOBAL") -> AgentOutput:
-        queries = [video.get("title", ""), video.get("game", ""), f"{video.get('game', '')} {market}"]
-        evidence_ids = list(task.previous_artifact_ids)
-        payload = {
-            "niche": video.get("game") or "gaming",
-            "market": market,
-            "queries_used": [q for q in queries if q],
-            "vidiq_status": "NOT_CONNECTED",
-            "queries": {
-                "core": [video.get("game", ""), f"{video.get('game', '')} PS5"],
-                "mods": [f"{video.get('game', '')} mods"],
-            },
-        }
-        report = ResearchReport(
-            run_id=task.run_id,
-            video_id=task.video_id,
-            source_agent=task.agent_name,
-            payload=payload,
-            evidence_ids=tuple(evidence_ids),
-        )
-        return AgentOutput(
-            artifact=report,
-            result=AgentTaskResult(
-                status=AgentTaskStatus.PASS,
-                confidence=0.75,
-                artifact_type=report.artifact_type,
-                artifact_id=report.artifact_id,
-                evidence_ids=evidence_ids,
-                metrics={"queries_used": len(payload["queries_used"])},
-                recommended_action=WorkflowState.RESEARCH_COMPLETE.value,
-            ),
-        )
-
-
-class CompetitorIntelligenceAgent:
-    def run(self, task: AgentTaskInput, *, video: dict[str, Any]) -> AgentOutput:
-        payload = {
-            "tier_a_established": [],
-            "tier_b_mid": [],
-            "tier_c_breakout": [],
-            "market": "GLOBAL" if (video.get("game") or "").lower() != "arma reforger" else "BR",
-            "visual_patterns": [
-                "first-person or strong operator closeup",
-                "high-contrast action focus",
-                "short text or no text",
-            ],
-        }
-        artifact = CompetitorReport(
-            run_id=task.run_id,
-            video_id=task.video_id,
-            source_agent=task.agent_name,
-            payload=payload,
-            evidence_ids=tuple(task.previous_artifact_ids),
-        )
-        return AgentOutput(
-            artifact=artifact,
-            result=AgentTaskResult(
-                status=AgentTaskStatus.PASS,
-                confidence=0.68,
-                artifact_type=artifact.artifact_type,
-                artifact_id=artifact.artifact_id,
-                evidence_ids=list(task.previous_artifact_ids),
-                recommended_action=WorkflowState.RESEARCH_COMPLETE.value,
-            ),
-        )
-
-
 class ContentStrategyAgent:
     def run(self, task: AgentTaskInput, *, video: dict[str, Any], research: dict[str, Any]) -> AgentOutput:
         payload = {
-            "audience": research.get("niche") or video.get("game") or "gaming",
-            "content_promise": f"Real gameplay em {video.get('game') or 'gaming'}",
-            "primary_emotion": "tension",
-            "secondary_emotion": "curiosity",
-            "story_angle": "evidence-first gameplay breakdown",
-            "search_angle": "PS5 console search intent",
+            "audience": research.get("niche") or _subject(video),
+            "content_promise": f"Conteúdo baseado no vídeo: {_subject(video)}",
+            "primary_emotion": "curiosity",
+            "secondary_emotion": "clarity",
+            "story_angle": "evidence-first content summary",
+            "search_angle": "subject-led search intent",
             "community_angle": "what the audience wants to see next",
         }
         artifact = ContentStrategy(
@@ -200,19 +138,15 @@ class StoryEditAgent:
 class SEOArchitectAgent:
     def run(self, task: AgentTaskInput, *, video: dict[str, Any], strategy: dict[str, Any]) -> AgentOutput:
         base_title = video.get("title") or "YouTube Video"
-        title_candidates = [
-            base_title,
-            f"{video.get('game') or 'Gaming'} no PS5: real gameplay",
-            f"{video.get('game') or 'Gaming'} em ação real no PS5",
-        ]
+        subject = _subject(video)
+        title_candidates = [base_title, subject, f"{subject} | análise e destaques"]
         payload = {
             "title_candidates": title_candidates,
             "description": strategy.get("content_promise") or base_title,
-            "keywords": [video.get("game"), "PS5", "gameplay"],
-            "tags": [video.get("game"), "PS5", "gameplay"],
-            "hashtags": ["#PS5", "#Gameplay"],
+            "keywords": [subject],
+            "tags": [subject],
+            "hashtags": [],
             "search_intent": "DISCOVERY",
-            "score": 85,
             "chapters": [],
             "cards": [],
             "end_screen": [],
@@ -233,7 +167,6 @@ class SEOArchitectAgent:
                 artifact_type=artifact.artifact_type,
                 artifact_id=artifact.artifact_id,
                 evidence_ids=list(task.previous_artifact_ids),
-                metrics={"score": payload["score"]},
                 recommended_action=WorkflowState.SEO_READY.value,
             ),
         )
@@ -241,23 +174,15 @@ class SEOArchitectAgent:
 
 class ThumbnailResearchAgent:
     def run(self, task: AgentTaskInput, *, video: dict[str, Any], research: dict[str, Any]) -> AgentOutput:
-        payload = {
-            "queries_used": research.get("queries_used", []),
-            "dominant_visual_patterns": [
-                "operator closeup",
-                "action in background",
-                "short text",
-            ],
-            "saturated_patterns": ["generic soldier + explosion"],
-            "emerging_patterns": ["real frame-first", "strong subject isolation"],
-            "reference_count": 30,
-        }
-        artifact = ThumbnailResearch(
+        from src.application.services.thumbnail_pipeline import ThumbnailResearchService
+
+        artifact = ThumbnailResearchService().build(
             run_id=task.run_id,
             video_id=task.video_id,
-            source_agent=task.agent_name,
-            payload=payload,
-            evidence_ids=tuple(task.previous_artifact_ids),
+            title=video.get("title") or "",
+            game=video.get("game"),
+            evidence_ids=list(task.previous_artifact_ids),
+            queries_used=research.get("queries_used", []),
         )
         return AgentOutput(
             artifact=artifact,
@@ -274,39 +199,16 @@ class ThumbnailResearchAgent:
 
 class ThumbnailConceptAgent:
     def run(self, task: AgentTaskInput, *, video: dict[str, Any], research: dict[str, Any]) -> AgentOutput:
-        concepts = [
-            {
-                "concept_id": "A",
-                "intent": "tension",
-                "primary_emotion": "tension",
-                "visual_story": "Close operator under fire with strong subject isolation",
-                "text_strategy": "0-3 words",
-                "expected_click_reason": "clear conflict",
-            },
-            {
-                "concept_id": "B",
-                "intent": "scale",
-                "primary_emotion": "spectacle",
-                "visual_story": "Vehicle or helicopter context with battlefield scale",
-                "text_strategy": "short label",
-                "expected_click_reason": "big scene",
-            },
-            {
-                "concept_id": "C",
-                "intent": "curiosity",
-                "primary_emotion": "surprise",
-                "visual_story": "Unexpected but faithful frame from the video",
-                "text_strategy": "minimal text",
-                "expected_click_reason": "oddity",
-            },
-        ]
-        artifact = ThumbnailConceptSet(
+        from src.application.services.thumbnail_pipeline import ThumbnailConceptService
+
+        artifact = ThumbnailConceptService().build(
             run_id=task.run_id,
             video_id=task.video_id,
-            source_agent=task.agent_name,
-            payload={"concepts": concepts, "winner": concepts[0], "concept_score": 88},
-            evidence_ids=tuple(task.previous_artifact_ids),
+            title=video.get("title") or "",
+            research=research,
+            evidence_ids=list(task.previous_artifact_ids),
         )
+        concept_score = artifact.payload["concept_score"]
         return AgentOutput(
             artifact=artifact,
             result=AgentTaskResult(
@@ -315,7 +217,7 @@ class ThumbnailConceptAgent:
                 artifact_type=artifact.artifact_type,
                 artifact_id=artifact.artifact_id,
                 evidence_ids=list(task.previous_artifact_ids),
-                metrics={"concept_score": 88},
+                metrics={"concept_score": concept_score},
                 recommended_action=WorkflowState.THUMBNAIL_CONCEPTS_READY.value,
             ),
         )
@@ -323,17 +225,23 @@ class ThumbnailConceptAgent:
 
 class ThumbnailCandidateAgent:
     def run(self, task: AgentTaskInput, *, concepts: dict[str, Any]) -> AgentOutput:
+        from src.application.services.thumbnail_pipeline import derive_text_overlay
+
+        title = concepts.get("title") or ""
+        winner = concepts.get("winner") or {}
+        text_overlay = derive_text_overlay(title, winner)
+        score = winner.get("score", concepts.get("concept_score", 0))
         payload = {
             "candidates": [
                 {
                     "candidate_id": "WINNER",
-                    "score": 90,
-                    "reason": "best evidence fit",
+                    "score": score,
+                    "reason": winner.get("expected_click_reason") or "best evidence fit",
                 }
             ],
             "title_thumbnail_pairing": {
-                "title": concepts.get("title") or "context title",
-                "thumbnail": concepts.get("winner"),
+                "title": title,
+                "thumbnail": text_overlay,
             },
         }
         artifact = ThumbnailCandidateSet(
@@ -351,7 +259,7 @@ class ThumbnailCandidateAgent:
                 artifact_type=artifact.artifact_type,
                 artifact_id=artifact.artifact_id,
                 evidence_ids=list(task.previous_artifact_ids),
-                metrics={"score": 90},
+                metrics={"score": score},
                 recommended_action=WorkflowState.THUMBNAIL_READY.value,
             ),
         )
@@ -359,8 +267,22 @@ class ThumbnailCandidateAgent:
 
 class ThumbnailEvaluationAgent:
     def run(self, task: AgentTaskInput, *, candidate: dict[str, Any], title: str) -> AgentOutput:
+        from src.application.services.thumbnail_pipeline import ThumbnailQualityGate, ThumbnailTitlePairService
+
+        pairing = candidate.get("title_thumbnail_pairing") or {}
+        thumbnail_text = pairing.get("thumbnail")
+        winner_candidate = (candidate.get("candidates") or [{}])[0]
+        title_pair_score = ThumbnailTitlePairService().score(
+            title=title, thumbnail_text=thumbnail_text, concept=None
+        )
+        gate_result = ThumbnailQualityGate().evaluate(
+            concept_score=int(winner_candidate.get("score", 0)),
+            title_pair_score=title_pair_score,
+            fidelity_check=True,
+            mobile_check=True,
+        )
         payload = {
-            "score": 91,
+            "score": gate_result["score"],
             "fidelity": True,
             "mobile_readability": True,
             "title_pairing": title,
@@ -381,36 +303,8 @@ class ThumbnailEvaluationAgent:
                 artifact_type=artifact.artifact_type,
                 artifact_id=artifact.artifact_id,
                 evidence_ids=list(task.previous_artifact_ids),
-                metrics={"score": 91},
+                metrics={"score": gate_result["score"]},
                 recommended_action=WorkflowState.THUMBNAIL_READY.value,
-            ),
-        )
-
-
-class ShortsAgent:
-    def run(self, task: AgentTaskInput, *, edit_plan: dict[str, Any]) -> AgentOutput:
-        payload = {
-            "candidates": [
-                {"hook": "interesting moment", "event": "action", "payoff": "next beat"},
-            ],
-            "source": edit_plan,
-        }
-        artifact = ShortsPlan(
-            run_id=task.run_id,
-            video_id=task.video_id,
-            source_agent=task.agent_name,
-            payload=payload,
-            evidence_ids=tuple(task.previous_artifact_ids),
-        )
-        return AgentOutput(
-            artifact=artifact,
-            result=AgentTaskResult(
-                status=AgentTaskStatus.PASS,
-                confidence=0.7,
-                artifact_type=artifact.artifact_type,
-                artifact_id=artifact.artifact_id,
-                evidence_ids=list(task.previous_artifact_ids),
-                recommended_action=WorkflowState.SHORTS_READY.value,
             ),
         )
 
@@ -445,4 +339,3 @@ class QualityAuditor:
                 recommended_action=WorkflowState.QUALITY_AUDIT_PASSED.value,
             ),
         )
-

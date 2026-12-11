@@ -6,14 +6,36 @@ Uses real VideoUnderstandingResult + MarketResearchBundle to generate:
 - Description + tags + hashtags + keywords + chapters + cards + end screen + thumbnail strategy
 """
 
+from __future__ import annotations
+
+import hashlib
+import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import structlog
 
+from src.application.services.knowledge_base import KnowledgeBase
 from src.application.services.title_scorer import TitleScorer
 
 logger = structlog.get_logger(__name__)
+
+# Single source of truth for the tag cap used across both the PackagingOptimizer
+# (MAX path) and youtube_max_optimizer.py. Read once from config/knowledge/
+# youtube_seo.yaml's `tags_max` (raised 15 -> 20 per the SEO cleanup); falls
+# back to TAGS_MAX_DEFAULT if the config can't be loaded for any reason.
+TAGS_MAX_DEFAULT = 20
+
+
+def _load_tags_max(default: int = TAGS_MAX_DEFAULT) -> int:
+    try:
+        return int(KnowledgeBase.load().seo.get("tags_max", default))
+    except Exception:
+        return default
+
+
+TAGS_MAX = _load_tags_max()
 
 
 @dataclass
@@ -60,6 +82,45 @@ class PackagingOptimizer:
     def __init__(self):
         self.title_scorer = TitleScorer()
 
+    @staticmethod
+    def _learned_patterns() -> dict[str, Any] | None:
+        patterns = KnowledgeBase.load().learned_patterns
+        return patterns if patterns.get("status") == "OK" else None
+
+    @staticmethod
+    def _record_public_benchmarks(bundle: MarketResearchBundle) -> None:
+        """Persist only public numeric measurements tied to an observed video ID."""
+        from src.application.services.learning.ledger_store import record_observation
+
+        base_dir = Path(os.getenv("STORAGE_PATH", "./storage")) / "learning"
+        source_times = {
+            str(source.get("source", source.get("name", "youtube_research"))):
+                source.get("fetched_at") or source.get("collected_at")
+            for source in bundle.sources
+            if isinstance(source, dict)
+        }
+        items = [*bundle.comparables, *bundle.trending_videos, *bundle.outlier_videos]
+        for item in items:
+            if not isinstance(item, dict) or not item.get("video_id"):
+                continue
+            video_id = str(item["video_id"])
+            source = str(item.get("source") or "public_youtube_research")
+            observed_at = item.get("fetched_at") or item.get("collected_at") or source_times.get(source)
+            for metric in ("views", "likes", "comments"):
+                value = item.get(metric)
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    continue
+                evidence_id = hashlib.sha256(
+                    f"market:{source}:{video_id}:{metric}:{observed_at or ''}".encode()
+                ).hexdigest()
+                record_observation(
+                    "market_benchmarks", f"{video_id}:{metric}", value=value,
+                    source=source, evidence_id=evidence_id, observed_at=observed_at,
+                    dimensions={"video_id": video_id, "format": item.get("format"),
+                                "published_at": item.get("publishedAt")},
+                    base_dir=base_dir,
+                )
+
     async def optimize(
         self,
         video_id: str,
@@ -89,6 +150,8 @@ class PackagingOptimizer:
             trending_count=len(market_research.trending_videos),
         )
 
+        self._record_public_benchmarks(market_research)
+
         # Extract narrative and timeline from video understanding
         narrative = self._extract_narrative(video_understanding)
         timeline = self._extract_timeline(video_understanding)
@@ -108,6 +171,7 @@ class PackagingOptimizer:
             trending=market_research.trending_videos,
             narrative=narrative,
             timeline=timeline,
+            learned_patterns=self._learned_patterns(),
         )
 
         # Build title_candidates output with all scoring dimensions
@@ -371,10 +435,6 @@ class PackagingOptimizer:
             lines.append("")
             lines.append("Keywords: " + ", ".join(keywords_list))
 
-        # Add footer
-        lines.append("")
-        lines.append("Video optimized with YouTube SEO MAX.")
-
         return "\n".join(lines)
 
     def _build_tags(
@@ -383,18 +443,25 @@ class PackagingOptimizer:
         """Build tags from keywords."""
         tags = set(existing_tags) if existing_tags else set()
 
-        # Add top keywords as tags
-        for kw in keywords[:12]:
+        # Add top keywords as tags, capped by the shared TAGS_MAX source of truth
+        for kw in keywords[:TAGS_MAX]:
             keyword = kw.get("keyword", "")
             if keyword and len(keyword) > 2:
                 tags.add(keyword)
 
-        return sorted(tags)[:12]
+        return sorted(tags)[:TAGS_MAX]
 
     def _build_hashtags(
         self, keywords: list[dict[str, Any]], title: str
     ) -> list[str]:
-        """Build hashtags from keywords and title."""
+        """Build hashtags from keywords and title.
+
+        Judgment call: this function's signature is public/called elsewhere, so
+        no new `series_template` parameter was added. Instead of a static
+        "#gaming #gameplay #gamingcommunity" footer, hashtags are derived from
+        the top keywords already available in scope (up to 3, sanitized to
+        alphanumeric) so they actually reflect the content.
+        """
         hashtags = set()
 
         # Top keywords as hashtags
@@ -403,8 +470,13 @@ class PackagingOptimizer:
             if keyword:
                 hashtags.add(f"#{keyword.replace(' ', '')}")
 
-        # Gaming hashtags
-        hashtags.update(["#gaming", "#gameplay", "#gamingcommunity"])
+        # Derive up to 3 generic hashtags from the top keywords themselves
+        # (replaces the previous hardcoded #gaming/#gameplay/#gamingcommunity).
+        for kw in keywords[:3]:
+            keyword = kw.get("keyword", "")
+            sanitized = "".join(ch for ch in keyword if ch.isalnum())
+            if sanitized:
+                hashtags.add(f"#{sanitized}")
 
         return sorted(hashtags)
 
@@ -466,3 +538,122 @@ class PackagingOptimizer:
             "visual_hierarchy": "Action first, context second",
             "ctr_hypothesis": "Content-driven thumbnail from real video moments",
         }
+
+
+def _format_mmss(seconds: float) -> str:
+    total_seconds = max(0, int(seconds))
+    minutes, secs = divmod(total_seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+    return f"{minutes:02d}:{secs:02d}"
+
+
+def build_chapters_from_evidence(
+    transcript_segments: list[dict[str, Any]] | None,
+    key_moments: list[dict[str, Any]] | None,
+    timeline_map: Any = None,
+    final_duration: float = 0.0,
+    *,
+    min_gap_seconds: float = 10.0,
+    min_chapters: int = 3,
+) -> list[dict[str, Any]]:
+    """Build a YouTube chapters list from evidence (key moments preferred for
+    titles, falling back to generic "Parte N" labels), enforcing:
+    - a mandatory 00:00 opening chapter,
+    - at least `min_gap_seconds` between consecutive chapter start times,
+    - at least `min_chapters` chapters when the video is long enough to
+      support them (otherwise chapters are skipped entirely, same as the
+      pre-existing behavior for very short videos).
+
+    """
+    if final_duration and final_duration < min_gap_seconds * min_chapters:
+        return []
+
+    candidates: list[tuple[float, str]] = []
+
+    def final_time(source_time: float) -> float | None:
+        mappings = timeline_map.get("mappings", []) if isinstance(timeline_map, dict) else []
+        for mapping in mappings:
+            if mapping.get("decision") != "KEEP":
+                continue
+            source_start = float(mapping.get("start_ms", 0)) / 1000
+            source_end = float(mapping.get("end_ms", 0)) / 1000
+            if source_start <= source_time < source_end:
+                return float(mapping.get("final_start_ms", 0)) / 1000 + source_time - source_start
+        return None if mappings else source_time
+
+    def source_seconds(item: Any, *, marker: bool) -> float | None:
+        """Read timestamps from named units; legacy ``timestamp``/``start`` mean seconds."""
+        keys = (("timestamp_seconds", 1.0), ("seconds", 1.0), ("timestamp", 1.0),
+                ("start_seconds", 1.0), ("start", 1.0), ("timestamp_ms", 1000.0),
+                ("start_ms", 1000.0)) if marker else (
+                ("start_seconds", 1.0), ("start", 1.0), ("start_ms", 1000.0))
+        for key, scale in keys:
+            if isinstance(item, dict) and key in item:
+                return float(item[key]) / scale
+        if not isinstance(item, dict) and hasattr(item, "timestamp"):
+            value = item.timestamp
+            milliseconds = getattr(value, "milliseconds", None)
+            return float(milliseconds) / 1000 if milliseconds is not None else float(value)
+        return None
+
+    for moment in key_moments or []:
+        title = None
+        if isinstance(moment, dict):
+            title = moment.get("description") or moment.get("label")
+        else:
+            title = getattr(moment, "description", None)
+        timestamp = source_seconds(moment, marker=True)
+        mapped = final_time(timestamp) if timestamp is not None else None
+        if mapped is not None:
+            candidates.append((mapped, title or ""))
+
+    if not candidates and transcript_segments:
+        for seg in transcript_segments:
+            start = source_seconds(seg, marker=False)
+            text = seg.get("text", "") if isinstance(seg, dict) else getattr(seg, "text", "")
+            mapped = final_time(start) if start is not None else None
+            if mapped is not None:
+                candidates.append((mapped, (text or "")[:40]))
+
+    candidates.sort(key=lambda c: c[0])
+
+    chapters: list[dict[str, Any]] = [{"start_time": 0.0, "title": candidates[0][1] if candidates and candidates[0][0] == 0.0 else "Início", "description": ""}]
+    last_start = 0.0
+    part_index = 1
+
+    for start, title in candidates:
+        if start <= 0.0 or (final_duration and start >= final_duration):
+            continue
+        if start - last_start < min_gap_seconds:
+            continue
+        part_index += 1
+        chapters.append({
+            "start_time": start,
+            "title": title.strip() or f"Parte {part_index}",
+            "description": "",
+        })
+        last_start = start
+
+    if len(chapters) < min_chapters:
+        return []
+
+    return chapters
+
+
+def render_chapters_block(chapters: list[dict[str, Any]]) -> str:
+    """Pure formatting helper: renders a list of chapter dicts into a
+    'CAPÍTULOS\\nMM:SS Title\\n...' description block. Returns an empty
+    string for an empty/falsy chapters list.
+
+    Timestamps are expected to already refer to the final rendered timeline.
+    """
+    if not chapters:
+        return ""
+    lines = ["CAPÍTULOS"]
+    for chapter in chapters:
+        timestamp = _format_mmss(chapter.get("start_time", 0))
+        title = chapter.get("title", "")
+        lines.append(f"{timestamp} {title}")
+    return "\n".join(lines)

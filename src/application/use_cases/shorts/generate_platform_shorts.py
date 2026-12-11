@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import structlog
 from pathlib import Path
 from typing import Any
@@ -66,6 +67,18 @@ class GeneratePlatformShortsUseCase:
         """
         platform_spec = self.knowledge_base.platform_spec(platform)
         sweet_spot = platform_spec.get("sweet_spot_s", [15, 34])
+        editorial = self._editorial_rules()
+        selection_rules = editorial.get("selection", {})
+        configured_threshold = float(
+            selection_rules.get("minimum_signal_confidence", SIGNAL_CONFIDENCE_THRESHOLD)
+        )
+        confidence_threshold = max(SIGNAL_CONFIDENCE_THRESHOLD, configured_threshold)
+        configured_types = selection_rules.get("candidate_signal_types", [])
+        allowed_types = (
+            {str(signal_type).upper() for signal_type in configured_types}
+            if isinstance(configured_types, list)
+            else set()
+        )
 
         # Step 1: Filter positive value signals with sufficient confidence
         positive_signals = []
@@ -80,7 +93,12 @@ class GeneratePlatformShortsUseCase:
                 confidence = float(signal.confidence)
                 seconds = float(signal.timestamp)
 
-            if signal_type in ValueSignal.POSITIVE_SIGNALS and confidence >= SIGNAL_CONFIDENCE_THRESHOLD:
+            signal_type = str(signal_type).upper()
+            if (
+                signal_type in ValueSignal.POSITIVE_SIGNALS
+                and confidence >= confidence_threshold
+                and (not allowed_types or signal_type in allowed_types)
+            ):
                 positive_signals.append({
                     "seconds": seconds,
                     "type": signal_type,
@@ -100,8 +118,19 @@ class GeneratePlatformShortsUseCase:
 
         # Step 3: Fallback to key moments
         if key_moments:
+            allow_unclassified = bool(
+                selection_rules.get("allow_unclassified_key_moments", True)
+            )
             key_moments_sorted = sorted(
-                (m for m in key_moments if m.get("confidence", 0)),
+                (
+                    m
+                    for m in key_moments
+                    if float(m.get("confidence", 0)) >= confidence_threshold
+                    and (
+                        allow_unclassified
+                        or str(m.get("type", "")).upper() in allowed_types
+                    )
+                ),
                 key=lambda m: float(m.get("confidence", 0.0)),
                 reverse=True,
             )
@@ -117,6 +146,13 @@ class GeneratePlatformShortsUseCase:
 
         # Step 4: No moments found
         return {"clips": [], "reason": "NO_HIGH_VALUE_MOMENTS"}
+
+    def _editorial_rules(self) -> dict:
+        getter = getattr(self.knowledge_base, "shorts_editorial_rules", None)
+        if not callable(getter):
+            return {}
+        rules = getter()
+        return rules if isinstance(rules, dict) else {}
 
     def _select_clips_from_signals(
         self,
@@ -167,6 +203,7 @@ class GeneratePlatformShortsUseCase:
                     "signal_type": signal_type,
                     "confidence": confidence,
                     "source": source,
+                    "description": signal.get("description", ""),
                 })
 
         return clips
@@ -219,6 +256,11 @@ class GeneratePlatformShortsUseCase:
 
         value_signals = analysis.get("value_signals", [])
         key_moments = analysis.get("key_moments", [])
+        editorial = self._editorial_rules()
+        cta_options = editorial.get("cta", {}).get("options", [])
+        min_source_height = int(
+            editorial.get("quality", {}).get("minimum_real_source_height", 720)
+        )
 
         for platform in platforms:
             platform_result = self.select_moments(
@@ -233,14 +275,25 @@ class GeneratePlatformShortsUseCase:
                 rendered_clips = []
                 for i, clip in enumerate(platform_result["clips"]):
                     try:
-                        output_path = f"/tmp/short_{platform}_{i}.mp4"
+                        video_key = str(analysis.get("video_id") or Path(source_video_path).stem)
+                        output_dir = Path(os.getenv("STORAGE_PATH", "./storage")) / "shorts" / video_key / platform
+                        output_dir.mkdir(parents=True, exist_ok=True)
+                        output_path = str(output_dir / f"clip_{i:02d}.mp4")
+                        cta_text = (
+                            str(cta_options[i % len(cta_options)])
+                            if isinstance(cta_options, list) and cta_options
+                            else None
+                        )
                         self.renderer.render(
                             source_video_path,
                             output_path,
                             start_seconds=clip["start"],
                             end_seconds=clip["end"],
                             dry_run=not execute,
+                            cta_text=cta_text,
+                            min_source_height=min_source_height,
                         )
+                        clip["cta_text"] = cta_text
                         rendered_clips.append(clip)
                     except Exception as e:
                         logger.warning(

@@ -1,0 +1,10 @@
+[Unit]
+Description=Read-only YouTube Shorts experiment checkpoints
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Projects/YouTube-Automation-System
+EnvironmentFile=-%h/Projects/YouTube-Automation-System/.env
+Environment=PATH=/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONPATH=%h/Projects/YouTube-Automation-System/storage/working/.shorts-monitor-deps
+ExecStart=/usr/bin/env python3 -m scripts.monitor_shorts_experiment

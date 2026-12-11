@@ -10,11 +10,10 @@ public?" by combining the available quality signals into a transparent
 - thumbnail    (weight 0.20): ThumbnailQualityGate score (0-100)
 - identity     (weight 0.15): content-identity confidence (0-1 scale)
 
-Missing components are scored with a NEUTRAL value (70) and flagged in the
-breakdown ("status": "MISSING_NEUTRAL") instead of crashing or dragging
-the score to zero — absence of a signal is not evidence of bad quality.
+Missing components are BLOCKED in MAX. There is no neutral score for an absent
+required signal: absence is unknown and cannot authorize publication.
 
-Threshold: PUBLICATION_SCORE_THRESHOLD (default 70), overridable via the
+Threshold: PUBLICATION_SCORE_THRESHOLD (default 90), overridable via the
 PUBLICATION_SCORE_THRESHOLD environment variable. Below-threshold runs must
 not be flipped to public; private/unlisted uploads are unaffected.
 """
@@ -24,8 +23,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-PUBLICATION_SCORE_THRESHOLD = 70
-NEUTRAL_COMPONENT_SCORE = 70.0
+PUBLICATION_SCORE_THRESHOLD = 90
 
 WEIGHTS = {
     "engagement": 0.35,
@@ -48,7 +46,7 @@ def publication_score_threshold() -> int:
 
 def _component(value: float | None, *, scale: float = 1.0) -> dict[str, Any]:
     if value is None:
-        return {"score": NEUTRAL_COMPONENT_SCORE, "status": "MISSING_NEUTRAL"}
+        return {"score": None, "status": "MISSING_BLOCKING"}
     score = max(0.0, min(100.0, float(value) * scale))
     return {"score": round(score, 2), "status": "MEASURED"}
 
@@ -79,15 +77,21 @@ def compute_publication_score(
     }
     for name, item in breakdown.items():
         item["weight"] = WEIGHTS[name]
-        item["weighted"] = round(item["score"] * WEIGHTS[name], 2)
+        item["weighted"] = round(item["score"] * WEIGHTS[name], 2) if item["score"] is not None else 0.0
 
     score = round(sum(item["weighted"] for item in breakdown.values()), 2)
     threshold = publication_score_threshold()
-    weakest = sorted(breakdown, key=lambda name: breakdown[name]["score"])[:2]
+    weakest = sorted(
+        breakdown,
+        key=lambda name: (
+            breakdown[name]["score"] is not None,
+            breakdown[name]["score"] if breakdown[name]["score"] is not None else -1.0,
+        ),
+    )[:2]
     return {
         "score": score,
         "threshold": threshold,
-        "passes": score >= threshold,
+        "passes": score >= threshold and all(item["status"] == "MEASURED" for item in breakdown.values()),
         "breakdown": breakdown,
         "weakest_components": weakest,
     }

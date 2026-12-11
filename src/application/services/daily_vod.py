@@ -1,0 +1,105 @@
+"""Fetch the channel's own live VOD for the post-live flow (resumable, quality-checked).
+
+The owner's order allows importing the VOD of the *own* channel. The caller must
+prove ownership (``verify_owner``) before anything is downloaded.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+MIN_HEIGHT = 720
+MIN_FREE_BYTES = int(float(os.getenv("DAILY_VOD_MIN_FREE_GB", "15")) * 1024**3)
+NOT_READY_MARKERS = (
+    "live event will begin",
+    "premieres in",
+    "is processing",
+    "this video is private",  # transient while the VOD is being published
+    "requested format is not available",  # HD tracks not processed yet
+)
+
+
+class VodUnavailable(RuntimeError):
+    """The VOD could not be obtained (not ready yet, wrong owner, too small...)."""
+
+
+def _probe(path: Path):
+    from src.infrastructure.video.ffprobe import FFProbeWrapper
+
+    return FFProbeWrapper.probe_video(str(path))
+
+
+def fetch_own_vod(
+    live_id: str,
+    session_dir: Path,
+    *,
+    verify_owner: Callable[[str], bool],
+    downloader=None,
+    probe: Callable[[Path], object] = _probe,
+    wait_seconds: int = 0,
+    poll_seconds: float = 30.0,
+    disk_usage: Callable[[Path], object] = shutil.disk_usage,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict:
+    """Download ``live_id`` into ``<session>/source/live-<id>.mp4`` and validate it."""
+    if not verify_owner(live_id):
+        raise VodUnavailable("A transmissão não pertence ao canal autorizado.")
+    source_dir = session_dir / "source"
+    target = source_dir / f"live-{live_id}.mp4"
+    if target.is_file():
+        info = _validated(target, probe)
+        if info:
+            return info
+    source_dir.mkdir(parents=True, exist_ok=True)
+    free = disk_usage(source_dir).free
+    if free < MIN_FREE_BYTES:
+        raise VodUnavailable(
+            f"Espaço livre insuficiente para baixar o VOD ({free // 1024**3} GB livres)."
+        )
+    if downloader is None:
+        from src.infrastructure.video.ytdlp_downloader import YtDlpDownloader
+
+        downloader = YtDlpDownloader()
+    from src.infrastructure.video.ytdlp_downloader import YtDlpError
+
+    deadline = time.monotonic() + max(wait_seconds, 0)
+    while True:
+        try:
+            downloader.download_vod(live_id, target, min_height=MIN_HEIGHT)
+            break
+        except YtDlpError as exc:
+            transient = any(marker in str(exc).lower() for marker in NOT_READY_MARKERS)
+            if not transient or time.monotonic() >= deadline:
+                raise VodUnavailable(
+                    ("VOD ainda não disponível em HD: " if transient else "Falha no download: ")
+                    + str(exc)[-300:]
+                ) from exc
+            sleep(min(poll_seconds, max(deadline - time.monotonic(), 0.0)))
+    info = _validated(target, probe)
+    if not info:
+        raise VodUnavailable(f"O VOD baixado não atende {MIN_HEIGHT}p com áudio.")
+    return info
+
+
+def _validated(path: Path, probe: Callable[[Path], object]) -> dict | None:
+    try:
+        meta = probe(path)
+    except Exception:
+        return None
+    if (
+        getattr(meta, "height", 0) < MIN_HEIGHT
+        or not getattr(meta, "has_audio", False)
+        or getattr(meta, "duration_seconds", 0) <= 0
+    ):
+        return None
+    return {
+        "path": str(path),
+        "size_bytes": path.stat().st_size,
+        "height": meta.height,
+        "duration_seconds": meta.duration_seconds,
+        "origin": "own_channel_vod",
+    }

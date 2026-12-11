@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import structlog
 
 from src.domain.entities.evidence import EvidenceRecord, EvidenceSource, EvidenceStatus
@@ -59,11 +61,18 @@ class YouTubeTrendingProvider:
                     source=EvidenceSource.YOUTUBE_TRENDING,
                     status=EvidenceStatus.EMPTY,
                     video_id=video_id,
-                    payload={},
+                    payload={
+                        "provider": "YouTubeTrendingProvider",
+                        "fetched_at": datetime.now(UTC).isoformat(),
+                        "region": self.region,
+                        "category": self.CATEGORY_LABELS.get(self.category_id, self.category_id),
+                    },
                     confidence=0.0,
                 )
 
             payload = {
+                "provider": "YouTubeTrendingProvider",
+                "fetched_at": datetime.now(UTC).isoformat(),
                 "region": self.region,
                 "category": self.CATEGORY_LABELS.get(self.category_id, self.category_id),
                 "items": [
@@ -71,8 +80,16 @@ class YouTubeTrendingProvider:
                         "video_id": item.get("id"),
                         "title": item.get("snippet", {}).get("title"),
                         "channel": item.get("snippet", {}).get("channelTitle"),
-                        "views": int(item.get("statistics", {}).get("viewCount", 0) or 0),
-                        "likes": int(item.get("statistics", {}).get("likeCount", 0) or 0),
+                        "views": (
+                            int(item["statistics"]["viewCount"])
+                            if item.get("statistics", {}).get("viewCount") is not None
+                            else None
+                        ),
+                        "likes": (
+                            int(item["statistics"]["likeCount"])
+                            if item.get("statistics", {}).get("likeCount") is not None
+                            else None
+                        ),
                         "published_at": item.get("snippet", {}).get("publishedAt"),
                     }
                     for item in items

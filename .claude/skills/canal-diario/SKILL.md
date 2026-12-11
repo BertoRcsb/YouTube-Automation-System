@@ -1,0 +1,17 @@
+---
+name: canal-diario
+description: Rotina do canal com este projeto: configurar (primeiro uso), preparar a live, capa por prompt, anexar thumbnail, live ativa, live finalizada, publicar e status. Use quando a pessoa disser uma dessas frases ou perguntar como usar o sistema.
+---
+
+# Rotina do canal
+
+Siga `AGENTS.md` (seções "Primeiro uso" e "Frases da rotina"). Resumo:
+
+1. **Primeiro uso** — `configurar`: perfil (perguntas no chat) → Google (`configurar google --abrir`) → login (`configurar login`). Instagram é opcional.
+2. **Antes da live** — `preparar a live` com o mapa/cenário do dia (`--cenario 'Everon no inverno'`). Mostre o bloco **COLE ESTE PROMPT** e peça a imagem gerada.
+3. **Capa** — `anexar thumbnail --thumbnail <arquivo> --confirm-art`. O sistema ajusta para 1280×720.
+4. **Live no ar** (OBS transmitindo) — só quando a pessoa disser `live ativa`.
+5. **Fim da live** — só quando ela disser `live finalizada`: prepara e agenda Shorts/cortes/gameplay conforme `config/channel.yaml`.
+6. **Dia seguinte** — `status` e conferência no YouTube Studio (guia `docs/COMECE_AQUI.md`, parte 6).
+
+Nunca rode `live ativa`, `live finalizada`, `publicar` ou `aplicar o canal` sem a frase na mensagem atual. Tokens e chaves nunca passam pelo chat.

@@ -35,6 +35,7 @@ class TitleScorer:
         narrative: str | None = None,
         timeline: list[dict[str, Any]] | None = None,
         original_title: str | None = None,
+        learned_patterns: dict[str, Any] | None = None,
     ) -> dict[str, int | float]:
         """Score a single title candidate across multiple dimensions.
 
@@ -45,6 +46,13 @@ class TitleScorer:
             narrative: Video narrative/description text
             timeline: List of timeline segments with retention scores
             original_title: Original video title for comparison
+            learned_patterns: Optional output of
+                src.application.services.niche_pattern_analyzer.analyze() (the
+                channel's own learned correlations). When None/empty (default), scoring
+                is 100% unchanged from the base multisource score. When provided, it
+                contributes a bounded ±5-point PRIOR (a signal, not a rule) layered on
+                top of the weighted base score — it never overrides the multisource
+                evidence by more than that cap.
 
         Returns:
             Dict with component scores and final TITLE_SCORE (0-100)
@@ -79,6 +87,12 @@ class TitleScorer:
             (structure_score * self.STRUCTURE_WEIGHT)
         )
 
+        # Bounded prior from learned channel patterns (signal, not a rule): at most
+        # ±5 points, applied only when learned_patterns is a non-empty dict with
+        # usable OK-status data from niche_pattern_analyzer.analyze(). Fully
+        # backward-compatible no-op when learned_patterns is None/{} (default).
+        final_score += self._learned_patterns_prior(title, learned_patterns)
+
         return {
             "SEARCH_SCORE": search_score,
             "NARRATIVE_ALIGNMENT": narrative_score,
@@ -87,6 +101,58 @@ class TitleScorer:
             "STRUCTURE_QUALITY": structure_score,
             "TITLE_SCORE": min(100, max(0, final_score)),  # Clamp 0-100
         }
+
+    @staticmethod
+    def _learned_patterns_prior(title: str, learned_patterns: dict[str, Any] | None) -> float:
+        """Compute a bounded (±5) prior adjustment from learned_patterns, the output
+        shape produced by src.application.services.niche_pattern_analyzer.analyze():
+        {'status': 'OK'|'INSUFFICIENT_DATA', 'ctr_by_title_length': {'short'|'medium'
+        |'long': float}, 'ctr_by_title_has_number': {'true'|'false': float}, ...}.
+
+        Rule: for each available signal (title-length bucket, has-number bucket),
+        compare this title's bucket CTR against the other bucket(s)' CTR. If this
+        title's bucket is the best performing, add a small bonus; if worst, apply a
+        small penalty. Sum is capped to [-5, +5]. This is a soft prior only — it can
+        never override the base multisource score by more than 5 points either way.
+        """
+        if not learned_patterns or learned_patterns.get("status") != "OK":
+            return 0.0
+
+        adjustment = 0.0
+
+        ctr_by_length = learned_patterns.get("ctr_by_title_length") or {}
+        if len(ctr_by_length) >= 2:
+            title_len = len(title)
+            if title_len <= 40:
+                bucket = "short"
+            elif title_len <= 60:
+                bucket = "medium"
+            else:
+                bucket = "long"
+            bucket_ctr = ctr_by_length.get(bucket)
+            if bucket_ctr is not None:
+                other_ctrs = [v for k, v in ctr_by_length.items() if k != bucket and v is not None]
+                if other_ctrs:
+                    avg_other = sum(other_ctrs) / len(other_ctrs)
+                    if bucket_ctr > avg_other:
+                        adjustment += 2.5
+                    elif bucket_ctr < avg_other:
+                        adjustment -= 2.5
+
+        ctr_by_number = learned_patterns.get("ctr_by_title_has_number") or {}
+        if len(ctr_by_number) >= 2:
+            has_digit = any(c.isdigit() for c in title)
+            bucket_key = "true" if has_digit else "false"
+            bucket_ctr = ctr_by_number.get(bucket_key)
+            other_key = "false" if has_digit else "true"
+            other_ctr = ctr_by_number.get(other_key)
+            if bucket_ctr is not None and other_ctr is not None:
+                if bucket_ctr > other_ctr:
+                    adjustment += 2.5
+                elif bucket_ctr < other_ctr:
+                    adjustment -= 2.5
+
+        return max(-5.0, min(5.0, adjustment))
 
     def _score_keyword_integration(self, title: str, keywords: list[dict[str, Any]]) -> int:
         """Score how well keywords are integrated in the title.
@@ -306,6 +372,7 @@ class TitleScorer:
         trending: list[dict[str, Any]] | None = None,
         narrative: str | None = None,
         timeline: list[dict[str, Any]] | None = None,
+        learned_patterns: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """Rank multiple title candidates and return sorted by score.
 
@@ -328,6 +395,7 @@ class TitleScorer:
                 trending=trending,
                 narrative=narrative,
                 timeline=timeline,
+                learned_patterns=learned_patterns,
             )
 
             ranked.append({

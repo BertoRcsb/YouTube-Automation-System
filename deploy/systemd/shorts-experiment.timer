@@ -1,0 +1,11 @@
+[Unit]
+Description=Check YouTube Shorts publication-age checkpoints every five minutes
+
+[Timer]
+OnCalendar=2026-11-20..30 *:00/5:00 America/Sao_Paulo
+OnCalendar=2026-12-01..10 *:00/5:00 America/Sao_Paulo
+AccuracySec=30s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

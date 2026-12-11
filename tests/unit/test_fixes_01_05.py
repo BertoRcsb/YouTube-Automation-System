@@ -14,6 +14,15 @@ from src.domain.value_objects.timestamp import Timestamp
 from src.domain.value_objects.title import Title
 from src.infrastructure.video.ffmpeg_processor import FFMpegProcessor
 
+# Minimal JPEG (SOI + EOI markers): non-empty bytes that a real ffmpeg frame write would produce.
+_MINIMAL_JPEG = b"\xff\xd8\xff\xd9"
+
+
+def _ffmpeg_writes_output(cmd, *args, **kwargs):
+    """Simulate ffmpeg: the output path is the last argument; write a non-empty artifact there."""
+    Path(cmd[-1]).write_bytes(_MINIMAL_JPEG)
+    return MagicMock(returncode=0, stderr="")
+
 
 @pytest.mark.unit
 class TestFix01FrameCoverage:
@@ -64,8 +73,8 @@ class TestFix01FrameCoverage:
 
     @patch("src.infrastructure.video.ffprobe.FFProbeWrapper.probe_video")
     @patch("subprocess.run")
-    def test_extract_frames_with_dynamic_interval(self, mock_run, mock_probe):
-        """Test extract_frames calculates interval when not provided."""
+    def test_extract_frames_uses_seeks_and_real_sample_timestamps(self, mock_run, mock_probe):
+        """Sparse samples seek independently and retain their source timestamps."""
         # Setup
         mock_probe_result = MagicMock(
             duration_seconds=1800.0,
@@ -73,7 +82,7 @@ class TestFix01FrameCoverage:
             height=1080,
         )
         mock_probe.return_value = mock_probe_result
-        mock_run.return_value = MagicMock(returncode=0)
+        mock_run.side_effect = _ffmpeg_writes_output
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_path = Path(tmp_dir)
@@ -93,25 +102,16 @@ class TestFix01FrameCoverage:
                 probe_result=mock_probe_result,
             )
 
-            # Verify ffmpeg was called with correct fps
-            assert mock_run.called
-            ffmpeg_cmd = mock_run.call_args[0][0]
-            # Find fps in filter string
-            filter_arg = None
-            for i, arg in enumerate(ffmpeg_cmd):
-                if arg == "-vf" and i + 1 < len(ffmpeg_cmd):
-                    filter_arg = ffmpeg_cmd[i + 1]
-                    break
-
-            assert filter_arg is not None
-            assert "fps=" in filter_arg
-            # fps should be ~0.055 (1 / (1800 / 99) = 1 / 18.18 ≈ 0.055)
-            # Check fps is in reasonable range (0.05-0.06)
-            import re
-            fps_match = re.search(r"fps=([\d.]+)", filter_arg)
-            assert fps_match is not None
-            fps_value = float(fps_match.group(1))
-            assert 0.05 < fps_value < 0.06, f"Expected fps ~0.055, got {fps_value}"
+            assert mock_run.call_count == 100
+            first_cmd = mock_run.call_args_list[0].args[0]
+            second_cmd = mock_run.call_args_list[1].args[0]
+            assert first_cmd[first_cmd.index("-ss") + 1] == "0.000000"
+            assert second_cmd[first_cmd.index("-ss") + 1] == "18.181818"
+            samples, interval = result
+            assert interval == pytest.approx(1800 / 99)
+            assert samples[0].timestamp_seconds == 0
+            # extract_frames clamps the last seek to duration - 0.05 s (EOF guard).
+        assert samples[-1].timestamp_seconds == pytest.approx(1800 - 0.05)
 
 
 @pytest.mark.unit
@@ -252,7 +252,10 @@ class TestFix03RealWhisper:
         """Verify no FakeTranscriptionProvider exists in src/."""
         import os
 
-        for root, _dirs, files in os.walk("/home/ronan/YouTube-Automation-System/src"):
+        repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        src_dir = os.path.join(repo_root, "src")
+        assert os.path.isdir(src_dir), f"src dir not found at {src_dir}"
+        for root, _dirs, files in os.walk(src_dir):
             for file in files:
                 if file.endswith(".py"):
                     filepath = os.path.join(root, file)
@@ -266,10 +269,13 @@ class TestFix03RealWhisper:
 class TestFix04ProxyForHighResolution:
     """FIX 04: 4K videos → proxy ≤1280x720 for analysis; preserve source reference."""
 
+    @patch("src.infrastructure.video.ffprobe.FFProbeWrapper.probe_video")
     @patch("subprocess.run")
-    def test_4k_video_creates_proxy(self, mock_run):
+    def test_4k_video_creates_proxy(self, mock_run, mock_probe):
         """Test 4K video triggers proxy creation."""
-        mock_run.return_value = MagicMock(returncode=0)
+        mock_run.side_effect = _ffmpeg_writes_output
+        # The proxy is validated by probing it: report a 720p proxy with the source duration.
+        mock_probe.return_value = MagicMock(duration_seconds=300.0, width=1280, height=720)
 
         # Create mock for 4K video
         mock_probe_result = MagicMock(
@@ -306,7 +312,7 @@ class TestFix04ProxyForHighResolution:
     @patch("subprocess.run")
     def test_non_4k_video_skips_proxy(self, mock_run):
         """Test non-4K video does not create proxy."""
-        mock_run.return_value = MagicMock(returncode=0)
+        mock_run.side_effect = _ffmpeg_writes_output
 
         # Create mock for 1080p video
         mock_probe_result = MagicMock(
@@ -333,8 +339,8 @@ class TestFix04ProxyForHighResolution:
                 max_frames=10,
             )
 
-            # Verify only one call (frames extraction, no proxy)
-            assert mock_run.call_count == 1
+            # Ten independently sought samples, with no proxy creation.
+            assert mock_run.call_count == 10
 
     def test_4k_detection_threshold(self):
         """Test 4K is correctly detected at threshold (3840x2160)."""

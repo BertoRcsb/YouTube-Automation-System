@@ -1,0 +1,312 @@
+"""LangGraph orchestration of the post-live chain (`live finalizada`).
+
+finish -> fetch_vod -> media -> social_pack -> schedule_and_publish -> END
+
+Nodes wrap the existing daily services (strangler pattern) and are idempotent:
+re-running the order resumes from the persisted DailySessionStore artifacts.
+Only ``schedule_and_publish`` can reach YouTube, and it does so through
+``DailyWorkflow.publish`` -> ``DailyPublication`` (OrderLedger, snapshot, readback).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from src.application.services.publication_schedule import (
+    DERIVATIVE_FORMATS,  # noqa: F401  default formats; re-exported under the same name
+    MIN_LEAD,
+    assign_slots,
+    channel_schedule,
+    post_live_policy,
+)
+
+
+class PostLiveState(TypedDict, total=False):
+    session_id: str
+    live_id: str | None
+    sources: list[str]
+    no_publish: bool
+    wait_seconds: int
+    finish: dict
+    vod: dict
+    media: dict
+    social: dict
+    publish: dict
+    slots: dict[str, str]
+    status: str
+    blockers: list[str]
+
+
+def _taken_slots(store: Any, session_id: str, leaving: frozenset[str] = frozenset()) -> list:
+    """Slots held by the candidates of every session.
+
+    ``leaving`` names candidates of ``session_id`` that are about to get a new
+    slot: the one they leave is free and must not fill its day (``max_per_day``).
+    """
+    from datetime import datetime
+
+    taken = []
+    for other in store.all():
+        own = other.get("session_id") == session_id
+        for key, row in other.get("candidates", {}).items():
+            if own and key in leaving:
+                continue
+            value = (row.get("release") or {}).get("publish_at")
+            if value:
+                try:
+                    taken.append(datetime.fromisoformat(value.replace("Z", "+00:00")))
+                except ValueError:
+                    continue
+    return taken
+
+
+def publish_in_slots(workflow, session_id, publication, *, kinds, wait_seconds,
+                     candidate_id=None, schedule=None, resume_delay=15.0):
+    from src.application.services.daily_session_store import file_lock
+
+    with file_lock(workflow.store.directory(session_id).parent / ".publication-schedule.lock"):
+        return _publish_in_slots(workflow, session_id, publication, kinds, wait_seconds,
+                                 candidate_id, schedule,
+                                 resume_delay)
+
+
+RETRYABLE_STATUSES = frozenset({"PENDENTE", "PENDING"})
+
+
+def _publish_in_slots(
+    workflow, session_id, publication, kinds, wait_seconds, candidate_id, schedule,
+    resume_delay=15.0,
+):
+    store = workflow.store
+    data = store.load(session_id)
+    ready = [
+        (key, row["kind"])
+        for key, row in data["candidates"].items()
+        if (not kinds or row["kind"] in kinds) and (not candidate_id or key == candidate_id)
+        and row.get("report", {}).get("status") == "READY_FOR_REVIEW"
+        and (row.get("existing_package_path") or row.get("result", {}).get("status")
+             not in {"VERIFIED", "PUBLISHED", "SCHEDULED"})
+    ]
+    from datetime import date
+
+    async def occupied():
+        return await channel_schedule(await workflow.read_client(), data["channel_id"])
+
+    from datetime import UTC, datetime
+
+    remote = asyncio.run(occupied()) if ready else {}
+    now = datetime.now(UTC)
+
+    def still_ahead(value: str) -> bool:
+        # Spec 007 RF-08: a slot that passed (or is closer than MIN_LEAD) is never
+        # reused; an unreadable or naive value also asks for a new slot.
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00")) - now >= MIN_LEAD
+        except (AttributeError, TypeError, ValueError):
+            return False
+
+    slots = {}
+    pending = []
+    for key, kind in ready:
+        row = data["candidates"][key]
+        existing_id = row.get("existing_video_id") or row.get("result", {}).get("video_id")
+        existing_time = remote.get(existing_id)
+        previous = (row.get("release") or {}).get("publish_at")
+        if existing_time and existing_time > now:
+            slots[key] = existing_time.isoformat()
+        elif previous and row.get("order_id") and still_ahead(previous):
+            slots[key] = previous
+        else:
+            pending.append((key, kind))
+    assigned = assign_slots(
+        [kind for _, kind in pending],
+        live_day=date.fromisoformat(data["date"]),
+        taken=[
+            *_taken_slots(store, session_id, frozenset(key for key, _ in pending)),
+            *remote.values(),
+        ],
+        schedule=schedule,
+    )
+    slots.update({pending[i][0]: when.isoformat() for i, _, when in assigned})
+    def run(only: str | None) -> dict:
+        return workflow.publish(
+            session_id, publication=publication, kinds=kinds, privacy=None, publish_at=None,
+            required_studio=(), wait_seconds=wait_seconds, slots=slots, candidate_id=only,
+        )
+
+    result = run(candidate_id)
+    # A candidate that stopped on a recoverable error (timeout, readback race) is
+    # resumed once on the same video ID; the gateway is idempotent, so this never
+    # uploads twice. FAILED_BLOCKING is a decision, not a glitch, and is not retried.
+    retryable = [
+        key for key, row in (result.get("results") or {}).items()
+        if isinstance(row, dict) and row.get("status") in RETRYABLE_STATUSES
+    ]
+    for key in retryable:
+        time.sleep(resume_delay)
+        again = run(key)
+        result["results"][key] = (again.get("results") or {}).get(key, result["results"][key])
+        if again.get("tarefas_studio"):
+            # The first pass listed no Studio task for a candidate that was still pending.
+            result["tarefas_studio"] = [
+                *(result.get("tarefas_studio") or []), *again["tarefas_studio"]
+            ]
+    return {"publish": result, "slots": slots}
+
+
+def build_post_live_graph(
+    workflow: Any,
+    *,
+    publication_factory: Callable[[], Any],
+    fetch_vod: Callable[..., dict] | None = None,
+    schedule: dict | None = None,
+):
+    store = workflow.store
+    # Spec 007 RF-06: the schedule file says which formats this chain prepares
+    # and publishes; without its `post_live` key, DERIVATIVE_FORMATS stand.
+    # Read before any node runs, so a bad policy stops the order before `finish`.
+    policy = post_live_policy(schedule)
+
+    def node_finish(state: PostLiveState) -> dict:
+        result = workflow.finish(
+            state["session_id"],
+            sources=[Path(p) for p in state.get("sources", [])],
+            live_id=state.get("live_id"),
+        )
+        return {"finish": result, "live_id": result.get("live_id") or state.get("live_id")}
+
+    def after_finish(state: PostLiveState) -> str:
+        if state["finish"].get("source"):
+            return "media"
+        return "fetch_vod" if state.get("live_id") else "blocked"
+
+    def node_fetch_vod(state: PostLiveState) -> dict:
+        session_dir = store.directory(state["session_id"])
+
+        async def own(live_id: str) -> bool:
+            client = await workflow.read_client()
+            own_channel = await client.get_authenticated_channel()
+            rows = await client.list_live_broadcasts(broadcast_id=live_id)
+            return bool(
+                rows
+                and own_channel.youtube_channel_id == store.load(state["session_id"])["channel_id"]
+            )
+
+        fetch = fetch_vod
+        if fetch is None:
+            from src.application.services.daily_vod import fetch_own_vod as fetch
+        try:
+            info = fetch(
+                state["live_id"],
+                session_dir,
+                verify_owner=lambda lid: asyncio.run(own(lid)),
+                wait_seconds=state.get("wait_seconds", 0),
+            )
+        except Exception as exc:  # recorded with its message, never silent (RF-08)
+            return {"blockers": [f"VOD: {exc}"], "status": "AGUARDANDO_MÍDIA_ORIGINAL_OU_EXPORTAÇÃO"}
+        refreshed = workflow.finish(
+            state["session_id"], sources=[Path(info["path"])], live_id=state["live_id"]
+        )
+        return {"vod": info, "finish": refreshed}
+
+    def after_vod(state: PostLiveState) -> str:
+        return "media" if state.get("finish", {}).get("source") else "blocked"
+
+    def node_media(state: PostLiveState) -> dict:
+        limit = policy["shorts_per_live"]
+        return {
+            "media": workflow.prepare_media(
+                state["session_id"], kinds=policy["formats"], sources=(), required_studio=(),
+                **({} if limit is None else {"shorts_limit": limit}),
+            )
+        }
+
+    def node_social(state: PostLiveState) -> dict:
+        """Spec 002 RF-10: local Instagram/TikTok files per ready Short; never blocks."""
+        from src.application.services.daily_social_pack import build_social_pack
+
+        data = store.load(state["session_id"])
+        out_dir = store.directory(state["session_id"]) / "social"
+        packs: dict[str, Any] = {}
+        for key, row in data.get("candidates", {}).items():
+            if row.get("kind") != "shorts" or row.get("report", {}).get("status") != "READY_FOR_REVIEW":
+                continue
+            if (out_dir / f"{key}.json").is_file():
+                packs[key] = str(out_dir / f"{key}.json")
+                continue
+            try:
+                packs[key] = build_social_pack({**row, "candidate_id": key}, out_dir)["mp4"]
+            except Exception as exc:  # the social files never block YouTube publication
+                packs[key] = {"error": " ".join(f"{type(exc).__name__}: {exc}".split())[:300]}
+        return {"social": {"dir": str(out_dir), "items": packs}}
+
+    def after_media(state: PostLiveState) -> str:
+        return "end" if state.get("no_publish") else "publish"
+
+    def node_publish(state: PostLiveState) -> dict:
+        return publish_in_slots(workflow, state["session_id"], publication_factory(),
+                                kinds=policy["formats"], wait_seconds=state.get("wait_seconds", 120),
+                                schedule=schedule)
+
+    def node_blocked(state: PostLiveState) -> dict:
+        return {"status": state.get("status") or "BLOQUEADO"}
+
+    graph = StateGraph(PostLiveState)
+    graph.add_node("finish", node_finish)
+    graph.add_node("fetch_vod", node_fetch_vod)
+    graph.add_node("media", node_media)
+    graph.add_node("social", node_social)
+    graph.add_node("publish", node_publish)
+    graph.add_node("blocked", node_blocked)
+    graph.add_edge(START, "finish")
+    graph.add_conditional_edges(
+        "finish", after_finish, {"media": "media", "fetch_vod": "fetch_vod", "blocked": "blocked"}
+    )
+    graph.add_conditional_edges("fetch_vod", after_vod, {"media": "media", "blocked": "blocked"})
+    graph.add_edge("media", "social")
+    graph.add_conditional_edges("social", after_media, {"publish": "publish", "end": END})
+    graph.add_edge("publish", END)
+    graph.add_edge("blocked", END)
+    return graph.compile()
+
+
+def run_post_live(
+    workflow: Any,
+    *,
+    session_id: str,
+    live_id: str | None,
+    sources: Sequence[Path],
+    no_publish: bool,
+    wait_seconds: int,
+    publication_factory: Callable[[], Any],
+    **kwargs: Any,
+) -> dict:
+    graph = build_post_live_graph(workflow, publication_factory=publication_factory, **kwargs)
+    final = graph.invoke(
+        {
+            "session_id": session_id,
+            "live_id": live_id,
+            "sources": [str(p) for p in sources],
+            "no_publish": no_publish,
+            "wait_seconds": wait_seconds,
+        }
+    )
+    return {
+        "session_id": session_id,
+        "status": final.get("status")
+        or ("LOCAL_READY_FOR_REVIEW" if no_publish else "PUBLICAÇÃO_PROCESSADA"),
+        "live_id": final.get("live_id"),
+        "source": final.get("finish", {}).get("source"),
+        "vod": final.get("vod"),
+        "blockers": final.get("blockers", []),
+        "media": final.get("media"),
+        "social": final.get("social"),
+        "slots": final.get("slots"),
+        "publish": final.get("publish"),
+    }

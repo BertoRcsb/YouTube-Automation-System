@@ -1,5 +1,7 @@
 """Whisper-based audio transcription service using faster-whisper."""
 
+import os
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -7,8 +9,9 @@ import structlog
 
 logger = structlog.get_logger(__name__)
 
-# Lazy-load faster_whisper to avoid import overhead if not used
-_whisper_model = None
+# Lazy-load faster_whisper to avoid import overhead if not used. Cache by
+# model/device/compute tuple so retries cannot silently reuse the wrong model.
+_whisper_models = {}
 
 
 @dataclass
@@ -54,10 +57,14 @@ class WhisperTranscriptionService:
 
     def _get_model(self):
         """Lazily load and cache Whisper model (loaded once per process)."""
-        global _whisper_model
+        global _whisper_models
 
-        if _whisper_model is not None:
-            return _whisper_model
+        configured = Path(os.getenv("WHISPER_MODEL_PATH", "")).expanduser() if os.getenv("WHISPER_MODEL_PATH") else None
+        local_cache = Path.home() / ".cache" / f"faster-whisper-{self.model_size}"
+        model_source = configured if configured and configured.is_dir() else local_cache if local_cache.is_dir() else self.model_size
+        cache_key = (str(model_source), self.device, self.compute_type)
+        if cache_key in _whisper_models:
+            return _whisper_models[cache_key]
 
         try:
             from faster_whisper import WhisperModel
@@ -70,11 +77,11 @@ class WhisperTranscriptionService:
             )
 
             model = WhisperModel(
-                self.model_size,
+                str(model_source),
                 device=self.device,
                 compute_type=self.compute_type,
             )
-            _whisper_model = model
+            _whisper_models[cache_key] = model
             logger.info("whisper_model_loaded", model_size=self.model_size)
             return model
         except ImportError as exc:
@@ -95,7 +102,7 @@ class WhisperTranscriptionService:
 
         if not audio_file.exists():
             logger.error("audio_file_not_found", path=audio_path)
-            return TranscriptionResult(full_text="", segments=[])
+            raise FileNotFoundError(audio_path)
 
         try:
             model = self._get_model()
@@ -104,45 +111,64 @@ class WhisperTranscriptionService:
 
             # Transcribe with segment-level accuracy
             # language=None triggers auto-detection; set self.language for specific language
-            segments, info = model.transcribe(
-                str(audio_file),
-                language=self.language,  # None = auto-detect, or specify ISO-639-1 code (e.g. 'en', 'pt', 'es')
-                temperature=0.0,  # Deterministic (no randomness)
-            )
+            import numpy as np
 
-            # Collect segments
             result_segments = []
             full_text_parts = []
+            offset = 0.0
+            language = self.language
+            # Keep FFT/VAD memory bounded on multi-hour VODs. Prefer a quiet
+            # boundary near the end of each minute and carry the tail forward.
+            import tempfile
 
-            for segment in segments:
-                result_segments.append(
-                    TranscriptionSegment(
-                        start_seconds=segment.start,
-                        end_seconds=segment.end,
-                        text=segment.text.strip(),
-                    )
+            with tempfile.TemporaryFile() as pcm:
+                subprocess.run(
+                    ["ffmpeg", "-nostdin", "-v", "error", "-i", str(audio_file),
+                     "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"],
+                    stdout=pcm, stderr=subprocess.PIPE, check=True,
                 )
-                if segment.text.strip():
-                    full_text_parts.append(segment.text.strip())
-
+                pcm.seek(0)
+                while block := pcm.read(60 * 16000 * 4):
+                    samples = np.frombuffer(block, dtype="<f4")
+                    if len(samples) == 60 * 16000:
+                        tail = samples[-5 * 16000:].reshape(-1, 320)
+                        quiet = int(np.argmin(np.mean(tail * tail, axis=1)))
+                        boundary = len(samples) - len(tail) * 320 + (quiet + 1) * 320
+                        pcm.seek(-(len(samples) - boundary) * 4, 1)
+                        samples = samples[:boundary]
+                    segments, info = model.transcribe(
+                        samples, language=language, temperature=0.0, beam_size=5,
+                        vad_filter=True, vad_parameters={"min_silence_duration_ms": 500},
+                        condition_on_previous_text=False, compression_ratio_threshold=2.4,
+                        log_prob_threshold=-1.0, no_speech_threshold=0.6,
+                    )
+                    for segment in segments:
+                        words = segment.text.strip()
+                        if words:
+                            result_segments.append(TranscriptionSegment(
+                                start_seconds=offset + segment.start,
+                                end_seconds=offset + segment.end, text=words,
+                            ))
+                            full_text_parts.append(words)
+                            language = language or info.language
+                    offset += len(samples) / 16000
             full_text = " ".join(full_text_parts)
 
             logger.info(
                 "transcription_complete",
-                duration_seconds=info.duration,
+                duration_seconds=offset,
                 segment_count=len(result_segments),
                 full_text_length=len(full_text),
-                language=info.language,
+                language=language,
             )
 
             return TranscriptionResult(
                 full_text=full_text,
                 segments=result_segments,
-                language=info.language or "en",
-                duration_seconds=info.duration,
+                language=language or "und",
+                duration_seconds=offset,
             )
 
         except Exception as exc:
             logger.error("transcription_error", audio_path=audio_path, error=str(exc))
-            # Return empty result instead of failing — allows pipeline to continue with no audio text
-            return TranscriptionResult(full_text="", segments=[])
+            raise

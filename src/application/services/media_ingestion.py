@@ -18,6 +18,39 @@ class IngestionError(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
+class SourceQualityProfile:
+    """The quality actually received from the source, never a delivery target."""
+
+    width: int
+    height: int
+    fps: float
+    bitrate: int | None
+    codec: str | None
+    audio_codec: str | None
+    audio_channels: int | None
+    color_space: str | None
+
+    @classmethod
+    def from_probe(cls, probe: VideoProbeResult) -> "SourceQualityProfile":
+        values = asdict(probe)
+        return cls(
+            width=int(values.get("width", 0)), height=int(values.get("height", 0)),
+            fps=float(values.get("fps", 0)),
+            bitrate=(int(values["bitrate_kbps"]) * 1000 if values.get("bitrate_kbps") is not None else None),
+            codec=values.get("codec_video"),
+            audio_codec=values.get("codec_audio"), audio_channels=None,
+            color_space=values.get("color_space") or values.get("pix_fmt"),
+        )
+
+    @property
+    def short_edge(self) -> int:
+        return min(self.width, self.height)
+
+    def to_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
 class IngestedMedia:
     source_path: str
     asset_path: str
@@ -88,15 +121,19 @@ class MediaIngestionService:
         if not duplicate:
             shutil.copy2(path, asset_path)
 
+        quality = SourceQualityProfile.from_probe(media_probe)
         probe_data = asdict(media_probe)
         manifest = {
-            "schema_version": 1,
+            "schema_version": 2,
             "source_path": str(path),
             "asset_path": str(asset_path),
             "source_kind": kind,
             "sha256": digest,
             "size_bytes": second.st_size,
             "probe": probe_data,
+            "source_quality_profile": quality.to_dict(),
+            "upscaled": False,
+            "segments": [],
             "remote_write": False,
         }
         manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")

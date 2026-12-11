@@ -18,7 +18,7 @@ dependencies = [
     "uvicorn>=0.24.0",
     "pydantic>=2.5.0",
     "pydantic-settings>=2.1.0",
-    "sqlalchemy>=2.0.0",
+    "sqlalchemy[asyncio]>=2.0.0",
     "alembic>=1.13.0",
     "asyncpg>=0.29.0",
     "redis>=5.0.0",
@@ -42,11 +42,16 @@ dependencies = [
     "anthropic>=0.40.0",
     "faster-whisper>=1.0.0",
     "pillow>=10.0",
+    "httpx>=0.25.0",
 ]
 
 [project.optional-dependencies]
-studio = [
-    "playwright>=1.55.0",
+studio-ai = [
+    "google-genai>=1.0",
+    "openai>=1.50",
+]
+cutout = [
+    "rembg>=2.0",
 ]
 dev = [
     "pytest>=7.4.0",
@@ -60,8 +65,8 @@ dev = [
     "types-requests>=2.31.0",
 ]
 
-[tool.setuptools]
-packages = ["src"]
+[tool.setuptools.packages.find]
+include = ["src", "src.*"]
 
 [tool.pytest.ini_options]
 minversion = "7.0"

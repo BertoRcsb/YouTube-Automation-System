@@ -77,12 +77,13 @@ class TestGetVideoMetrics:
                 {"name": "estimatedMinutesWatched"},
                 {"name": "averageViewDuration"},
                 {"name": "averageViewPercentage"},
-                {"name": "impressions"},
-                {"name": "impressionsClickThroughRate"},
                 {"name": "subscribersGained"},
+                {"name": "likes"},
+                {"name": "comments"},
+                {"name": "shares"},
             ],
             "rows": [
-                ["vid1", 1000, 5000, 180, 0.75, 2000, 0.10, 50],
+                ["vid1", 1000, 5000, 180, 0.75, 50, 120, 14, 9],
             ],
         }
 
@@ -98,9 +99,29 @@ class TestGetVideoMetrics:
         assert result[0]["estimatedMinutesWatched"] == 5000
         assert result[0]["averageViewDuration"] == 180
         assert result[0]["averageViewPercentage"] == 0.75
-        assert result[0]["impressions"] == 2000
-        assert result[0]["impressionsClickThroughRate"] == 0.10
         assert result[0]["subscribersGained"] == 50
+        assert result[0]["likes"] == 120
+        assert result[0]["comments"] == 14
+        assert result[0]["shares"] == 9
+
+    @pytest.mark.asyncio
+    async def test_get_video_metrics_does_not_request_impression_metrics(
+        self, analytics_client
+    ):
+        """The API rejects impression identifiers for this report with HTTP 400."""
+        analytics_client._service.reports().query().execute.return_value = {
+            "columnHeaders": [{"name": "video"}, {"name": "views"}],
+            "rows": [["vid1", 10]],
+        }
+
+        await analytics_client.get_video_metrics(
+            ["vid1"], date(2026, 1, 1), date(2026, 1, 31)
+        )
+
+        requested = analytics_client._service.reports().query.call_args.kwargs["metrics"]
+        assert "impressions" not in requested
+        assert "impressionsClickThroughRate" not in requested
+        assert "averageViewPercentage" in requested
 
     @pytest.mark.asyncio
     async def test_get_video_metrics_empty_rows(self, analytics_client):

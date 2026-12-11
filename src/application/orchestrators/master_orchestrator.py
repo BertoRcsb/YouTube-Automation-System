@@ -2,15 +2,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from src.application.agents.master_agents import (
-    CompetitorIntelligenceAgent,
     ContentStrategyAgent,
-    NicheResearchAgent,
     QualityAuditor,
     SEOArchitectAgent,
-    ShortsAgent,
     StoryEditAgent,
     ThumbnailCandidateAgent,
     ThumbnailConceptAgent,
@@ -33,6 +31,10 @@ from src.application.workflow.contracts import (
     WorkflowArtifact,
     WorkflowRunRecord,
 )
+from src.application.workflow.gates import ArtifactGate
+from src.application.workflow.task_registry import task_spec_for
+from src.application.workflow.spec_compiler import WorkflowSpecCompiler
+from src.application.orchestrators.subagent_executor import SubagentExecutor
 from src.domain.enums.workflow_state import WorkflowState
 from src.infrastructure.persistence.repositories.publication_repository_impl import (
     PublicationRepositoryImpl,
@@ -78,8 +80,6 @@ class YouTubeMasterOrchestrator:
         publication_repo: PublicationRepositoryImpl | None = None,
         config: WorkflowConfig | None = None,
         video_forensics_agent: VideoForensicsAgent | None = None,
-        niche_research_agent: NicheResearchAgent | None = None,
-        competitor_agent: CompetitorIntelligenceAgent | None = None,
         content_strategy_agent: ContentStrategyAgent | None = None,
         story_edit_agent: StoryEditAgent | None = None,
         seo_agent: SEOArchitectAgent | None = None,
@@ -87,16 +87,15 @@ class YouTubeMasterOrchestrator:
         thumbnail_concept_agent: ThumbnailConceptAgent | None = None,
         thumbnail_candidate_agent: ThumbnailCandidateAgent | None = None,
         thumbnail_evaluation_agent: ThumbnailEvaluationAgent | None = None,
-        shorts_agent: ShortsAgent | None = None,
         quality_auditor: QualityAuditor | None = None,
+        artifact_gate: ArtifactGate | None = None,
+        subagent_executor: SubagentExecutor | None = None,
     ):
         self.video_repo = video_repo
         self.workflow_repo = workflow_repo
         self.publication_repo = publication_repo
         self.config = config or DEFAULT_WORKFLOW_CONFIG
         self.video_forensics_agent = video_forensics_agent or VideoForensicsAgent()
-        self.niche_research_agent = niche_research_agent or NicheResearchAgent()
-        self.competitor_agent = competitor_agent or CompetitorIntelligenceAgent()
         self.content_strategy_agent = content_strategy_agent or ContentStrategyAgent()
         self.story_edit_agent = story_edit_agent or StoryEditAgent()
         self.seo_agent = seo_agent or SEOArchitectAgent()
@@ -104,17 +103,20 @@ class YouTubeMasterOrchestrator:
         self.thumbnail_concept_agent = thumbnail_concept_agent or ThumbnailConceptAgent()
         self.thumbnail_candidate_agent = thumbnail_candidate_agent or ThumbnailCandidateAgent()
         self.thumbnail_evaluation_agent = thumbnail_evaluation_agent or ThumbnailEvaluationAgent()
-        self.shorts_agent = shorts_agent or ShortsAgent()
         self.quality_auditor = quality_auditor or QualityAuditor()
+        self.artifact_gate = artifact_gate or ArtifactGate()
+        self.subagent_executor = subagent_executor or SubagentExecutor()
 
     async def ingest(self, video_id: str) -> WorkflowRunRecord:
         video = await self._resolve_video(video_id)
+        spec_path = Path(__file__).resolve().parents[3] / "config" / "workflows" / "youtube_max_v1.yaml"
+        _, spec_hash = WorkflowSpecCompiler().compile(spec_path)
         run = WorkflowRunRecord(
             video_id=str(video.id.value),
             youtube_video_id=video.youtube_video_id,
             current_state=WorkflowState.INGESTED,
             status="ACTIVE",
-            context={"source": video.source, "title": video.title.value, "game": video.game},
+            context={"source": video.source, "title": video.title.value, "spec_hash": spec_hash},
         )
         await self.workflow_repo.upsert_run(run)
         await self.workflow_repo.append_audit_event(
@@ -157,6 +159,16 @@ class YouTubeMasterOrchestrator:
         return WorkflowExecution(run=run, artifacts=artifacts, evidences=evidences, actions=actions)
 
     async def advance(self, run: WorkflowRunRecord) -> tuple[WorkflowRunRecord, list[WorkflowArtifact], list[EvidenceRecord], str]:
+        if run.current_state == WorkflowState.RETRYING:
+            retry_state = run.context.get("retry_state")
+            if not isinstance(retry_state, str):
+                raise WorkflowGateError("Retry target is missing")
+            target = WorkflowState(retry_state)
+            validate_transition(run.current_state, target)
+            run = run.model_copy(
+                update={"current_state": target, "updated_at": datetime.now(UTC)}
+            )
+            await self.workflow_repo.upsert_run(run)
         validate_transition(run.current_state, self._next_state(run.current_state))
         current_video = await self._resolve_video(run.youtube_video_id)
         artifacts: list[WorkflowArtifact] = []
@@ -335,8 +347,20 @@ class YouTubeMasterOrchestrator:
         step_context: dict[str, Any] = {
             "run_id": run.run_id,
             "video_id": run.video_id,
-            "agent_name": "master_orchestrator",
-            "task_type": run.current_state.value.lower(),
+            "agent_name": task_spec_for(run.current_state).agent_name if run.current_state in {
+                WorkflowState.MEDIA_VALIDATED, WorkflowState.RESEARCH_COMPLETE,
+                WorkflowState.CONTENT_STRATEGY_READY, WorkflowState.EDIT_PLAN_READY,
+                WorkflowState.SEO_READY, WorkflowState.THUMBNAIL_RESEARCH_READY,
+                WorkflowState.THUMBNAIL_CONCEPTS_READY, WorkflowState.THUMBNAIL_READY,
+                WorkflowState.SHORTS_READY, WorkflowState.QUALITY_AUDIT_PASSED,
+            } else "master_orchestrator",
+            "task_type": task_spec_for(run.current_state).task_type if run.current_state in {
+                WorkflowState.MEDIA_VALIDATED, WorkflowState.RESEARCH_COMPLETE,
+                WorkflowState.CONTENT_STRATEGY_READY, WorkflowState.EDIT_PLAN_READY,
+                WorkflowState.SEO_READY, WorkflowState.THUMBNAIL_RESEARCH_READY,
+                WorkflowState.THUMBNAIL_CONCEPTS_READY, WorkflowState.THUMBNAIL_READY,
+                WorkflowState.SHORTS_READY, WorkflowState.QUALITY_AUDIT_PASSED,
+            } else run.current_state.value.lower(),
             "inputs": dict(run.context),
             "constraints": {},
             "previous_artifact_ids": previous_artifact_ids,
@@ -345,19 +369,13 @@ class YouTubeMasterOrchestrator:
         }
 
         if run.current_state == WorkflowState.MEDIA_VALIDATED:
-            output = self.video_forensics_agent.run(AgentTaskInput(**step_context), video=self._video_dict(video))
+            output = self.subagent_executor.execute(self.video_forensics_agent, AgentTaskInput(**step_context), video=self._video_dict(video))
             next_state = WorkflowState.VIDEO_ANALYZED
         elif run.current_state == WorkflowState.VIDEO_ANALYZED:
-            research = self.niche_research_agent.run(AgentTaskInput(**step_context), video=self._video_dict(video))
-            competitor = self.competitor_agent.run(AgentTaskInput(**step_context), video=self._video_dict(video))
-            await self.workflow_repo.append_artifact(research.artifact)
-            await self.workflow_repo.append_artifact(competitor.artifact)
-            await self.workflow_repo.append_audit_event(
-                run_id=run.run_id,
-                video_id=run.video_id,
-                event_type="RESEARCH_COMPLETE",
-                payload={"artifacts": [research.artifact.artifact_id, competitor.artifact.artifact_id]},
-            )
+            # NicheResearchAgent and CompetitorIntelligenceAgent have been removed.
+            # The real research implementation is in pipeline_commands._collect_research().
+            # For now, skip to RESEARCH_COMPLETE without agents (sequential is acceptable per requirements).
+            # The workflow can proceed without these stub agents' artifacts.
             updated = run.model_copy(
                 update={
                     "current_state": WorkflowState.RESEARCH_COMPLETE,
@@ -366,10 +384,16 @@ class YouTubeMasterOrchestrator:
                 }
             )
             await self.workflow_repo.upsert_run(updated)
-            return updated, [research.artifact, competitor.artifact], [], "research"
+            await self.workflow_repo.append_audit_event(
+                run_id=run.run_id,
+                video_id=run.video_id,
+                event_type="RESEARCH_COMPLETE",
+                payload={"reason": "skipped stub agents; use pipeline._collect_research for real research"},
+            )
+            return updated, [], [], "research"
         elif run.current_state == WorkflowState.RESEARCH_COMPLETE:
             research_payload = self._select_artifact_payload(await self.workflow_repo.list_artifacts(run.run_id), "RESEARCH_REPORT")
-            output = self.content_strategy_agent.run(
+            output = self.subagent_executor.execute(self.content_strategy_agent,
                 AgentTaskInput(**step_context),
                 video=self._video_dict(video),
                 research=research_payload,
@@ -378,7 +402,7 @@ class YouTubeMasterOrchestrator:
         elif run.current_state == WorkflowState.CONTENT_STRATEGY_READY:
             strategy = self._select_artifact_payload(await self.workflow_repo.list_artifacts(run.run_id), "CONTENT_STRATEGY")
             video_map = self._select_artifact_payload(await self.workflow_repo.list_artifacts(run.run_id), "VIDEO_MAP")
-            output = self.story_edit_agent.run(
+            output = self.subagent_executor.execute(self.story_edit_agent,
                 AgentTaskInput(**step_context),
                 video_map=video_map,
                 strategy=strategy,
@@ -386,7 +410,7 @@ class YouTubeMasterOrchestrator:
             next_state = WorkflowState.EDIT_PLAN_READY
         elif run.current_state == WorkflowState.EDIT_PLAN_READY:
             strategy = self._select_artifact_payload(await self.workflow_repo.list_artifacts(run.run_id), "CONTENT_STRATEGY")
-            output = self.seo_agent.run(
+            output = self.subagent_executor.execute(self.seo_agent,
                 AgentTaskInput(**step_context),
                 video=self._video_dict(video),
                 strategy=strategy,
@@ -394,7 +418,7 @@ class YouTubeMasterOrchestrator:
             next_state = WorkflowState.SEO_READY
         elif run.current_state == WorkflowState.SEO_READY:
             research_payload = self._select_artifact_payload(await self.workflow_repo.list_artifacts(run.run_id), "RESEARCH_REPORT")
-            output = self.thumbnail_research_agent.run(
+            output = self.subagent_executor.execute(self.thumbnail_research_agent,
                 AgentTaskInput(**step_context),
                 video=self._video_dict(video),
                 research=research_payload,
@@ -402,7 +426,7 @@ class YouTubeMasterOrchestrator:
             next_state = WorkflowState.THUMBNAIL_RESEARCH_READY
         elif run.current_state == WorkflowState.THUMBNAIL_RESEARCH_READY:
             research_payload = self._select_artifact_payload(await self.workflow_repo.list_artifacts(run.run_id), "THUMBNAIL_RESEARCH")
-            output = self.thumbnail_concept_agent.run(
+            output = self.subagent_executor.execute(self.thumbnail_concept_agent,
                 AgentTaskInput(**step_context),
                 video=self._video_dict(video),
                 research=research_payload,
@@ -410,7 +434,7 @@ class YouTubeMasterOrchestrator:
             next_state = WorkflowState.THUMBNAIL_CONCEPTS_READY
         elif run.current_state == WorkflowState.THUMBNAIL_CONCEPTS_READY:
             concepts = self._select_artifact_payload(await self.workflow_repo.list_artifacts(run.run_id), "THUMBNAIL_CONCEPTS")
-            output = self.thumbnail_candidate_agent.run(
+            output = self.subagent_executor.execute(self.thumbnail_candidate_agent,
                 AgentTaskInput(**step_context),
                 concepts=concepts,
             )
@@ -418,24 +442,68 @@ class YouTubeMasterOrchestrator:
         elif run.current_state == WorkflowState.THUMBNAIL_READY:
             candidate = self._select_artifact_payload(await self.workflow_repo.list_artifacts(run.run_id), "THUMBNAIL_CANDIDATES")
             title = self._extract_title_from_seo(self._select_artifact_payload(await self.workflow_repo.list_artifacts(run.run_id), "SEO_PLAN")) or video.title.value
-            output = self.thumbnail_evaluation_agent.run(
+            output = self.subagent_executor.execute(self.thumbnail_evaluation_agent,
                 AgentTaskInput(**step_context),
                 candidate=candidate,
                 title=title,
             )
             next_state = WorkflowState.SHORTS_READY
         elif run.current_state == WorkflowState.SHORTS_READY:
-            edit_plan = self._select_artifact_payload(await self.workflow_repo.list_artifacts(run.run_id), "EDIT_PLAN")
-            output = self.shorts_agent.run(AgentTaskInput(**step_context), edit_plan=edit_plan)
-            next_state = WorkflowState.QUALITY_AUDIT_PASSED
+            # ShortsAgent has been removed. The live-shorts pipeline is the real implementation.
+            # Skip to QUALITY_AUDIT_PASSED without the stub agent.
+            updated = run.model_copy(
+                update={
+                    "current_state": WorkflowState.QUALITY_AUDIT_PASSED,
+                    "state_version": run.state_version + 1,
+                    "updated_at": datetime.now(UTC),
+                }
+            )
+            await self.workflow_repo.upsert_run(updated)
+            return updated, [], [], "shorts"
         elif run.current_state == WorkflowState.QUALITY_AUDIT_PASSED:
             artifacts = [artifact.model_dump(mode="json") for artifact in await self.workflow_repo.list_artifacts(run.run_id)]
-            output = self.quality_auditor.run(AgentTaskInput(**step_context), artifacts=artifacts)
+            output = self.subagent_executor.execute(self.quality_auditor, AgentTaskInput(**step_context), artifacts=artifacts)
             next_state = WorkflowState.AWAITING_HUMAN_APPROVAL
         else:
             raise InvalidStateTransition(f"Unhandled state {run.current_state.value}")
 
         artifact = output.artifact
+        await self.workflow_repo.append_agent_run(AgentTaskInput(**step_context), output.result)
+        decision = self.artifact_gate.evaluate(artifact, output.result, next_state.value)
+        if not decision.passed:
+            retry_count = run.attempt
+            if retry_count >= self.config.default_retry_count:
+                blocked = run.model_copy(
+                    update={
+                        "current_state": WorkflowState.BLOCKED,
+                        "status": "BLOCKED",
+                        "blocking_reason": "; ".join(decision.reasons),
+                        "state_version": run.state_version + 1,
+                        "updated_at": datetime.now(UTC),
+                    }
+                )
+                await self.workflow_repo.upsert_run(blocked)
+                await self.workflow_repo.append_audit_event(
+                    run_id=run.run_id, video_id=run.video_id, event_type="GATE_BLOCKED",
+                    payload={"state": next_state.value, "reasons": list(decision.reasons)},
+                )
+                return blocked, [], [], "gate_blocked"
+            retry = run.model_copy(
+                update={
+                    "current_state": WorkflowState.RETRYING,
+                    "attempt": retry_count + 1,
+                    "state_version": run.state_version + 1,
+                    "updated_at": datetime.now(UTC),
+                    "last_error": "; ".join(decision.reasons),
+                    "context": {**run.context, "retry_state": run.current_state.value},
+                }
+            )
+            await self.workflow_repo.upsert_run(retry)
+            await self.workflow_repo.append_audit_event(
+                run_id=run.run_id, video_id=run.video_id, event_type="GATE_REJECTED",
+                payload={"state": next_state.value, "reasons": list(decision.reasons), "attempt": retry.attempt},
+            )
+            return retry, [], [], "gate_retry"
         await self.workflow_repo.append_artifact(artifact)
         await self.workflow_repo.append_audit_event(
             run_id=run.run_id,
@@ -488,21 +556,28 @@ class YouTubeMasterOrchestrator:
 
     @staticmethod
     def _next_state(state: WorkflowState) -> WorkflowState:
-        order = {
+        """Derive next state from TASK_REGISTRY to ensure single source of truth.
+
+        Two states are not in TASK_REGISTRY and use explicit fallback:
+        - INGESTED -> MEDIA_VALIDATED (handled as special case in advance())
+        - VIDEO_ANALYZED -> RESEARCH_COMPLETE (handled in advance() parallel execution)
+        """
+        # Fallback transitions not in TASK_REGISTRY (determined by manual inspection
+        # of advance() implementation)
+        _fallback_transitions = {
             WorkflowState.INGESTED: WorkflowState.MEDIA_VALIDATED,
-            WorkflowState.MEDIA_VALIDATED: WorkflowState.VIDEO_ANALYZED,
             WorkflowState.VIDEO_ANALYZED: WorkflowState.RESEARCH_COMPLETE,
-            WorkflowState.RESEARCH_COMPLETE: WorkflowState.CONTENT_STRATEGY_READY,
-            WorkflowState.CONTENT_STRATEGY_READY: WorkflowState.EDIT_PLAN_READY,
-            WorkflowState.EDIT_PLAN_READY: WorkflowState.SEO_READY,
-            WorkflowState.SEO_READY: WorkflowState.THUMBNAIL_RESEARCH_READY,
-            WorkflowState.THUMBNAIL_RESEARCH_READY: WorkflowState.THUMBNAIL_CONCEPTS_READY,
-            WorkflowState.THUMBNAIL_CONCEPTS_READY: WorkflowState.THUMBNAIL_READY,
-            WorkflowState.THUMBNAIL_READY: WorkflowState.SHORTS_READY,
-            WorkflowState.SHORTS_READY: WorkflowState.QUALITY_AUDIT_PASSED,
-            WorkflowState.QUALITY_AUDIT_PASSED: WorkflowState.AWAITING_HUMAN_APPROVAL,
         }
-        return order.get(state, state)
+
+        # Primary: derive from TASK_REGISTRY if state exists
+        if state in _fallback_transitions:
+            return _fallback_transitions[state]
+
+        try:
+            return task_spec_for(state).next_state
+        except ValueError:
+            # Unknown state (e.g., terminal states like BLOCKED, FAILED, LEARNED)
+            return state
 
     @staticmethod
     def _select_artifact_payload(artifacts: list[WorkflowArtifact], artifact_type: str) -> dict[str, Any]:

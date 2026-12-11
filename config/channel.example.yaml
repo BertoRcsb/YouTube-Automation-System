@@ -1,0 +1,32 @@
+# Perfil do seu canal (spec 016).
+# O comando `configurar` copia este arquivo para config/channel.yaml e preenche
+# com as suas respostas. config/channel.yaml é só seu e nunca vai para o Git.
+
+canal:
+  nome: "Meu Canal"            # nome que aparece nas descrições e na assinatura da capa
+  comunidade: ""               # opcional: clã, grupo ou servidor (ex.: "Esquadrão Alfa")
+  apresentador: ""             # opcional: como você se apresenta no chat (ex.: "Léo")
+  handle: ""                   # opcional: @do canal, sem a URL
+  id: ""                       # preenchido sozinho pelo `configurar` (começa com UC...)
+
+live:
+  plataforma: PC               # PC, PS5, PS4 ou Xbox
+  jogo: "Arma Reforger"
+  fuso: "America/Sao_Paulo"
+
+pos_live:
+  # O que `live finalizada` prepara e agenda sozinho: shorts, cuts (cortes) e gameplay.
+  formatos: [shorts, cuts, gameplay]
+  shorts_por_live: 1
+
+thumbnail:
+  # prompt_epico   -> o sistema escreve o prompt da capa; você cola no ChatGPT/Gemini
+  # imagem_propria -> o prompt usa o seu desenho/arte (caminho abaixo) como base
+  # fixa           -> a mesma capa todo dia (caminho abaixo)
+  # ia_automatica  -> gera a imagem pela API (exige chave Gemini ou OpenAI)
+  modo: prompt_epico
+  imagem_propria: ""           # ex.: assets/minha_thumbnail/meu_desenho.png
+  capa_fixa: ""                # ex.: assets/minha_thumbnail/capa.png
+
+redes:
+  instagram: false             # true só se você configurou o app da Meta (opcional)

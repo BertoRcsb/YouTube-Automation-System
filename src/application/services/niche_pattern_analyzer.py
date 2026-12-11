@@ -15,6 +15,7 @@ deterministic tests without datetime mocking.
 from __future__ import annotations
 
 import json
+import hashlib
 import statistics
 from datetime import datetime, timezone
 from pathlib import Path
@@ -59,6 +60,9 @@ def analyze(snapshots: list[dict], videos: list[dict]) -> dict:
     ctr_by_title_length: dict[str, float | None] = {}
     title_length_buckets: dict[str, list[float]] = {"short": [], "medium": [], "long": []}
 
+    def observed_number(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
     for snap, video in pairs:
         title_len = len(video.get("title", ""))
         if title_len <= 40:
@@ -67,7 +71,9 @@ def analyze(snapshots: list[dict], videos: list[dict]) -> dict:
             bucket = "medium"
         else:
             bucket = "long"
-        title_length_buckets[bucket].append(snap.get("ctr", 0.0))
+        ctr = snap.get("ctr")
+        if observed_number(ctr):
+            title_length_buckets[bucket].append(float(ctr))
 
     for bucket, ctrs in title_length_buckets.items():
         if ctrs:
@@ -81,7 +87,9 @@ def analyze(snapshots: list[dict], videos: list[dict]) -> dict:
         title = video.get("title", "")
         has_digit = any(c.isdigit() for c in title)
         bucket = "true" if has_digit else "false"
-        has_number_buckets[bucket].append(snap.get("ctr", 0.0))
+        ctr = snap.get("ctr")
+        if observed_number(ctr):
+            has_number_buckets[bucket].append(float(ctr))
 
     for bucket, ctrs in has_number_buckets.items():
         if ctrs:
@@ -105,23 +113,23 @@ def analyze(snapshots: list[dict], videos: list[dict]) -> dict:
             bucket = "8_to_20min"
         else:
             bucket = "over_20min"
-        duration_buckets[bucket].append(snap.get("avg_view_pct", 0.0))
+        avg_view_pct = snap.get("avg_view_pct")
+        if observed_number(avg_view_pct):
+            duration_buckets[bucket].append(float(avg_view_pct))
 
     for bucket, avg_view_pcts in duration_buckets.items():
         if avg_view_pcts:
             avg_view_pct_by_duration[bucket] = round(statistics.mean(avg_view_pcts), 2)
 
     # Calculate top_tags: find median CTR, then top 10 tags from high-CTR videos
-    all_ctrs = [snap.get("ctr", 0.0) for snap, _ in pairs]
-    if not all_ctrs:
-        median_ctr = 0.0
-    else:
-        median_ctr = statistics.median(all_ctrs)
+    all_ctrs = [float(snap["ctr"]) for snap, _ in pairs if observed_number(snap.get("ctr"))]
+    median_ctr = statistics.median(all_ctrs) if all_ctrs else None
 
     # Collect tags from videos with CTR >= median
     tag_counts: dict[str, int] = {}
     for snap, video in pairs:
-        if snap.get("ctr", 0.0) >= median_ctr:
+        ctr = snap.get("ctr")
+        if median_ctr is not None and observed_number(ctr) and ctr >= median_ctr:
             tags = video.get("tags", [])
             for tag in tags:
                 tag_counts[tag] = tag_counts.get(tag, 0) + 1
@@ -137,6 +145,12 @@ def analyze(snapshots: list[dict], videos: list[dict]) -> dict:
         "status": "OK",
         "sample_size": sample_size,
         "generated_at": None,
+        "evidence_ids": sorted({
+            hashlib.sha256(
+                f"youtube-analytics:{snap.get('video_id')}:{snap.get('period_start')}:{snap.get('period_end')}".encode()
+            ).hexdigest()
+            for snap in snapshots if snap.get("video_id")
+        }),
         "ctr_by_title_length": ctr_by_title_length,
         "ctr_by_title_has_number": ctr_by_title_has_number,
         "avg_view_pct_by_duration": avg_view_pct_by_duration,
@@ -163,7 +177,34 @@ def save_learned_patterns(result: dict, storage_path: str = "./storage") -> None
     knowledge_dir = storage / "knowledge"
     knowledge_dir.mkdir(parents=True, exist_ok=True)
 
-    # Write to learned_patterns.json
+    # Keep the legacy knowledge artifact and the named SEO/packaging ledger in
+    # sync. Both contain the analyzer's established result shape; no metrics
+    # are transformed or inferred here.
     output_file = knowledge_dir / "learned_patterns.json"
     with open(output_file, "w", encoding="utf-8") as f:
-        json.dump(result_with_timestamp, f, indent=2)
+        json.dump(result_with_timestamp, f, indent=2, ensure_ascii=False)
+
+    from src.application.services.learning.ledger_store import load_ledger, save_ledger, record_observation
+
+    learning_dir = storage / "learning"
+    prior = load_ledger("seo_packaging", base_dir=learning_dir)
+    # Keep the established top-level shape consumed by KnowledgeBase and retain
+    # the evidence observations appended by prior analyses.
+    result_with_timestamp["observations"] = prior.get("observations", {})
+    save_ledger("seo_packaging", result_with_timestamp, base_dir=learning_dir)
+    evidence_ids = result_with_timestamp.get("evidence_ids") or []
+    if evidence_ids:
+        aggregate_id = hashlib.sha256(
+            ("seo-packaging:" + ":".join(sorted(evidence_ids))).encode()
+        ).hexdigest()
+        for group in ("ctr_by_title_length", "ctr_by_title_has_number", "avg_view_pct_by_duration"):
+            values = result_with_timestamp.get(group, {})
+            for bucket, value in values.items():
+                record_observation(
+                    "seo_packaging", f"{group}:{bucket}", value=value,
+                    source="youtube_analytics_aggregate", evidence_id=f"{aggregate_id}:{group}:{bucket}",
+                    observed_at=result_with_timestamp["generated_at"],
+                    dimensions={"bucket": bucket, "sample_size": result_with_timestamp.get("sample_size"),
+                                "source_evidence_ids": evidence_ids},
+                    base_dir=learning_dir,
+                )

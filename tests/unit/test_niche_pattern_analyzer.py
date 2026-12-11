@@ -201,6 +201,26 @@ class TestAnalyzeIgnoresMissingDuration:
         assert result["avg_view_pct_by_duration"]["over_20min"] == 55.0
 
 
+def test_unavailable_metrics_are_excluded_instead_of_counted_as_zero():
+    snapshots = [
+        {"video_id": f"v{i}", "ctr": 0.10 if i < 5 else None,
+         "avg_view_pct": 50.0 if i < 5 else None}
+        for i in range(6)
+    ]
+    videos = [
+        {"video_id": f"v{i}", "title": "Gaming title", "tags": [f"tag{i}"],
+         "duration_seconds": 600}
+        for i in range(6)
+    ]
+
+    result = analyze(snapshots, videos)
+
+    assert result["ctr_by_title_length"] == {"short": 0.1}
+    assert result["ctr_by_title_has_number"] == {"false": 0.1}
+    assert result["avg_view_pct_by_duration"] == {"8_to_20min": 50.0}
+    assert {item["tag"] for item in result["top_tags"]} == {f"tag{i}" for i in range(5)}
+
+
 class TestSaveLearnedPatterns:
     """Test persistence of patterns to storage."""
 

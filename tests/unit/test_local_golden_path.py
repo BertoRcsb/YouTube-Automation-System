@@ -72,14 +72,19 @@ def test_quality_gate_requires_review_artifacts(tmp_path, monkeypatch):
     thumb.write_bytes(b"thumb")
     store.put("rendered_file", str(final))
     store.put("render_probe", {"has_audio": True, "height": 1080})
-    store.put("source_probe", {"height": 1080})
+    store.put("source_probe", {"height": 1080, "duration_seconds": 60})
     store.put("final_title", "Arma Reforger: combate intenso")
     store.put("final_description", "Descricao baseada em evidencias reais")
     store.put("final_tags", ["arma reforger"])
     store.put("thumbnail_winner", str(thumb))
     store.put("edit_decisions", [{"decision": "KEEP"}])
+    store.put("publication_score_breakdown", {"passes": True})
+    store.put("package_pair_audit", {"pass": True, "score": 95})
+    store.put("timeline_map", {"mappings": [{"start_ms": 0, "end_ms": 60000}]})
 
-    assert _quality_gate(store) == []
+    hard_problems, soft_warnings = _quality_gate(store)
+    assert hard_problems == []
+    assert soft_warnings == []
 
 
 def test_quality_gate_blocks_missing_thumbnail(tmp_path, monkeypatch):
@@ -95,4 +100,33 @@ def test_quality_gate_blocks_missing_thumbnail(tmp_path, monkeypatch):
     store.put("final_tags", ["arma reforger"])
     store.put("edit_decisions", [{"decision": "KEEP"}])
 
-    assert "THUMBNAIL_MISSING" in _quality_gate(store)
+    hard_problems, soft_warnings = _quality_gate(store)
+    assert "THUMBNAIL_MISSING" in hard_problems
+
+
+def test_quality_gate_demotes_score_gates_to_warnings(tmp_path, monkeypatch):
+    """Score gates below 90 are recorded as warnings, not hard blockers."""
+    monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
+    store = PipelineRunStore("quality-score-warning")
+    final = tmp_path / "final.mp4"
+    thumb = tmp_path / "thumb.jpg"
+    final.write_bytes(b"video")
+    thumb.write_bytes(b"thumb")
+    store.put("rendered_file", str(final))
+    store.put("render_probe", {"has_audio": True, "height": 1080})
+    store.put("source_probe", {"height": 1080, "duration_seconds": 60})
+    store.put("final_title", "Arma Reforger: combate")
+    store.put("final_description", "Descricao baseada em evidencias")
+    store.put("final_tags", ["arma reforger"])
+    store.put("thumbnail_winner", str(thumb))
+    store.put("edit_decisions", [{"decision": "KEEP"}])
+    # Score below 90: should become a warning, not a blocker
+    store.put("publication_score_breakdown", {"passes": False, "score": 85})
+    store.put("package_pair_audit", {"pass": False, "score": 85})
+    store.put("timeline_map", {"mappings": [{"start_ms": 0, "end_ms": 60000}]})
+    store.state["optimization_level"] = "MAX"
+
+    hard_problems, soft_warnings = _quality_gate(store)
+    assert hard_problems == []
+    assert "PUBLICATION_SCORE_BELOW_90_OR_COMPONENT_MISSING" in soft_warnings
+    assert "TITLE_THUMBNAIL_PAIR_BELOW_90" in soft_warnings
