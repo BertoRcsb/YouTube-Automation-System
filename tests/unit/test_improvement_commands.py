@@ -1506,3 +1506,129 @@ def test_cli_opcoes_de_variar_texto_recusadas_em_outra_ordem(cli_env):
     out = CliRunner().invoke(daily_commands.daily, ["status", "--evento", "COMBAT"])
     assert out.exit_code != 0
     assert "Use --evento, --descricao e --tipo somente com `variar texto`" in out.output
+
+
+# --- preparar capas: IA de texto do letreiro do estudo (spec 018, T32) --------------
+
+
+def _patch_cover_prepare_env(monkeypatch, fake_prepare):
+    async def no_providers(self):
+        return []
+
+    monkeypatch.setattr(
+        "src.infrastructure.ai.registry.ProviderRegistry.image_providers", no_providers
+    )
+    monkeypatch.setattr("src.infrastructure.secrets.get_secret_provider", lambda: None)
+    monkeypatch.setattr(
+        improvement_commands,
+        "load_channel_profile",
+        lambda: SimpleNamespace(platform="PS5", game="Arma Reforger"),
+    )
+    monkeypatch.setattr("src.application.services.daily_cover_flow.prepare_covers", fake_prepare)
+
+
+def test_cover_prepare_estudo_passa_a_ia_de_texto_da_fabrica(tmp_path, monkeypatch):
+    storage = tmp_path / "storage"
+    _write_covers(storage, {"VID00000001": {"format": "live", "style": "manual_out30"}})
+    calls = {}
+
+    async def fake_prepare(storage_arg, **kwargs):
+        calls.update(kwargs)
+        return {"status": "FALHOU", "pacotes": [], "falhas": []}
+
+    _patch_cover_prepare_env(monkeypatch, fake_prepare)
+    llm_sentinela = object()
+
+    async def fabrica():
+        return llm_sentinela
+
+    monkeypatch.setattr(improvement_commands, "TEXT_VARIANTS_LLM_FACTORY", fabrica)
+
+    cover_prepare(storage, CHANNEL, None, video_ids=["VID00000001"], style="estudo_018")
+
+    assert calls["text_llm"] is llm_sentinela
+    assert calls["style"] == "estudo_018"
+
+
+def test_cover_prepare_estudo_segue_sem_ia_se_a_fabrica_falhar(tmp_path, monkeypatch):
+    storage = tmp_path / "storage"
+    _write_covers(storage, {"VID00000001": {"format": "live", "style": "manual_out30"}})
+    calls = {}
+
+    async def fake_prepare(storage_arg, **kwargs):
+        calls.update(kwargs)
+        return {"status": "FALHOU", "pacotes": [], "falhas": []}
+
+    _patch_cover_prepare_env(monkeypatch, fake_prepare)
+
+    async def fabrica_quebrada():
+        raise RuntimeError("chave ausente")
+
+    monkeypatch.setattr(improvement_commands, "TEXT_VARIANTS_LLM_FACTORY", fabrica_quebrada)
+
+    result = cover_prepare(storage, CHANNEL, None, video_ids=["VID00000001"], style="estudo_018")
+
+    assert calls["text_llm"] is None
+    assert result["status"] == "FALHOU"
+
+
+def test_cover_prepare_sem_estilo_nao_chama_a_fabrica_de_texto(tmp_path, monkeypatch):
+    storage = tmp_path / "storage"
+    _write_covers(storage, {"VID00000001": {"format": "live", "style": "manual_out30"}})
+    calls = {}
+
+    async def fake_prepare(storage_arg, **kwargs):
+        calls.update(kwargs)
+        return {"status": "FALHOU", "pacotes": [], "falhas": []}
+
+    _patch_cover_prepare_env(monkeypatch, fake_prepare)
+
+    async def fabrica_nao_pode_ser_chamada():
+        raise AssertionError("estilo antigo não deve pedir IA de texto")
+
+    monkeypatch.setattr(improvement_commands, "TEXT_VARIANTS_LLM_FACTORY", fabrica_nao_pode_ser_chamada)
+
+    cover_prepare(storage, CHANNEL, None, video_ids=["VID00000001"])
+
+    assert calls["text_llm"] is None
+    assert "style" in calls
+
+
+# --- T30: `variar texto --tipo titulo_longo` ----------------------------------------
+
+
+def test_cli_tipo_titulo_longo_repassa_o_tipo(cli_env, monkeypatch):
+    from click.testing import CliRunner
+
+    received: list[tuple[str, dict]] = []
+
+    def fake_run(action, **kwargs):
+        received.append((action, kwargs))
+        return {"ok": True}
+
+    monkeypatch.setattr(improvement_commands, "run", fake_run)
+    out = CliRunner().invoke(
+        daily_commands.daily,
+        [
+            "variar texto", "--evento", "COMBAT", "--descricao", "travessia da ponte sob fogo",
+            "--tipo", "titulo_longo",
+        ],
+    )
+
+    assert out.exit_code == 0, out.output
+    action, kwargs = received[0]
+    assert action == "text_variants"
+    assert kwargs["tipo_texto"] == "titulo_longo"
+
+
+def test_variar_texto_titulo_longo_usa_o_llm(cli_env, monkeypatch, perfil_arma):
+    llm = _FakeTextLLM(["A travessia da ponte que quase acabou mal"])
+    monkeypatch.setattr(improvement_commands, "TEXT_VARIANTS_LLM_FACTORY", _factory_de(llm))
+
+    result = improvement_commands.text_variants(
+        cli_env, evento="COMBAT", descricao="travessia da ponte sob fogo", tipo="titulo_longo"
+    )
+
+    assert result["tipo"] == "titulo_longo"
+    assert result["status"] == "OK" and result["fonte"] == "llm"
+    assert result["escolhido"] == "A travessia da ponte que quase acabou mal"

@@ -1399,3 +1399,186 @@ async def test_prepare_covers_erro_de_geracao_continua_falhou(tmp_path: Path):
     )
 
     assert result["status"] == "FALHOU"
+
+
+# --- letreiro do estilo estudo_018 sem "as duas palavras mais longas" (spec 018, T32) --------
+
+
+class _FakeTextLLM:
+    """IA de texto falsa: devolve as variantes dadas (ou levanta) e guarda os prompts."""
+
+    def __init__(self, variantes: list[str] | None = None, error: Exception | None = None):
+        self.variantes = variantes or []
+        self.error = error
+        self.prompts: list[str] = []
+
+    async def generate(self, prompt, *, metadata=None):
+        self.prompts.append(prompt)
+        if self.error is not None:
+            raise self.error
+        return {"json": {"variantes": self.variantes}}
+
+
+_TITULO_SEM_TABELA = "Arma Reforger: Operação Relâmpago PS5"
+
+
+def test_owner_letreiros_do_arquivo_real_passam_no_check_natural():
+    from src.application.services import natural_text
+
+    letreiros = flow_module.owner_letreiros()
+
+    assert letreiros == {
+        "IIlNAPaNtqA": "MILSIM DE VERDADE",
+        "THgi8Bw-tHI": "MILSIM NO CONSOLE",
+        "FJLg3XSqW9Y": "REALISMO COM MODS",
+        "BSbaTt_8j3Y": "SOB ATAQUE NO TORREÃO",
+    }
+    for texto in letreiros.values():
+        assert natural_text.check_natural(texto, "capa") == [], texto
+
+
+def test_owner_letreiros_arquivo_ausente_devolve_vazio(tmp_path: Path):
+    assert flow_module.owner_letreiros(tmp_path / "nao_existe.yaml") == {}
+
+
+async def test_estudo_letreiro_arquivo_do_dono_vence_tabela_e_ia(tmp_path: Path):
+    llm = _FakeTextLLM(["SEGURA ESSA POSIÇÃO!"])
+
+    texto = await flow_module.estudo_letreiro(
+        "v1",
+        "Arma Reforger: tanques na vila",
+        "Arma Reforger",
+        text_llm=llm,
+        letreiros={"v1": "MILSIM DE VERDADE"},
+    )
+
+    assert texto == "MILSIM DE VERDADE"
+    assert llm.prompts == []
+
+
+async def test_estudo_letreiro_tabela_vem_antes_da_ia():
+    llm = _FakeTextLLM(["SEGURA ESSA POSIÇÃO!"])
+
+    texto = await flow_module.estudo_letreiro(
+        "v1", "Arma Reforger: tanques na vila", "Arma Reforger", text_llm=llm, letreiros={}
+    )
+
+    assert texto == "BLINDADO"
+    assert llm.prompts == []
+
+
+async def test_estudo_letreiro_sem_tabela_usa_a_ia_com_capa():
+    llm = _FakeTextLLM(["Segura essa posição!", "Não esperava essa."])
+
+    texto = await flow_module.estudo_letreiro(
+        "v1", _TITULO_SEM_TABELA, "Arma Reforger", text_llm=llm, letreiros={}
+    )
+
+    assert texto == "SEGURA ESSA POSIÇÃO!"
+    assert len(llm.prompts) == 1
+
+
+async def test_estudo_letreiro_ia_falha_cai_no_banco_sem_vazar_erro_nem_palavras_longas():
+    from src.application.services import natural_text
+
+    llm = _FakeTextLLM(error=RuntimeError("segredo-do-provedor"))
+
+    texto = await flow_module.estudo_letreiro(
+        "v1", _TITULO_SEM_TABELA, "Arma Reforger", text_llm=llm, letreiros={}
+    )
+
+    frases_do_banco = {f.upper() for frases in natural_text.HUMAN_BANK.values() for f in frases}
+    assert texto in frases_do_banco
+    assert texto != "OPERAÇÃO RELÂMPAGO"
+    assert "segredo" not in texto
+
+
+async def test_estudo_letreiro_sem_ia_e_sem_tabela_vai_ao_banco():
+    from src.application.services import natural_text
+
+    texto = await flow_module.estudo_letreiro(
+        "v1", _TITULO_SEM_TABELA, "Arma Reforger", text_llm=None, letreiros={}
+    )
+
+    frases_do_banco = {f.upper() for frases in natural_text.HUMAN_BANK.values() for f in frases}
+    assert texto in frases_do_banco
+    assert texto != "OPERAÇÃO RELÂMPAGO"
+
+
+def test_short_headline_sem_fallback_devolve_none_mas_o_padrao_nao_muda():
+    short = flow_module.short_headline
+    assert short(_TITULO_SEM_TABELA, "Arma Reforger", longest_fallback=False) is None
+    assert short(_TITULO_SEM_TABELA, "Arma Reforger") == "OPERAÇÃO RELÂMPAGO"
+    assert short("Arma Reforger: Operação Relâmpago?", "Arma Reforger", longest_fallback=False) == (
+        "OPERAÇÃO RELÂMPAGO?"
+    )
+
+
+async def test_prepare_covers_estudo_letreiro_do_dono_no_pacote(tmp_path: Path):
+    _inbox_video(tmp_path, "IIlNAPaNtqA", _png(10, (1600, 900)))
+    llm = _FakeTextLLM(["SEGURA ESSA POSIÇÃO!"])
+
+    result = await prepare_covers(
+        tmp_path,
+        audit_doc=_audit_doc(("IIlNAPaNtqA", _row("IIlNAPaNtqA", views=5))),
+        videos_by_id={"IIlNAPaNtqA": _video_meta("IIlNAPaNtqA", title=_TITULO_SEM_TABELA)},
+        providers=[],
+        fetch_cover=lambda video: _png(5),
+        channel_id="UC",
+        out_dir=tmp_path / "pk",
+        video_ids=["IIlNAPaNtqA"],
+        style="estudo_018",
+        text_llm=llm,
+    )
+
+    assert result["status"] == "PREPARADO", result
+    context = json.loads((tmp_path / "pk" / "IIlNAPaNtqA" / "inbox.json").read_text(encoding="utf-8"))
+    assert context["copy"]["linha2"] == "MILSIM DE VERDADE"
+    assert llm.prompts == []
+
+
+async def test_prepare_covers_estudo_sem_tabela_usa_ia_passada(tmp_path: Path):
+    _inbox_video(tmp_path, "v1", _png(10, (1600, 900)))
+    llm = _FakeTextLLM(["SEGURA ESSA POSIÇÃO!"])
+
+    result = await prepare_covers(
+        tmp_path,
+        audit_doc=_audit_doc(("v1", _row("v1", views=5))),
+        videos_by_id={"v1": _video_meta("v1", title=_TITULO_SEM_TABELA)},
+        providers=[],
+        fetch_cover=lambda video: _png(5),
+        channel_id="UC",
+        out_dir=tmp_path / "pk",
+        video_ids=["v1"],
+        style="estudo_018",
+        text_llm=llm,
+    )
+
+    assert result["status"] == "PREPARADO", result
+    context = json.loads((tmp_path / "pk" / "v1" / "inbox.json").read_text(encoding="utf-8"))
+    assert context["copy"]["linha2"] == "SEGURA ESSA POSIÇÃO!"
+    assert context["copy"]["linha1"] == ""
+    assert len(llm.prompts) == 1
+
+
+async def test_prepare_covers_estilo_antigo_ignora_o_letreiro_novo(tmp_path: Path):
+    """Sem style, nada do estudo muda: a IA passada não é chamada."""
+    _inbox_video(tmp_path, "v1", _png(10, (1600, 900)))
+    llm = _FakeTextLLM(["SEGURA ESSA POSIÇÃO!"])
+
+    result = await prepare_covers(
+        tmp_path,
+        audit_doc=_audit_doc(("v1", _row("v1", views=5))),
+        videos_by_id={"v1": _video_meta("v1", title=_TITULO_SEM_TABELA)},
+        providers=[],
+        fetch_cover=lambda video: _png(5),
+        channel_id="UC",
+        out_dir=tmp_path / "pk",
+        video_ids=["v1"],
+        text_llm=llm,
+    )
+
+    assert result["status"] == "PREPARADO", result
+    assert llm.prompts == []
+    body = json.loads(Path(result["pacotes"][0]["package_path"]).read_text(encoding="utf-8"))
+    assert "pattern_id" not in body

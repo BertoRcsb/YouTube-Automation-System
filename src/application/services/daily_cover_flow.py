@@ -25,9 +25,15 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import yaml
 from PIL import Image
 
-from src.application.services import daily_art, daily_epic_prompt, daily_thumbnail_ledger
+from src.application.services import (
+    daily_art,
+    daily_epic_prompt,
+    daily_thumbnail_ledger,
+    natural_text,
+)
 from src.application.services.channel_profile import load_channel_profile
 from src.application.services.daily_cover_audit import STYLE_VERSION, CoverAudit
 from src.application.services.daily_media_limits import SHORT_MAX
@@ -353,12 +359,14 @@ FATO_LETREIRO: tuple[tuple[tuple[str, ...], str], ...] = (
 SHORT_HEADLINE_WORDS = 3
 
 
-def short_headline(title: str, game: str) -> str | None:
+def short_headline(title: str, game: str, *, longest_fallback: bool = True) -> str | None:
     """Letreiro de 1 a 3 palavras em maiúsculas, tirado do título; ``None`` se não houver.
 
     Ordem: papel (SNIPER, PILOTO, HELICÓPTERO, BLINDADO), lugar (AMAZÔNIA, TEXAS...), a pergunta
     curta do título (últimas palavras do trecho que termina em "?") e, por fim, as duas
     palavras mais longas do primeiro trecho útil, sem o jogo e sem a plataforma.
+    ``longest_fallback=False`` (spec 018, T32) corta esse último recurso: sem papel, lugar,
+    fato ou pergunta, devolve ``None``.
     """
     text = str(title or "")
     words = set(re.sub(r"[^a-z0-9]+", " ", _plain(text)).split())
@@ -376,6 +384,8 @@ def short_headline(title: str, game: str) -> str | None:
         asked = _clean_words(segment, game)[-SHORT_HEADLINE_WORDS:]
         if asked:
             return " ".join(word.upper() for word in asked) + "?"
+    if not longest_fallback:
+        return None
     for segment in TITLE_BREAKS.split(text):
         found = [word.upper() for word in _clean_words(segment, game)]
         if not found:
@@ -384,6 +394,47 @@ def short_headline(title: str, game: str) -> str | None:
         picked = sorted(longest[:2])
         return " ".join(found[i] for i in picked)
     return None
+
+
+# Letreiro do estilo estudo_018 (spec 018, T32). Ordem: 1) o dono, no arquivo; 2) short_headline
+# por papel, lugar e fato; 3) IA (natural_text.short_variants); 4) banco de frases neutras.
+LETREIROS_PATH = Path(__file__).resolve().parents[3] / "config" / "knowledge" / "letreiros_por_video.yaml"
+ESTUDO_EVENTO = "COMBAT"
+
+
+def owner_letreiros(path: Path = LETREIROS_PATH) -> dict[str, str]:
+    """``{video_id: letreiro}`` escolhido pelo dono. Arquivo ausente ou vazio vira ``{}``."""
+    file_path = Path(path)
+    if not file_path.is_file():
+        return {}
+    data = yaml.safe_load(file_path.read_text(encoding="utf-8")) or {}
+    letreiros = data.get("letreiros") if isinstance(data, dict) else None
+    if not isinstance(letreiros, dict):
+        return {}
+    return {str(key): str(value).strip() for key, value in letreiros.items() if str(value).strip()}
+
+
+async def estudo_letreiro(
+    video_id: str,
+    title: str,
+    game: str,
+    *,
+    text_llm: Any | None,
+    avoid: Sequence[str] = (),
+    letreiros: dict[str, str] | None = None,
+) -> str:
+    """Letreiro curto do estilo estudo_018, sempre com algum texto (nunca as palavras mais longas)."""
+    owner = (owner_letreiros() if letreiros is None else letreiros).get(video_id)
+    if owner:
+        return owner
+    headline = short_headline(title, game, longest_fallback=False)
+    if headline:
+        return headline
+    moment = {"event": ESTUDO_EVENTO, "descricao": title, "transcricao": "", "cenario": ""}
+    result = await natural_text.short_variants(
+        text_llm, moment=moment, game=game, avoid=list(avoid), kind="capa"
+    )
+    return str(result["escolhido"]).strip().upper()
 
 
 # --- caixa de entrada (faixa Gemini por arquivo) -----------------------------------
@@ -674,6 +725,7 @@ async def _prepare_one(
     auto_generate: bool = True,
     batch_avoid: list[dict] | None = None,
     style: str | None = None,
+    text_llm: Any | None = None,
 ) -> tuple[dict | None, str | None]:
     """Gera a capa nova de um vídeo. Devolve (pacote, None) ou (None, motivo); nunca levanta.
 
@@ -708,7 +760,13 @@ async def _prepare_one(
         if copy_doc.get("clima") == "noite":
             copy_doc["clima"] = "dia_destruido"
         copy_doc["linha1"] = ""
-        copy_doc["linha2"] = short_headline(title, game) or copy_doc["linha2"]
+        copy_doc["linha2"] = await estudo_letreiro(
+            video_id,
+            title,
+            game,
+            text_llm=text_llm,
+            avoid=[str(item.get("linha2") or "") for item in [*avoid, *batch] if item.get("linha2")],
+        )
     else:
         headline = title_headline(title, game)
         if headline is not None:
@@ -827,6 +885,7 @@ async def prepare_covers(
     auto_generate: bool = True,
     video_ids: Sequence[str] | None = None,
     style: str | None = None,
+    text_llm: Any | None = None,
 ) -> dict:
     """Prepara até ``quantity`` pacotes de capa nova para as capas fora do estilo spec014.
 
@@ -838,6 +897,8 @@ async def prepare_covers(
     no padrão; ``quantity`` então não vale. Os filtros de jogo e de Short continuam valendo.
     ``style`` (ex.: ``estudo_018``) escolhe o estilo da capa e marca o pacote. Sem ``style``,
     vale ``thumbnail.estilo`` do perfil (spec 018, T16), só para o universo do Arma Reforger.
+    ``text_llm`` (spec 018, T32) é o provedor de texto para o letreiro do estilo estudo_018;
+    ``None`` cai no banco de frases, sem IA.
     """
     storage = Path(storage)
     root = Path(out_dir) if out_dir is not None else storage / PACKAGES_RELATIVE
@@ -923,6 +984,7 @@ async def prepare_covers(
                 auto_generate=auto_generate,
                 batch_avoid=batch_avoid,
                 style=style,
+                text_llm=text_llm,
             )
         except Exception as exc:  # o fluxo nunca levanta por causa de um vídeo
             falhas.append(_falha(video_id, f"{type(exc).__name__}: {str(exc)[:120]}"))

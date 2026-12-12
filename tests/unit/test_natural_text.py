@@ -209,3 +209,67 @@ def test_reel_caption_usa_legenda_reel() -> None:
     _, metadata = llm.calls[0]
     assert metadata is not None
     assert "legenda" in llm.calls[0][0]
+
+
+def test_is_detector_text_pega_texto_do_detector_e_rotulos() -> None:
+    from src.application.services.natural_text import is_detector_text
+
+    assert is_detector_text(
+        "High visual activity frame from local asset (contrast=79.2, sharpness=5792.8)"
+    )
+    assert is_detector_text("Explosão observada no jogo")
+    assert is_detector_text("Deslocamento sem combate")
+    assert is_detector_text("Corte: aguardando revisão editorial")
+    assert not is_detector_text("Inimigo atravessando a rua a 100 metros… e tinha mais.")
+
+
+def test_check_natural_recusa_texto_do_detector() -> None:
+    texto = "High visual activity frame from local asset (contrast=79.2, sharpness=5792.8)"
+    assert check_natural(texto, "titulo_longo") == ["texto técnico do detector"]
+    assert check_natural("Deslocamento sem combate", "titulo_short") == [
+        "texto técnico do detector"
+    ]
+
+
+def test_titulo_longo_recusa_duracao_em_minutos() -> None:
+    from src.application.services.natural_text import check_natural as checar
+
+    problemas = checar("Combate de 24 min no Texas", "titulo_longo")
+    assert any("minutos" in p for p in problemas)
+    assert checar("Defendi o Brasil contra uma invasão na Amazônia", "titulo_longo") == []
+
+
+def test_titulo_longo_limite_de_100_caracteres_e_hashtag() -> None:
+    from src.application.services.natural_text import check_natural as checar
+
+    assert checar("a" * 101, "titulo_longo") == [
+        "título de vídeo longo com mais de 100 caracteres"
+    ]
+    assert checar("a" * 100, "titulo_longo") == []
+    assert checar("Defendi o Brasil #fps", "titulo_longo") == ["título com hashtag"]
+    assert checar("FOI POR POUCO NA AMAZÔNIA", "titulo_longo") == [
+        "título todo em maiúsculas"
+    ]
+    assert checar("Defendi o Brasil 😅", "titulo_longo") == ["título com emoji"]
+
+
+def test_titulo_longo_no_banco_e_kind_registrado() -> None:
+    from src.application.services.natural_text import KINDS
+
+    assert "titulo_longo" in KINDS
+    for frases in HUMAN_BANK.values():
+        for frase in frases:
+            assert check_natural(frase, "titulo_longo") == [], frase
+
+
+def test_short_variants_titulo_longo_prefere_ate_70_caracteres() -> None:
+    longa = "Ataque gigante na Amazônia brasileira contra a base inteira, sem nenhuma ajuda de ninguém"
+    curta = "Defendi o Brasil contra uma invasão na Amazônia"
+    llm = FakeLLM(response={"text": "", "json": {"variantes": [longa, curta]}})
+    resultado = asyncio.run(
+        short_variants(llm, moment=MOMENT, game=None, avoid=[], kind="titulo_longo")
+    )
+    assert resultado["escolhido"] == curta
+    assert resultado["fonte"] == "llm"
+    prompt, _ = llm.calls[0]
+    assert "papel + risco + lugar" in prompt

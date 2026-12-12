@@ -87,3 +87,23 @@
 
 ## Prompt de retomada
 "Retome specs/018-estudo-o-que-funciona/handoff.md: estudo e código prontos; falta a Reporting API (dono ativa), o vidIQ pago depois de 13/12, os 3 ajustes das prévias e a decisão do estilo do Arma; commit só com 'pode commitar'."
+
+## Adendo — Lote 8: correções da auditoria do canal (2026-12-11, noite)
+
+**Feito**
+- T29: `natural_text.is_detector_text`, tipo `titulo_longo` em `check_natural`/`short_variants`; `daily_optimize._best_moment` ignora descrição de detector e `validate_metadata` recusa texto de detector (70 testes verdes).
+- T30: `preparar otimização do vídeo <id> --so-titulo --title "..."` (`prepare_title_only`: só o título muda; descrição, tags e capa ficam; descrição atual com 300+ caracteres como evidência) e limite de tempo da análise (`OPTIMIZE_ANALYSIS_TIMEOUT_S`, padrão 900). `variar texto --tipo titulo_longo`.
+- T32: letreiro natural das capas do estilo `estudo_018` (`config/knowledge/letreiros_por_video.yaml` → tabelas → IA → banco; nunca "as duas palavras mais longas").
+- Suíte completa: 3.431 passed, 5 skipped.
+
+**Aplicado no canal (ordem do dono: "Aplicar os dois", 2026-12-11 ~21:10 BRT)**
+- Títulos (VERIFIED, leitura de volta igual, públicos; descrição, tags e capa intactas): `sswNFnmWuRM`, `jZ84XJDh_00`, `VB27fkLBLQw`.
+- Capas `estudo_018` com letreiro do dono (dhash 0–1/256 na leitura pública): `IIlNAPaNtqA` MILSIM DE VERDADE, `THgi8Bw-tHI` MILSIM NO CONSOLE, `FJLg3XSqW9Y` REALISMO COM MODS, `BSbaTt_8j3Y` SOB ATAQUE NO TORREÃO.
+- **Experimento das 4 capas NÃO abriu** (`SEM_DADOS`: vídeos sem views na linha de base). O teste do estilo continua medido só pelos 3 vídeos antigos (`5eHz6PjGxaA`, `AXZVU7RdySw`, `Oz2FOZu9dDE`, veredito ≥ 2026-12-25). Os 4 novos entram no acompanhamento por views do canal, sem veredito formal. Os 3 títulos não abrem experimento (descanso de 28 dias, sem mexer na capa deles).
+
+**Pendente**
+- Commit do Lote 8 (precisa de "pode commitar"; não tocar nos arquivos da outra sessão nem nos trechos dela em `daily_commands.py`).
+- `daily_commands.py` ~1093/1163/1393 usa `short_headline` sem o letreiro novo (caminhos de Short/estilo; avaliar se devem usar `estudo_letreiro`).
+- Short `ngPXlF4IoDc` (metadados da live por engano) e `GGw7KYozOEg` (título proposto "Pego o carro rapidão pra dar apoio, tá vindo muito inimigo em Everon"): falta caminho de só-título para Short (hashtag no título é recusada pelo validador de `titulo_longo`).
+- `validate_metadata` checa a descrição inteira: capítulos com rótulo de classificador podem recusar uma otimização completa.
+- Live de hoje: aguardando "live ativa" com a transmissão no ar.

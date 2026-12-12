@@ -13,7 +13,7 @@ import unicodedata
 from collections.abc import Iterable
 from typing import Any
 
-KINDS = ("capa", "titulo_short", "legenda_reel")
+KINDS = ("capa", "titulo_short", "legenda_reel", "titulo_longo")
 
 # Palavras que, no começo de uma frase seguidas de preposição, formam rótulo de evento
 # ("Explosão no saco de areia"). Comparadas sem acento e em minúsculas.
@@ -38,6 +38,25 @@ _OBSERVED_RE = re.compile(r"observad[oa] no jogo")
 _EMOJI_RE = re.compile("[\U0001f000-\U0001faff☀-➿]")
 _HASHTAG_RE = re.compile(r"#\w+")
 _PREFERENCE_MARKS = ("?",)
+# Texto técnico do detector local e rótulos fixos do classificador (comparados sem acento,
+# em minúsculas). "observado no jogo" fica em `_OBSERVED_RE`.
+_DETECTOR_MARKERS = (
+    "high visual activity",
+    "from local asset",
+    "local_asset",
+    "frame from",
+    "contrast=",
+    "sharpness=",
+)
+_CLASSIFIER_LABELS = (
+    "deslocamento sem combate",
+    "menu ou interface do jogo",
+    "visualizacao do game master",
+    "corte: aguardando revisao editorial",
+)
+_DURATION_MINUTES_RE = re.compile(r"\b\d+\s*(?:min|mins|minuto|minutos)\b")
+_LONG_TITLE_LIMIT = 100
+_LONG_TITLE_PREFERRED = 70
 
 HUMAN_BANK: dict[str, tuple[str, ...]] = {
     # Frases de reserva (sem IA disponível). Só reação, ordem ou pergunta: NUNCA afirmam um fato
@@ -91,12 +110,32 @@ _KIND_TASK = {
     "capa": "uma frase de capa de até 6 palavras, sem emoji e sem hashtag",
     "titulo_short": "um título de até 14 palavras e 100 caracteres, sem hashtags e sem tudo em maiúscula",
     "legenda_reel": "uma legenda de 1 a 3 frases, com no máximo 5 hashtags no fim",
+    "titulo_longo": (
+        "um título de vídeo longo de até 70 caracteres (no máximo 100), sem hashtags, "
+        "sem emoji, sem duração em minutos e sem tudo em maiúsculas"
+    ),
 }
+
+_LONG_TITLE_MOLDE = (
+    "- Título de vídeo longo: papel + risco + lugar, em primeira pessoa ou em pergunta "
+    "(a forma é 'eu, no meu papel, diante de um risco, em tal lugar'; não copie exemplo). "
+    "Até 70 caracteres de preferência. Use só fatos do texto fornecido."
+)
 
 
 def _fold(text: str) -> str:
     decomposed = unicodedata.normalize("NFKD", text)
     return "".join(c for c in decomposed if not unicodedata.combining(c)).lower()
+
+
+def is_detector_text(text: str) -> bool:
+    """True se o texto é do detector local ou rótulo fixo do classificador (não é resumo)."""
+    folded = _fold(text or "")
+    if any(marker in folded for marker in _DETECTOR_MARKERS):
+        return True
+    if _OBSERVED_RE.search(folded):
+        return True
+    return any(label in folded for label in _CLASSIFIER_LABELS)
 
 
 def _body(text: str) -> str:
@@ -138,6 +177,8 @@ def check_natural(text: str, kind: str, recent: Iterable[str] = ()) -> list[str]
 
     if _OBSERVED_RE.search(_fold(raw)):
         problems.append("parece rótulo de evento ('observado no jogo')")
+    elif is_detector_text(raw):
+        problems.append("texto técnico do detector")
 
     is_label = (
         len(words) >= 2
@@ -149,7 +190,9 @@ def check_natural(text: str, kind: str, recent: Iterable[str] = ()) -> list[str]
     if is_label:
         problems.append("parece rótulo de evento")
 
-    if kind == "capa" and emojis:
+    if kind == "titulo_longo" and emojis:
+        problems.append("título com emoji")
+    elif kind == "capa" and emojis:
         problems.append("capa com emoji")
     elif len(emojis) > 1:
         problems.append("emoji demais (máximo 1)")
@@ -179,6 +222,16 @@ def check_natural(text: str, kind: str, recent: Iterable[str] = ()) -> list[str]
         letters = [c for c in body if c.isalpha()]
         if letters and all(c.isupper() for c in letters):
             problems.append("título todo em maiúsculas")
+    elif kind == "titulo_longo":
+        if len(raw) > _LONG_TITLE_LIMIT:
+            problems.append("título de vídeo longo com mais de 100 caracteres")
+        if hashtags:
+            problems.append("título com hashtag")
+        if _DURATION_MINUTES_RE.search(_fold(raw)):
+            problems.append("duração em minutos no título")
+        letters = [c for c in raw if c.isalpha()]
+        if letters and all(c.isupper() for c in letters):
+            problems.append("título todo em maiúsculas")
     else:
         if len(raw) > 2200:
             problems.append("legenda com mais de 2.200 caracteres")
@@ -192,6 +245,13 @@ def _prompt(
     *, moment: dict[str, Any], game: str | None, avoid: list[str], kind: str, n: int
 ) -> str:
     avoid_lines = "\n".join(f"- {t}" for t in avoid[:8]) or "- (nenhuma)"
+    if kind == "titulo_longo":
+        exemplos = [_LONG_TITLE_MOLDE]
+    else:
+        exemplos = [
+            "- Bons exemplos (forma, sem fato inventado): 'Você ouviu isso?', "
+            "'Granada resolve?', 'Isso não estava no plano.'"
+        ]
     return "\n".join(
         [
             f"Escreva {_KIND_TASK[kind]}, em português do Brasil, para um vídeo de jogo.",
@@ -211,8 +271,7 @@ def _prompt(
             "- Não invente consequência nem quem estava perto: nada de 'quase me pegou', "
             "'ferido', 'morreu', 'salvei', 'perdemos', 'do meu lado' se a descrição não disser. "
             "Na dúvida, use reação, ordem ou pergunta ('Você viu isso?', 'E agora?').",
-            "- Bons exemplos (forma, sem fato inventado): 'Você ouviu isso?', 'Granada resolve?', "
-            "'Isso não estava no plano.'",
+            *exemplos,
             "- Não repita estas publicações recentes:",
             avoid_lines,
             "",
@@ -316,7 +375,13 @@ async def short_variants(
             else:
                 aprovadas.append(texto)
         if aprovadas:
-            ordenadas = sorted(aprovadas, key=_preference)
+            ordenadas = sorted(
+                aprovadas,
+                key=lambda texto: (
+                    _preference(texto),
+                    kind == "titulo_longo" and len(texto) > _LONG_TITLE_PREFERRED,
+                ),
+            )
             return {
                 "escolhido": ordenadas[0],
                 "alternativas": ordenadas[1:3],

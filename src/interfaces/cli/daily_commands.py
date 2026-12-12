@@ -498,8 +498,14 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
 @click.option(
     "--tipo",
     "tipo_texto",
-    type=click.Choice(["titulo_short", "capa", "legenda_reel"]),
-    help="Em `variar texto`: titulo_short (padrão), capa (letreiro) ou legenda_reel.",
+    type=click.Choice(["titulo_short", "capa", "legenda_reel", "titulo_longo"]),
+    help="Em `variar texto`: titulo_short (padrão), capa (letreiro), legenda_reel ou titulo_longo (vídeo longo).",
+)
+@click.option(
+    "--so-titulo",
+    "so_titulo",
+    is_flag=True,
+    help="Em `preparar otimização do vídeo`: troca só o título (exige --title). Não baixa nem analisa o vídeo.",
 )
 @click.option("--wait-seconds", default=120, type=click.IntRange(0, 900), show_default=True)
 def daily(
@@ -551,6 +557,7 @@ def daily(
     evento,
     descricao,
     tipo_texto,
+    so_titulo,
 ):
     """Execute uma ordem do proprietário, como `daily 'preparar a live'`.
 
@@ -597,6 +604,10 @@ def daily(
             raise DailySessionError("Use --confirmo-limites somente com `autorizar melhoria contínua`.")
         if (evento or descricao or tipo_texto) and action != "text_variants":
             raise DailySessionError("Use --evento, --descricao e --tipo somente com `variar texto`.")
+        if so_titulo and action != "optimize_prepare":
+            raise DailySessionError(
+                "Use --so-titulo somente com `preparar otimização do vídeo`."
+            )
         if action in {
             "social_publish",
             "social_inventory",
@@ -685,7 +696,10 @@ def daily(
             _emit(result)
             return
         if action == "optimize_prepare":
-            result = _optimize_prepare(store, channel, updates["video_id"], game, source, wait_seconds)
+            result = _optimize_prepare(
+                store, channel, updates["video_id"], game, source, wait_seconds,
+                so_titulo=so_titulo, title=live_title,
+            )
             _emit(result)
             return
         if action == "optimize_apply":
@@ -1225,52 +1239,109 @@ def _file_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _optimize_prepare(store, channel: str, video_id: str, game: str | None, sources, wait_seconds: int) -> dict:
+def _optimize_prepare(
+    store,
+    channel: str,
+    video_id: str,
+    game: str | None,
+    sources,
+    wait_seconds: int,
+    *,
+    so_titulo: bool = False,
+    title: str | None = None,
+) -> dict:
     """`preparar otimização do vídeo`: package and cover from real content. No order, no write.
 
     Records the reviewed package (path and sha256) in `latest.json` for `aplicar otimização`.
+    With `so_titulo` only the title changes: no download, no analysis, cover kept.
     """
     from src.application.services import daily_media, daily_optimize
     from src.application.services.daily_vod import fetch_own_vod
     from src.application.services.series_templates import SeriesTemplates
 
+    if so_titulo and not (title or "").strip():
+        raise DailySessionError('Use --so-titulo com --title "<título novo>".')
     client = asyncio.run(_read_client())
     own = asyncio.run(client.get_authenticated_channel())
     if own.youtube_channel_id != channel:
         raise DailySessionError("A conta conectada pertence a outro canal.")
-    details = asyncio.run(client.get_video_details(video_id))
-    detected = game or (
-        (SeriesTemplates.load().match(f"{details.get('title', '')} {' '.join(details.get('tags') or [])}") or {})
-        .get("display_name")
-    )
-    if not detected:
-        raise DailySessionError("Jogo não identificado pelo título; informe --game.")
     workdir = _optimize_workdir(store, video_id)
 
-    def research(ctx: dict) -> dict:
+    if so_titulo:
+        prepared = daily_optimize.prepare_title_only(
+            video_id, channel_id=channel, client=client, workdir=workdir, title=title or ""
+        )
+        art = {"status": "SKIPPED", "reasons": ["--so-titulo: a capa atual é mantida"]}
+    else:
+        details = asyncio.run(client.get_video_details(video_id))
+        detected = game or (
+            (SeriesTemplates.load().match(f"{details.get('title', '')} {' '.join(details.get('tags') or [])}") or {})
+            .get("display_name")
+        )
+        if not detected:
+            raise DailySessionError("Jogo não identificado pelo título; informe --game.")
+
+        def research(ctx: dict) -> dict:
+            try:
+                from src.application.services.daily_research import collect_daily_research
+
+                return asyncio.run(
+                    collect_daily_research(client, channel_id=channel, game=detected, platform=load_channel_profile().platform)
+                )
+            except Exception:  # research is best-effort evidence; content analysis is mandatory
+                return {}
+
+        import threading
+
         try:
-            from src.application.services.daily_research import collect_daily_research
-
-            return asyncio.run(
-                collect_daily_research(client, channel_id=channel, game=detected, platform=load_channel_profile().platform)
+            analysis_timeout = float(os.getenv("OPTIMIZE_ANALYSIS_TIMEOUT_S", "900"))
+        except ValueError:
+            analysis_timeout = 0.0
+        if analysis_timeout <= 0:
+            raise DailySessionError(
+                "OPTIMIZE_ANALYSIS_TIMEOUT_S deve ser um número de segundos maior que zero."
             )
-        except Exception:  # research is best-effort evidence; content analysis is mandatory
-            return {}
 
-    prepared = daily_optimize.prepare_optimization(
-        video_id,
-        channel_id=channel,
-        client=client,
-        workdir=workdir,
-        game=detected,
-        source=sources[0] if sources else None,
-        fetch_source=lambda vid, wd: fetch_own_vod(
-            vid, wd, verify_owner=lambda _id: True, wait_seconds=wait_seconds
-        ),
-        analyze=daily_media._analysis,
-        research=research,
-    )
-    art = _optimize_art(prepared, detected, workdir)
+        def limited_analysis(media, analysis_dir, context):
+            # Limite real: a análise roda numa thread e o comando devolve o controle no prazo.
+            # Thread daemon: se a análise continuar presa, ela segue em segundo plano sem
+            # segurar o encerramento do processo (aceitável; o resultado é descartado).
+            outcome: dict = {}
+            finished = threading.Event()
+
+            def target() -> None:
+                try:
+                    outcome["value"] = daily_media._analysis(media, analysis_dir, context)
+                except BaseException as exc:  # repassado ao chamador abaixo
+                    outcome["error"] = exc
+                finally:
+                    finished.set()
+
+            threading.Thread(target=target, daemon=True, name="optimize-analysis").start()
+            if not finished.wait(analysis_timeout):
+                raise DailySessionError(
+                    f"A análise do vídeo passou de {analysis_timeout / 60:g} minutos; "
+                    "use `--so-titulo --title ...` para trocar só o título, "
+                    "ou aumente OPTIMIZE_ANALYSIS_TIMEOUT_S."
+                )
+            if "error" in outcome:
+                raise outcome["error"]
+            return outcome["value"]
+
+        prepared = daily_optimize.prepare_optimization(
+            video_id,
+            channel_id=channel,
+            client=client,
+            workdir=workdir,
+            game=detected,
+            source=sources[0] if sources else None,
+            fetch_source=lambda vid, wd: fetch_own_vod(
+                vid, wd, verify_owner=lambda _id: True, wait_seconds=wait_seconds
+            ),
+            analyze=limited_analysis,
+            research=research,
+        )
+        art = _optimize_art(prepared, detected, workdir)
     package = prepared["package"]
     summary = {
         "status": "READY_FOR_REVIEW",

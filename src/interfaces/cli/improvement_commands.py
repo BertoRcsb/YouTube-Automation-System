@@ -147,6 +147,7 @@ def cover_prepare(
     """
     from src.application.services.daily_cover_audit import CoverAudit
     from src.application.services.daily_cover_flow import prepare_covers
+    from src.application.services.daily_epic_prompt import ESTUDO
 
     doc = CoverAudit(path=_inventory(storage) / "covers.json").load()
     if not doc.get("videos"):
@@ -154,10 +155,16 @@ def cover_prepare(
     videos = _load_videos(storage)
     profile = load_channel_profile()
     providers = _image_providers()
-    # Without an automatic generator the Gemini lane still works: the inbox gets the prompt and
-    # the reference sheet, and `receber capas` picks up what the owner saves there.
-    result = asyncio.run(
-        prepare_covers(
+
+    async def run_prepare() -> dict:
+        # Spec 018 (T32): o letreiro do estudo_018 pode vir da IA de texto; sem ela, segue sem IA.
+        text_llm = None
+        if style == ESTUDO:
+            try:
+                text_llm = await TEXT_VARIANTS_LLM_FACTORY()
+            except Exception:  # sem IA de texto o letreiro cai no banco; nada de detalhe de chave
+                text_llm = None
+        return await prepare_covers(
             storage,
             audit_doc=doc,
             videos_by_id=videos,
@@ -172,8 +179,12 @@ def cover_prepare(
             auto_generate=os.getenv("CAPA_GERACAO_AUTOMATICA", "0") == "1",
             video_ids=video_ids,
             style=style,
+            text_llm=text_llm,
         )
-    )
+
+    # Without an automatic generator the Gemini lane still works: the inbox gets the prompt and
+    # the reference sheet, and `receber capas` picks up what the owner saves there.
+    result = asyncio.run(run_prepare())
     inbox = storage / "cover_inbox"
     result["caixa_gemini"] = str(inbox)
     if not providers:

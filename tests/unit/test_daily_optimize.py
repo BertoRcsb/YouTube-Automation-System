@@ -422,3 +422,228 @@ def test_optimize_art_segue_o_estilo_do_perfil_so_para_arma(tmp_path, monkeypatc
     )
     assert "style_version" not in gt7
     assert "cena de DIA" not in calls[-1]["prompt"] and "GRAN TURISMO 7" in calls[-1]["prompt"]
+
+
+def test_best_moment_descricao_do_detector_nao_vira_resumo() -> None:
+    from src.application.services.daily_optimize import _best_moment
+
+    analysis = {
+        "ai_analysis": {
+            "key_moments": [
+                {
+                    "description": "High visual activity frame from local asset "
+                    "(contrast=79.2, sharpness=5792.8)"
+                }
+            ]
+        },
+        "transcript_segments": [{"text": "Vamos pela ponte agora"}],
+    }
+    momento = _best_moment(analysis)
+    assert momento["factual_summary"] == ""
+    assert momento["transcript_evidence"] == [{"text": "Vamos pela ponte agora"}]
+
+
+def test_best_moment_mantem_descricao_factual() -> None:
+    from src.application.services.daily_optimize import _best_moment
+
+    analysis = {
+        "ai_analysis": {"key_moments": [{"description": "Travessia de ponte sob fogo"}]},
+        "transcript_segments": [],
+    }
+    assert _best_moment(analysis)["factual_summary"] == "Travessia de ponte sob fogo"
+
+
+def test_validate_metadata_recusa_texto_do_detector() -> None:
+    with pytest.raises(OptimizeError):
+        validate_metadata(
+            "High visual activity frame from local asset", "Descrição normal.", ["ponte"]
+        )
+    with pytest.raises(OptimizeError):
+        validate_metadata(
+            "Travessia de ponte sob fogo",
+            "Frame (contrast=79.2, sharpness=5792.8)",
+            ["ponte"],
+        )
+    validate_metadata("Travessia de ponte sob fogo", "Descrição normal.", ["ponte"])
+
+
+# --- T30: `--so-titulo` (troca só o título) e limite de tempo na análise -----------
+
+TITLE_NEW = "A travessia da ponte que quase acabou mal"
+LONG_DESCRIPTION = ("Nesta sessão seguimos a equipe pela estrada do norte até a ponte, " * 6).strip()
+TAGS_ATUAIS = ["arma reforger", "ps5"]
+
+
+def _title_client(description=LONG_DESCRIPTION):
+    client = FakeYouTubeClient()
+    client.videos[LIVE_ID].update({"description": description, "tags": list(TAGS_ATUAIS)})
+    return client
+
+
+def _title_only(tmp_path, client, title=TITLE_NEW):
+    from src.application.services.daily_optimize import prepare_title_only
+
+    return prepare_title_only(
+        LIVE_ID, channel_id=CHANNEL, client=client, workdir=tmp_path / "work", title=title
+    )
+
+
+def test_title_only_troca_so_o_titulo(tmp_path):
+    client = _title_client()
+    result = _title_only(tmp_path, client)
+    package = result["package"]
+    assert package["title"] == TITLE_NEW
+    assert package["description"] == LONG_DESCRIPTION
+    assert package["tags"] == TAGS_ATUAIS
+    assert package["category_id"] == "20"
+    assert package["report"]["before"]["title"] == "Existing live"
+    assert package["report"]["before"]["description"] == LONG_DESCRIPTION
+    assert "thumbnail_path" not in package and package["report"]["chapters"] is None
+    assert Path(result["package_path"]).is_file()
+    # Só leitura até aqui: nada foi escrito no vídeo.
+    assert client.videos[LIVE_ID]["title"] == "Existing live"
+    assert not any(e[0] == "update_video_metadata" for e in client.events)
+
+
+def test_title_only_recusa_descricao_curta(tmp_path):
+    client = _title_client(description="Descrição curta")
+    with pytest.raises(OptimizeError, match="descrição atual curta demais para servir de evidência"):
+        _title_only(tmp_path, client)
+
+
+@pytest.mark.parametrize(
+    "title, motivo",
+    [
+        ("Partida de 20 minutos na ponte", "minutos"),
+        ("high visual activity na ponte", "detector"),
+        ("Existing live", "igual ao atual"),
+    ],
+)
+def test_title_only_recusa_titulo_ruim(tmp_path, title, motivo):
+    with pytest.raises(OptimizeError, match=motivo):
+        _title_only(tmp_path, _title_client(), title=title)
+
+
+def test_title_only_pacote_passa_pelo_registro_e_so_muda_o_titulo(tmp_path, monkeypatch):
+    client = _title_client()
+    result = _title_only(tmp_path, client)
+    before = dict(client.videos[LIVE_ID])
+    monkeypatch.setattr(
+        "src.application.services.daily_publication.PublicationGateway", RecordingGateway
+    )
+    service = DailyPublication(
+        store=DailySessionStore(tmp_path / "live_sessions", CHANNEL),
+        ledger=OrderLedger(tmp_path / "orders"), client_factory=lambda: client,
+    )
+    state = synthetic_state(result["package"])
+    order_id = service.register_optimization(state=state, package_path=result["package_path"])
+    applied = service.apply_optimization(order_id=order_id, state=state, video_id=LIVE_ID)
+
+    assert applied["status"] == "VERIFIED"
+    after = client.videos[LIVE_ID]
+    assert {k for k in after if after[k] != before.get(k)} == {"title"}
+    assert after["title"] == TITLE_NEW
+    assert [e for e in client.events if e[0] == "update_video_metadata"] == [
+        ("update_video_metadata", LIVE_ID)
+    ]
+    assert not any(e[0] in {"set_thumbnail", "update_video_privacy", "schedule_video"} for e in client.events)
+
+
+def test_cli_so_titulo_prepara_e_aplica_sem_analisar(tmp_path, monkeypatch):
+    import hashlib
+
+    from click.testing import CliRunner
+
+    from src.application.services import daily_media, daily_vod
+
+    client = _title_client()
+    daily_commands, _media = _cli_setup(tmp_path, monkeypatch, client)
+
+    def proibido(*_args, **_kwargs):
+        raise AssertionError("--so-titulo não baixa nem analisa o vídeo")
+
+    monkeypatch.setattr(daily_media, "_analysis", proibido)
+    monkeypatch.setattr(daily_vod, "fetch_own_vod", proibido)
+    runner = CliRunner()
+    prep = runner.invoke(
+        daily_commands.daily,
+        [f"preparar otimização do vídeo {LIVE_ID}", "--so-titulo", "--title", TITLE_NEW],
+    )
+    assert prep.exit_code == 0, prep.output
+    payload = json.loads(prep.output[prep.output.index("{"):])
+    assert payload["status"] == "READY_FOR_REVIEW" and payload["video_id"] == LIVE_ID
+    assert payload["before"]["title"] == "Existing live" and payload["after"]["title"] == TITLE_NEW
+    assert payload["after"]["description"] == payload["before"]["description"] == LONG_DESCRIPTION
+    assert payload["art"]["status"] == "SKIPPED"
+    latest = json.loads((tmp_path / "storage" / "optimizations" / LIVE_ID / "latest.json").read_text())
+    assert latest["package_sha256"] == hashlib.sha256(Path(payload["package"]).read_bytes()).hexdigest()
+    assert client.videos[LIVE_ID]["title"] == "Existing live"
+
+    _use_ledger(tmp_path, monkeypatch, client, daily_commands)
+    out = runner.invoke(daily_commands.daily, [f"aplicar otimização do vídeo {LIVE_ID}"])
+    assert out.exit_code == 0, out.output
+    applied = json.loads(out.output[out.output.index("{"):])
+    assert applied["status"] == "VERIFIED"
+    assert client.videos[LIVE_ID]["title"] == TITLE_NEW
+    assert client.videos[LIVE_ID]["description"] == LONG_DESCRIPTION
+    assert client.videos[LIVE_ID]["tags"] == TAGS_ATUAIS
+
+
+def test_cli_so_titulo_exige_title_e_so_vale_na_preparacao(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+
+    client = _title_client()
+    daily_commands, _media = _cli_setup(tmp_path, monkeypatch, client)
+    runner = CliRunner()
+    sem_title = runner.invoke(daily_commands.daily, [f"preparar otimização do vídeo {LIVE_ID}", "--so-titulo"])
+    assert sem_title.exit_code != 0
+    assert 'Use --so-titulo com --title "<título novo>"' in sem_title.output
+    outra_ordem = runner.invoke(daily_commands.daily, ["status", "--so-titulo"])
+    assert outra_ordem.exit_code != 0
+    assert "Use --so-titulo somente com `preparar otimização do vídeo`" in outra_ordem.output
+    assert not any(e[0] == "update_video_metadata" for e in client.events)
+
+
+def test_analise_com_limite_de_tempo_devolve_o_controle(tmp_path, monkeypatch):
+    import threading
+
+    from click.testing import CliRunner
+
+    from src.application.services import daily_media
+
+    client = FakeYouTubeClient()
+    daily_commands, media = _cli_setup(tmp_path, monkeypatch, client)
+    release = threading.Event()
+
+    def analise_presa(*_args):
+        release.wait(10)
+        return ANALYSIS
+
+    monkeypatch.setattr(daily_media, "_analysis", analise_presa)
+    monkeypatch.setenv("OPTIMIZE_ANALYSIS_TIMEOUT_S", "0.2")
+    try:
+        out = CliRunner().invoke(
+            daily_commands.daily,
+            [f"preparar otimização do vídeo {LIVE_ID}", "--game", "Arma Reforger", "--source", str(media)],
+        )
+    finally:
+        release.set()
+    assert out.exit_code != 0
+    assert "A análise do vídeo passou de" in out.output
+    assert "use `--so-titulo --title ...` para trocar só o título" in out.output
+    assert "OPTIMIZE_ANALYSIS_TIMEOUT_S" in out.output
+    assert not any(e[0] == "update_video_metadata" for e in client.events)
+
+
+def test_limite_de_tempo_invalido_e_erro_claro(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+
+    client = FakeYouTubeClient()
+    daily_commands, media = _cli_setup(tmp_path, monkeypatch, client)
+    monkeypatch.setenv("OPTIMIZE_ANALYSIS_TIMEOUT_S", "abc")
+    out = CliRunner().invoke(
+        daily_commands.daily,
+        [f"preparar otimização do vídeo {LIVE_ID}", "--game", "Arma Reforger", "--source", str(media)],
+    )
+    assert out.exit_code != 0
+    assert "OPTIMIZE_ANALYSIS_TIMEOUT_S deve ser um número de segundos maior que zero" in out.output
