@@ -124,3 +124,18 @@
 - `live finalizada` não avisa quando a sessão certa muda de estado depois da meia-noite (escolheu a live antiga); proteger o seletor de sessão.
 - Arquivos baixados da sessão antiga `2026-12-05-3` (3,7 GB em `source/`) continuam no disco.
 - Commit do Lote 9 (precisa de "pode commitar"; `daily_commands.py` com os trechos da outra sessão fora).
+
+## Adendo — Lote 10: `iniciar` e `finalizar` (2026-12-12)
+
+**Feito**
+- `iniciar` = `live ativa` com conferência prévia (`daily_preflight.start_preflight`: sessão aberta, idade, pacote, capa, disco, leitor de cenas, IA de texto); bloqueio para sem escrever; `iniciar --so-checar` só confere (simulado na sessão `2026-12-11-1`: único bloqueio, corretamente, "sessão já encerrada"; leitor, disco e IA OK).
+- `finalizar` = `live finalizada` com resumo (`daily_finish_summary`) gravado em `resumo.md` na pasta da sessão; falha no resumo não derruba a finalização (`resumo_erro`).
+- Correção da causa do engano de 2026-12-12: `DailySessionStore.select(purpose="finish")` agora considera as sessões abertas e as recuperáveis (`FAILED_RECOVERABLE` + `LIVE_FINISHED`), escolhe a mais nova e recusa uma com mais de 3 dias sem `--session-id`.
+- Documentos: AGENTS.md, origins.md, docs/COMECE_AQUI.md e a skill canal-diario citam as frases novas; as travas são as de `live ativa`/`live finalizada` (só com a frase do dono na mensagem atual).
+
+**Pendente**
+- Nenhuma execução real de `iniciar`/`finalizar` ainda (próxima live).
+- O fallback antigo do `select` ("a mais nova encerrada" quando nada é elegível) não passa pela checagem de 3 dias.
+- `--so-checar` sai com código 0 mesmo bloqueado; só `iniciar` sem a flag sai com erro.
+- Docstring/`--help` do `daily` ainda não citam as frases novas.
+- Commit do Lote 10 (precisa de "pode commitar"; `daily_commands.py` com os trechos da outra sessão fora).

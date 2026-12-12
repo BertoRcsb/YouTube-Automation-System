@@ -66,6 +66,9 @@ Quando a pessoa disser **configurar** (ou quando `<py> configurar` mostrar ✗):
 | `live ativa` | `<py> daily 'live ativa'` | **Sim**: só o pacote preparado, na live que está no ar |
 | `live finalizada` | `<py> daily 'live finalizada'` | **Sim**: prepara e agenda os itens desta live |
 | `live finalizada, sem publicar` | `<py> daily 'live finalizada' --no-publish` | Não |
+| `iniciar` | `<py> daily 'iniciar'` | **Sim**: o mesmo que `live ativa`, depois de uma conferência (sessão, pacote, capa, disco, leitor de cenas, IA de texto); bloqueio da conferência para sem escrever |
+| `iniciar` só conferir | `<py> daily 'iniciar' --so-checar` | Não (só lê e mostra a conferência) |
+| `finalizar` | `<py> daily 'finalizar'` | **Sim**: o mesmo que `live finalizada`, escolhendo a sessão certa e gravando `resumo.md` na pasta da sessão |
 | `publicar` | `<py> daily publicar` | **Sim**: itens já preparados da sessão |
 | `status` | `<py> daily status` | Não |
 | `medir o canal` | `<py> daily 'medir o canal'` | Não (só leitura) |
@@ -88,8 +91,8 @@ Quando a pessoa disser **configurar** (ou quando `<py> configurar` mostrar ✗):
 
 Regras dessas frases:
 
-- **Só rode `live ativa`, `live finalizada` (sem `--no-publish`), `publicar` ou
-  `aplicar o canal` quando a pessoa disser essa frase na mensagem atual.** Nunca
+- **Só rode `live ativa`, `iniciar`, `live finalizada` (sem `--no-publish`), `finalizar`,
+  `publicar` ou `aplicar o canal` quando a pessoa disser essa frase na mensagem atual.** Nunca
   por conta própria, nunca "para testar". `preparar ...` e `status` nunca
   autorizam escrita.
 - Depois de `preparar a live`, mostre a ela o bloco **COLE ESTE PROMPT** que o
@@ -99,7 +102,8 @@ Regras dessas frases:
 - A capa precisa ser anexada **antes** de `live ativa`. Imagem fora do padrão
   (1536×1024, WebP, grande demais) é ajustada sozinha para 1280×720.
 - `live ativa` só encontra a live que **já está no ar** (OBS transmitindo).
-- Depois de `live finalizada`, resuma: o que foi agendado, horários e o que ela
+- `iniciar` e `finalizar` são as mesmas ordens de `live ativa` e `live finalizada`, com as mesmas travas. `finalizar` baixa a gravação inteira e leva mais de 1 hora: rode em segundo plano, sem `timeout` curto. Passada a meia-noite, se a sessão não for a mais recente, passe `--session-id` e `--live-id`.
+- Depois de `live finalizada` ou `finalizar`, resuma: o que foi agendado, horários e o que ela
   deve conferir no dia seguinte (veja o guia, parte 6).
 - `autorizar melhoria contínua`: só rode quando a pessoa disser essa frase na mensagem atual. Antes, rode sem a flag para ler os limites em voz alta (escopo, tetos, validade, modo sombra), pergunte "posso gravar?" e só depois rode com `--confirmo-limites`. Nunca por conta própria.
 - `aplicar otimização do vídeo` só roda quando a pessoa disser essa frase na mensagem atual.

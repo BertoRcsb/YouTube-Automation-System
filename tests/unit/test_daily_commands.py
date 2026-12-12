@@ -572,3 +572,234 @@ def test_cli_descricao_recusado_fora_de_variar_texto_e_ajustar_short(monkeypatch
     result = _daily("status", "--descricao", "Texto")
     assert result.exit_code != 0
     assert "Use --evento, --descricao e --tipo somente com `variar texto`" in result.output
+
+
+# --- spec 018, T36: `iniciar` e `finalizar` ---------------------------------------------
+
+
+@pytest.mark.parametrize("phrase", ["iniciar", "Iniciar a live.", "  iniciar   a live "])
+def test_iniciar_synonyms_map_to_start(phrase):
+    assert parse_order(phrase) == ("start", (), {})
+
+
+@pytest.mark.parametrize("phrase", ["finalizar", "Finalizar a live.", "finalizar  a live"])
+def test_finalizar_synonyms_map_to_finish_with_summary(phrase):
+    assert parse_order(phrase) == ("finish", (), {"resumo": True})
+
+
+def test_live_ativa_and_live_finalizada_keep_their_old_parse():
+    assert parse_order("live ativa") == ("activate", (), {})
+    assert parse_order("live finalizada") == ("finish", (), {})
+
+
+def _iniciar_fakes(monkeypatch, tmp_path, *, state, preflight=None, publication=None):
+    """Real Click command over fake store and workflow; records what would touch the YouTube."""
+    import copy
+
+    from src.interfaces.cli import daily_commands
+
+    calls: list = []
+
+    class Store:
+        def __init__(self, *_args):
+            pass
+
+        def select(self, session_id, *, purpose):
+            calls.append(("select", purpose))
+            return session_id or "sessao-1"
+
+        def load(self, session_id):
+            return {**copy.deepcopy(state), "session_id": session_id}
+
+        def directory(self, session_id):
+            path = tmp_path / session_id
+            path.mkdir(parents=True, exist_ok=True)
+            return path
+
+    class Workflow:
+        def __init__(self, *_args):
+            pass
+
+        def activate(self, session_id, *, publication, wait_seconds):
+            calls.append(("activate", session_id))
+            return {"session_id": session_id, "status": "VERIFIED", "live_id": "LIVE123"}
+
+    monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
+    monkeypatch.setattr(daily_commands, "DailySessionStore", Store)
+    monkeypatch.setattr(daily_commands, "DailyWorkflow", Workflow)
+    if preflight is not None:
+        monkeypatch.setattr(daily_commands, "start_preflight", preflight)
+    monkeypatch.setattr(
+        daily_commands,
+        "_publication",
+        lambda *_: calls.append(("publication",)) or publication or "PUB",
+    )
+    return calls
+
+
+def _today() -> str:
+    from datetime import datetime
+
+    from src.application.services.daily_session_store import SAO_PAULO
+
+    return datetime.now(SAO_PAULO).date().isoformat()
+
+
+def _state_ready_for_live() -> dict:
+    return {
+        "session_id": "sessao-1",
+        "channel_id": "canal",
+        "date": _today(),
+        "phase": "PREPARED",
+        "status": "PREPARED",
+        "live_package": None,
+        "art": {},
+    }
+
+
+def _ok_preflight(state, *, today, storage, **_kwargs):
+    return {"status": "OK", "checks": [{"nome": "sessao", "status": "OK", "detalhe": "ok"}]}
+
+
+def test_iniciar_uses_the_activate_purpose_when_choosing_the_session(monkeypatch, tmp_path):
+    calls = _iniciar_fakes(monkeypatch, tmp_path, state=_state_ready_for_live(), preflight=_ok_preflight)
+    result = _daily("iniciar")
+    assert result.exit_code == 0, result.output
+    assert ("select", "activate") in calls
+
+
+def test_iniciar_so_checar_never_activates_nor_builds_the_publication(monkeypatch, tmp_path):
+    calls = _iniciar_fakes(monkeypatch, tmp_path, state=_state_ready_for_live(), preflight=_ok_preflight)
+    result = _daily("iniciar", "--so-checar")
+    assert result.exit_code == 0, result.output
+    assert not [call for call in calls if call[0] in {"activate", "publication"}]
+    payload = json.loads(result.stdout)
+    assert payload["status"] == "CONFERENCIA"
+    assert payload["preflight"]["status"] == "OK"
+
+
+def test_iniciar_blocked_preflight_does_not_activate(monkeypatch, tmp_path):
+    # No live package and no cover: the real preflight blocks before any write.
+    calls = _iniciar_fakes(monkeypatch, tmp_path, state=_state_ready_for_live())
+    result = _daily("iniciar")
+    assert result.exit_code != 0
+    assert "Live não iniciada" in result.output
+    assert "pacote da live não foi preparado" in result.output
+    assert not [call for call in calls if call[0] in {"activate", "publication"}]
+    assert '"NAO_INICIADA"' in result.stdout
+
+
+def test_iniciar_ok_preflight_activates_and_reports_the_preflight(monkeypatch, tmp_path):
+    calls = _iniciar_fakes(monkeypatch, tmp_path, state=_state_ready_for_live(), preflight=_ok_preflight)
+    result = _daily("iniciar")
+    assert result.exit_code == 0, result.output
+    assert ("activate", "sessao-1") in calls
+    payload = json.loads(result.stdout)
+    assert payload["status"] == "VERIFIED"
+    assert payload["preflight"]["status"] == "OK"
+
+
+@pytest.mark.parametrize("phrase", ["live ativa", "live finalizada", "publicar"])
+def test_so_checar_is_refused_outside_iniciar(monkeypatch, tmp_path, phrase):
+    calls = _iniciar_fakes(monkeypatch, tmp_path, state=_state_ready_for_live())
+    result = _daily(phrase, "--so-checar")
+    assert result.exit_code != 0
+    assert "Use --so-checar somente com `iniciar`." in result.output
+    assert not [call for call in calls if call[0] in {"activate", "publication"}]
+
+
+def _finalizar_fakes(monkeypatch, tmp_path, *, summary_error=None):
+    from src.application.graphs import daily_graph
+    from src.interfaces.cli import daily_commands
+
+    calls: list = []
+    state = {
+        "session_id": "sessao-1",
+        "channel_id": "canal",
+        "date": _today(),
+        "phase": "POST_PROCESSING",
+        "status": "POST_PROCESSING",
+        "candidates": {},
+        "formats": {"shorts": "READY_FOR_REVIEW"},
+        "finish_result": {
+            "live_id": "LIVE123",
+            "source_status": "DISPONÍVEL",
+            "source": {"duration_seconds": 5400, "height": 1080},
+        },
+    }
+
+    class Store:
+        def __init__(self, *_args):
+            pass
+
+        def select(self, session_id, *, purpose):
+            calls.append(("select", purpose))
+            return session_id or "sessao-1"
+
+        def load(self, session_id):
+            return {**state, "session_id": session_id}
+
+        def directory(self, session_id):
+            path = tmp_path / session_id
+            path.mkdir(parents=True, exist_ok=True)
+            return path
+
+    def run_post_live(workflow, *, session_id, **_kwargs):
+        calls.append(("post_live", session_id))
+        return {"session_id": session_id, "status": "READY_FOR_REVIEW"}
+
+    class Workflow:
+        def __init__(self, *_args):
+            pass
+
+        def finish(self, session_id, *, sources, live_id):
+            calls.append(("finish", session_id))
+            return {"session_id": session_id, "status": "ENCERRADA"}
+
+    monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
+    monkeypatch.setattr(daily_commands, "DailySessionStore", Store)
+    monkeypatch.setattr(daily_commands, "DailyWorkflow", Workflow)
+    monkeypatch.setattr(daily_commands, "_reader_available", lambda: True)
+    monkeypatch.setattr(daily_graph, "run_post_live", run_post_live)
+    if summary_error is not None:
+        def broken(*_args, **_kwargs):
+            raise summary_error
+
+        monkeypatch.setattr(daily_commands, "finish_summary", broken)
+    return calls
+
+
+def test_finalizar_returns_the_summary_and_writes_resumo_md(monkeypatch, tmp_path):
+    calls = _finalizar_fakes(monkeypatch, tmp_path)
+    result = _daily("finalizar")
+    assert result.exit_code == 0, result.output
+    assert ("post_live", "sessao-1") in calls
+    payload = json.loads(result.stdout)
+    assert payload["resumo"]["sessao"] == "sessao-1"
+    assert payload["resumo"]["live_id"] == "LIVE123"
+    assert "resumo_erro" not in payload
+    text = (tmp_path / "sessao-1" / "resumo.md").read_text(encoding="utf-8")
+    assert text.startswith("# Resumo da live LIVE123")
+
+
+def test_finalizar_so_encerrar_has_no_summary(monkeypatch, tmp_path):
+    calls = _finalizar_fakes(monkeypatch, tmp_path)
+    result = _daily("finalizar", "--so-encerrar")
+    assert result.exit_code == 0, result.output
+    assert ("finish", "sessao-1") in calls
+    assert not [call for call in calls if call[0] == "post_live"]
+    payload = json.loads(result.stdout)
+    assert "resumo" not in payload
+    assert not (tmp_path / "sessao-1" / "resumo.md").exists()
+
+
+def test_finalizar_survives_a_summary_failure(monkeypatch, tmp_path):
+    calls = _finalizar_fakes(monkeypatch, tmp_path, summary_error=RuntimeError("falha de teste"))
+    result = _daily("finalizar")
+    assert result.exit_code == 0, result.output
+    assert ("post_live", "sessao-1") in calls
+    payload = json.loads(result.stdout)
+    assert payload["status"] == "READY_FOR_REVIEW"
+    assert payload["resumo_erro"] == "RuntimeError: falha de teste"
+    assert "resumo" not in payload
+    assert not (tmp_path / "sessao-1" / "resumo.md").exists()

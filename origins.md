@@ -87,6 +87,8 @@ Execute as ordens por `python -m src.interfaces.cli.main daily '<ordem>'`.
 | `o cenário de hoje é <texto>` | `daily 'o cenário de hoje é <texto>'` | Registra o cenário confirmado da live; ele vira fato na descrição e diferencial do título. Não escreve no canal. |
 | `live ativa` | `daily 'live ativa'` | Aplica o pacote preparado à única live válida do canal autorizado e exige readback. Quando falta arte válida, usa a capa atual. |
 | `live finalizada` (também `live finalizou`) | `daily 'live finalizada' [--no-publish] [--so-encerrar] [--trecho HH:MM:SS-HH:MM:SS ...]` | Encerra a sessão, obtém a fonte (gravação local ou VOD do próprio canal), substitui a pesquisa bruta por resumo, prepara os formatos definidos em `post_live` de `config/knowledge/publication_schedule.yaml` e, sem `--no-publish`, publica os itens da sessão de forma agendada e escalonada. O padrão do sistema são os três formatos (shorts, cortes e gameplay); o perfil do canal (`pos_live`) sobrescreve. No canal de referência, por ordem do dono de 2026-12-06 (spec 007), é só Shorts: 1 por live e no máximo 1 por dia, às 12:00 ou às 19:00. Os Shorts seguem a ordem: trechos do dono (`--trecho`, 3 s a 3 minutos), depois cenas revisadas e os confrontos confirmados de maior pontuação, cada automático com 15 a 45 segundos começando 1 segundo antes da ação, e brincadeiras com reação quando faltar confronto. Registrar o saldo quando faltar evidência. Também gera, só localmente, os arquivos de Instagram e TikTok em `social/`. Esta ordem autoriza somente os itens desta sessão. |
+| `iniciar` | `daily 'iniciar' [--so-checar]` | Mesma ordem e mesmas travas de `live ativa`, precedida de uma conferência local (sessão aberta e de hoje, pacote da live, capa válida, disco livre, leitor de cenas, IA de texto). Bloqueio da conferência: não ativa e não escreve. `--so-checar` só confere. |
+| `finalizar` | `daily 'finalizar' [--no-publish] [--so-encerrar] [--trecho ...]` | Mesma ordem e mesmas travas de `live finalizada`, escolhendo a sessão recuperável mais recente (nunca uma sessão com mais de 3 dias sem `--session-id`) e gravando `resumo.md` na pasta da sessão. |
 | `preparar os shorts`, `preparar os cortes`, `preparar a gameplay` | `daily '<ordem>'` | Analisa e renderiza somente os formatos pedidos. Shorts em 9:16 de 3 segundos a 3 minutos, cortes de 4 a 15 minutos e gameplay de 20 a 35 minutos (a seleção automática de gameplay continua mirando 20 a 25). Na gameplay escolhida pelo dono (`--gameplay <trechos>`), `--abertura HH:MM:SS-HH:MM:SS` põe de 8 a 15 segundos no início, pode repetir um momento do arco e vira o capítulo `00:00 Abertura`; vale para uma única `--gameplay` e a soma não passa de 2100 s (35 min). |
 | `preparar lote nas redes` | `daily 'preparar lote nas redes' [--quantidade N]` | Só local e leitura: ranqueia os melhores Shorts públicos do canal por views, baixa os próprios e grava registro e rascunho de revisão para o lote de Reels. Não escreve em rede social. |
 | `publicar lote nas redes` | `daily 'publicar lote nas redes' --social-review <arquivo>` | Ordem do dono: agenda os Reels revisados no Instagram, nos horários de `social_backfill.times`, com mídia, hash e leitura de volta do link. |
@@ -210,9 +212,9 @@ continua condicionada à ordem autorizadora exata descrita abaixo.
 ### Escrita remota e publicação
 
 - `prepara a live`, `status` e `\S` nunca autorizam escrita remota.
-- Somente a ordem explícita `live ativa` autoriza aplicar o pacote exato à live;
+- Somente a ordem explícita `live ativa` (ou `iniciar`, que é a mesma ordem com conferência prévia) autoriza aplicar o pacote exato à live;
   somente `publicar` autoriza os itens preparados da sessão atual. Por ordem do
-  proprietário, `live finalizada` (sem `--no-publish`) é o `publicar` encadeado: autoriza
+  proprietário, `live finalizada` ou `finalizar` (sem `--no-publish`) é o `publicar` encadeado: autoriza
   exatamente os mesmos itens da sessão, cada um com seu registro no `OrderLedger`.
 - `READY_FOR_REVIEW` é um comprovante técnico gerado automaticamente. Na interface
   diária, a ordem explícita `live ativa` ou `publicar` registra a autorização no

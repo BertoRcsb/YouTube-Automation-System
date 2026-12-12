@@ -19,6 +19,7 @@ from src.application.services.channel_profile import (
     expected_channel_id,
     load_channel_profile,
 )
+from src.application.services.daily_finish_summary import finish_summary, render_markdown
 from src.application.services.daily_media_limits import (
     CUT_MAX,
     CUT_MIN,
@@ -29,6 +30,7 @@ from src.application.services.daily_media_limits import (
     SHORT_MAX,
     SHORT_MIN,
 )
+from src.application.services.daily_preflight import start_preflight
 from src.application.services.daily_session_store import (
     SAO_PAULO,
     VIDEO_ID,
@@ -204,6 +206,10 @@ def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
         formats = re.split(r",\s*(?:e\s+)?|\s+e\s+", media[1])
         if all(part in preparations for part in formats):
             return "media", tuple(dict.fromkeys(preparations[part] for part in formats)), {}
+    if normalized in {"iniciar", "iniciar a live"}:
+        return "start", (), {}
+    if normalized in {"finalizar", "finalizar a live"}:
+        return "finish", (), {"resumo": True}
     if normalized == "live ativa":
         return "activate", (), {}
     if normalized in {
@@ -483,6 +489,12 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
     help="Em `live finalizada`, apenas encerra a sessão (sem VOD, derivados ou publicação).",
 )
 @click.option(
+    "--so-checar",
+    "so_checar",
+    is_flag=True,
+    help="Em `iniciar`, só roda a conferência prévia e relata; não ativa a live nem escreve no YouTube.",
+)
+@click.option(
     "--sombra",
     "shadow",
     is_flag=True,
@@ -566,6 +578,7 @@ def daily(
     descricao,
     tipo_texto,
     so_titulo,
+    so_checar,
 ):
     """Execute uma ordem do proprietário, como `daily 'preparar a live'`.
 
@@ -590,6 +603,8 @@ def daily(
     workflow = DailyWorkflow(store, _read_client, _emit)
     try:
         action, formats, updates = parse_order(order)
+        if so_checar and action != "start":
+            raise DailySessionError("Use --so-checar somente com `iniciar`.")
         if social_review and action not in {
             "social_publish",
             "social_metrics",
@@ -857,7 +872,7 @@ def daily(
                 and not session_id
                 and any(not state.get("ended_at") for state in store.all())
                 and kind == "live"
-                else action,
+                else ("activate" if action == "start" else action),
             )
             if owner_segments:
                 workflow.set_owner_segments(selected, owner_segments)
@@ -874,6 +889,12 @@ def daily(
                 )
             if action == "status":
                 result = store.load(selected)
+            elif action == "start" and so_checar:
+                result = {
+                    "status": "CONFERENCIA",
+                    "session_id": selected,
+                    "preflight": _start_check(store, selected, storage),
+                }
             elif action == "context":
                 result = workflow.update_context(selected, context=updates)
             elif action == "attach":
@@ -919,11 +940,20 @@ def daily(
             else:
                 from src.application.services.daily_publication import DailyPublication
 
+                preflight = None
+                if action == "start":
+                    preflight = _start_check(store, selected, storage)
+                    if preflight["status"] == "BLOQUEADO":
+                        _emit({"status": "NAO_INICIADA", "session_id": selected, "preflight": preflight})
+                        blocks = [item["detalhe"] for item in preflight["checks"] if item["status"] == "BLOQUEIO"]
+                        raise click.ClickException("Live não iniciada: " + " ".join(blocks))
                 publication = _publication(DailyPublication, store)
-                if action == "activate":
+                if action in {"activate", "start"}:
                     result = workflow.activate(
                         selected, publication=publication, wait_seconds=wait_seconds
                     )
+                    if preflight is not None:
+                        result = {**result, "preflight": preflight}
                 elif privacy is None and publish_at is None:
                     from src.application.graphs.daily_graph import publish_in_slots
 
@@ -944,9 +974,37 @@ def daily(
         if result.get("session_id") and action != "status":
             current = store.load(result["session_id"])
             result = {**result, "phase": current["phase"], "state": current["status"]}
+        if action == "finish" and updates.get("resumo") and not so_encerrar:
+            result = _attach_finish_summary(store, selected, result)
         _emit(result)
     except (ValueError, RuntimeError, OSError) as exc:
         raise click.ClickException(str(exc)) from exc
+
+
+def _reader_available() -> bool:
+    """Mesma checagem do leitor de cenas que a conferência do `iniciar` usa."""
+    from src.application.services.daily_preflight import _default_reader_available
+
+    return _default_reader_available()
+
+
+def _start_check(store: DailySessionStore, session_id: str, storage: Path) -> dict:
+    """Conferência prévia do `iniciar` (spec 018, T34): lê o estado e não escreve nada."""
+    return start_preflight(
+        store.load(session_id), today=datetime.now(SAO_PAULO).date(), storage=storage
+    )
+
+
+def _attach_finish_summary(store: DailySessionStore, session_id: str, result: dict) -> dict:
+    """Resumo do `finalizar` (spec 018, T37). Uma falha aqui nunca derruba a finalização."""
+    try:
+        summary = finish_summary(store.load(session_id), reader_available=_reader_available())
+        (store.directory(session_id) / "resumo.md").write_text(
+            render_markdown(summary), encoding="utf-8"
+        )
+    except Exception as exc:
+        return {**result, "resumo_erro": f"{type(exc).__name__}: {exc}"}
+    return {**result, "resumo": summary}
 
 
 class _UnavailableClient:

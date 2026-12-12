@@ -181,6 +181,37 @@ class DailySessionStore:
         if session_id:
             return self.load(session_id)["session_id"]
         states = self.all()
+        if purpose == "finish":
+            def created_at(state: dict) -> datetime | None:
+                try:
+                    value = datetime.fromisoformat(str(state["created_at"]).replace("Z", "+00:00"))
+                except (KeyError, ValueError):
+                    return None
+                return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+            eligible = [
+                state
+                for state in states
+                if not state.get("ended_at")
+                or (
+                    state.get("status") == "FAILED_RECOVERABLE"
+                    and state.get("phase") == "LIVE_FINISHED"
+                )
+            ]
+            if eligible:
+                selected = max(
+                    eligible, key=lambda state: created_at(state) or datetime.min.replace(tzinfo=UTC)
+                )
+                created = created_at(selected)
+                if created is not None:
+                    age_seconds = (datetime.now(UTC) - created).total_seconds()
+                    if age_seconds > 3 * 86400:
+                        raise DailySessionError(
+                            "A sessão mais recente aberta é de "
+                            f"{int(age_seconds // 86400)} dias atrás ({selected['session_id']}); "
+                            "informe --session-id da live que acabou."
+                        )
+                return selected["session_id"]
         if purpose in {"prepare", "activate", "finish", "context"}:
             eligible = [state for state in states if not state.get("ended_at")]
             current = [

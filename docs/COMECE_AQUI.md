@@ -203,10 +203,10 @@ chave quando pedir; ela vai para o cofre do Windows, não para arquivo.
 | `configurar` | Mostra o que falta e te guia na configuração |
 | `preparar a live` + mapa/cenário | Prepara título, descrição, tags e o prompt da capa |
 | `anexar thumbnail` + arquivo | Ajusta e guarda a capa da live |
-| `live ativa` | Aplica tudo na live que está no ar |
-| `live finalizada` | Prepara e agenda Shorts, cortes e gameplay |
+| `live ativa` ou `iniciar` | Aplica tudo na live que está no ar (`iniciar` confere antes e para se algo estiver errado) |
+| `live finalizada` ou `finalizar` | Prepara e agenda Shorts, cortes e gameplay e deixa um resumo da live |
 | `status` | Resume a sessão de hoje |
 | `medir o canal` | Lê as métricas do canal (não muda nada) |
 
-As frases que **escrevem no YouTube** são só `live ativa`, `live finalizada` e
+As frases que **escrevem no YouTube** são só `live ativa`, `iniciar`, `live finalizada`, `finalizar` e
 `publicar`. O agente nunca as executa sem você dizer.
