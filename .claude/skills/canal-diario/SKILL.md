@@ -12,6 +12,8 @@ Siga `AGENTS.md` (seções "Primeiro uso" e "Frases da rotina"). Resumo:
 3. **Capa** — `anexar thumbnail --thumbnail <arquivo> --confirm-art`. O sistema ajusta para 1280×720.
 4. **Live no ar** (OBS transmitindo) — só quando a pessoa disser `live ativa`.
 5. **Fim da live** — só quando ela disser `live finalizada`: prepara e agenda Shorts/cortes/gameplay conforme `config/channel.yaml`.
+   - `live finalizada` baixa a gravação inteira e leva mais de 1 hora: rode em segundo plano com `timeout` de pelo menos 9000 s e, passada a meia-noite, com `--session-id` e `--live-id` da live que acabou (senão pode pegar uma sessão antiga).
+   - Sem Shorts? Confira o leitor de cenas (`which llama-mtmd-cli`, `DAILY_QWEN_*` no `.env`; instalado em 2026-12-12). Texto de um Short já preparado: `ajustar texto do short <id> --titulo-short ... --descricao ...` (local); só `publicar` agenda.
 6. **Dia seguinte** — `status` e conferência no YouTube Studio (guia `docs/COMECE_AQUI.md`, parte 6).
 
 Nunca rode `live ativa`, `live finalizada`, `publicar` ou `aplicar o canal` sem a frase na mensagem atual. Tokens e chaves nunca passam pelo chat.
