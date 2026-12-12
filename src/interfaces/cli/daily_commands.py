@@ -235,6 +235,14 @@ def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
                 "Informe o ID (11 caracteres) ou o link do YouTube do vídeo cuja capa será desfeita."
             )
         return "cover_undo", (), {"video_id": video_id}
+    if re.fullmatch(r"ajustar texto do short(?: .*)?", normalized):
+        target = original.split(" ")[-1] if normalized != "ajustar texto do short" else ""
+        if not re.fullmatch(r"[0-9a-f]{20}", _fold(target)):
+            raise DailySessionError(
+                "Informe o ID de 20 caracteres do Short a ajustar: "
+                "ajustar texto do short <id> --titulo-short \"<gancho>\" --descricao \"<texto>\"."
+            )
+        return "short_text", (), {"candidate_id": _fold(target)}
     if normalized in {"usar o vidiq para otimizacao maxima", "use o vidiq para otimizacao maxima"}:
         return "vidiq", (), {}
     if normalized in {"status", "status da live"}:
@@ -374,7 +382,7 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
 @click.option(
     "--titulo-short",
     "short_title",
-    help="Título (gancho) do Short de um `--trecho` do dono, sem as hashtags do nicho.",
+    help="Título (gancho) do Short de um `--trecho` do dono, ou de `ajustar texto do short <id>`; sem as hashtags do nicho.",
 )
 @click.option(
     "--corte",
@@ -493,7 +501,7 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
 )
 @click.option(
     "--descricao",
-    help="Em `variar texto`: o que o trecho mostra (obrigatório). Use --cenario para o cenário.",
+    help="Em `variar texto`: o que o trecho mostra (obrigatório). Use --cenario para o cenário. Em `ajustar texto do short <id>`: a descrição do Short.",
 )
 @click.option(
     "--tipo",
@@ -602,8 +610,16 @@ def daily(
             raise DailySessionError("Use --sombra somente com `melhorar o canal`.")
         if confirm_limits and action != "standing_authorize":
             raise DailySessionError("Use --confirmo-limites somente com `autorizar melhoria contínua`.")
-        if (evento or descricao or tipo_texto) and action != "text_variants":
+        if (evento or tipo_texto) and action not in {"text_variants", "short_text"}:
             raise DailySessionError("Use --evento, --descricao e --tipo somente com `variar texto`.")
+        if descricao and action not in {"text_variants", "short_text"}:
+            raise DailySessionError("Use --evento, --descricao e --tipo somente com `variar texto`.")
+        if (evento or tipo_texto) and action == "short_text":
+            raise DailySessionError("Use somente --titulo-short e --descricao com `ajustar texto do short`.")
+        if action == "short_text" and not (short_title and descricao):
+            raise DailySessionError(
+                "Informe --titulo-short e --descricao em `ajustar texto do short <id>`."
+            )
         if so_titulo and action != "optimize_prepare":
             raise DailySessionError(
                 "Use --so-titulo somente com `preparar otimização do vídeo`."
@@ -638,7 +654,7 @@ def daily(
             raise DailySessionError(
                 "Use --trecho com `live finalizada` ou `preparar os shorts`."
             )
-        if short_title and not segments:
+        if short_title and not segments and action != "short_text":
             raise DailySessionError("Use --titulo-short junto com --trecho.")
         if reopen and action not in {"media", "gigante"}:
             raise DailySessionError("Use --reabrir somente com `preparar os shorts/cortes/gameplay`.")
@@ -874,6 +890,13 @@ def daily(
                 )
             elif action == "vidiq":
                 result = workflow.enrich(selected)
+            elif action == "short_text":
+                result = workflow.set_candidate_text(
+                    selected,
+                    updates["candidate_id"],
+                    title_hook=short_title or "",
+                    description=descricao or "",
+                )
             elif action == "finish" and so_encerrar:
                 result = workflow.finish(selected, sources=source, live_id=live_id)
             elif action == "finish":

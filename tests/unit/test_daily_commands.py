@@ -468,3 +468,107 @@ def test_measurement_is_wired_only_to_its_own_order():
         and re.search(r"\bage_metrics\b", path.read_text(encoding="utf-8"))
     )
     assert users == ["interfaces/cli/daily_commands.py"]
+
+
+# --- ajustar texto do short (spec 018, T33) -----------------------------------------
+
+SHORT_ID = "149cec22b54b23b0e3c8"
+
+
+def test_parse_order_ajustar_texto_do_short_usa_o_id_do_candidato():
+    assert parse_order(f"ajustar texto do short {SHORT_ID}") == (
+        "short_text",
+        (),
+        {"candidate_id": SHORT_ID},
+    )
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    ["ajustar texto do short", "ajustar texto do short abc", "ajustar texto do short 149cec22"],
+)
+def test_parse_order_ajustar_texto_do_short_pede_o_id(phrase):
+    with pytest.raises(DailySessionError, match="ID de 20 caracteres"):
+        parse_order(phrase)
+
+
+def _short_text_daily(monkeypatch, tmp_path) -> list:
+    """Real Click command over fake store and workflow: records what reaches the workflow."""
+    from src.interfaces.cli import daily_commands
+
+    calls: list = []
+
+    class Store:
+        def __init__(self, *_args):
+            pass
+
+        def select(self, session_id, *, purpose):
+            calls.append(("select", purpose))
+            return session_id or "sessao-1"
+
+        def load(self, session_id):
+            return {"phase": "PREPARED", "status": "PREPARED"}
+
+    class Workflow:
+        def __init__(self, *_args):
+            pass
+
+        def set_candidate_text(self, session_id, candidate_id, *, title_hook, description):
+            calls.append((session_id, candidate_id, title_hook, description))
+            return {
+                "session_id": session_id,
+                "candidate_id": candidate_id,
+                "title": f"{title_hook} #armareforger",
+                "description": description,
+                "text_source": "dono",
+            }
+
+    monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
+    monkeypatch.setattr(daily_commands, "DailySessionStore", Store)
+    monkeypatch.setattr(daily_commands, "DailyWorkflow", Workflow)
+    return calls
+
+
+def test_cli_ajustar_texto_do_short_chega_ao_workflow(monkeypatch, tmp_path):
+    calls = _short_text_daily(monkeypatch, tmp_path)
+    result = _daily(
+        f"ajustar texto do short {SHORT_ID}",
+        "--titulo-short", "Essa explosão estourou do meu lado!",
+        "--descricao", "Nesta cena o squad segurou a ponte.",
+        "--session-id", "sessao-2",
+    )
+    assert result.exit_code == 0, result.output
+    assert calls == [
+        ("select", "short_text"),
+        ("sessao-2", SHORT_ID, "Essa explosão estourou do meu lado!", "Nesta cena o squad segurou a ponte."),
+    ]
+    assert '"text_source": "dono"' in result.output
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--titulo-short", "Gancho bom"],
+        ["--descricao", "Texto bom"],
+    ],
+)
+def test_cli_ajustar_texto_do_short_exige_gancho_e_descricao(monkeypatch, tmp_path, extra):
+    calls = _short_text_daily(monkeypatch, tmp_path)
+    result = _daily(f"ajustar texto do short {SHORT_ID}", *extra)
+    assert result.exit_code != 0
+    assert "Informe --titulo-short e --descricao" in result.output
+    assert all(call[0] == "select" for call in calls)  # the workflow was never reached
+
+
+def test_cli_titulo_short_sem_trecho_continua_recusado_nas_outras_ordens(monkeypatch, tmp_path):
+    _short_text_daily(monkeypatch, tmp_path)
+    result = _daily("preparar os shorts", "--titulo-short", "Gancho bom")
+    assert result.exit_code != 0
+    assert "Use --titulo-short junto com --trecho." in result.output
+
+
+def test_cli_descricao_recusado_fora_de_variar_texto_e_ajustar_short(monkeypatch, tmp_path):
+    _short_text_daily(monkeypatch, tmp_path)
+    result = _daily("status", "--descricao", "Texto")
+    assert result.exit_code != 0
+    assert "Use --evento, --descricao e --tipo somente com `variar texto`" in result.output

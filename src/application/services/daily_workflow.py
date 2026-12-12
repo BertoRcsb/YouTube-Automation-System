@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import time
 from collections.abc import Callable, Sequence
@@ -15,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from src.application.services import natural_text
 from src.application.services.daily_session_store import (
     SAO_PAULO,
     SESSION_ID,
@@ -26,12 +28,16 @@ from src.application.services.daily_session_store import (
     read_json,
     write_json,
 )
+from src.application.services.daily_title import niche_title_check
 from src.application.services.learning.ledger_store import (
     ensure_all_ledgers_exist,
     record_observation,
 )
 
 logger = logging.getLogger(__name__)
+SHORT_DEFAULT_HASHTAGS = ("#armareforger", "#gaming", "#milsim", "#ps5")
+SHORT_TITLE_LIMIT = 100
+SHORT_DESCRIPTION_BYTES = 5000
 ART_KINDS = {"live": "live", "shorts": "short", "cuts": "cuts", "gameplay": "gameplay"}
 VERIFIED = {"VERIFIED", "PUBLISHED", "SCHEDULED"}
 REFERENCE_ROOT = Path(__file__).resolve().parents[3] / "assets" / "thumbnail_references"
@@ -234,6 +240,70 @@ class DailyWorkflow:
             state = self.store.load(session_id)
             state["context"]["owner_short_title"] = title.strip()
             self.store.save(state)
+
+    def set_candidate_text(
+        self, session_id: str, candidate_id: str, *, title_hook: str, description: str
+    ) -> dict:
+        """Spec 018 T33: the owner's own hook and description for a Short not yet authorized.
+
+        Local only: rewrites title, description and the niche check of one Short with no
+        order. Media, hashes, tags, QC and the rest of the report stay as they are.
+        """
+        hook = " ".join((title_hook or "").split())
+        text = (description or "").strip()
+        with self.store.lock(session_id):
+            state = self.store.load(session_id)
+            candidate = state.get("candidates", {}).get(candidate_id)
+            if candidate is None:
+                raise DailySessionError(f"Candidato ausente nesta sessão: {candidate_id}.")
+            if candidate.get("kind") != "shorts":
+                raise DailySessionError("Só dá para ajustar o texto de um Short.")
+            if candidate.get("order_id"):
+                raise DailySessionError(
+                    "Este Short já foi autorizado ou publicado; o texto não pode mudar."
+                )
+            if "#" in hook:
+                raise DailySessionError(
+                    "O gancho não leva hashtags: as do nicho são acrescentadas sozinhas."
+                )
+            problems = natural_text.check_natural(hook, "titulo_short")
+            if problems:
+                raise DailySessionError("Gancho recusado: " + "; ".join(problems) + ".")
+            if not text:
+                raise DailySessionError("A descrição não pode ficar vazia.")
+            if len(text.encode("utf-8")) > SHORT_DESCRIPTION_BYTES:
+                raise DailySessionError("A descrição passa de 5.000 bytes (UTF-8).")
+            if natural_text.is_detector_text(text):
+                raise DailySessionError(
+                    "A descrição tem texto do detector ou rótulo do classificador; "
+                    "escreva um resumo humano."
+                )
+            current = str(candidate.get("title") or "")
+            found = re.search(r"((?:\s*#\w+)+)\s*$", current)
+            hashtags = re.findall(r"#\w+", found[1]) if found else []
+            title = " ".join([hook, *(hashtags or SHORT_DEFAULT_HASHTAGS)])
+            if len(title) > SHORT_TITLE_LIMIT:
+                raise DailySessionError(
+                    f"O título final tem {len(title)} caracteres com as hashtags; "
+                    f"o limite é {SHORT_TITLE_LIMIT}."
+                )
+            candidate["title"] = title
+            candidate["description"] = text
+            candidate["title_niche_check"] = niche_title_check(
+                title, game=str(state["context"].get("game") or ""), kind="shorts"
+            )
+            candidate["text_source"] = "dono"
+            report = candidate.get("report")
+            if isinstance(report, dict):
+                report.pop("packaging_review", None)
+            self.store.save(state)
+            return {
+                "session_id": session_id,
+                "candidate_id": candidate_id,
+                "title": title,
+                "description": text,
+                "text_source": "dono",
+            }
 
     def set_owner_cuts(
         self, session_id: str, cuts: list[list[dict]], *, key: str = "owner_cuts"

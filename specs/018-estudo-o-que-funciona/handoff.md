@@ -107,3 +107,20 @@
 - Short `ngPXlF4IoDc` (metadados da live por engano) e `GGw7KYozOEg` (título proposto "Pego o carro rapidão pra dar apoio, tá vindo muito inimigo em Everon"): falta caminho de só-título para Short (hashtag no título é recusada pelo validador de `titulo_longo`).
 - `validate_metadata` checa a descrição inteira: capítulos com rótulo de classificador podem recusar uma otimização completa.
 - Live de hoje: aguardando "live ativa" com a transmissão no ar.
+
+## Adendo — Lote 9: live de 2026-12-11, leitor de cenas e texto de cada Short (2026-12-12)
+
+**Feito**
+- `live finalizada` da sessão `2026-12-11-1` (live `uRBxCpzecm4`) terminou, mas sem Shorts: o leitor de cenas (Qwen2.5-VL, `llama-mtmd-cli`) não estava instalado, então nenhuma live desde 2026-12-04 tinha eventos (`semantic_events` vazio). Tentativas anteriores foram cortadas pelo meu `timeout` e, na virada do dia, uma delas processou por engano a sessão antiga `2026-12-05-3` (nada publicado; sem trechos elegíveis); a correta foi forçada com `--session-id`/`--live-id`.
+- Instalado (autorizado pelo dono): `llama.cpp` 1.1.1 (Homebrew), `Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf` (1,93 GB) e `mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf` (0,84 GB) em `~/models/qwen2.5-vl-3b/`; `DAILY_QWEN_BIN/MODEL/MMPROJ` no `.env` local (backup `scratchpad/env.bak6`). Cada janela leva ~125–135 s de CPU (limite do sistema: 150 s).
+- Testes de acerto (quadros conferidos à mão): 3 trechos calmos sem evento (certo), 1 combate confirmado. `preparar os shorts --reabrir` analisou 18 janelas e gerou 2 Shorts de 15 s (`149cec22b54b23b0e3c8`, `9c587cbf02bae3c8c4c9`), só locais (`READY_FOR_REVIEW`; faltou 1 para a meta de 3).
+- T33: ordem `ajustar texto do short <candidate_id> --titulo-short "<gancho>" --descricao "<texto>"` (local; recusa rótulo de detector, candidato já autorizado, título > 100). Aplicada nos 2 Shorts: "Ele apareceu na minha frente na neve de Everon" e "A barraca verde escondia mais do que eu pensava", com descrições sem rótulo (`text_source: dono`).
+
+**Pendente**
+- O dono ainda precisa assistir aos 2 Shorts com áudio; só publicam com a frase "publicar".
+- Os Shorts saem em 16:9 no meio do quadro vertical, com faixas pretas; confirmar se é o padrão dos Shorts já publicados.
+- A descrição automática de Short ainda começa pelo rótulo do detector ("Combate observado no jogo") quando não passa por `ajustar texto do short`; avaliar corrigir em `daily_seo`.
+- Os capítulos da live (`media/chapters.txt`) estão fracos (frases soltas de fala); não aplicar como estão.
+- `live finalizada` não avisa quando a sessão certa muda de estado depois da meia-noite (escolheu a live antiga); proteger o seletor de sessão.
+- Arquivos baixados da sessão antiga `2026-12-05-3` (3,7 GB em `source/`) continuam no disco.
+- Commit do Lote 9 (precisa de "pode commitar"; `daily_commands.py` com os trechos da outra sessão fora).
