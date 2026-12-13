@@ -139,3 +139,15 @@
 - `--so-checar` sai com código 0 mesmo bloqueado; só `iniciar` sem a flag sai com erro.
 - Docstring/`--help` do `daily` ainda não citam as frases novas.
 - Commit do Lote 10 (precisa de "pode commitar"; `daily_commands.py` com os trechos da outra sessão fora).
+
+## Adendo — Lote 11: Shorts de hoje, capas dos Reels e trava da data (2026-12-12)
+
+**Feito**
+- `publicar` dos 2 Shorts da live de 2026-12-11 foi bloqueado por "source live actual_start does not match the session local_date" (live preparada no dia 11 e iniciada às 00:25 do dia 12). Por ordem do dono ("contorne essa regra do dia"), a trava em `daily_publication.py` passou a aceitar o dia seguinte quando é a mesma live da sessão (`state["live_id"]`), o início é posterior a `created_at` e a live já passou nas checagens de dono e encerramento; qualquer outro desencontro continua recusado (3 testes novos). Shorts agendados: `IaTNZ2AnewE` (13/12 12h) e `bVKdoIW2arI` (14/12 12h), com capa aplicada.
+- Reels: "todos eles devem ter capas". Os 7 Shorts recentes ganharam capa (arte Codex 9:16 + letreiro) embutida como primeiro quadro do vídeo e foram reagendados pelo lote (`publicar lote nas redes --republicar`, 1 a 2 por dia, 12h e 19h, 12 a 15/12). O primeiro saiu em 2026-12-12 19:04 BRT com a capa correta como capa pública (conferido na página do Reel).
+
+**Pendente**
+- Definir no Studio o vídeo relacionado de `bVKdoIW2arI` (tarefa manual; sem automação do Studio).
+- Conferir a capa pública dos próximos Reels quando saírem.
+- `daily_publication.py` tem 2 erros de ruff antigos (I001 e F841 na linha ~557), fora do escopo.
+- O agendador local `scripts/social_loop.sh` (outra sessão) falhou por mais de 400 vezes com "Legenda inválida" entre 2026-12-11 e 12-12 (revisão automática com mais de 5 hashtags); voltou a processar com a revisão explícita.

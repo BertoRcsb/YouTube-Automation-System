@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -765,3 +765,58 @@ def test_gigante_compilation_may_exceed_the_ordinary_gameplay_maximum() -> None:
         DailyPublication._validate_media(_gameplay_package(3600.0, session_id="2026-12-05-1", moment_source="gigante"))
     with pytest.raises(ValueError):
         DailyPublication._validate_media(_gameplay_package(3600.0, session_id="compilacao-2026-12-05-1"))
+
+
+def _publish_candidate_started_at(tmp_path, monkeypatch, *, start_offset_days, start_clock, created_at=None):
+    """Publish a candidate whose source live starts on session date + offset at a local clock time."""
+    store, state = _make_store(tmp_path, ended=True, live_id=LIVE_ID)
+    if created_at is not None:
+        state["created_at"] = created_at.isoformat()
+        store.save(state)
+    session_day = datetime.fromisoformat(state["date"]).date()
+    start = datetime.combine(
+        session_day + timedelta(days=start_offset_days), start_clock, tzinfo=SAO_PAULO
+    )
+    live = {
+        "broadcast_id": LIVE_ID,
+        "channel_id": CHANNEL,
+        "life_cycle_status": "complete",
+        "actual_start": start.isoformat(),
+        "actual_end": (start + timedelta(hours=1)).isoformat(),
+    }
+    client = FakeYouTubeClient(completed_broadcasts=[live])
+    service = _install_service(monkeypatch, store, client)
+    package_path, _ = _write_candidate_package(tmp_path, state, final_privacy="private")
+    order_id = service.register_candidate(
+        channel_id=CHANNEL, session_id=SESSION, live_id=LIVE_ID, package_path=str(package_path)
+    )
+    return service.publish_candidate(order_id=order_id, session_id=SESSION)
+
+
+def test_live_started_after_midnight_of_the_next_day_publishes(tmp_path, monkeypatch):
+    """Prepared on the session day, on air at 00:25 of the next local day, same live_id."""
+    result = _publish_candidate_started_at(
+        tmp_path, monkeypatch, start_offset_days=1, start_clock=time(0, 25)
+    )
+    assert result["status"] == "VERIFIED"
+
+
+def test_live_two_days_after_the_session_date_is_refused(tmp_path, monkeypatch):
+    with pytest.raises(ValueError, match="does not match the session local_date"):
+        _publish_candidate_started_at(
+            tmp_path, monkeypatch, start_offset_days=2, start_clock=time(0, 25)
+        )
+
+
+def test_next_day_live_starting_before_created_at_is_refused(tmp_path, monkeypatch):
+    created = datetime.combine(
+        datetime.now(SAO_PAULO).date() + timedelta(days=1), time(1, 0), tzinfo=SAO_PAULO
+    )
+    with pytest.raises(ValueError, match="does not match the session local_date"):
+        _publish_candidate_started_at(
+            tmp_path,
+            monkeypatch,
+            start_offset_days=1,
+            start_clock=time(0, 25),
+            created_at=created,
+        )

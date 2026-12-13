@@ -13,7 +13,7 @@ import re
 import secrets
 import time
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
 from pathlib import Path
 from typing import Any
@@ -883,7 +883,27 @@ class DailyPublication:
         if not actual_start:
             raise ValueError("source live has no actual_start timestamp to verify its session date")
         start = datetime.fromisoformat(actual_start.replace("Z", "+00:00"))
-        if not start.tzinfo or start.astimezone(SAO_PAULO).date().isoformat() != state["date"]:
+        # A live prepared on one day may go on air after midnight (America/Sao_Paulo): its
+        # local start date is then the next day. That next day is accepted only for this same
+        # live_id and only when the start is not earlier than the session's created_at (a
+        # missing or naive created_at is read as UTC). Anything else keeps the refusal.
+        if not start.tzinfo:
+            raise ValueError("source live actual_start does not match the session local_date")
+        start_day = start.astimezone(SAO_PAULO).date()
+        session_day = date.fromisoformat(state["date"])
+        try:
+            created_raw = datetime.fromisoformat(str(state.get("created_at")).replace("Z", "+00:00"))
+        except ValueError:
+            created_raw = None
+        if created_raw is not None and created_raw.tzinfo is None:
+            created_raw = created_raw.replace(tzinfo=UTC)
+        next_day_ok = (
+            start_day == session_day + timedelta(days=1)
+            and state.get("live_id") == live_id
+            and created_raw is not None
+            and start >= created_raw
+        )
+        if start_day != session_day and not next_day_ok:
             raise ValueError("source live actual_start does not match the session local_date")
         source_hash = package.get("source_sha256")
         if not isinstance(source_hash, str) or len(source_hash) != 64:
