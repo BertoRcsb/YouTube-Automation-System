@@ -1,7 +1,7 @@
 """Complete secrets provider tests — ETAPA 5: SECRETS >= 95%."""
 
 import contextlib
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 import pytest
 
@@ -9,6 +9,19 @@ from src.infrastructure.secrets.keyring_provider import (
     KeyringSecretProvider,
     SecretNotFoundError,
 )
+
+
+@pytest.fixture(autouse=True)
+def mock_safe_keyring_backend():
+    """Mock keyring backend to a safe backend for all tests in this module."""
+    KeyringSecretProvider._backend_checked = False
+    mock_backend = Mock()
+    type(mock_backend).__name__ = "SecretServiceKeyring"
+
+    with patch("keyring.get_keyring", return_value=mock_backend):
+        yield
+
+    KeyringSecretProvider._backend_checked = False
 
 
 @pytest.mark.unit

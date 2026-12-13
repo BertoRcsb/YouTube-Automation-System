@@ -1,0 +1,9 @@
+# Letreiros escolhidos pelo dono para cada vídeo (spec 018, T32).
+#
+# Usado no estilo estudo_018 de `preparar capas`. Vence tudo: se o id estiver aqui, o
+# letreiro é este texto, sem tabela, sem IA e sem banco. Texto curto, em maiúsculas.
+letreiros:
+  IIlNAPaNtqA: "MILSIM DE VERDADE"
+  THgi8Bw-tHI: "MILSIM NO CONSOLE"
+  FJLg3XSqW9Y: "REALISMO COM MODS"
+  BSbaTt_8j3Y: "SOB ATAQUE NO TORREÃO"

@@ -238,7 +238,7 @@ def _run_generate_three(tmp_path, brief):
         Image.new("RGB", (1280, 720), (int(ts * 3) % 255, 80, 120)).save(out_path)
         return True
 
-    with patch.object(thumbnail_generator, "_extract_frame", side_effect=fake_extract):
+    with patch.object(thumbnail_generator, "extract_frame", side_effect=fake_extract):
         return thumbnail_generator.generate_three(
             video_path="fake.mp4",
             timestamps=[10.0, 40.0, 80.0, 120.0, 160.0, 200.0, 240.0, 280.0, 320.0, 360.0, 400.0, 440.0, 480.0, 520.0, 560.0],

@@ -368,10 +368,10 @@ class TestYouTubeOAuthClient:
     # ========================================================================
 
     def test_scopes_defined(self):
-        """Test that OAuth scopes are properly defined."""
+        """Test that OAuth scopes are properly defined (read-only by default, T09)."""
         assert "https://www.googleapis.com/auth/youtube.readonly" in SCOPES
-        assert "https://www.googleapis.com/auth/youtube" in SCOPES
-        assert len(SCOPES) == 2
+        assert "https://www.googleapis.com/auth/youtube" not in SCOPES
+        assert len(SCOPES) == 1
 
 
 @pytest.mark.unit

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import structlog
@@ -52,8 +53,35 @@ class SecretProviderMcpTokenStorage:
             return None
 
     async def set_tokens(self, tokens: OAuthToken) -> None:
-        await self._secrets.set(self._tokens_key, tokens.model_dump_json(exclude_none=True))
-        logger.info("vidiq_oauth_tokens_stored", has_refresh_token=tokens.refresh_token is not None)
+        payload = tokens.model_dump(mode="json", exclude_none=True)
+        if not payload.get("refresh_token"):
+            # A refresh answer may omit the refresh token (RFC 6749 section 6):
+            # the one already stored stays valid and must not be lost.
+            previous = await self.get_tokens()
+            if previous is not None and previous.refresh_token:
+                payload["refresh_token"] = previous.refresh_token
+        # The SDK reloads tokens without their expiry; this timestamp is what
+        # lets token_expires_at() tell an expired session from a fresh one.
+        payload["obtained_at"] = time.time()
+        await self._secrets.set(self._tokens_key, json.dumps(payload))
+        logger.info(
+            "vidiq_oauth_tokens_stored", has_refresh_token=bool(payload.get("refresh_token"))
+        )
+
+    async def token_expires_at(self) -> float | None:
+        """Epoch at which the stored access token expires, or None when unknown.
+
+        Unknown covers no token, no ``expires_in`` and tokens stored before
+        ``obtained_at`` existed; callers treat it as already expired.
+        """
+        raw = await self._read(self._tokens_key)
+        if raw is None:
+            return None
+        try:
+            data = json.loads(raw)
+            return float(data["obtained_at"]) + float(data["expires_in"])
+        except (KeyError, TypeError, ValueError):
+            return None
 
     async def get_client_info(self) -> OAuthClientInformationFull | None:
         raw = await self._read(self._client_info_key)

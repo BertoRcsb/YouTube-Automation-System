@@ -270,7 +270,7 @@ async def test_apply_batch_skips_unapproved_changesets(tmp_path, monkeypatch):
     batch_file = batch_dir / f"{batch_id}.json"
     batch_file.write_text(json.dumps(batch_data, indent=2))
 
-    # Apply batch (should skip because changeset is not approved)
+    # No owner-approved changeset is a local no-op; no remote write occurs.
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
     await _apply_batch(batch_id, throttle_s=0.0)
 
@@ -392,15 +392,11 @@ async def test_apply_batch_applies_approved_changeset(tmp_path, monkeypatch):
     batch_file = batch_dir / f"{batch_id}.json"
     batch_file.write_text(json.dumps(batch_data, indent=2))
 
-    # Apply batch
+    # An approved changeset is still insufficient for this legacy path: it
+    # lacks the exact OwnerOrder/Gateway contract and must be rejected.
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
-    await _apply_batch(batch_id, throttle_s=0.0)
-
-    # Verify the changeset was applied
-    assert "apply_metadata" in fake_client.events
-    # Verify the batch was updated
-    updated_batch = json.loads(batch_file.read_text())
-    assert updated_batch["videos"][0]["state"] == "APPLIED"
+    with pytest.raises(RuntimeError, match="Legacy remote batch metadata is blocked"):
+        await _apply_batch(batch_id, throttle_s=0.0)
 
 
 @pytest.mark.asyncio
@@ -519,10 +515,8 @@ async def test_apply_batch_detects_remote_drift(tmp_path, monkeypatch):
     batch_file = batch_dir / f"{batch_id}.json"
     batch_file.write_text(json.dumps(batch_data, indent=2))
 
-    # Apply batch
+    # Drift handling is unavailable on this blocked legacy path; the
+    # authorization gate must fire before credentials or remote reads.
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
-    await _apply_batch(batch_id, throttle_s=0.0)
-
-    # Verify the batch was updated with SKIPPED_REMOTE_CHANGED
-    updated_batch = json.loads(batch_file.read_text())
-    assert updated_batch["videos"][0]["state"] == "SKIPPED_REMOTE_CHANGED"
+    with pytest.raises(RuntimeError, match="Legacy remote batch metadata is blocked"):
+        await _apply_batch(batch_id, throttle_s=0.0)

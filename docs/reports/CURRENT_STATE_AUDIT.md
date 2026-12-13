@@ -10,7 +10,7 @@
 - **Untracked**: RESUMO_PARA_OUTRA_IA.md, docs/AUTONOMOUS_MULTISOURCE_PIPELINE_V3.md, docs/SYSTEM_STATUS_REAL.md, src/application/ports/evidence_providers.py, src/application/services/, src/application/use_cases/autonomous_publish.py, src/domain/entities/evidence.py, tests/unit/test_autonomous_multisource_pipeline.py
 
 ### Environment
-- **Root**: /home/ronan/YouTube-Automation-System
+- **Root**: ~/YouTube-Automation-System
 - **Python**: 3.14.6
 - **Dependency Manager**: pyproject.toml (setuptools)
 - **Python Requirements**: >= 3.13

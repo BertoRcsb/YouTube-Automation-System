@@ -66,6 +66,11 @@ class Config:
 
     @staticmethod
     def _sqlite_test_url() -> str | None:
+        # An explicitly supplied test URL is authoritative.  Falling back to
+        # the compatibility SQLite schema in that case silently bypasses the
+        # PostgreSQL migration path the integration suite is meant to verify.
+        if os.getenv("DATABASE_TEST_URL"):
+            return None
         if not (
             os.getenv("PYTEST_CURRENT_TEST")
             or any("pytest" in arg for arg in sys.argv)

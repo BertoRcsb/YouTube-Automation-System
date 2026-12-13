@@ -48,6 +48,49 @@ class TestYouTubeSearchProvider:
         assert record.payload["items"]
         assert record.confidence == 0.8
 
+    async def test_collect_searches_primary_and_international_region_with_provenance(self):
+        mock_client = MagicMock()
+        execute = mock_client.service.search.return_value.list.return_value.execute
+        execute.side_effect = [
+            {
+                "items": [
+                    {"id": {"videoId": "br1"}, "snippet": {"title": "Título BR"}}
+                ]
+            },
+            {
+                "items": [
+                    {"id": {"videoId": "us1"}, "snippet": {"title": "US title"}}
+                ]
+            },
+        ]
+
+        record = await YouTubeSearchProvider(mock_client, query="Arma Reforger").collect(
+            "target-video"
+        )
+
+        assert record.status == EvidenceStatus.AVAILABLE
+        assert [(item["video_id"], item["region_code"]) for item in record.payload["items"]] == [
+            ("br1", "BR"),
+            ("us1", "US"),
+        ]
+        calls = mock_client.service.search.return_value.list.call_args_list
+        assert [call.kwargs["regionCode"] for call in calls] == ["BR", "US"]
+        assert [call.kwargs["relevanceLanguage"] for call in calls] == ["pt", "en"]
+
+    async def test_international_search_failure_preserves_primary_results(self):
+        mock_client = MagicMock()
+        execute = mock_client.service.search.return_value.list.return_value.execute
+        execute.side_effect = [
+            {"items": [{"id": {"videoId": "br1"}, "snippet": {"title": "Título BR"}}]},
+            RuntimeError("US search unavailable"),
+        ]
+
+        record = await YouTubeSearchProvider(mock_client).collect("target-video")
+
+        assert record.status == EvidenceStatus.AVAILABLE
+        assert [item["region_code"] for item in record.payload["items"]] == ["BR"]
+        assert "US" in record.payload["international_errors"]
+
     async def test_collect_returns_empty_record_when_no_results(self):
         """Should return EMPTY EvidenceRecord when search returns no results."""
         mock_client = MagicMock()
@@ -131,6 +174,17 @@ class TestYouTubeTrendingProvider:
         assert record.status == EvidenceStatus.AVAILABLE
         assert record.payload["items"]
         assert record.confidence == 0.85
+
+    async def test_missing_statistics_remain_null(self):
+        mock_client = MagicMock()
+        mock_client.service.videos.return_value.list.return_value.execute.return_value = {
+            "items": [{"id": "trend", "snippet": {"title": "Trending"}, "statistics": {}}]
+        }
+
+        record = await YouTubeTrendingProvider(mock_client).collect("target")
+
+        assert record.payload["items"][0]["views"] is None
+        assert record.payload["items"][0]["likes"] is None
 
     async def test_trending_returns_list_with_statistics(self):
         """TrendingProvider.trending should return videos with view/like counts."""

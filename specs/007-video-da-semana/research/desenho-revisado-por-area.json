@@ -1,0 +1,1584 @@
+{
+  "summary": "Tres arquitetos desenham o plano por area (fundacao, produto, canal) e um revisor cetico confere cada desenho contra o codigo e as travas",
+  "agentCount": 6,
+  "logs": [
+    "Desenhando tres areas e revisando cada desenho"
+  ],
+  "result": [
+    {
+      "area": "fundacao",
+      "name": "Fundacao: login do vidIQ, cadencia sem rajadas e medicao",
+      "plan": {
+        "area": "Fundação: login do vidIQ, cadência sem rajadas e medição",
+        "summary": "Treze mudanças pequenas em quatro frentes. Achado principal: a \"rajada\" de 04/12 não foi publicação simultânea. Os vídeos subiram juntos como privados agendados (`publishedAt` de vídeo privado é a hora do upload) e saem 2 por dia até 09/12. O defeito de publicar na hora existe e é fechado, mas o problema real é volume: 9 derivados por live contra 4 slots por dia. Primeiro passo obrigatório: isolar os testes, que regravam os ledgers reais a cada execução. Nada foi executado nem testado contra o vidIQ neste planejamento.",
+        "changes": [
+          {
+            "id": "F3a",
+            "title": "Testes param de gravar no storage real",
+            "why": "A última execução da suíte (2026-12-05 22:54) regravou storage/learning/video_performance.json e channel_performance.json e 124 arquivos storage/analytics/<id>/snapshots.jsonl. Cinco testes de test_collect_metrics.py chamam `execute()` sem `storage_path`, cujo padrão é o literal \"./storage\" (collect_analytics.py:42). Tem de ser o primeiro passo: qualquer execução de testes suja os ledgers.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/use_cases/analytics/collect_analytics.py:36-43 e :139 CollectMetricsUseCase.execute",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_collect_metrics.py:128, 251, 286, 316, 347 (execute nas linhas 152, 273, 305, 335, 370)",
+              "~/Projects/YouTube-Automation-System/tests/conftest.py:7-13"
+            ],
+            "reuse": [
+              "Padrão por ambiente de ledger_path em ~/Projects/YouTube-Automation-System/src/application/services/learning/ledger_store.py:33-35",
+              "Fixtures tmp_path e monkeypatch do pytest",
+              "Variáveis de ambiente já fixadas em tests/conftest.py"
+            ],
+            "new_code": "`storage_path: str | None = None`, resolvido como `storage_path or os.getenv(\"STORAGE_PATH\", \"./storage\")`. No conftest: fixture autouse de sessão que aponta STORAGE_PATH para diretório temporário e ganchos `pytest_sessionstart`/`pytest_sessionfinish` que comparam o SHA-256 dos seis ledgers reais e reprovam a sessão se mudarem. Os cinco testes passam `storage_path=str(tmp_path)`.",
+            "tests": [
+              "tests/unit/test_collect_metrics.py::test_default_storage_follows_storage_path_env: com chdir(tmp_path) e STORAGE_PATH=tmp_path/env, espera learning/ e analytics/ dentro de env; hoje grava em tmp_path/storage e falha, sem tocar o repositório"
+            ],
+            "acceptance": [
+              "Rodar a suíte inteira não altera o hash de storage/learning/*.json nem cria nada em storage/analytics",
+              "O teste de integração que exige 6 JSON em learning (tests/integration/test_daily_workflow.py:544) continua passando"
+            ],
+            "risk": "Lista de testes obtida por análise estática e pelas datas dos arquivos; a suíte não foi rodada. Testes que dependiam do storage real por omissão podem precisar de tmp_path. Outros padrões \"./storage\" e `workflow-start` (storage/pipeline_runs) ficam fora; o alarme cobre só os ledgers.",
+            "effort": "P"
+          },
+          {
+            "id": "F1a",
+            "title": "Guardar o instante de obtenção e preservar o refresh token",
+            "why": "O login cai a cada 30 minutos: `_initialize` do SDK (oauth2.py:475-479) recarrega o token sem vencimento, `is_token_valid` (linhas 129-135) o trata como válido, nunca renova e cai no fluxo completo, que sem navegador vira VIDIQ_AUTH_REQUIRED. `set_tokens` (token_storage.py:54-56) grava a resposta crua: sem data e, se a renovação não trouxer refresh token, o antigo se perde.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/infrastructure/vidiq/token_storage.py:44-56 get_tokens e set_tokens",
+              "~/Projects/YouTube-Automation-System/.venv/lib/python3.14/site-packages/mcp/client/auth/oauth2.py:129-135, 454-473, 475-479 (só leitura; mcp==1.29.0 fixado no pyproject)"
+            ],
+            "reuse": [
+              "SecretProviderMcpTokenStorage._read (token_storage.py:83)",
+              "OAuthToken do SDK ignora campo extra ao carregar (mcp/shared/auth.py:6)",
+              "FakeSecretProvider em ~/Projects/YouTube-Automation-System/tests/unit/test_vidiq_integration.py:45"
+            ],
+            "new_code": "`set_tokens(tokens)`: grava o mesmo JSON acrescido de `obtained_at=time.time()` e, se `refresh_token` vier vazio, copia o do token já guardado. `async token_expires_at() -> float | None`: `obtained_at + expires_in`; None quando faltar um dos dois (tratado como vencido). Log só com booleanos.",
+            "tests": [
+              "tests/unit/test_vidiq_integration.py::TestSecretProviderTokenStorage::test_refresh_without_new_refresh_token_keeps_old_and_stamps_time: grava token com r1 e depois token sem refresh; hoje carrega refresh None e sem obtained_at (falha)"
+            ],
+            "acceptance": [
+              "JSON guardado contém obtained_at",
+              "get_tokens continua devolvendo OAuthToken e os quatro testes atuais do storage passam",
+              "Nenhum valor de token aparece em log"
+            ],
+            "risk": "Baixo. Token antigo sem obtained_at é tratado como vencido, o que custa uma renovação a mais na primeira conexão.",
+            "effort": "P"
+          },
+          {
+            "id": "F1b",
+            "title": "Renovar o token antes de conectar",
+            "why": "Sem metadados carregados o SDK renovaria em `/token` (oauth2.py:432-436); o endpoint real é https://mcp.vidiq.com/mcp/token. A renovação manual com o refresh token guardado funcionou em 2026-12-06, então basta fazê-la antes de montar o provider, quando o token estiver vencido ou sem data.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/infrastructure/vidiq/oauth.py:111 build_oauth_provider (funções novas ao lado)",
+              "~/Projects/YouTube-Automation-System/src/infrastructure/vidiq/mcp_client.py:159-171 VidIQMcpClient.connect (chamar antes da linha 165)",
+              "~/Projects/YouTube-Automation-System/src/infrastructure/vidiq/settings.py:75 mcp_url, :104 request_timeout_seconds"
+            ],
+            "reuse": [
+              "SecretProviderMcpTokenStorage e token_expires_at (F1a)",
+              "OAuthMetadata e OAuthToken do SDK (mcp.shared.auth)",
+              "build_oauth_authorization_server_metadata_discovery_urls (mcp/client/auth/utils.py:129)",
+              "httpx, já dependência do projeto"
+            ],
+            "new_code": "`async discover_token_endpoint(mcp_url, http) -> str`: tenta `<mcp_url>/.well-known/oauth-authorization-server` e depois a raiz do host; aceita só `token_endpoint` https no mesmo host do MCP; sem metadados usa `<mcp_url>/token`. `async refresh_stored_tokens(secret_provider, settings, *, force=False) -> str`: FRESH se faltarem mais de 5 minutos; senão POST refresh_token+client_id sem seguir redirecionamento e grava via set_tokens. Falha não apaga o token; nunca registra corpo.",
+            "tests": [
+              "tests/unit/test_vidiq_oauth_refresh.py (novo, httpx.MockTransport): token vencido ou sem data faz POST em /mcp/token (não /token) e o storage já tem o token novo quando o transporte abre; hoje connect() não renova (falha)",
+              "Metadados apontando outro host: nenhum POST e token intacto",
+              "Token fresco: zero chamadas de rede"
+            ],
+            "acceptance": [
+              "`vidiq-doctor` duas vezes com intervalo maior que 30 minutos dá AUTH PASS sem navegador (com OK do dono; não gasta créditos)",
+              "Saída e logs sem segredo"
+            ],
+            "risk": "Se o vidIQ rotaciona o refresh token e a gravação falhar depois do POST, o login se perde e volta ao `vidiq-auth` interativo. Se o servidor exigir o parâmetro `resource`, acrescentar. Processos simultâneos podem renovar ao mesmo tempo.",
+            "effort": "M"
+          },
+          {
+            "id": "F1c",
+            "title": "Repetir uma vez a chamada quando a sessão cair",
+            "why": "Em processo com mais de 30 minutos o token vence no meio: o POST recebe 401, o SDK tenta o fluxo completo, o redirect_handler (oauth.py:130-132) levanta VIDIQ_AUTH_REQUIRED dentro do transporte e `call_tool` (mcp_client.py:248-251) recebe \"Connection closed\". Hoje a chamada apenas falha; isso atinge o polling de análise e a coleta paga.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/infrastructure/vidiq/mcp_client.py:233 list_tools, :248 call_tool, :213 close, :159 connect, :55 _find_nested_exception"
+            ],
+            "reuse": [
+              "_find_nested_exception e VidIQAuthRequiredError (mcp_client.py:55; oauth.py:29)",
+              "token_expires_at (F1a) e refresh_stored_tokens(force=True) (F1b)"
+            ],
+            "new_code": "Em `call_tool` e `list_tools`: se falhar e houver VidIQAuthRequiredError ou HTTP 401 aninhado, ou o token guardado já estiver vencido pela data, fecha a sessão (ignorando erro do fechamento), chama `connect(force_refresh=True)` e repete uma única vez. Timeout ou erro de transporte com token válido não repete, para não pagar duas vezes.",
+            "tests": [
+              "tests/unit/test_vidiq_mcp_reconnect.py (novo): sessão falsa falha na primeira chamada com token vencido e responde na segunda; resultado devolvido com duas conexões; hoje a primeira falha propaga (falha)",
+              "Segunda falha propaga; ReadTimeout com token válido propaga com uma única tentativa"
+            ],
+            "acceptance": [
+              "Chamada feita depois do vencimento do token conclui sem intervenção",
+              "No máximo uma repetição por chamada e nenhuma em timeout"
+            ],
+            "risk": "Caso raro: o servidor executou a chamada paga e a resposta se perdeu junto com o vencimento, gerando cobrança dupla. Mitigado pelo cache da coleta (F4a) e por só repetir em falha de autenticação.",
+            "effort": "P"
+          },
+          {
+            "id": "F2c",
+            "title": "Confirmar a causa da rajada de 2026-12-04",
+            "why": "A evidência local contradiz a hipótese. Em dezembro nenhuma ordem do OrderLedger tem `set_privacy` (a última é de 2026-11-27); as de 04/12 são `metadata,publish,schedule` ou `metadata,publish` (retenção privada). Nas duas leituras de `own_history`, os uploads de 04/12 (05:02–05:27Z e 13:57–14:08Z) estão `private` com 0–2 views. Os que já saíram mudaram `publishedAt` para o slot: u7WZorSPRMI 21:30, qaM3TC7cAgc 16:00, 00eVe0v9f1s 19:00 (Brasília).",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/storage/authority/orders/ (ordens 2026-12-01-1, 2026-12-02-2 e 2026-12-03-1 emitidas em 04/12)",
+              "~/Projects/YouTube-Automation-System/storage/live_sessions/2026-12-04-1/research-summary.json (own_history de 2026-12-05T00:04Z)",
+              "~/Projects/YouTube-Automation-System/storage/live_sessions/2026-12-05-3/research.json (own_history de 2026-12-06T01:22Z)",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_publication.py:461-464 (operações da ordem)"
+            ],
+            "reuse": [
+              "YouTubeClient.enrich_video_metadata (~/Projects/YouTube-Automation-System/src/infrastructure/youtube/youtube_client.py:166) devolve privacy_status, scheduled_publish_at e published_at",
+              "channel_schedule (~/Projects/YouTube-Automation-System/src/application/services/publication_schedule.py:68)"
+            ],
+            "new_code": "Nenhum código de produção. Verificação somente leitura, com OK do dono: uma chamada `videos.list` (status, snippet, contentDetails) para os IDs enviados em 04/12, comparando privacyStatus, publishAt e publishedAt com o horário do upload.",
+            "tests": [
+              "Sem teste automatizado: é verificação de leitura; a evidência é a tabela ID, privacyStatus, publishAt, publishedAt"
+            ],
+            "acceptance": [
+              "Cada ID de 04/12 está privado com publishAt futuro (fila até 09/12) ou público com publishedAt igual ao slot",
+              "Nenhuma ordem com set_privacy na data",
+              "Se algum estiver público com publishedAt próximo do upload, a causa é slot vencido, coberto por F2a"
+            ],
+            "risk": "A medição de \"o que o canal publica\" pode estar contando privados e agendados, o que derruba a mediana dos longos (12 views). Refazer filtrando privacyStatus=public antes de usar esse número em decisões.",
+            "effort": "P"
+          },
+          {
+            "id": "F2a",
+            "title": "Nunca publicar na hora por falta de slot",
+            "why": "O defeito existe, mesmo sem ter causado 04/12: `publish_at=None` com privacidade pública vira `set_privacy` imediato (daily_publication.py:555-566 e 914-926); slot antigo é reaproveitado sem checar se ainda é futuro (daily_graph.py:101-102; daily_workflow.py:1015) e o gateway não valida (publication_gateway.py:599-656), e publishAt no passado publica na hora. `publicar --privacy public` sem `--candidate-id` solta todos os candidatos juntos (daily_commands.py:617-627).",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/graphs/daily_graph.py:94-104 _publish_in_slots",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_workflow.py:986 publish, :1013-1018 (ramo CLEANED), :1071-1113 (final_privacy e publish_at)",
+              "~/Projects/YouTube-Automation-System/src/interfaces/cli/daily_commands.py:611-627"
+            ],
+            "reuse": [
+              "MIN_LEAD e o salto de slot passado em assign_slots (~/Projects/YouTube-Automation-System/src/application/services/publication_schedule.py:13, :60)",
+              "RETRYABLE_STATUSES já trata PENDENTE (daily_graph.py:67)",
+              "DailySessionError"
+            ],
+            "new_code": "`_future(value, now) -> bool` (pelo menos MIN_LEAD à frente). Em _publish_in_slots, `previous` só é reaproveitado se futuro; senão entra em `pending` e recebe slot novo. Em publish(), sem ordem explícita de privacidade, candidato público sem slot futuro devolve `{\"status\": \"PENDENTE\", \"reason\": \"SEM_SLOT_FUTURO\"}` antes de registrar ordem ou enviar. Com `--privacy public` ou `--publish-at` e mais de um candidato elegível: DailySessionError pedindo `--candidate-id`.",
+            "tests": [
+              "tests/unit/test_daily_graph.py::test_stale_previous_slot_is_reassigned: candidato com order_id e release.publish_at no passado recebe slot futuro; hoje reaproveita o passado (falha)",
+              "tests/integration/test_daily_workflow.py::test_publish_without_future_slot_never_goes_public: publish() de um Short sem slots não chama register_candidate; hoje registra pacote público com publish_at nulo (falha)"
+            ],
+            "acceptance": [
+              "Nenhum pacote do caminho automático tem final_privacy=public com publish_at nulo ou passado",
+              "`publicar` repetido realoca o item para o próximo slot livre",
+              "Testes atuais de agenda e publicação passam"
+            ],
+            "risk": "Item sem slot fica pendente até o próximo `publicar`; o resultado precisa mostrar o motivo. A validação de horário futuro não entra no gateway porque os testes do gateway usam datas fixas já passadas.",
+            "effort": "P"
+          },
+          {
+            "id": "F2b",
+            "title": "Tetos por dia e por semana e quantidade por live no YAML",
+            "why": "Cada live gera até 5 Shorts, 3 cortes e 1 gameplay (daily_media.py:457, 481, 682; DERIVATIVE_FORMATS em daily_graph.py:23) e a agenda escoa 2 Shorts e 2 longos por dia: a fila já vai até 2026-12-10 e não há teto semanal. Os cortes do canal têm mediana de 12 views; quem cresce no nicho publica de 0,5 a 1,6 vídeo por semana.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/services/publication_schedule.py:16 load_schedule, :30-66 assign_slots, :68-77 channel_schedule",
+              "~/Projects/YouTube-Automation-System/src/application/graphs/daily_graph.py:23, :42-54 _taken_slots, :105-110, :187-192 node_media",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_media.py:179 _SELECTION_ONLY_CONTEXT, :385 _activity_moments (457, 481, 484), :699, :1257-1277",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_workflow.py:869 (contexto), :939 (shortfall)",
+              "~/Projects/YouTube-Automation-System/config/knowledge/publication_schedule.yaml"
+            ],
+            "reuse": [
+              "Laço e conjunto `busy` de assign_slots",
+              "channel_schedule já lê uploads e detalhes (duração, privacidade, publishAt)",
+              "_rank_short_moments(limit=) (daily_media.py:691-699)",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_media_limits.py para inferir formato por duração",
+              "Contexto de seleção não invalida o cache de análise (daily_media.py:187-197)"
+            ],
+            "new_code": "YAML por formato: `per_live`, `max_per_day`, `max_per_week` (valores iniciais iguais ao comportamento atual). `per_live_limits(schedule) -> dict[str, int]`. `assign_slots(..., taken)` aceita `{datetime: formato}` e pula o slot quando o dia ou a semana ISO (America/Sao_Paulo) do formato já está no teto; teto 0 é erro de configuração (usar `per_live: 0`). `channel_calendar(client, channel_id)`: agendados e públicos com formato por duração. node_media pula formato com per_live 0; o limite chega a prepare_daily_media por `context[\"per_live_limit\"]`.",
+            "tests": [
+              "tests/unit/test_publication_schedule.py::test_daily_cap_pushes_to_next_day e ::test_weekly_cap_pushes_to_next_week: com max_per_day=1 e um Short já no dia, o segundo vai para o dia seguinte; hoje cai no mesmo dia (falha)",
+              "tests/unit/test_daily_graph.py::test_per_live_zero_skips_format",
+              "tests/unit/test_daily_media_service.py::test_activity_moments_respects_limit"
+            ],
+            "acceptance": [
+              "Com `shorts.max_per_day: 1`, cinco Shorts recebem cinco dias distintos",
+              "Teto semanal cheio empurra para a semana seguinte",
+              "`per_live: 0` em cortes faz `live finalizada` não preparar cortes; `--corte` e `--trecho` do dono continuam valendo",
+              "O YAML inicial não muda nenhuma data já calculada"
+            ],
+            "risk": "Formato remoto inferido por duração (até 180 s Short, até 900 s corte, até 1500 s gameplay) pode errar em upload manual. Teto baixo com per_live alto empurra a fila semanas à frente: ajustar os dois juntos. Os testes de integração leem o YAML real.",
+            "effort": "M"
+          },
+          {
+            "id": "F3b",
+            "title": "Limpar as fixtures dos ledgers com backup",
+            "why": "Medido em 2026-12-06: video_performance.json tem 884 chaves, 868 de fixture (vid_0 a vid_119, vid1, vid2, explicit_1 e explicit_2) e só 16 reais; channel_performance.json tem 7 chaves do canal falso 11111111-… com 5.208 observações. Os outros quatro ledgers não têm fixture. Qualquer mediana calculada hoje sairia de dados de teste.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/storage/learning/video_performance.json e channel_performance.json",
+              "~/Projects/YouTube-Automation-System/storage/analytics/ (124 pastas vid_*, vid1, vid2, explicit_*)",
+              "~/Projects/YouTube-Automation-System/scripts/clean_learning_fixtures.py (novo)"
+            ],
+            "reuse": [
+              "load_ledger e save_ledger com escrita atômica (~/Projects/YouTube-Automation-System/src/application/services/learning/ledger_store.py:40, :59, :74)",
+              "LEDGER_NAMES (ledgers.py:5)",
+              "file_lock com .daily-learning.lock (~/Projects/YouTube-Automation-System/src/application/services/daily_session_store.py:47)",
+              "Scripts já são testados em tests/unit/test_shorts_experiment.py"
+            ],
+            "new_code": "`split_fixtures(ledger) -> (mantidos, removidos)` pelo prefixo da chave: `vid_?\\d+`, `explicit_\\d+`, `test_vid` ou UUID. `main(--apply)`: sem a flag só lista contagens; com ela copia os ledgers e move as pastas de fixture para storage/backups/learning-<UTC>/ e regrava apenas os mantidos.",
+            "tests": [
+              "tests/unit/test_clean_learning_fixtures.py: amostra com vid_3:views, explicit_1:ctr, 1111…:views, daily:abc, UC6nf…:live_history_avg_views e yQCsnUwXGug:views remove só as três primeiras",
+              "Sem --apply nenhum arquivo é escrito"
+            ],
+            "acceptance": [
+              "Após --apply: video_performance com 16 chaves e channel_performance com 34",
+              "Backup restaurável byte a byte",
+              "Continuam exatamente seis ledgers em storage/learning",
+              "Segunda execução remove zero"
+            ],
+            "risk": "É escrita local em ledger: exige OK do dono e F3a concluído antes, senão a próxima execução da suíte suja tudo de novo. O padrão de chave é conservador para não apagar ID real.",
+            "effort": "P"
+          },
+          {
+            "id": "F3c",
+            "title": "Coleta real por idade fixa (2, 7 e 28 dias) nos seis ledgers",
+            "why": "As observações do fluxo diário têm value=None (daily_workflow.py:1253-1285). A coleta existente não serve ao fluxo: CollectMetricsUseCase depende de Postgres, usa janela móvel de 28 dias e o `--learn` regrava o seo_packaging inteiro (niche_pattern_analyzer.py:194). Sem número por formato na mesma idade não dá para dizer se Shorts (71% das views, 6% do tempo) ou o vídeo da semana estão melhorando.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/services/learning/age_metrics.py (novo)",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_workflow.py:369-403 (collect dentro de _research)",
+              "~/Projects/YouTube-Automation-System/src/infrastructure/youtube/youtube_analytics_client.py:29 get_video_metrics (mais get_channel_totals novo)",
+              "~/Projects/YouTube-Automation-System/src/interfaces/cli/daily_commands.py:137 parse_order, :416-422"
+            ],
+            "reuse": [
+              "YouTubeAnalyticsClient.get_video_metrics",
+              "record_observation (ledger_store.py:175) e o padrão de evidence_id de collect_analytics.py:155-157",
+              "list_channel_videos, enrich_video_metadata e list_live_broadcasts (youtube_client.py:116, :166, :591)",
+              "Limites de daily_media_limits.py para o formato",
+              "file_lock de .daily-learning.lock (daily_workflow.py:1246)"
+            ],
+            "new_code": "`due(videos, ledgers, today)`: vídeos públicos com janela fechada (publicação + idade + 3 dias de atraso do Analytics) e sem observação. `async collect_age_metrics(client, *, channel_id, base_dir, max_queries=30) -> dict`: consulta do dia da publicação até +idade e grava `<video_id>:<métrica>` com age_days, format, published_at e strategy em shorts/video/live_performance; título e views em seo_packaging; totais semanais em channel_performance. Roda sem bloquear em `preparar a live` e pela ordem `medir o canal`.",
+            "tests": [
+              "tests/unit/test_age_metrics.py: vídeo público há 10 dias grava d2 e d7 e não d28; hoje não existe observação com valor (falha)",
+              "Segunda execução grava zero; vídeo privado ou agendado é ignorado",
+              "Linha ausente no Analytics vira None, nunca zero; falha do Analytics não levanta erro"
+            ],
+            "acceptance": [
+              "Depois de `medir o canal`, os ledgers de formato têm observações `youtube_analytics_age` com valor numérico para vídeos reais",
+              "`preparar a live` conclui mesmo com o Analytics fora",
+              "Continuam seis arquivos em storage/learning; market_benchmarks segue alimentado pela pesquisa diária e por F4b"
+            ],
+            "risk": "O Analytics atrasa de 2 a 3 dias: o d2 aparece cerca de 5 dias após publicar. CTR e impressões não vêm pela API (youtube_analytics_client.py:35-37). A carga inicial de 90 dias leva várias execuções. Formato por duração pode errar em upload manual.",
+            "effort": "M"
+          },
+          {
+            "id": "F3d",
+            "title": "Placar semanal somente leitura",
+            "why": "O dono mediu à mão em 2026-12-06: 24.087 views, 437 horas e +39/-9 inscritos em 90 dias; medianas de 119 por Short, 64 por live e 12 por vídeo longo. Falta um comando que repita essa leitura toda semana, por formato e na mesma idade, sem escrever em nada.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/services/learning/scoreboard.py (novo)",
+              "~/Projects/YouTube-Automation-System/src/interfaces/cli/daily_commands.py:137 parse_order (ordem `placar`), :224 _emit, :416-422 (despacho igual ao das ordens sociais)",
+              "~/Projects/YouTube-Automation-System/origins.md (tabela de comandos canônicos)"
+            ],
+            "reuse": [
+              "load_ledger (~/Projects/YouTube-Automation-System/src/application/services/learning/ledger_store.py:40)",
+              "evaluate_promotion como função pura (ledgers.py:14)",
+              "statistics.median da biblioteca padrão",
+              "_emit do CLI diário"
+            ],
+            "new_code": "`weekly_scoreboard(base_dir, *, channel_id, today) -> dict`: última semana fechada e a anterior (inscritos ganhos, perdidos e saldo; horas; views). Por formato e idade (2, 7, 28): n e mediana de views e de minutos, contra a mediana das 4 semanas anteriores na mesma idade. Cinco melhores vídeos por views d7 com título. Veredito de 10%/5% por estratégia. Lista do que falta, como \"sem dados\", nunca zero. Só lê os ledgers.",
+            "tests": [
+              "tests/unit/test_scoreboard.py: ledgers sintéticos em tmp_path dão medianas e n corretos por formato e idade",
+              "Formato sem observação devolve null e entra em \"faltando\"",
+              "Hash dos arquivos igual antes e depois (somente leitura)",
+              "tests/unit/test_daily_commands.py: parse_order(\"placar\")"
+            ],
+            "acceptance": [
+              "`daily placar` imprime JSON com canal, formatos, melhores vídeos e vereditos sem chamar API nem alterar arquivo",
+              "Os números de uma semana batem com a leitura manual do YouTube Analytics"
+            ],
+            "risk": "Depende de F3b e F3c: sem coleta o placar sai vazio. A semana do Analytics segue o horário do Pacífico; o placar precisa mostrar a janela usada.",
+            "effort": "M"
+          },
+          {
+            "id": "F3e",
+            "title": "Colocar a regra de 10%/5% em uso",
+            "why": "`evaluate_promotion` (ledgers.py:14-25) e `record_candidate_result` (ledger_store.py:128-172) só são chamados em tests/unit/test_ledger_store.py. O origins.md exige que estratégia só substitua a base com pelo menos 10% de melhora sem piora crítica acima de 5%, em formato e idade iguais. Trocar volume por vídeo da semana e 1 Short por dia é exatamente uma estratégia a julgar.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/services/learning/ledgers.py:14 evaluate_promotion",
+              "~/Projects/YouTube-Automation-System/src/application/services/learning/ledger_store.py:128 record_candidate_result",
+              "~/Projects/YouTube-Automation-System/src/application/services/learning/age_metrics.py (F3c)",
+              "~/Projects/YouTube-Automation-System/config/knowledge/publication_schedule.yaml (`strategy: {name, since}`)"
+            ],
+            "reuse": [
+              "evaluate_promotion e record_candidate_result",
+              "record_observation",
+              "Observações por idade gravadas em F3c",
+              "Veredito exibido pelo placar de F3d"
+            ],
+            "new_code": "`evaluate_strategy(primary, guards) -> PromotionDecision`: a guarda reprova com piora acima de 5%. `apply_promotion_rule(base_dir, *, strategy, min_samples=5)`: por formato em d7 compara a mediana dos vídeos publicados desde `since` com a base `baseline:<formato>:d7:<métrica>` (Shorts: views, guarda percentual assistido; longos e lives: minutos, guarda duração média). Sem base, a mediana anterior vira a base. Promove via record_candidate_result e grava a decisão como observação.",
+            "tests": [
+              "tests/unit/test_promotion_rule.py: base 100 e candidata 112 com guarda em -3% é promovida e a base passa a 112; hoje nenhuma decisão é gravada (falha)",
+              "Candidata 108 dá IMPROVEMENT_BELOW_THRESHOLD e a base fica intacta",
+              "Guarda em -8% reprova; menos de 5 amostras dá IMMATURE"
+            ],
+            "acceptance": [
+              "Com amostra suficiente, `medir o canal` deixa no ledger do formato a chave `baseline:…` e uma observação `decision:…`",
+              "O placar mostra PROMOVIDA ou o motivo da recusa",
+              "Nenhuma configuração é alterada sozinha"
+            ],
+            "risk": "Mediana com 5 amostras é ruidosa num canal de 181 inscritos. A regra informa; quem troca a cadência no YAML é o dono. Update ou DLC no período pode confundir a comparação.",
+            "effort": "P"
+          },
+          {
+            "id": "F4a",
+            "title": "Comando de coleta paga com teto, cache e recibos",
+            "why": "Saldo 0 de 2.000 até 2026-12-13 20:28 de Brasília; cada pesquisa custa 5 créditos. `enrich_daily_research` (daily_research.py:1254) faz só 3 consultas com \"jogo plataforma\", sem cache, sem inglês e sem líderes. As palavras-chave do canal estão vazias, a busca rende 2.404 views (termo dominante \"arma reforger ps5\") e pares pequenos em inglês fazem de 1,2 mil a 5 mil por Short.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/services/vidiq_collection.py (novo)",
+              "~/Projects/YouTube-Automation-System/config/knowledge/vidiq_collection.yaml (novo: sementes PT e EN, líderes, teto)",
+              "~/Projects/YouTube-Automation-System/src/infrastructure/vidiq/mcp_client.py:68-88 CAPABILITY_HINTS",
+              "~/Projects/YouTube-Automation-System/src/interfaces/cli/vidiq_commands.py:707 register (novo `vidiq-collect`)"
+            ],
+            "reuse": [
+              "CreditBudgetGuard e CreditPolicy: authorize, record, restore (~/Projects/YouTube-Automation-System/src/infrastructure/vidiq/credit_guard.py:26, :41)",
+              "VidIQResearchCache (research_cache.py:11)",
+              "schema_arguments (schema_args.py:39)",
+              "_measured_vidiq_cost (daily_research.py:1468)",
+              "extract_balance e formatos de argumento de run_research (vidiq_video_understanding_provider.py:508, :193-250)",
+              "write_json_atomic (ledger_store.py:74); default_credit_cost (settings.py:83)"
+            ],
+            "new_code": "`build_plan(config) -> list[PlannedCall]`: keyword_research por semente PT (BR) e EN, outliers PT e EN em longo e curto, title_thumbnail_wins, similar_channels, channel_performance_trends por líder e comment_insights, com argumentos em superconjunto filtrado pelo schema real. `async run_collection(plan, *, credit_cap, execute, storage) -> dict`: sem `--executar` mostra plano, custo estimado e saldo; com ele usa cache de 7 dias, guard com teto, recibo por chamada e gravação atômica após cada uma em storage/vidiq_research/<data>.json.",
+            "tests": [
+              "tests/unit/test_vidiq_collection.py (cliente falso): teto 20 com chamadas de 5 dá exatamente 4 pagas e as demais SKIPPED_CAP",
+              "Segunda execução: zero pagas (cache HIT); sem --executar: nenhuma chamada paga",
+              "Saldo 0: status SEM_CREDITO sem erro; falha no meio preserva os recibos já gravados",
+              "Cache sem permissão de escrita aborta antes de gastar"
+            ],
+            "acceptance": [
+              "Antes de 13/12, com OK do dono e zero créditos: `vidiq-collect` lista o plano com ferramenta resolvida e argumentos válidos em cada chamada",
+              "Em 13/12: `VIDIQ_CREDITS=1 … vidiq-collect --teto 250 --executar` gasta no máximo o teto",
+              "A soma dos recibos confere com a queda do saldo"
+            ],
+            "risk": "storage/vidiq_cache pertence a root (criado pelo container): sem ajuste o cache falha, e a verificação prévia aborta antes de pagar. Os schemas das ferramentas novas só são conhecidos ao conectar. O custo real pode diferir de 5; o recibo registra o medido quando o servidor informa.",
+            "effort": "M"
+          },
+          {
+            "id": "F4b",
+            "title": "Entregar a coleta ao fluxo diário",
+            "why": "O fluxo diário lê vidIQ só em `research[\"vidiq_research\"]` e `research[\"vidiq\"]` da sessão (`_vidiq_terms`, daily_research.py:795, usado em :1138-1151 e em daily_seo.py:91-93). Cada sessão nova começa vazia, porque `_research` só herda o `previous` da própria sessão (daily_workflow.py:351-355). Sem ponte, a coleta de 13/12 não chegaria a nenhum título, tag ou descrição.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_workflow.py:351-366 (_research, antes de collect)",
+              "~/Projects/YouTube-Automation-System/src/application/services/vidiq_collection.py (F4a)",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_research.py:682-685 (repasse de previous), :1318-1323 (restauração de recibos)"
+            ],
+            "reuse": [
+              "collect_daily_research já copia previous[\"vidiq\"] e previous[\"vidiq_research\"]",
+              "summarize_daily_research mantém as 20 palavras-chave (daily_research.py:1615-1636)",
+              "enrich_daily_research pula capacidade já AVAILABLE (daily_research.py:1330)",
+              "record_observation para market_benchmarks"
+            ],
+            "new_code": "`with_channel_vidiq_research(previous, storage_root, *, max_age_days=14) -> dict | None`: se a sessão ainda não tem vidiq_research, injeta a coleta mais recente e válida do canal com `used=True`. Os recibos semanais ficam em `vidiq.collection`, não em `cost_receipts`, para não consumir o teto por sessão que o fluxo restaura. Uma observação por chamada em market_benchmarks.",
+            "tests": [
+              "tests/integration/test_daily_workflow.py::test_prepare_seeds_channel_vidiq_collection: com arquivo em tmp/storage/vidiq_research, o `previous` passado a collect_daily_research traz vidiq_research e a pesquisa fica com vidiq.used=True; hoje vem None (falha)",
+              "Coleta vencida ou de outro canal é ignorada; sem arquivo nada muda"
+            ],
+            "acceptance": [
+              "Depois da coleta, o próximo `preparar a live` gera pacote com termos do vidIQ que batem com o contexto, sem nova chamada paga",
+              "`usar o vidIQ para otimização máxima` não paga de novo pelo que já está AVAILABLE",
+              "Sem coleta o fluxo é idêntico ao atual"
+            ],
+            "risk": "O fluxo passa a usar dado do vidIQ nas lives seguintes sem ordem por sessão, embora sem gastar créditos: precisa do aceite do dono. Os termos seguem o filtro de evidência atual e não afirmam o que o vídeo não mostra.",
+            "effort": "P"
+          }
+        ],
+        "execution_order": [
+          "0. Spec 007 da área (o quê, por quê, pronto-quando) aprovada pelo dono, como exige a constituição",
+          "1. F3a: isolar os testes antes de rodar qualquer teste das demais mudanças",
+          "2. F2c: verificação de leitura da rajada; orienta F2 e corrige a base de medição",
+          "3. F1a, depois F1b, depois F1c: login persistente; pré-requisito de F4, com prazo em 13/12",
+          "4. F2a: fechar a publicação imediata por falta de slot",
+          "5. F3b: limpar fixtures; depende de F3a e do OK do dono",
+          "6. F2b: tetos e quantidade por live; define `strategy` usado em F3e",
+          "7. F3c, depois F3d, depois F3e: coleta por idade, placar e regra de promoção",
+          "8. F4a (ensaio sem créditos antes de 13/12) e F4b; execução paga em 13/12 após 20:28, por ordem do dono",
+          "Arquivos críticos: ~/Projects/YouTube-Automation-System/src/infrastructure/vidiq/oauth.py; ~/Projects/YouTube-Automation-System/src/infrastructure/vidiq/mcp_client.py; ~/Projects/YouTube-Automation-System/src/application/services/publication_schedule.py; ~/Projects/YouTube-Automation-System/src/application/services/daily_workflow.py; ~/Projects/YouTube-Automation-System/src/application/services/learning/ledger_store.py"
+        ],
+        "remote_writes": [
+          "Nenhuma escrita nova no canal é criada por esta área",
+          "Alterada (F2): o agendamento `schedule_publish` de `publicar` e `live finalizada`. Muda só o horário que entra no pacote; segue por DailyPublication.publish_candidate e PublicationGateway.apply, com ordem do dono, register_candidate no OrderLedger (SHA-256 do pacote; slot novo é pacote novo e ordem nova), snapshot (_snapshot), readback (_visibility_matches) e o rollback de privacidade existente",
+          "Reduzida (F2a): candidato sem slot futuro não é registrado nem enviado; `--privacy public` e `--publish-at` passam a valer para um candidato por ordem",
+          "F1: POST de renovação no endpoint de token do host do MCP vidIQ. É autenticação, não escrita no canal, e não gasta créditos",
+          "F4: chamadas pagas ao vidIQ são leitura que gasta créditos; só rodam com VIDIQ_CREDITS=1 e --executar por ordem do dono, com teto e recibos, e nunca bloqueiam a esteira",
+          "F3: só leituras da API do YouTube e do Analytics; a escrita é local, nos ledgers e no backup"
+        ],
+        "leave_out": [
+          "Mexer em campos internos do SDK MCP (token_expiry_time, oauth_metadata) ou fazer fork: a renovação prévia e uma repetição resolvem",
+          "Ligar CollectMetricsUseCase, Postgres ou `growth collect-metrics --learn` ao fluxo diário: o `--learn` regrava o seo_packaging",
+          "Validação de horário futuro dentro do PublicationGateway: exigiria alterar os testes do gateway, que usam datas fixas passadas",
+          "Cancelar ou reagendar a fila já agendada até 10/12: é escrita remota e depende de ordem do dono",
+          "Dia da semana na agenda (por exemplo domingo entre 15h e 19h): cabe no mesmo laço quando a área do vídeo da semana pedir",
+          "CTR, impressões, retenção e fontes de tráfego por vídeo; aprendizado de horário (schedule_learner.py)",
+          "trending_videos, channel_stats, channel_analytics_extended e auditoria de canal (10 créditos) na coleta de 13/12",
+          "Corrigir os outros padrões literais \"./storage\" e as 81 pastas storage/pipeline_runs/workflow-* criadas por testes: tarefa separada",
+          "Agendador ou cron para medir, sétimo ledger e banco de dados"
+        ],
+        "open_decisions": [
+          "Valores de `per_live` e dos tetos e a data de início da nova cadência (proposta: Shorts 1 por live e 1 por dia; cortes 0; gameplay 0, com o vídeo da semana)",
+          "A fila já agendada: 8 longos privados de 04/12 saem 2 por dia até 09/12 e a gameplay de 23 minutos em 10/12. Manter ou cancelar?",
+          "`publicar --privacy public` sem horário: manter como publicação imediata de um candidato por ordem, ou proibir?",
+          "Autorizar a limpeza dos ledgers e das 124 pastas de fixture, com backup",
+          "Coleta de 13/12: teto (proposta 250 de 2.000), sementes PT e EN e líderes. IDs conferidos na pesquisa local: Operador Rigoroso UCB1JqUb57QoG-eHGUY4a6cg, O Alves UCYAlwT3LhYR4LvgbU6dbJOA, RickE UCzu1P3TU6UmLTjlFFgcRjaw; faltam Schnitzelchen e ArmaTutorials",
+          "O resultado da coleta entra sozinho nas lives dos 14 dias seguintes, ou só quando o dono pedir `usar o vidIQ`?",
+          "Ajustar o dono da pasta storage/vidiq_cache, hoje root: exige sudo do dono",
+          "Regra de 10%/5%: métrica principal por formato (proposta: Shorts views d7; longos e lives minutos d7) e amostra mínima (proposta 5)",
+          "OK para um ensaio de login e listagem de ferramentas no vidIQ antes de 13/12, sem gastar créditos"
+        ]
+      },
+      "review": {
+        "verdicts": [
+          {
+            "id": "F3a",
+            "verdict": "modify",
+            "references_checked": "collect_analytics.py:42 confere (storage_path padrão './storage'); conftest.py:5-13 confere (sem STORAGE_PATH). Não conferi linhas dos testes, ledger_store.py:33-35 nem rodei a suíte.",
+            "problems": [
+              "Os ganchos de sessão que comparam SHA-256 dos ledgers são complexidade extra; a correção na raiz (parâmetro + env) basta",
+              "Alarme falha em CI/outra máquina sem storage real"
+            ],
+            "correction": "Manter storage_path None com fallback para STORAGE_PATH, a fixture autouse apontando STORAGE_PATH para tmp, e os cinco testes com tmp_path. Cortar os ganchos de hash ou torná-los um teste único opcional."
+          },
+          {
+            "id": "F1a",
+            "verdict": "keep",
+            "references_checked": "token_storage.py:44-56 confere (set_tokens grava model_dump_json sem data nem preservação de refresh). Não abri oauth2.py do SDK nem mcp/shared/auth.py:6.",
+            "problems": [
+              "Afirmação de que OAuthToken ignora campo extra não foi verificada por mim",
+              "expires_in ficaria sem referência de tempo se obtained_at faltar"
+            ],
+            "correction": "Confirmar com teste que get_tokens carrega JSON com obtained_at. Manter o plano."
+          },
+          {
+            "id": "F1b",
+            "verdict": "modify",
+            "references_checked": "Só li token_storage.py. Não conferi oauth.py:111, mcp_client.py:159-171 nem o endpoint real /mcp/token.",
+            "problems": [
+              "Escopo grande: descoberta de metadados mais POST manual. Duplica lógica do SDK",
+              "Risco de rotação do refresh token com gravação falha, já citado",
+              "Processos simultâneos podem renovar ao mesmo tempo, sem lock"
+            ],
+            "correction": "Simplificar: usar o endpoint já comprovado (https://mcp.vidiq.com/mcp/token) vindo do settings, sem descoberta, com trava de mesmo host. Gravar o token novo antes de qualquer outra ação e usar file_lock. Confirmar que não é automação de navegador (não é)."
+          },
+          {
+            "id": "F1c",
+            "verdict": "keep",
+            "references_checked": "Não conferi mcp_client.py:233/248/55 nem oauth.py:130-132.",
+            "problems": [
+              "Risco de cobrança dupla só em falha de autenticação, aceitável",
+              "Se F1b funcionar, F1c vira rede de segurança; pode vir depois"
+            ],
+            "correction": "Manter, limitando a repetição a VidIQAuthRequiredError/401 e nunca a timeout. Mantê-la depois de F1b."
+          },
+          {
+            "id": "F2c",
+            "verdict": "keep",
+            "references_checked": "Não abri storage/authority/orders nem research-summary.json. Não conferi daily_publication.py:461-464.",
+            "problems": [
+              "Chama videos.list (leitura remota), que precisa de OK do dono, e o plano já diz isso",
+              "A afirmação 'nenhuma ordem set_privacy em dezembro' não foi verificada por mim"
+            ],
+            "correction": "Pode ser feita só com own_history local antes de qualquer chamada. Se o local bastar, dispensar a chamada remota."
+          },
+          {
+            "id": "F2a",
+            "verdict": "modify",
+            "references_checked": "daily_graph.py:94-104 confere: o ramo `elif previous and row.get('order_id')` reaproveita o slot sem checar se é futuro. Não conferi daily_workflow.py nem daily_commands.py:611-627 nem publication_gateway.",
+            "problems": [
+              "Mexe no comportamento de `publicar` e `live finalizada`: PENDENTE por SEM_SLOT_FUTURO muda ordens existentes",
+              "Muda a semântica de `publicar --privacy public` (várias de uma vez para exigir --candidate-id), o que é decisão do dono (está em open_decisions, mas o plano já implementa)",
+              "Sem validação no gateway, a defesa fica só na camada superior"
+            ],
+            "correction": "Dividir. (1) Reaproveitar slot só se futuro, que é correção segura e pequena. (2) PENDENTE e exigência de --candidate-id só depois da decisão do dono. Considerar validar publishAt no passado no gateway como falha fechada, ajustando os testes do gateway com datas relativas."
+          },
+          {
+            "id": "F2b",
+            "verdict": "modify",
+            "references_checked": "Não abri publication_schedule.py, daily_media.py nem o YAML.",
+            "problems": [
+              "Maior mudança do plano (M), com inferência de formato por duração, que é frágil",
+              "per_live=0 muda `live finalizada` e conflita com origins.md se este definir o pacote de derivados",
+              "Teto semanal e inferência remota exigem leituras extras de API a cada atribuição de slot"
+            ],
+            "correction": "Começar só com max_per_day e per_live no YAML e valores iguais ao atual. Adiar teto semanal e channel_calendar. Checar origins.md antes de permitir per_live 0, e não alterar nada sem a decisão do dono sobre a cadência."
+          },
+          {
+            "id": "F3b",
+            "verdict": "modify",
+            "references_checked": "Não conferi contagens (884 chaves, 124 pastas) nem ledger_store.py:40-74.",
+            "problems": [
+              "Apagar por prefixo de chave com regex de UUID pode atingir dado real (ex.: IDs de canal reais)",
+              "Script novo apenas para uma limpeza única"
+            ],
+            "correction": "Fazer só dry-run com lista, backup obrigatório e OK do dono; não tratar UUID genericamente (só o canal falso 11111111-...). Pode ser feito em um comando ad hoc, sem arquivo permanente."
+          },
+          {
+            "id": "F3c",
+            "verdict": "modify",
+            "references_checked": "Só confirmei que learning/ tem apenas ledger_store, ledgers, schedule_learner e outros; age_metrics.py não existe (é novo). Não conferi daily_workflow.py:369-403 nem youtube_analytics_client.py.",
+            "problems": [
+              "Escopo grande: coleta, formato por duração, atraso do Analytics e carga inicial de 90 dias",
+              "Rodar dentro de `preparar a live` introduz risco de latência e falha na esteira",
+              "Duplica a inferência de formato de F2b"
+            ],
+            "correction": "Só pela ordem `medir o canal`, não dentro de `preparar a live`. Compartilhar uma única função de formato com F2b. Usar, nos testes, ledgers em tmp_path."
+          },
+          {
+            "id": "F3d",
+            "verdict": "modify",
+            "references_checked": "ledger_store.py e ledgers.py existem no diretório; não conferi linhas.",
+            "problems": [
+              "Comando novo `placar` exige entrada em origins.md, e o plano só diz que precisa",
+              "Depende de F3b/F3c; sem dados sai vazio"
+            ],
+            "correction": "Adiar até F3c produzir dados. Se mantido, fundir como subcomando de `medir o canal` para não criar ordem canônica nova."
+          },
+          {
+            "id": "F3e",
+            "verdict": "drop",
+            "references_checked": "Não conferi evaluate_promotion nem record_candidate_result; ledgers.py existe.",
+            "problems": [
+              "Amostra de 5 num canal de 181 inscritos é puro ruído",
+              "Sem dados de F3c a regra não roda",
+              "Código novo sem uso imediato"
+            ],
+            "correction": "Adiar até haver pelo menos várias semanas de dados por idade. O placar já mostra a diferença."
+          },
+          {
+            "id": "F4a",
+            "verdict": "modify",
+            "references_checked": "Não conferi credit_guard.py, settings.py nem daily_research.py:1254.",
+            "problems": [
+              "Planejar chamadas para ferramentas desconhecidas (schemas só conhecidos ao conectar)",
+              "O diretório storage/vidiq_cache é de root; exige sudo",
+              "vidIQ só por ordem do dono e nunca pode bloquear"
+            ],
+            "correction": "Fazer primeiro só o plano em modo seco com listagem de ferramentas, limitando a F4a ao núcleo (keyword_research PT/EN e outliers). Exigir ordem explícita do dono em cada execução paga."
+          },
+          {
+            "id": "F4b",
+            "verdict": "modify",
+            "references_checked": "Não conferi daily_workflow.py:351-366 nem daily_research.py.",
+            "problems": [
+              "Usa dado do vidIQ em lives futuras sem ordem por sessão, o que contraria 'vidIQ só por ordem do dono'",
+              "Acopla o fluxo diário a um arquivo externo de coleta"
+            ],
+            "correction": "Só injetar mediante ordem do dono (`usar o vidIQ`) ou flag explícita. Sem ordem, o fluxo permanece idêntico."
+          }
+        ],
+        "gate_violations": [
+          "F4b: injeta pesquisa do vidIQ no fluxo diário sem ordem por sessão. Conflita com a regra 'vidIQ só por ordem do dono'.",
+          "F2a: mudar a semântica de `publicar --privacy public` (vários candidatos) altera uma ordem existente sem a decisão do dono, que está em open_decisions.",
+          "F3c: coleta dentro de `preparar a live` introduz dependência nova da esteira, que não pode ser bloqueada por vidIQ/Analytics.",
+          "F2b: per_live 0 pode alterar o pacote de `live finalizada` sem decisão do dono. Verificar origins.md."
+        ],
+        "missing": [
+          "Spec 007 aprovada pelo dono (o plano a lista como passo 0, mas não está pronta).",
+          "Não vi nenhum teste de regressão para as ordens `live ativa`, `publicar` e `live finalizada` nos pontos tocados por F2a/F2b.",
+          "Não verifiquei referências de linhas além das conferidas; muitas ficaram sem conferência nesta passada.",
+          "Lock de arquivo para renovação concorrente do token (F1b).",
+          "Nenhum item cobre a causa mais provável da rajada: 9 derivados contra 4 slots por dia. F2b resolve, mas só com decisão do dono."
+        ],
+        "simpler_alternatives": [
+          "F3a: só o parâmetro com fallback para env e a fixture autouse; sem ganchos de hash.",
+          "F1: confirmar primeiro se F1b sozinho elimina a queda; F1c depois, se necessário.",
+          "F2b: começar por max_per_day e per_live no YAML, sem teto semanal nem inferência por duração.",
+          "F3b: dry-run e backup num comando ad hoc, sem script permanente.",
+          "F3d/F3e: adiar até a coleta por idade gerar dados; incluir o placar em `medir o canal`."
+        ]
+      }
+    },
+    {
+      "area": "produto",
+      "name": "Produto: video da semana e Shorts",
+      "plan": {
+        "area": "Produto: vídeo da semana e Shorts",
+        "summary": "Nove mudanças pequenas sobre o que já existe. O vídeo da semana vira um perfil do montador gigante (alvo 20 min, aceite 15–22, arco contínuo de uma sessão, abertura de 12 s), sem render novo. `live finalizada` passa a preparar só 1 Short por live. Confirmei no código e no storage três pontos fora do briefing: o Whisper escolhe o idioma sozinho (uma sessão saiu em sueco); sem evento confirmado o Short automático sai zerado; o teto de US$ 0,10 não é aplicado por padrão. Arquivos críticos: ~/Projects/YouTube-Automation-System/src/application/services/daily_gameplay_gigante.py, ~/Projects/YouTube-Automation-System/src/application/services/daily_media.py, ~/Projects/YouTube-Automation-System/src/application/graphs/daily_graph.py, ~/Projects/YouTube-Automation-System/src/application/services/daily_agents.py, ~/Projects/YouTube-Automation-System/src/interfaces/cli/daily_commands.py.",
+        "changes": [
+          {
+            "id": "P3a",
+            "title": "Transcrição em português no fluxo diário (pré-requisito de fala e título)",
+            "why": "P3 e P4 dependem de fala confiável. Verificado: `local_content_analysis.py:158` só fixa o idioma se o contexto trouxer `language`; o fluxo diário não traz, e `whisper_transcription_service.py:119,153` trava o idioma detectado no primeiro bloco com fala. No storage, a sessão 2026-12-05-2 tem a transcrição inteira em sueco. Sem corrigir, 'fala do esquadrão entre aspas' publicaria texto falso.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_media.py:183 `_ANALYSIS_KEY_FIELDS` — incluir `language`",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_media.py:186 `_analysis` — definir `language` no contexto antes de montar a chave (linha 194)",
+              "~/Projects/YouTube-Automation-System/src/application/services/local_content_analysis.py:158 — sem mudança; já lê `metadata['language']`",
+              "~/Projects/YouTube-Automation-System/src/infrastructure/audio/whisper_transcription_service.py:119 — sem mudança; já aceita idioma fixo"
+            ],
+            "reuse": [
+              "`_profile(game)` em ~/Projects/YouTube-Automation-System/src/application/services/daily_seo.py:19 (campo `language: pt-BR` de config/knowledge/series_templates.yaml)",
+              "Cache `analysis.json` por hash de contexto, já existente em `_analysis`"
+            ],
+            "new_code": "`_transcript_language(game) -> str` em daily_media.py: `(_profile(game).get('language') or 'pt-BR').split('-')[0].lower()`. `_analysis` faz `context.setdefault('language', ...)`; como `language` entra na chave, análises antigas feitas com idioma automático deixam de bater e são refeitas na próxima vez que a fonte for usada.",
+            "tests": [
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_media_service.py::test_daily_analysis_transcribes_in_profile_language — com `run_local_content_analysis` simulado, o metadata recebido tem `language == 'pt'` e um cache gravado sem idioma não é reutilizado. Falha hoje (chave ausente)."
+            ],
+            "acceptance": [
+              "Toda análise nova de Arma Reforger chama o Whisper com `language='pt'`.",
+              "Cache antigo sem idioma é recalculado uma única vez; editar gancho ou cenário continua sem retranscrever (o teste da linha 896 do mesmo arquivo segue passando)."
+            ],
+            "risk": "Retranscrição única das fontes já analisadas (cerca de 20 a 30 min de CPU por live de 2 h). O Whisper `small` ainda erra com tiro ao fundo; por isso o P3c filtra a fala antes de citar.",
+            "effort": "P"
+          },
+          {
+            "id": "P2",
+            "title": "Formatos preparados e publicados por `live finalizada` configuráveis (padrão: só Shorts)",
+            "why": "Achado 1 confirmado: `DERIVATIVE_FORMATS` (daily_graph.py:23) manda preparar e publicar Shorts, cortes e gameplay a cada `live finalizada`. Medido: 2,6 vídeos longos por semana com mediana de 12 views; em 04/12 saíram 5 longos e 2 Shorts na mesma hora com 0 a 2 views; canais de volume do nicho ficam entre 22 e 308 de mediana.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/graphs/daily_graph.py:23 `DERIVATIVE_FORMATS`; :133 `build_post_live_graph` (novo parâmetro `formats`); :187 `node_media`; :216 `node_publish`",
+              "~/Projects/YouTube-Automation-System/src/application/services/publication_schedule.py:16 `load_schedule` (reuso) e novo `post_live_policy`",
+              "~/Projects/YouTube-Automation-System/config/knowledge/publication_schedule.yaml — nova chave `post_live`",
+              "~/Projects/YouTube-Automation-System/src/interfaces/cli/daily_commands.py:599-602 (ordem manual `media`) — sem mudança",
+              "~/Projects/YouTube-Automation-System/origins.md:66 e ~/Projects/YouTube-Automation-System/README.md:159 — texto de `live finalizada`"
+            ],
+            "reuse": [
+              "`load_schedule` (publication_schedule.py:16)",
+              "`DailyWorkflow.prepare_media(kinds=...)` em ~/Projects/YouTube-Automation-System/src/application/services/daily_workflow.py:795",
+              "`publish_in_slots(kinds=...)` em daily_graph.py:57"
+            ],
+            "new_code": "`post_live_policy(schedule: dict | None = None) -> dict` em publication_schedule.py: devolve `{'formats': tuple, 'shorts_per_live': int}` lendo `post_live.formats` (padrão `('shorts',)`) e `post_live.shorts_per_live` (padrão 1); rejeita formato fora de shorts, cuts e gameplay. `build_post_live_graph(..., formats=None)` usa `formats or post_live_policy(schedule)['formats']` em `node_media` e `node_publish`. YAML: `post_live: {formats: [shorts], shorts_per_live: 1}`.",
+            "tests": [
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_graph.py::test_post_live_prepares_and_publishes_only_configured_formats — com a política padrão, `prepare_media` recebe `('shorts',)` e `slots` só tem os Shorts. Falha hoje (três formatos e slots de corte e gameplay).",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_publication_schedule.py::test_post_live_policy_defaults_and_rejects_unknown_format",
+              "Ajustar `test_downloads_vod_prepares_and_schedules_in_staggered_slots` (test_daily_graph.py:74) para declarar os três formatos em `post_live.formats`."
+            ],
+            "acceptance": [
+              "`live finalizada` prepara e publica só os formatos de `post_live.formats`; trocar o YAML para os três restaura o comportamento antigo sem código.",
+              "`preparar os cortes`, `preparar a gameplay` e `publicar` continuam iguais: ~/Projects/YouTube-Automation-System/tests/integration/test_daily_workflow.py passa sem alteração.",
+              "origins.md e README descrevem o novo padrão."
+            ],
+            "risk": "Muda o contrato de `live finalizada` escrito no origins.md: precisa de spec aprovada pelo dono. É o mesmo YAML e o mesmo grafo que a área de rajadas vai tocar; combinar a ordem dos commits. Corte preparado à mão não sai mais no encadeamento; sai com `publicar`.",
+            "effort": "P"
+          },
+          {
+            "id": "P3b",
+            "title": "Short do dia: um momento confirmado, 15 a 45 s, começando na ação",
+            "why": "Shorts são 71% das views com mediana de 119, contra 366 a 785 dos pares PT-BR; os que rendem têm 15 a 45 s e um único momento. Hoje: até 5 por live, 3 a 180 s, início até 8 s antes do evento e escolha em ordem cronológica. Verificado no storage: sem evento confirmado (modelo local Qwen não instalado) a live termina em `SEM_TRECHOS_ELEGÍVEIS`.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_media_limits.py:3 — novos `AUTO_SHORT_MIN = 15.0` e `AUTO_SHORT_MAX = 45.0`",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_media.py:385 `_activity_moments` (ramo shorts: linhas 403-418 e 446-459)",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_media.py:682 `SHORTS_LIMIT`; :691 `_rank_short_moments`",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_media.py:179 `_SELECTION_ONLY_CONTEXT` (+`shorts_limit`); :1252 cenas revisadas; :1256-1264 chamada em `prepare_daily_media`",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_workflow.py:869 (contexto de `prepare_media`) e :939 (`shortfall`)"
+            ],
+            "reuse": [
+              "`combat_activity` em ~/Projects/YouTube-Automation-System/src/application/services/daily_gameplay_gigante.py:235 (import tardio)",
+              "`_overlap_ratio` (daily_media.py:685), `reviewed-scenes.json` e `--trecho` do dono",
+              "`post_live_policy` do P2 para `shorts_per_live`"
+            ],
+            "new_code": "`_activity_moments(..., limit=5)`: no ramo shorts, início = instante do evento confirmado menos 1 s (ou início da janela), duração presa a 15–45 s e `rank_score = max(combat_activity(janela))`. `_rank_short_moments(..., limit, auto_maximum=AUTO_SHORT_MAX)`: dono primeiro e livre; cenas revisadas na ordem do arquivo; depois confirmados por `rank_score` decrescente. Sem confirmado, grava `media/short-suggestions.json` com os 3 maiores picos medidos, cada um com `--trecho` pronto e a fala mais próxima; `prepare_media` devolve em `sugestoes`. O limite chega por `context['shorts_limit']`.",
+            "tests": [
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_media_service.py::test_auto_short_takes_the_best_confirmed_moment_not_the_first — dois confrontos confirmados e limite 1: fica o de maior pico, com 15 a 45 s e início 1 s antes do evento. Falha hoje (pega o primeiro, com até 180 s).",
+              "::test_owner_segments_stay_free_of_limit_and_duration — dois `--trecho` de 90 s com limite 1: os dois entram.",
+              "::test_unconfirmed_peaks_become_suggestions_not_candidates"
+            ],
+            "acceptance": [
+              "Com `shorts_per_live: 1`, sai no máximo 1 Short automático por live; trecho do dono entra sempre, de 3 s a 3 min.",
+              "Short automático tem de 15 a 45 s e o evento cai até 1,5 s do início.",
+              "Pico sem confirmação nunca vira candidato; aparece como sugestão com o comando pronto.",
+              "`shortfall` usa o limite configurado, não o 3 fixo."
+            ],
+            "risk": "No ambiente atual não há confirmação automática: o Short do dia depende de revisão por quadros (cena revisada ou `--trecho`). Pico de áudio sozinho já escolheu menu de arsenal e tela de morte (atualização da spec 005), por isso não publica direto.",
+            "effort": "M"
+          },
+          {
+            "id": "P3c",
+            "title": "Título do Short: fala do esquadrão entre aspas ou gancho curto, com as hashtags do perfil",
+            "why": "Padrão medido nos Shorts que rendem: título curto de emoção ou pergunta, com hashtags do jogo. Hoje `build_media_metadata` (daily_seo.py:58) põe o resumo do detector na frente (ex.: 'Combate observado no jogo') e só cita a fala quando não há resumo, sempre a primeira linha. Verificado nas transcrições reais: há palavrão e linhas com tempo incoerente.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_seo.py:28 `build_media_metadata` (linha 58 `hook`; linhas 65-70 título do Short)",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_media.py:1134 `_metadata` — passar `hook_seconds` (`moment['event_timestamp']`)",
+              "~/Projects/YouTube-Automation-System/config/knowledge/series_templates.yaml `shorts_title_hashtags` — sem mudança"
+            ],
+            "reuse": [
+              "`_short_clause` em ~/Projects/YouTube-Automation-System/src/application/services/daily_title.py:32",
+              "`_utf8_limit` (daily_research.py:791) e `shorts_title_hashtags` do perfil",
+              "`niche_title_check` (daily_title.py:190), já gravado em `title_niche_check` (daily_media.py:1462)",
+              "Regex de palavrão de ~/Projects/YouTube-Automation-System/src/application/services/short_composition.py:529 como base do filtro"
+            ],
+            "new_code": "`_title_quote(rows, hook_seconds) -> str` em daily_seo.py: entre as falas do trecho com 3 a 12 palavras, até 80 caracteres e sem termo bloqueado, escolhe a mais próxima de `hook_seconds` e corta com `_short_clause(texto, 60)`. Para Short: `hook = “fala”` quando houver; senão `_short_clause(resumo, 48)`. Cortes e gameplay ficam como estão. As hashtags do perfil continuam no fim, em minúsculas.",
+            "tests": [
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_seo.py::test_short_title_quotes_the_line_nearest_to_the_action — com resumo e duas falas, o título é a fala mais próxima do evento entre aspas, mais as hashtags. Falha hoje (usa o resumo).",
+              "::test_unquotable_speech_falls_back_to_short_hook — fala com palavrão ou com duas palavras.",
+              "Atualizar `test_media_uses_fact_and_speech_without_inventing_action` (linha 5): o fato segue na descrição; no Short o título passa a ser a fala."
+            ],
+            "acceptance": [
+              "Short com fala citável: `“fala” #armareforger #gaming #milsim #ps5`, até 100 bytes.",
+              "Sem fala citável: gancho curto do fato observado, com as mesmas hashtags.",
+              "`title_niche_check` continua gravado como aviso e não bloqueia."
+            ],
+            "risk": "`live finalizada` agenda o Short sem revisão humana; transcrição errada vira título público. Mitigação: P3a, filtro de fala, agenda só no dia seguinte e título em destaque no resultado. Cabe ao dono decidir se quer revisar antes.",
+            "effort": "P"
+          },
+          {
+            "id": "P3d",
+            "title": "Tarefa manual do Studio 'Vídeo relacionado' apontando para o vídeo da semana",
+            "why": "O feed de Shorts traz 14.710 views e só 12 inscritos; 95% de quem vê não é inscrito. Hoje a tarefa manual do Short aponta para a live inteira (`related_video_id = live_id`, daily_publication.py:949-952), formato com mediana de 64 views. O vídeo da semana é o destino certo. O Studio é manual por contrato, sem automação de navegador.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_publication.py:949 `manual_studio` — sem mudança de pacote",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_workflow.py:986 `publish` — depois do laço de resultados, antes da linha 1173",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_studio.py:57 `plan_daily_studio` (formato de referência) e novo `related_video_tasks`"
+            ],
+            "reuse": [
+              "`DailySessionStore.all` em ~/Projects/YouTube-Automation-System/src/application/services/daily_session_store.py:157 e `compilation.parts`",
+              "`VERIFIED` (daily_workflow.py:35)",
+              "URL de edição do Studio já montada em `manual_studio`"
+            ],
+            "new_code": "`related_video_tasks(shorts, target_video_id) -> list[dict]` em daily_studio.py (puro): uma tarefa por Short publicado, com `edit_url` e `related_video_id`. `DailyWorkflow._weekly_video_id()`: último vídeo da semana com `video_id`. Em `publish`: sessão `video_da_semana` verificada devolve `tarefas_studio` com os Shorts das partes e grava `studio_tasks`; Short de sessão comum recebe em `manual_studio.related_video_id` o vídeo da semana já público, ou a live se não houver.",
+            "tests": [
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_studio_service.py::test_related_video_tasks_point_shorts_to_weekly_video",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_weekly_video.py::test_published_weekly_lists_related_video_tasks_for_week_shorts — falha hoje (resultado sem `tarefas_studio`)."
+            ],
+            "acceptance": [
+              "Publicar o vídeo da semana lista, para cada Short das sessões de origem, o link de edição e o ID do vídeo relacionado.",
+              "Nada é escrito por API nem por navegador; o pacote e o hash do Short não mudam.",
+              "Sem vídeo da semana, o comportamento atual (apontar para a live) é mantido."
+            ],
+            "risk": "Vídeo agendado fica privado até a hora e não aparece no seletor do Studio; a tarefa avisa para fazer depois da estreia. Tarefa manual pode ser esquecida: fica gravada em `studio_tasks` da compilação e aparece no `status`.",
+            "effort": "P"
+          },
+          {
+            "id": "P1a",
+            "title": "Montador: seleção em arco contínuo e abertura fria (dentro do daily_gameplay_gigante.py)",
+            "why": "Vídeos gravados dão 9% das views com 115 s de duração média vista; no nicho cresce quem publica 0,5 a 1,6 vídeo editado por semana, de 19 a 38 min. O precedente real (compilacao-2026-12-05-3, 24 min) saiu como 16 blocos de tiroteio de 3 lives, sem começo nem fim: `select_best_moments` escolhe picos por nota e os espalha pela regra de 10%/60%.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_gameplay_gigante.py:33-35 `TARGET_*` — sem mudança",
+              "…/daily_gameplay_gigante.py:93 `_normalize_part` e :121 `select_best_moments` — reuso; novo `select_story_arc` ao lado",
+              "…/daily_gameplay_gigante.py:253 `score_part` — gravar `peak_start` nas linhas 318-328",
+              "…/daily_gameplay_gigante.py:573 `build_chapters` — rótulo de ato e de abertura",
+              "…/daily_gameplay_gigante.py:752 `_open_compilation` — comparar também `kind`",
+              "…/daily_gameplay_gigante.py:786 `prepare_gameplay_gigante` — seleção (868), render (892), capítulos e metadados (895-909), candidato (910-941)"
+            ],
+            "reuse": [
+              "`_normalize_part`, `_merge`, `Selection`, `build_timeline`, `_write_chapters` do próprio módulo",
+              "`score_part` com `focus='combate'` e `combat_activity` (:235)",
+              "`render_multi_source` (:447) sem alteração: a abertura é só mais um segmento no início da lista",
+              "`make_derivative_cover` em ~/Projects/YouTube-Automation-System/src/application/services/daily_derivative_cover.py:32"
+            ],
+            "new_code": "`select_story_arc(parts, target_seconds, *, min_seconds, max_gap=90.0) -> Selection | None`: melhor janela de linhas consecutivas de uma só parte (saltos de até 90 s), somando entre o mínimo e o alvo, com a linha de maior nota entre 30% e 85% do tempo. `cold_open_segment(segments, seconds=12.0)`: 8 a 15 s a partir de `peak_start − 2` da linha de pico. `CompilationProfile(kind, command, arc, cold_open_seconds, metadata)`; `prepare_gameplay_gigante(..., profile=GIGANTE)` tenta o arco e recua para `select_best_moments`.",
+            "tests": [
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_gameplay_gigante.py::test_story_arc_prefers_one_continuous_stretch_over_scattered_peaks — duas partes com picos soltos e uma com sequência contínua: todos os trechos vêm dessa parte, consecutivos, com o pico no meio. Falha hoje (função inexistente; a seleção atual mistura partes).",
+              "::test_story_arc_returns_none_and_falls_back_to_best_moments",
+              "::test_cold_open_comes_first_lasts_8_to_15_seconds_and_gets_chapter_zero",
+              "Os testes atuais do gigante passam sem alteração."
+            ],
+            "acceptance": [
+              "Com perfil de arco, o vídeo é uma sequência cronológica de uma sessão, precedida por 8 a 15 s do pico; `evidence.selection.modo` diz `arco` ou `picos`.",
+              "Capítulos: `00:00 Abertura`, depois 'Antes do pico', 'O pico da ação' e 'Depois do pico' (rótulos medidos; evento confirmado usa a própria descrição), todos com 10 s ou mais.",
+              "`preparar a gameplay gigante` (45 a 75 min, regra 10%/60%) não muda."
+            ],
+            "risk": "O arco são cerca de 20 min contínuos da live: pode ter trecho parado. A nota vem só de áudio e movimento (spec 005: menu e tela de morte pontuam alto). A revisão por quadros nos limites dos atos continua necessária antes de `publicar`.",
+            "effort": "M"
+          },
+          {
+            "id": "P1b",
+            "title": "Ordem local `preparar o vídeo da semana` (perfil de 15 a 22 min sobre o montador)",
+            "why": "Direção (b): trocar o volume de cortes por um vídeo por semana. Achado 6: o gigante já resolve fonte, VOD próprio, render retomável, capítulos, links e candidato `gameplay`. Falta o perfil de 15 a 22 min (o gate de publicação aceita no máximo 1500 s, daily_publication.py:1079) e a ordem. A primeira publicação real de compilação falhou por data da live e por idioma; os dois ajustes entram aqui.",
+            "files_and_functions": [
+              "novo ~/Projects/YouTube-Automation-System/src/application/services/daily_weekly_video.py",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_gameplay_gigante.py:592 `build_gigante_metadata` — aceitar `title`, `opening` e `tags` opcionais; :793-795 parâmetros `target_seconds`, `min_seconds`, `max_seconds` já existentes",
+              "~/Projects/YouTube-Automation-System/src/interfaces/cli/daily_commands.py:156 `parse_order`; :306-323 opções `--partes` e `--foco`; :437-447 validações; :523 despacho; :636 `_gigante` (extrair o buscador de VOD para uso comum)",
+              "~/Projects/YouTube-Automation-System/origins.md:68 (tabela de ordens) e ~/Projects/YouTube-Automation-System/README.md:163"
+            ],
+            "reuse": [
+              "`prepare_gameplay_gigante`, `_acquire_source` (:712) e `fetch_own_vod` (~/Projects/YouTube-Automation-System/src/application/services/daily_vod.py:37)",
+              "`build_gigante_metadata` (links 'LIVES DE ORIGEM', capítulos, limite de 5000 bytes)",
+              "`niche_title_check`, `tags_market` e `hashtags_market` do perfil, `fit_tags` (shorts_metadata_generator.py:78)",
+              "`DailySessionStore.all` para achar as sessões da semana"
+            ],
+            "new_code": "`week_sessions(store, days=7)`: sessões encerradas com `live_id`, fora compilações e fora as já usadas em vídeo da semana publicado. `prepare_weekly_video(store, part_ids=None, *, fetch_vod, focus='combate', reopen=False)` chama o montador com `target_seconds=1200`, `min_seconds=900`, `max_seconds=1320` (a abertura conta no máximo); 45/60/75 e `--alvo-min` ficam só no gigante e a regra 10%/60% não vale no arco. A compilação assume `live_id` e `date` da sessão do arco; o candidato sai com idioma pt-BR e `title_niche_check`.",
+            "tests": [
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_weekly_video.py::test_weekly_candidate_is_15_to_22_min_gameplay_bound_to_the_arc_live — sessão `compilacao-*` com `kind='video_da_semana'`, candidato `gameplay` READY_FOR_REVIEW, link só da live do arco, idioma pt-BR, data e live da sessão do arco. Falha hoje (ordem e módulo inexistentes).",
+              "::test_parse_order_adds_weekly_and_keeps_gigante",
+              "::test_weekly_defaults_to_last_seven_days_and_never_writes_remotely — cliente-espião, como no teste do gigante (linha 496).",
+              "::test_weekly_and_gigante_with_same_parts_use_different_compilations"
+            ],
+            "acceptance": [
+              "`daily 'preparar o vídeo da semana' [--partes a,b] [--foco combate|intensidade] [--reabrir]` entrega um candidato `gameplay` de 900 a 1320 s, com capítulos, link da live de origem e capa da live com selo GAMEPLAY (ou privado e sem agenda até `anexar thumbnail`).",
+              "Nenhuma escrita remota; o resultado traz o comando exato `publicar --session-id … --publish-at …`.",
+              "Parte sem VOD vira aviso e não bloqueia; rodar de novo reaproveita os renders íntegros."
+            ],
+            "risk": "As fontes das sessões desta semana não estão mais no disco: a ordem baixa de novo o VOD próprio (15 a 30 GB por semana) e refaz a análise (cerca de 30 min por live). Com menos de 15 min contínuos devolve `TRECHOS_INSUFICIENTES`. O vídeo de 24 min já agendado para 10/12 concorre com o primeiro vídeo da semana.",
+            "effort": "M"
+          },
+          {
+            "id": "P4a",
+            "title": "Conferência de evidência e candidatos determinísticos de título",
+            "why": "Padrão dos líderes: primeira pessoa, desvantagem, 60 a 75 caracteres, uma palavra em caixa alta e o jogo no fim. Restrição do dono: o título só afirma o que o vídeo mostra. `niche_title_check` (daily_title.py:190) mede a forma, mas nada confere se as palavras do título existem na evidência; e o título do gigante é genérico ('N minutos dos melhores momentos').",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_title.py:190 `niche_title_check`, :32 `_short_clause`, :76 `_differentiator` — reuso; novos `unsupported_terms` e `weekly_title_candidates`",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_seo.py:85-101 — mesma regra de subconjunto de palavras já usada nas tags",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_gameplay_gigante.py:926-938 `evidence` do candidato — acrescentar `transcript_segments` do arco",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_weekly_video.py (P1b) — gravar `title_candidates`"
+            ],
+            "reuse": [
+              "`niche_title_check` e `_short_clause` (daily_title.py)",
+              "`_fold_terms` em ~/Projects/YouTube-Automation-System/src/application/services/daily_research.py:855",
+              "`daily_media._analysis` (cache) para ler as falas dentro dos trechos escolhidos",
+              "`_title_quote` do P3c para escolher fala citável"
+            ],
+            "new_code": "`unsupported_terms(title, evidence, *, game) -> list[str]`: palavras de conteúdo do gancho (antes de ' | ') que não aparecem na evidência; ignora uma lista fechada de palavras de voz (pronomes, artigos, preposições, verbos de presença em primeira pessoa); números precisam bater. `weekly_title_candidates(*, game, quotes, context, minutes) -> list[dict]`: até 3 títulos sem IA (duas falas entre aspas e um medido, 'O melhor da semana em <mapa>: N minutos'), cada um com `niche_check` e `fonte`.",
+            "tests": [
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_title.py::test_unsupported_terms_flags_words_and_numbers_absent_from_evidence — 'Segurei a ponte SOZINHO contra 30 | Arma Reforger' com evidência sem 'sozinho' nem '30' devolve os dois termos; título feito das falas devolve lista vazia. Falha hoje (função inexistente).",
+              "::test_weekly_title_candidates_are_deterministic_and_carry_niche_check"
+            ],
+            "acceptance": [
+              "Todo candidato de título traz `fonte`, `niche_check` e `fora_da_evidencia` (precisa estar vazio para ser oferecido).",
+              "Sem IA, o candidato do vídeo da semana tem título determinístico não provisório e de 1 a 3 opções.",
+              "A evidência usada (falas com tempo do vídeo editado e fatos confirmados) fica gravada no candidato."
+            ],
+            "risk": "Conferência por palavra é rígida com a flexão do português: rejeita paráfrases boas e empurra para títulos colados na fala. É o lado seguro; o dono pode escrever o próprio título com `--title`.",
+            "effort": "P"
+          },
+          {
+            "id": "P4b",
+            "title": "3 a 5 títulos por IA com teto de US$ 0,10 por dia e escolha do dono",
+            "why": "O texto em primeira pessoa hoje é escrito à mão na revisão (spec 006). `daily_agents` já tem executor com reserva de custo, cache e leitura de volta de citação exata. Verificado: `_daily_budget_cents()` (linha 48) é ilimitado quando a variável não existe, apesar de o README dizer US$ 0,10; o `.env` não define `DAILY_MARKET_ADVISORY_PROVIDERS`. Medido: uma chamada de 512 tokens reserva 1 centavo em todos os modelos baratos.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_agents.py:78 `ResearchTask` (+`findings: int = 1`); :185 `_prompt`; :465 `_advisory_adapter` (linha 502: `output_tokens`); :645 `_run_profile` (linha 682: `max_tokens`); novo `suggest_titles`",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_agent_store.py:30 `DailyAdvisoryStore.claim` — reuso do teto diário",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_weekly_video.py — `attach_title_candidates` e `set_weekly_title`",
+              "~/Projects/YouTube-Automation-System/src/interfaces/cli/daily_commands.py:278 opção `--title` (reuso) e novo `_weekly`"
+            ],
+            "reuse": [
+              "`DailyAgentExecutor` (:245), `_read_back` (:233, citação exata), `_providers` (:530), guarda `_SECRET` (:178)",
+              "`DailyAdvisoryStore` (reserva antes da chamada e cache por entrada)",
+              "`unsupported_terms` e `niche_title_check` do P4a"
+            ],
+            "new_code": "`async suggest_titles(sources, *, game, root=None, count=5) -> dict`: uma tarefa `weekly_titles` com falas e fatos do vídeo (até 4.400 bytes), pedindo 3 a 5 achados em primeira pessoa, cada um citando a fala que o sustenta; loja com `budget_cents=min(_daily_budget_cents(), 10)`; devolve `NOT_CONFIGURED`, `FALLBACK` ou `VALIDATED` e nunca levanta. `attach_title_candidates` descarta os que têm termo fora da evidência, junta os determinísticos e grava 3 a 5. `set_weekly_title(store, compilation_id, title)` aplica o título do dono (`--session-id` + `--title`).",
+            "tests": [
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_agents.py::test_suggest_titles_keeps_cited_titles_and_stops_at_ten_cents — adaptador simulado devolve 4 títulos citados; com 10 centavos já reservados no dia, nenhum provedor é chamado e o status é FALLBACK. Falha hoje (função inexistente).",
+              "::test_suggest_titles_without_provider_is_not_configured",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_weekly_video.py::test_ai_title_with_unsupported_term_is_dropped_and_warning_is_emitted",
+              "::test_owner_title_is_applied_locally_and_blocked_after_authorization"
+            ],
+            "acceptance": [
+              "Com provedor configurado: 3 a 5 candidatos, cada um com citação exata, `niche_check` e sem termo fora da evidência; custo reservado no dia de até US$ 0,10, somando a pesquisa de mercado.",
+              "Sem provedor, sem saldo ou com resposta inválida: título determinístico e aviso; a ordem termina em READY_FOR_REVIEW.",
+              "O título só muda por `--title` do dono; candidato com `order_id` não muda."
+            ],
+            "risk": "Falas de lives públicas saem para o provedor de texto: exige decisão do dono e uso só de sessões com live publicada. O teto compartilhado pode já estar gasto pela pesquisa do dia; aí sai só o determinístico. Citação exata não garante título fiel; a conferência de termos e a escolha do dono fecham.",
+            "effort": "M"
+          }
+        ],
+        "execution_order": [
+          "0. Spec 007 (o quê, por quê, pronto-quando) aprovada pelo dono, com as decisões abertas 1 a 4 respondidas; nada é implementado antes (Constituição I).",
+          "1. P3a — independente. P3c, P4a e os capítulos do P1b dependem dele.",
+          "2. P2 — independente. Combinar com a área de rajadas, que mexe no mesmo YAML e em daily_graph.py.",
+          "3. P3b — depende do P2 (`post_live_policy.shorts_per_live`).",
+          "4. P3c — depende do P3a.",
+          "5. P1a — independente do resto; só mexe no montador.",
+          "6. P1b — depende do P1a e do P3a.",
+          "7. P4a — depende do P1b (evidência do candidato) e reusa `_title_quote` do P3c.",
+          "8. P4b — depende do P4a.",
+          "9. P3d — depende do P1b (`compilation.kind = video_da_semana`).",
+          "10. Atualizar origins.md, README e handoff. Primeira execução real só local: revisão por quadros, escolha do título e, por fim, `publicar` dado pelo dono."
+        ],
+        "remote_writes": [
+          "`live finalizada` (o `publicar` encadeado): nenhuma operação nova; passa a enviar só os formatos de `post_live.formats` (padrão: Shorts, 1 por live). Segue por `DailyPublication.register_candidate` e `publish_candidate`: uma ordem por candidato no OrderLedger com SHA-256 do pacote, upload privado, snapshot em `snapshots/<ordem>-<vídeo>.json`, readback e rollback do PublicationGateway. O efeito é menos escritas por live.",
+          "Vídeo da semana: a ordem `preparar o vídeo da semana` não escreve nada no canal. A publicação continua só com `publicar --session-id compilacao-… [--publish-at]`, pelo caminho já existente do candidato `gameplay` (gate de até 1500 s, capa validada ou privado sem agenda, readback de mídia, metadados e visibilidade).",
+          "Escolha de título (`--title`): alteração local do candidato antes da ordem. Depois de autorizado (`order_id`), o candidato é imutável; mudar o pacote exige ordem nova, como já vale hoje.",
+          "'Vídeo relacionado': tarefa manual do Studio, listada no resultado e gravada em `studio_tasks`. Sem API e sem automação de navegador; o pacote do Short não muda.",
+          "IA de texto para títulos: não é escrita no canal. Envia falas de lives já públicas e fatos confirmados aos provedores de `DAILY_MARKET_ADVISORY_PROVIDERS`, com reserva de custo antes da chamada e teto de 10 centavos por dia na loja compartilhada.",
+          "Leituras remotas: verificação de canal e download do VOD próprio pelo `fetch_own_vod`, como no gigante. Nenhuma chamada ao vidIQ nesta área."
+        ],
+        "leave_out": [
+          "Aparar tempo morto dentro do arco (fatias de 60 s com descarte das mais fracas): só depois de medir a retenção dos 2 ou 3 primeiros vídeos da semana.",
+          "Regra `weekly` com dia da semana em `assign_slots`: o `--publish-at` que já existe resolve; evita conflito com a área de rajadas.",
+          "Short automático por pico de áudio sem confirmação: a spec 005 mostrou menu de arsenal e tela de morte entre os picos.",
+          "Banco de ganchos fixos por tipo de evento para Shorts: geraria títulos repetidos a cada poucos dias.",
+          "Novo montador, transições, música ou legenda queimada; mudar o gate de 1500 s ou os limites de 45 a 75 min do gigante.",
+          "Capa própria do vídeo da semana gerada por IA: usa a capa da live com selo GAMEPLAY; arte nova entra por `anexar thumbnail`.",
+          "Escolha automática do título pela IA e teste A/B de título (o 'Testar e comparar' é manual no Studio).",
+          "Usar `ProviderRegistry.primary_text()` para títulos: esse caminho não tem teto diário.",
+          "Mudar a limpeza para preservar o cache de análise, e aplicador de revisão para descrição e capítulos da compilação: avaliar depois da primeira execução real.",
+          "Remover ou alterar `preparar os cortes` e `preparar a gameplay` manuais."
+        ],
+        "open_decisions": [
+          "Shorts por live: 1 (proposto) ou 2. E se o Short com fala transcrita no título pode ser agendado direto por `live finalizada`, ou se fica local até revisão.",
+          "Dia e hora do vídeo da semana (proposto: domingo às 17:00, dentro da janela de 15h a 19h dos líderes). E se o vídeo de 24 min já agendado para 10/12 às 16:00 (d93vTA2nsAQ) conta como o desta semana.",
+          "Duração-alvo de 20 min (proposto) dentro de 15 a 22, e foco padrão `combate`.",
+          "Sufixo do título do vídeo longo: '| Arma Reforger' (padrão do nicho) ou '| Arma Reforger PS5' (termo de busca dominante do canal).",
+          "Autorizar o envio de falas transcritas de lives públicas a um provedor de texto para sugerir títulos, e qual provedor ligar em `DAILY_MARKET_ADVISORY_PROVIDERS` (hoje vazio no `.env`).",
+          "Confirmação de eventos para o Short do dia: revisão por quadros a cada live, como hoje, ou instalar o modelo local Qwen2.5-VL que o código já suporta (CPU, até 30 min por live).",
+          "Manter no disco as fontes das lives por 7 dias (15 a 30 GB) até o vídeo da semana sair, para não baixar e analisar de novo."
+        ]
+      },
+      "review": {
+        "verdicts": [
+          {
+            "id": "P3a",
+            "verdict": "modify",
+            "references_checked": "Conferi daily_media.py:183 (_ANALYSIS_KEY_FIELDS = game, platform, enable_whisper), :186-194 (_analysis, chave só de campos não None), local_content_analysis.py:158 (whisper_language or metadata.get('language')). Não conferi whisper_transcription_service.py:119,153, daily_seo._profile nem o YAML, nem a transcrição em sueco no storage.",
+            "problems": [
+              "O plano usa 'context.setdefault' ANTES de montar a chave; a ordem está correta só se for feito antes da linha 194. Mas `context` é cópia local e o `metadata` que chega ao analisador precisa receber o idioma; não confirmei que o contexto vira `metadata` sem filtro.",
+              "Importar _profile de daily_seo em daily_media pode criar import circular (daily_seo é usado por _metadata em daily_media). Não verifiquei.",
+              "Idioma fixo 'pt' por perfil erra se a live tiver trechos em outro idioma; aceitável, mas deve ser sobrescrevível.",
+              "Retranscrição de todo o cache antigo (20-30 min por live) é custo grande; vale um teste de que cache com idioma igual é reaproveitado."
+            ],
+            "correction": "Aplicar o setdefault de language antes da linha 194, adicionar 'language' a _ANALYSIS_KEY_FIELDS, verificar import circular (ler o YAML direto se necessário) e testar também que o cache com 'pt' é reutilizado."
+          },
+          {
+            "id": "P2",
+            "verdict": "modify",
+            "references_checked": "Conferi daily_graph.py:23 (DERIVATIVE_FORMATS = shorts, cuts, gameplay) e usos nas linhas 190 e 218. Não conferi publication_schedule.py, daily_workflow.py:795, testes citados nem origins.md:66.",
+            "problems": [
+              "Mudar o padrão de `live finalizada` altera ordem existente e contrato do origins.md; exige spec aprovada e autorização do dono antes (o plano admite). Não pode ser padrão silencioso.",
+              "Cortes preparados à mão deixam de sair no encadeamento: mudança de comportamento observável de `live finalizada`, não só de configuração.",
+              "Conflito de arquivos com a área de rajadas (mesmo YAML e daily_graph.py).",
+              "Teste existente test_downloads_vod_prepares... precisa ser alterado: sinal de mudança de contrato."
+            ],
+            "correction": "Manter o padrão atual no código e só mudar via YAML após aprovação do dono, ou entregar atrás de spec 007 aprovada. Validar formatos em post_live_policy e testar que ausência da chave preserva o comportamento atual se o dono não aprovar."
+          },
+          {
+            "id": "P3b",
+            "verdict": "modify",
+            "references_checked": "Não conferi daily_media.py:385,682,691,1252, daily_media_limits.py nem daily_workflow.py:869,939. Só confirmei que combat_activity existe em daily_gameplay_gigante.py:235.",
+            "problems": [
+              "Escopo grande (M) com muitas linhas não verificadas; números de linha não confirmados.",
+              "Import tardio de combat_activity do gigante dentro de daily_media cria acoplamento entre módulos.",
+              "O Short automático sem confirmação vira só 'sugestão': na prática live finalizada deixa de produzir Short se não houver confirmação, o que é regressão de produto frente ao pedido de 1 Short por live. Isso precisa de decisão do dono, não apenas risco anotado.",
+              "Duração 15-45 s automática vs trecho do dono 3-180 s: precisa garantir que o limite não afete cenas revisadas."
+            ],
+            "correction": "Verificar as linhas antes de implementar; dividir em (1) limite configurável de Shorts e (2) janela 15-45 s/ranking; sugestões em short-suggestions.json podem ficar fora do primeiro corte."
+          },
+          {
+            "id": "P3c",
+            "verdict": "modify",
+            "references_checked": "Conferi que _short_clause (daily_title.py:32) e niche_title_check (:190) existem. Não conferi daily_seo.py:28-70, daily_media.py:1134/1462, nem short_composition.py:529.",
+            "problems": [
+              "Título público com fala transcrita agendado sem revisão humana por live finalizada: risco de texto falso/palavrão; o filtro de palavrão é baseado em regex de outro módulo, frágil.",
+              "Não afirma nenhuma salvaguarda de gate: publicação via `publicar` precisa de ordem; confirmar que `live finalizada` encadeado realmente tem autorização do dono para título automático.",
+              "Depende de P3a (idioma); sem ele, título em sueco."
+            ],
+            "correction": "Manter Short com título de fala como proposta local (candidato READY_FOR_REVIEW) até o dono decidir; só agendar direto após decisão aberta nº 1."
+          },
+          {
+            "id": "P3d",
+            "verdict": "modify",
+            "references_checked": "Não conferi daily_publication.py:949-952, daily_workflow.py:986/1173 nem daily_studio.py:57.",
+            "problems": [
+              "Mudar `publish` para gravar `studio_tasks` e alterar manual_studio.related_video_id mexe no pacote do Short; o plano diz que o hash não muda, mas related_video_id está em manual_studio e talvez entre no hash do pacote. Não verifiquei.",
+              "Depende do P1b (kind=video_da_semana) e do vídeo já público, o que torna a feature quase sempre inativa no momento do `publicar` do Short."
+            ],
+            "correction": "Confirmar se manual_studio entra no SHA-256 do pacote; se entrar, não alterar após autorização. Considerar adiar P3d (baixo valor, só lista tarefas)."
+          },
+          {
+            "id": "P1a",
+            "verdict": "modify",
+            "references_checked": "Conferi existência de select_best_moments (:121), combat_activity (:235) e _open_compilation (:752) em daily_gameplay_gigante.py. Não conferi :93, :253, :447, :573, :786-941 nem render_multi_source.",
+            "problems": [
+              "`CompilationProfile` e `prepare_gameplay_gigante(profile=...)` alteram função de ordem existente (`preparar a gameplay gigante`); risco de regressão, o plano promete que testes atuais passam mas não os conferi.",
+              "Seleção de arco só por áudio/movimento, e a spec 005 já mostrou que menu e tela de morte pontuam alto; sem revisão por quadros, o arco pode ser tela parada.",
+              "_open_compilation comparar também `kind`: muda a identidade de compilações existentes (sessões antigas sem kind precisam de default)."
+            ],
+            "correction": "Adicionar teste de regressão explícito do gigante com perfil padrão e tratar `kind` ausente como 'gigante' em sessões antigas."
+          },
+          {
+            "id": "P1b",
+            "verdict": "modify",
+            "references_checked": "Conferi daily_publication.py:1079 (gate gameplay duration > 1500). Não conferi daily_commands.py (parse_order, linhas 156/306-323/437-447/523/636), daily_vod.py:37 nem _acquire_source:712.",
+            "problems": [
+              "Nova ordem exige atualizar origins.md e README (autoridade acima do código); precisa spec aprovada.",
+              "Download de 15-30 GB por semana é custo e tempo; fica como risco, mas sem decisão do dono.",
+              "Alvo de 1200 s com limite 1320 + abertura vs gate de 1500 s: ok, mas a duração real após render pode exceder; precisa checagem pós-render."
+            ],
+            "correction": "Aprovar spec antes; validar duração final do render contra 900-1320 s e devolver TRECHOS_INSUFICIENTES se fora."
+          },
+          {
+            "id": "P4a",
+            "verdict": "modify",
+            "references_checked": "Conferi niche_title_check (daily_title.py:190) e _short_clause (:32). Não conferi _differentiator (:76), daily_research._fold_terms (:855) nem daily_seo.py:85-101.",
+            "problems": [
+              "Checagem por palavra é rígida para flexão em português; rejeita bons títulos e pode empurrar sempre para títulos colados na fala.",
+              "Lista fechada de 'palavras de voz' é difícil de manter e sem teste de cobertura.",
+              "Depende de _title_quote do P3c, criando dependência cruzada entre dois módulos."
+            ],
+            "correction": "Reduzir ao mínimo: validar apenas números e substantivos próprios (mapa, arma); deixar o resto ao dono. Adiar se P1b não sair."
+          },
+          {
+            "id": "P4b",
+            "verdict": "modify",
+            "references_checked": "Conferi daily_agents.py:48-56: `_daily_budget_cents()` retorna inf se DAILY_MARKET_BUDGET_CENTS vazio, confirmando a lacuna do teto. Não conferi ResearchTask:78, _run_profile:645, DailyAdvisoryStore.claim nem .env.",
+            "problems": [
+              "Enviar falas transcritas de lives públicas a provedor externo exige decisão do dono (aberta nº 5); não deve ser ativado por padrão.",
+              "O plano usa min(_daily_budget_cents(), 10) só neste caminho, deixando o resto sem teto; a lacuna do teto global (inf) é violação latente da restrição de US$ 0,10 que o plano não corrige em geral.",
+              "Uma chamada de 512 tokens reserva 1 centavo em cada modelo: 3 a 5 títulos podem consumir parte relevante do teto compartilhado com a pesquisa de mercado.",
+              "Escolha de título é opcional e a IA tem valor marginal sobre os determinísticos do P4a."
+            ],
+            "correction": "Corrigir o padrão do teto (default 10 centavos quando a variável está ausente) em mudança separada e pequena; adiar P4b até o dono autorizar o provedor."
+          }
+        ],
+        "gate_violations": [
+          "P2 e P1b mudam contratos de ordens existentes/novas (`live finalizada`, nova ordem `preparar o vídeo da semana`) descritos em origins.md; não podem ser implementados antes de spec aprovada pelo dono, e origins.md prevalece sobre o código.",
+          "P3c: título público com fala transcrita agendado por `live finalizada` sem revisão humana, enquanto a regra do projeto exige que escrita remota siga ordem do dono; a publicação precisa continuar passando pelo PublicationGateway com ordem. O plano não prova que o encadeamento atual tem esse OK para título gerado.",
+          "P4b: `_daily_budget_cents()` é ilimitado por padrão (confirmado em daily_agents.py:48-56), violando o teto de US$ 0,10/dia do projeto; o plano só limita o caminho novo.",
+          "P3d: se manual_studio.related_video_id integrar o pacote hasheado, alterá-lo após autorização quebraria a imutabilidade por SHA-256 (não verificado)."
+        ],
+        "missing": [
+          "Spec 007 com o quê/por quê/pronto-quando aprovada antes de qualquer código, como o próprio plano diz, mas sem tarefas atômicas em tasks.md.",
+          "Teste de regressão que garanta que `live ativa`, `publicar`, `otimizar o vídeo` e `live finalizada` com a configuração antiga continuam iguais.",
+          "Teste de que nenhuma escrita remota ocorre nas novas ordens locais (cliente-espião) para P3b e P1b.",
+          "Correção geral do teto diário de IA (default 10 centavos) e teste.",
+          "Verificação pós-render da duração do vídeo da semana contra o gate de 1500 s.",
+          "Plano de rollback/retomada se o VOD baixado falhar no meio (15 a 30 GB) e política de limpeza de disco.",
+          "Tratamento de sessões antigas sem campo `kind` em _open_compilation."
+        ],
+        "simpler_alternatives": [
+          "P2: em vez de nova política, reduzir só `shorts_per_live` e manter cortes e gameplay como estão por YAML simples; ou apenas documentar que o dono pode não pedir cortes.",
+          "P1a/P1b: parametrizar prepare_gameplay_gigante com alvo 15-22 min e `--alvo-min` já existente, sem módulo daily_weekly_video novo, e deixar o arco contínuo como segunda etapa.",
+          "P3b: começar só pelo limite de 1 Short por live (shorts_limit) sem mudar janela nem sugestões.",
+          "P4a/P4b: título escolhido pelo dono via `--title` com 2-3 candidatos determinísticos; adiar IA e conferência por termos.",
+          "P3d: adiar; o dono já pode escolher o vídeo relacionado manualmente no Studio."
+        ]
+      }
+    },
+    {
+      "area": "canal",
+      "name": "Canal e distribuicao: branding, playlists, traducoes",
+      "plan": {
+        "area": "Canal e distribuição: branding, playlists, traduções",
+        "summary": "Sete mudanças aditivas sobre o gateway atual: branding do canal com ordem própria (`preparar o canal`, local; `aplicar o canal`, verbo `channel_branding`), playlist por série ou mapa dentro do `publicar`, idioma pt-BR declarado e tradução em inglês no mesmo pacote, e lista manual do Studio legível. Achados: um upload do fluxo saiu sem idioma e o YouTube marcou o áudio como en-US; o teto de US$ 0,10 não é padrão do código. Arquivos críticos: ~/Projects/YouTube-Automation-System/src/application/services/daily_publication.py, ~/Projects/YouTube-Automation-System/src/application/services/publication/publication_gateway.py, ~/Projects/YouTube-Automation-System/src/infrastructure/youtube/remote_write_api.py, ~/Projects/YouTube-Automation-System/src/application/services/daily_workflow.py, ~/Projects/YouTube-Automation-System/src/interfaces/cli/daily_commands.py.",
+        "changes": [
+          {
+            "id": "C1a",
+            "title": "Ordem local `preparar o canal`: pacote READY_FOR_REVIEW de palavras-chave e descrição",
+            "why": "Palavras-chave do canal vazias; a busca rendeu 2.404 views em 90 dias, com `arma reforger ps5` (294) na frente, e 95% das views vêm de não inscritos. Não há código vigente: o script de 14/11 está bloqueado e enviava só a descrição dentro de `brandingSettings`, parte que a API substitui inteira (hipótese para as palavras-chave vazias, a conferir no primeiro snapshot).",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/config/knowledge/channel_profile.yaml (novo): keywords em ordem de prioridade, description, fonte e data da medição",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_channel.py (novo)",
+              "~/Projects/YouTube-Automation-System/src/infrastructure/youtube/youtube_client.py:77 get_authenticated_channel (vizinho do novo get_channel_branding, só leitura)",
+              "~/Projects/YouTube-Automation-System/src/interfaces/cli/daily_commands.py:137 parse_order; :486 desvio antecipado como o de optimize; :401 texto de ajuda",
+              "~/Projects/YouTube-Automation-System/origins.md:61 (tabela de comandos) e ~/Projects/YouTube-Automation-System/README.md:141",
+              "Referência do legado bloqueado: ~/Projects/YouTube-Automation-System/scripts/apply_channel_playlist_improvements_2026_11_14.py:34"
+            ],
+            "reuse": [
+              "_package (arquivo endereçado por SHA-256) em ~/Projects/YouTube-Automation-System/src/application/services/daily_workflow.py:45",
+              "Checagem de canal próprio de _optimize em ~/Projects/YouTube-Automation-System/src/interfaces/cli/daily_commands.py:778",
+              "SeriesTemplates.match em ~/Projects/YouTube-Automation-System/src/application/services/series_templates.py:45, para conferir cada palavra-chave contra tags_core (:84) e tags_market (:97) de ~/Projects/YouTube-Automation-System/config/knowledge/series_templates.yaml",
+              "load_schedule em ~/Projects/YouTube-Automation-System/src/application/services/publication_schedule.py:16 como modelo de leitor YAML",
+              "_emit em ~/Projects/YouTube-Automation-System/src/interfaces/cli/daily_commands.py:224"
+            ],
+            "new_code": "`get_channel_branding() -> {channel_id, branding{keywords: list, description, country, default_language, unsubscribed_trailer, banner}, raw}` via channels.list. `format_keywords(terms, limit=500)` e `parse_keywords(text)`: termo composto entre aspas, cauda cortada primeiro. `prepare_channel_package(channel_id, current, profile, workdir)`: pacote `kind=channel_branding` com `branding`, `report.status=READY_FOR_REVIEW`, `before`, `before_sha256`, `diff` e `checks`. A ordem só lê, grava `storage/channel/latest.json` e imprime o antes e depois.",
+            "tests": [
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_commands.py::test_channel_orders_parse (hoje parse_order('preparar o canal') levanta DailySessionError)",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_channel.py::test_keywords_roundtrip_and_500_char_budget",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_channel.py::test_prepare_only_reads_and_emits_ready_for_review (cliente espião como em ~/Projects/YouTube-Automation-System/tests/unit/test_daily_gameplay_gigante.py:496)",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_channel.py::test_uppercase_hashtag_or_over_limit_blocks_package"
+            ],
+            "acceptance": [
+              "`daily 'preparar o canal'` mostra antes e depois, contagem (até 500 e até 1.000 caracteres) e caminho do pacote, com zero chamadas de escrita",
+              "Repetir sem mudar o YAML devolve o mesmo arquivo (mesmo SHA-256)",
+              "Canal já igual ao YAML devolve SEM_MUDANÇAS e nenhum pacote",
+              "Hashtag com maiúscula ou limite estourado: erro local, sem pacote"
+            ],
+            "risk": "Formato de `keywords`: o discovery local do googleapiclient diz separado por vírgula; a prática é espaço com aspas. O leitor aceita os dois e o primeiro snapshot real confirma. O texto da descrição é editorial e precisa da aprovação do dono. Custo: uma leitura de cota por preparo.",
+            "effort": "P"
+          },
+          {
+            "id": "C1b",
+            "title": "Ordem `aplicar o canal`: verbo `channel_branding` no OrderLedger e escrita pelo gateway com snapshot, readback e rollback",
+            "why": "Restrição do projeto: toda escrita remota passa pelo gateway com ordem exata, SHA-256, snapshot, readback e rollback. O discovery local diz que `channels.update` substitui todos os campos mutáveis da parte enviada: mandar só um campo zera os outros, a mesma classe de erro registrada em docs/AGENTS_NOTES.md:29 para `defaultAudioLanguage`.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/domain/value_objects/owner_order.py:24 _OPERATION_ALIASES (+ channel_branding)",
+              "~/Projects/YouTube-Automation-System/src/application/services/authority/order_ledger.py:57 _OPERATION_MAP (channel_branding -> update_channel_branding)",
+              "~/Projects/YouTube-Automation-System/src/domain/value_objects/publication_intent.py:61 e :103 (operação nova); :235 (recibo aceita ID de canal)",
+              "~/Projects/YouTube-Automation-System/src/application/services/publication/publication_gateway.py:50 RemoteWriteApi; :236 despacho de apply; método novo ao lado de _apply_update_metadata (:467)",
+              "~/Projects/YouTube-Automation-System/src/infrastructure/youtube/remote_write_api.py:83 (get_channel_branding e update_channel_branding novos)",
+              "~/Projects/YouTube-Automation-System/src/infrastructure/youtube/youtube_client.py (update_channel_branding novo)",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_publication.py:695 register_optimization e :611 apply_optimization (modelos de register_channel_branding e apply_channel_branding)",
+              "~/Projects/YouTube-Automation-System/src/interfaces/cli/daily_commands.py:137 e :486",
+              "~/Projects/YouTube-Automation-System/tests/fakes/fake_youtube_api.py",
+              "~/Projects/YouTube-Automation-System/origins.md:157 (Escrita remota e publicação)"
+            ],
+            "reuse": [
+              "DailyPublication._package (:140), _register (:160), _remote (:237) e _snapshot (:1063) em ~/Projects/YouTube-Automation-System/src/application/services/daily_publication.py",
+              "synthetic_state em ~/Projects/YouTube-Automation-System/src/application/services/daily_optimize.py:165",
+              "_readback_field_matches em ~/Projects/YouTube-Automation-System/src/application/services/publication/publication_gateway.py:134 (compara texto e lista)",
+              "Guarda de canal e OrderLedger.check já feitos em apply (publication_gateway.py:198-221) e recibos duráveis (:269-320)"
+            ],
+            "new_code": "Cliente: lê `brandingSettings` inteiro, troca só os campos recebidos e reenvia a parte completa. Gateway `_apply_update_channel_branding`: payload restrito a `keywords` e `description`; `expected = {**before, **payload}`; igual ao remoto: sucesso sem escrita; senão escreve e confere todos os campos com novas tentativas; divergiu: reenvia `before` e confere; rollback não confirmado: erro. `apply_channel_branding(order_id, state)`: recusa se o canal mudou desde `before_sha256`, grava snapshot, finaliza a ordem.",
+            "tests": [
+              "~/Projects/YouTube-Automation-System/tests/unit/test_publication_gateway.py::test_channel_branding_keeps_untouched_fields_and_reads_back (hoje o PublicationIntent rejeita a operação)",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_publication_gateway.py::test_channel_branding_rolls_back_when_readback_diverges (fake que zera o trailer)",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_order_ledger_authority.py::test_publish_order_does_not_authorize_channel_branding",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_channel.py::test_apply_registers_order_snapshots_and_finalizes; ::test_apply_refuses_when_channel_changed_since_prepare; ::test_second_apply_writes_nothing",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_youtube_client_extensions.py::test_update_channel_branding_resends_full_part"
+            ],
+            "acceptance": [
+              "Sem pacote preparado, `aplicar o canal` falha sem chamar a API",
+              "Registro em storage/authority/orders com operations=[channel_branding], target igual ao ID do canal e payload_sha256",
+              "Snapshot completo de brandingSettings gravado antes da escrita",
+              "Readback: palavras-chave e descrição novas; demais campos iguais ao snapshot",
+              "Pacote editado depois de preparado: ordem recusada",
+              "Ordem de `publicar` ou `live ativa` não autoriza update_channel_branding"
+            ],
+            "risk": "`PublicationReceipt.remote_video_id` passa a aceitar ID de canal (UC + 22 caracteres); IDs de vídeo seguem validados. Reenviar o bloco do banner como lido só se prova no primeiro uso real: conferir o canal logo depois. Cerca de 50 unidades de cota por escrita. Mexe em origins.md, que só muda por ordem do dono.",
+            "effort": "M"
+          },
+          {
+            "id": "C2a",
+            "title": "Playlist por série ou mapa dentro do `publicar`",
+            "why": "`add_to_playlist` existe no gateway e no ledger, mas no fluxo diário ninguém o chama; só o pipeline legado. Vídeos gravados têm mediana de 12 views e 115 s vistos, e os relacionados rendem 1.009 views: playlist por mapa ou série dá sequência de sessão e um título a mais na busca (2.404 views).",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/config/knowledge/series_templates.yaml:113 playlist_title (vira o padrão do jogo) + bloco novo playlists{by_series, by_kind, by_map}",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_playlists.py (novo)",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_workflow.py:1086-1116 (montagem do pacote em publish)",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_publication.py:461 (operações em register_candidate); :937 (depois da visibilidade conferida, antes do resultado em :938); :160 _register (playlist_id no OwnerOrder)"
+            ],
+            "reuse": [
+              "_apply_add_to_playlist em ~/Projects/YouTube-Automation-System/src/application/services/publication/publication_gateway.py:581 (confere video_in_playlist antes e depois)",
+              "YouTubeClient.list_playlists em ~/Projects/YouTube-Automation-System/src/infrastructure/youtube/youtube_client.py:669, pelo read_client já usado em _resolve_source_live (daily_workflow.py:721)",
+              "Chave de idempotência já inclui playlist_id: ~/Projects/YouTube-Automation-System/src/domain/value_objects/publication_intent.py:296",
+              "Padrão não bloqueante da capa do Short em daily_publication.py:871-884",
+              "Chamador de referência no legado: ~/Projects/YouTube-Automation-System/src/interfaces/cli/pipeline_commands.py:3013",
+              "_fold_terms em ~/Projects/YouTube-Automation-System/src/application/services/daily_research.py:855"
+            ],
+            "new_code": "`playlist_title_for(profile, kind, map_name, series)`: série, depois formato, depois mapa, depois `playlist_title`. `resolve_playlist(title, remote)` devolve RESOLVIDA, AUSENTE, AMBÍGUA ou INDISPONÍVEL por título exato sem acento nem caixa; nunca cria nem adivinha. `publish` lê as playlists uma vez por lote e grava `playlist_title` e `playlist_id` no pacote. `register_candidate` soma `add_to_playlist`. `publish_candidate` aplica o intent em try/except e devolve `result['playlist']`; vídeo privado sem agenda fica de fora.",
+            "tests": [
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_playlists.py::test_title_precedence_series_kind_map_default",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_playlists.py::test_missing_or_duplicate_title_never_guesses",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_publication_service.py::test_new_upload_joins_playlist_under_publish_order (hoje nenhum intent add_to_playlist sai)",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_publication_service.py::test_playlist_refusal_never_blocks_publication",
+              "~/Projects/YouTube-Automation-System/tests/integration/test_daily_workflow.py::test_package_carries_playlist_of_confirmed_map"
+            ],
+            "acceptance": [
+              "Sessão com mapa Texas: o pacote traz título e ID da playlist do Texas e a ordem registra add_to_playlist",
+              "Repetir `publicar` não insere o vídeo duas vezes (recibo durável mais leitura antes de inserir)",
+              "Playlist ausente, duplicada ou API fora: o vídeo publica e sai pendência com o título exato esperado",
+              "Cliente de leitura sem list_playlists (stubs atuais dos testes): o lote publica como hoje"
+            ],
+            "risk": "Os nomes dependem do dono e do que já existe no canal (rodar antes scripts/audit_channel_playlists_readonly.py, só leitura). `publish` e `publish_candidate` também mudam na frente das rajadas: entrar depois dela. O marcador do vídeo da semana (`series` ou `compilation.kind`) vem da outra área. Cerca de 50 unidades por inclusão.",
+            "effort": "P"
+          },
+          {
+            "id": "C2b",
+            "title": "Opcional: criar pelo `aplicar o canal` as playlists que faltam",
+            "why": "O item pede criar playlists e origins.md manda usar a API quando ela suporta a operação. São poucas hoje (Texas, Everon, Anizay, Vídeo da semana) e surgem a cada troca de campanha. Sem esta mudança o C2a já funciona: playlist ausente vira pendência manual com o título exato.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/domain/value_objects/publication_intent.py:61 e :103 (create_playlist); :235 (recibo aceita ID de playlist)",
+              "~/Projects/YouTube-Automation-System/src/domain/value_objects/owner_order.py:24 e ~/Projects/YouTube-Automation-System/src/application/services/authority/order_ledger.py:57 (alias channel_playlists -> create_playlist)",
+              "~/Projects/YouTube-Automation-System/src/application/services/publication/publication_gateway.py:236 (despacho) e método novo",
+              "~/Projects/YouTube-Automation-System/src/infrastructure/youtube/remote_write_api.py:213 (list_playlists e create_playlist novos, ao lado de add_to_playlist)",
+              "~/Projects/YouTube-Automation-System/src/infrastructure/youtube/youtube_client.py:669 (create_playlist novo ao lado de list_playlists)",
+              "daily_channel.py do C1a (playlists_to_create) e apply_channel_branding do C1b (laço por playlist)"
+            ],
+            "reuse": [
+              "resolve_playlist do C2a para adotar playlist existente pelo título",
+              "Pacote, ordem e snapshot do C1b",
+              "YouTubeClient.list_playlists em ~/Projects/YouTube-Automation-System/src/infrastructure/youtube/youtube_client.py:669"
+            ],
+            "new_code": "`prepare_channel_package` lista os títulos configurados que não existem no canal. Gateway `_apply_create_playlist`: procura o título exato; existe: adota sem escrever; não existe: `playlists.insert` pública com a descrição do YAML; readback por ID e título em `list_playlists`. `source_id='playlist:<slug>'` dá uma chave de idempotência por playlist. Sem exclusão: criação não confirmada fica pendente e a ordem seguinte adota pelo título.",
+            "tests": [
+              "~/Projects/YouTube-Automation-System/tests/unit/test_publication_gateway.py::test_create_playlist_adopts_existing_title_without_insert",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_publication_gateway.py::test_create_playlist_reads_back_id_and_title",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_channel.py::test_package_lists_only_missing_playlists"
+            ],
+            "acceptance": [
+              "`preparar o canal` lista só as playlists que faltam",
+              "`aplicar o canal` duas vezes cria cada playlist uma única vez",
+              "Ordem sem o alias channel_playlists não cria playlist",
+              "O `publicar` seguinte resolve a playlist nova sem ajuste manual"
+            ],
+            "risk": "Amplia a superfície de escrita para poucas playlists; a alternativa manual leva dois minutos no Studio. Sem rollback por exclusão, de propósito: apagar playlist é mais arriscado que deixar pendente.",
+            "effort": "P"
+          },
+          {
+            "id": "C3a",
+            "title": "Idioma padrão pt-BR nos uploads derivados e `localizations` no pacote do `publicar`",
+            "why": "Shorts pequenos em inglês fazem de 1,2 mil a 5 mil por Short contra 119 do canal; 75% das views são do Brasil. Evidência local: o upload `d93vTA2nsAQ` (05/12) saiu sem idioma, o snapshot seguinte mostra `default_audio_language: en-US` e o `publicar` só fechou depois de declarar pt-BR no pacote. Pela documentação, a API recusa tradução em vídeo sem idioma padrão.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_workflow.py:1086-1115 (intent.update em publish: idiomas do perfil; tradução vencida fica fora)",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_publication.py:409 register_candidate (valida e soma a operação); :886 (depois da capa, antes do Studio e da visibilidade); :938 resultado",
+              "~/Projects/YouTube-Automation-System/src/domain/value_objects/publication_intent.py:61 e :103; owner_order.py:24; order_ledger.py:57 (alias localizations -> update_localizations)",
+              "~/Projects/YouTube-Automation-System/src/application/services/publication/publication_gateway.py:50, :236 e método novo",
+              "~/Projects/YouTube-Automation-System/src/infrastructure/youtube/remote_write_api.py:123 get_video (+ localizations no topo) e update_localizations novo",
+              "~/Projects/YouTube-Automation-System/src/infrastructure/youtube/youtube_client.py:230 get_video_details (+ parte localizations) e update_video_localizations novo",
+              "~/Projects/YouTube-Automation-System/tests/fakes/fake_youtube_api.py",
+              "Evidência: ~/Projects/YouTube-Automation-System/storage/live_sessions/compilacao-2026-12-05-3/snapshots/ (primeiro snapshot sem idioma; segundo com en-US)"
+            ],
+            "reuse": [
+              "Repasse das chaves do candidato para o pacote em daily_workflow.py:1061-1065",
+              "language: pt-BR do perfil (~/Projects/YouTube-Automation-System/config/knowledge/series_templates.yaml:6) por _profile em ~/Projects/YouTube-Automation-System/src/application/services/daily_seo.py:19",
+              "upload_video já envia defaultLanguage (youtube_client.py:424)",
+              "_readback_field_matches (:134) e o rollback de _apply_update_metadata (:467-502) em publication_gateway.py",
+              "Padrão não bloqueante da capa do Short (daily_publication.py:871-884) e _snapshot (:1063)"
+            ],
+            "new_code": "Operação `update_localizations`. Gateway: exige idioma padrão no vídeo; `merged = {**atuais, **novas}`; já igual: sem escrita; `videos.update(part='localizations')`; readback por idioma, título e descrição; divergiu: reenvia o mapa do snapshot e confere. `publish_candidate` aplica em try/except e devolve `result['localizations'] = {applied, languages, error}`. `publish` grava pt-BR em todo derivado novo e só leva a tradução cujo `source_sha256` bate com o título e a descrição finais.",
+            "tests": [
+              "~/Projects/YouTube-Automation-System/tests/integration/test_daily_workflow.py::test_new_derivative_package_declares_pt_br (hoje o pacote sai sem idioma)",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_publication_gateway.py::test_update_localizations_merges_and_reads_back; ::test_update_localizations_rolls_back_on_divergent_readback; ::test_update_localizations_requires_default_language",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_publication_service.py::test_short_localization_applied_under_publish_order; ::test_localization_failure_never_blocks_publication",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_order_ledger_authority.py::test_localizations_need_their_own_alias",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_youtube_client_extensions.py::test_update_video_localizations_sends_only_that_part"
+            ],
+            "acceptance": [
+              "Upload novo lê de volta default_language e default_audio_language em pt-BR",
+              "Com tradução: localizations.en lido de volta igual ao pacote; título e descrição em português intactos",
+              "Tradução recusada ou divergente: o vídeo publica, a tradução volta ao snapshot e sai pendência",
+              "Ordem sem o alias localizations não autoriza a operação",
+              "Pacote sem tradução se comporta como hoje; o resultado registra os idiomas aplicados para a medição"
+            ],
+            "risk": "Comportamento real de `part=localizations` (entrada do idioma padrão no mapa, limpeza com mapa vazio) só se prova no primeiro uso: publicar um Short privado e conferir. Cerca de 50 unidades a mais por vídeo traduzido. Conflito de linhas com a frente das rajadas em `publish_candidate`: entrar depois dela.",
+            "effort": "M"
+          },
+          {
+            "id": "C3b",
+            "title": "Gerar a tradução em inglês com validação de fatos e teto de custo",
+            "why": "É o teste pedido na direção (c): título e descrição em inglês nos Shorts (71% das views; feed de Shorts 14.710) e no vídeo da semana. A regra é só afirmar o que o vídeo mostra e gastar até US$ 0,10 por dia com texto; no código esse teto é infinito quando `DAILY_MARKET_BUDGET_CENTS` não está definido, e hoje não está no .env.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_localization.py (novo)",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_workflow.py:921 (prepare_media: traduz o candidato antes de entrar no estado e no resumo de :936); método público localize(session_id); :968 _candidate_summary (+ título em inglês)",
+              "~/Projects/YouTube-Automation-System/scripts/apply_editorial_review.py:165 (aceita localizations.en da revisão; sem ela, descarta a tradução vencida)",
+              "~/Projects/YouTube-Automation-System/config/knowledge/series_templates.yaml (bloco localizations{languages, kinds, series, keep_terms})"
+            ],
+            "reuse": [
+              "DailyAdvisoryStore.claim (:29) e finish (:75) em ~/Projects/YouTube-Automation-System/src/application/services/daily_agent_store.py: reserva em centavos por dia de Brasília e cache por entrada",
+              "_advisory_adapter (:465), ClaudeAdapter (:137), tabela _PUBLIC_MODEL_RATES (:29), guarda _SECRET (:178) e _daily_budget_cents (:48) em ~/Projects/YouTube-Automation-System/src/application/services/daily_agents.py",
+              "Ativação por variável de ambiente, como _providers em daily_agents.py:530 (sem configuração, nada é chamado)",
+              "YOUTUBE_TITLE_LIMIT e YOUTUBE_DESCRIPTION_LIMIT em ~/Projects/YouTube-Automation-System/src/application/services/daily_research.py:20"
+            ],
+            "new_code": "`validate_localization(pt, en, keep_terms) -> motivos`: URLs, hashtags, números e horários idênticos; termos protegidos presentes; mesmos parágrafos; até 100 caracteres e 5.000 bytes; tamanho entre 0,6 e 1,5 do original. `translate_metadata`: uma chamada ao modelo barato, só com `DAILY_TRANSLATION_PROVIDER` definido, reserva antes, teto `min(ambiente, 10)` centavos por dia; falhou ou estourou: SKIPPED. `DailyWorkflow.localize(session_id)`: Shorts e vídeo da semana recebem `localizations.en` e `localization_report{source_sha256, provider, reserved_cents}`.",
+            "tests": [
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_localization.py::test_rejects_new_number_changed_url_missing_hashtag_or_dropped_term",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_localization.py::test_budget_exhausted_skips_without_calling_provider",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_localization.py::test_same_text_is_translated_once",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_localization.py::test_edited_title_makes_translation_stale",
+              "~/Projects/YouTube-Automation-System/tests/integration/test_daily_workflow.py::test_shorts_show_english_text_at_ready_for_review_without_remote_write"
+            ],
+            "acceptance": [
+              "Short preparado mostra o título em inglês no READY_FOR_REVIEW, com hashtags e links iguais aos do português",
+              "Tradução com número, link ou hashtag diferente é descartada com o motivo registrado",
+              "Soma reservada no dia nunca passa de 10 centavos, mesmo sem variável de orçamento",
+              "Texto editado depois da tradução: nada em inglês é publicado sem tradução nova",
+              "Sem provedor configurado ou sem chave: SKIPPED e o fluxo segue; a suíte de testes não chama rede"
+            ],
+            "risk": "Envia título e descrição ainda não publicados a um provedor de IA (hoje só saem títulos públicos). Reserva de até 2 centavos por item pela tabela do próprio código. Fora da área: a copy da capa épica chama `primary_text()` sem reserva nenhuma. Tradução de fala citada é paráfrase: o validador não julga sentido.",
+            "effort": "M"
+          },
+          {
+            "id": "C4",
+            "title": "Lista manual do Studio: `Vídeo relacionado` nos Shorts e trailer do canal",
+            "why": "Shorts dão 71% das views e só 6% do tempo assistido: o vídeo relacionado é a ponte para o conteúdo longo e só existe no Studio. Hoje o resultado traz apenas `edit_url` e `related_video_id`, sem tarefa legível, embora o README:221 prometa a lista. docs/AGENTS_NOTES.md:98 e :100 registram vídeo relacionado e trailer (replay de 2h35) pendentes desde 30/10.",
+            "files_and_functions": [
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_studio.py:57 plan_daily_studio e :226 run_daily_studio (reaproveitados pelo novo manual_studio_tasks)",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_publication.py:948-952 (bloco manual_studio)",
+              "~/Projects/YouTube-Automation-System/src/application/services/daily_workflow.py:1173 (lista agregada no resultado de publish)",
+              "~/Projects/YouTube-Automation-System/src/interfaces/cli/daily_commands.py:238 (_emit imprime como os avisos)",
+              "daily_channel.py do C1a (tarefa do trailer no resultado de `preparar o canal`)"
+            ],
+            "reuse": [
+              "Plano e execução sem adaptador em daily_studio.py:57 e :226: sem adaptador nada é executado e cada item sai PENDING com studio_url",
+              "short_cover.manual_task em daily_publication.py:882",
+              "Canal de avisos do _emit em daily_commands.py:238",
+              "get_channel_branding do C1a e get_video_details (~/Projects/YouTube-Automation-System/src/infrastructure/youtube/youtube_client.py:230) para medir o trailer atual"
+            ],
+            "new_code": "`manual_studio_tasks(kind, channel_id, video_id, related_video_id, extras)`: roda o plano existente sem adaptador e devolve `{tarefa, url, valor}`; Short ganha `Vídeo relacionado` com o link do alvo (`related_video_id` do pacote ou a live de origem); soma pendências de capa, playlist e tradução. `channel_studio_tasks(branding, trailer_seconds)`: `Trailer do canal` enquanto estiver vazio ou acima de 120 s. `publish` agrega tudo em `tarefas_studio`.",
+            "tests": [
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_studio_service.py::test_manual_tasks_for_short_name_related_video_with_target",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_publication_service.py::test_short_result_lists_related_video_task (hoje não existe a chave tasks)",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_channel.py::test_trailer_task_while_missing_or_long",
+              "~/Projects/YouTube-Automation-System/tests/unit/test_daily_commands.py::test_emit_prints_studio_tasks"
+            ],
+            "acceptance": [
+              "`publicar` de um Short devolve a tarefa `Vídeo relacionado` com o link de edição do Short e o link do vídeo alvo",
+              "A CLI imprime a lista em destaque, como os avisos",
+              "`preparar o canal` mostra `Trailer do canal` enquanto o trailer estiver vazio ou tiver mais de 120 s e para de mostrar depois",
+              "Nenhuma chamada de escrita e nenhum navegador"
+            ],
+            "risk": "Tarefa diária manual por Short: se não for feita, a ponte para o vídeo longo não existe. O caminho da tela de personalização do Studio pode mudar; a tarefa descreve o menu além do link. A parte do trailer depende do C1a.",
+            "effort": "P"
+          }
+        ],
+        "execution_order": [
+          "Antes de tudo: spec da área e confirmação do dono das frases `preparar o canal` e `aplicar o canal`; só então origins.md muda (constituição I e II).",
+          "C1a: módulos novos, sem conflito com as outras frentes; desde o primeiro dia o dono já pode colar o texto revisado no Studio.",
+          "C1b: depende de C1a.",
+          "C3a: depois da correção das rajadas (mesmas funções `publish` e `publish_candidate`); corrige o idioma de todo upload novo.",
+          "C2a: depois de C3a (mesmo trecho de montagem do pacote); precisa do marcador do vídeo da semana definido pela outra área.",
+          "C4: depois de C2a e C3a, para agregar as pendências de playlist e tradução; a parte do trailer depende de C1a.",
+          "C3b: depende de C3a e do marcador do vídeo da semana.",
+          "C2b: opcional; depende de C1b e C2a."
+        ],
+        "remote_writes": [
+          "channels.update(part=brandingSettings), nova (C1b): só pela ordem `aplicar o canal`; OrderLedger com verbo channel_branding e alvo igual ao ID do canal; pacote READY_FOR_REVIEW preso por SHA-256; snapshot do brandingSettings inteiro; readback de todos os campos; rollback reenviando o snapshot.",
+          "playlistItems.insert, já existente no gateway e agora chamada (C2a): dentro da ordem `publicar` ou `live finalizada`; playlist_id no pacote com hash e alias add_to_playlist na ordem; leitura antes e depois; sem rollback (inclusão idempotente; falha vira pendência e não bloqueia).",
+          "videos.update(part=localizations), nova (C3a): dentro da ordem `publicar`; alias localizations; snapshot do vídeo com as traduções atuais; readback por idioma; rollback para o mapa do snapshot; nunca bloqueia a publicação.",
+          "videos.insert, alterada (C3a): passa a declarar defaultLanguage e defaultAudioLanguage pt-BR vindos do pacote; coberta pelo upload_private e pelo readback de metadados que já existem.",
+          "playlists.insert, nova e opcional (C2b): só pela ordem `aplicar o canal`; títulos no pacote; adota playlist existente antes de criar; readback por ID e título; sem exclusão automática.",
+          "Sem escrita remota: `preparar o canal`, geração de tradução, resolução de playlist e lista do Studio (leitura pela API ou trabalho local)."
+        ],
+        "leave_out": [
+          "channelSections (prateleiras da página inicial) por API.",
+          "Renomear ou atualizar playlists existentes e marcar série oficial (só no Studio).",
+          "Incluir vídeos antigos nas playlists (retroativo).",
+          "Lives na playlist do mapa no `live ativa`: muda o pacote da live e pede ordem própria.",
+          "Traduzir lives, cortes e vídeos já publicados; outros idiomas; legendas; tradução da descrição do canal.",
+          "Chamar IA dentro do `publicar`: tradução vencida vira pendência, não é refeita na hora.",
+          "Trailer, país, idioma e banner do canal por API (o trailer a API aceita; fica manual como pedido).",
+          "Ordem de desfazer o canal: o snapshot fica guardado e um novo pacote restaura.",
+          "Trocar a paginação de video_in_playlist pelo filtro videoId e criar cache local de playlists."
+        ],
+        "open_decisions": [
+          "Frases exatas das ordens novas (sugestão: `preparar o canal` e `aplicar o canal`) e autorização para registrá-las em origins.md.",
+          "Texto final da descrição (até 1.000 caracteres) e lista e ordem das palavras-chave (até 500); revisar depois da coleta do vidIQ em 13/12.",
+          "Nomes das playlists por mapa e da série; Shorts em playlist própria ou na do mapa; criar no Studio agora ou pela API (C2b).",
+          "Tradução: todos os Shorts e o vídeo da semana, ou dias alternados para ter grupo de controle; aceita enviar texto ainda não publicado ao provedor de IA?",
+          "Vídeo relacionado dos Shorts: live de origem (como hoje) ou o último vídeo da semana.",
+          "Trailer do canal: qual vídeo de 60 a 90 s; manter manual ou incluir no pacote do canal."
+        ]
+      },
+      "review": {
+        "verdicts": [
+          {
+            "id": "C1a",
+            "verdict": "modify",
+            "references_checked": "Confirmei: get_authenticated_channel em youtube_client.py:77, scripts/apply_channel_playlist_improvements_2026_11_14.py existe. Não conferi: linhas de daily_commands.py (137, 486, 401, 778), daily_workflow.py:45, series_templates.py:45, nem o conteúdo de origins.md:61 e README.md:141.",
+            "problems": [
+              "Mudar origins.md exige ordem do dono, e o plano põe essa mudança na própria tarefa.",
+              "Comando novo muda a tabela canônica de ordens.",
+              "SeriesTemplates.match não foi verificada como adequada para validar palavras-chave de canal.",
+              "O formato de keywords (vírgula ou espaço com aspas) é hipótese, ainda não provada."
+            ],
+            "correction": "Faça a spec e obtenha as frases das ordens e a autorização para editar origins.md antes de codar. Mantenha a ordem 100% local e de leitura. Trate o formato de keywords como parser tolerante, confirmado no primeiro snapshot real. Reduza o reuso de SeriesTemplates à checagem de hashtag e limite."
+          },
+          {
+            "id": "C1b",
+            "verdict": "modify",
+            "references_checked": "Confirmei que _OPERATION_ALIASES (owner_order.py:24) e _OPERATION_MAP (order_ledger.py:57) existem e têm o formato descrito. Confirmei _apply_update_metadata:467 e _apply_add_to_playlist:581 no gateway. Não conferi publication_intent.py:61/103/235/296, daily_publication.py:611/695, nem docs/AGENTS_NOTES.md:29.",
+            "problems": [
+              "Em owner_order.py o alias passa por _OPERATION_ALIASES, mas VALID_OPERATIONS não foi checado; a operação nova precisa entrar nos dois lugares corretos.",
+              "Relaxar a validação de remote_video_id para aceitar ID de canal enfraquece a validação de ID de vídeo, e a correção não está detalhada.",
+              "channels.update reenvia o bloco brandingSettings inteiro, com banner e trailer, o que é arriscado e só se prova no uso real. O rollback também reenvia esse bloco.",
+              "O gateway não pode depender do verbo publish: o teste test_publish_order_does_not_authorize_channel_branding é necessário e correto."
+            ],
+            "correction": "Mantenha, mas use um campo separado (target_id) ou um validador por operação em vez de afrouxar remote_video_id. Reenvie só os subcampos lidos, com SHA-256 do estado. No primeiro uso, faça a escrita apenas com a ordem exata do dono e confira o canal logo depois. Registre explicitamente quais campos o rollback restaura."
+          },
+          {
+            "id": "C2a",
+            "verdict": "modify",
+            "references_checked": "Confirmei list_playlists em youtube_client.py:669 e _apply_add_to_playlist em publication_gateway.py:581. Confirmei que add_to_playlist já é alias em owner_order.py e order_ledger.py. Não conferi daily_workflow.py:1086-1116, daily_publication.py:461/937, nem pipeline_commands.py:3013.",
+            "problems": [
+              "O pacote publish passa a registrar uma operação a mais. Isso pode quebrar a comparação de ordens e testes existentes que esperam um conjunto fixo de operações.",
+              "Depende do marcador da outra área e da ordem das rajadas, ambos fora do controle desta área.",
+              "O hash do pacote muda: pacotes já preparados e ordens abertas podem ser recusados após a atualização."
+            ],
+            "correction": "Faça a mudança só depois da frente das rajadas. Adicione o teste de regressão de que um pacote sem playlist_id produz exatamente as operações de hoje. Documente a migração dos pacotes antigos. Mantenha o comportamento não bloqueante."
+          },
+          {
+            "id": "C2b",
+            "verdict": "drop",
+            "references_checked": "Confirmei que list_playlists existe e que não há create_playlist no cliente (só a lista de arquivos do plano). Não conferi publication_intent.py:61/103/235 nem remote_write_api.py:213.",
+            "problems": [
+              "Amplia a superfície de escrita remota por uma tarefa que leva dois minutos no Studio.",
+              "Sem rollback.",
+              "Cria o alias channel_playlists, que a ordem aplicar o canal não cobre sem mais gate."
+            ],
+            "correction": "Dropar. O C2a já devolve pendência manual com o título exato. Reavalie só se o dono pedir."
+          },
+          {
+            "id": "C3a",
+            "verdict": "modify",
+            "references_checked": "Confirmei get_video_details em youtube_client.py:230 e que _readback_field_matches e _apply_update_metadata existem no gateway. Não conferi daily_workflow.py:1086-1115, remote_write_api.py:123, upload_video:424, os snapshots de compilacao-2026-12-05-3 nem series_templates.yaml:6.",
+            "problems": [
+              "Duas coisas juntas: declarar pt-BR no upload (correção de bug) e localizations (nova escrita).",
+              "O alias localizations fica fora do ordem padrão: ordens atuais de publicar não o incluem, então a tradução só roda com ordem nova ou mudança de alias.",
+              "Idioma padrão errado (en-US) já aconteceu: a correção é mais urgente que a tradução.",
+              "Comportamento de part=localizations só se prova na prática."
+            ],
+            "correction": "Divida em C3a-1 (idioma pt-BR no pacote e no upload, com teste que falha antes) e C3a-2 (localizations). Entregue C3a-1 primeiro e sozinho. Decida explicitamente se publicar passa a incluir o alias localizations ou se isso exige ordem própria."
+          },
+          {
+            "id": "C3b",
+            "verdict": "modify",
+            "references_checked": "Confirmei por grep que DAILY_MARKET_BUDGET_CENTS é lido em daily_agents.py:50, o que bate com a afirmação sobre o teto. Não conferi DailyAdvisoryStore.claim/finish, _advisory_adapter, ClaudeAdapter, _PUBLIC_MODEL_RATES, daily_workflow.py:921 nem apply_editorial_review.py:165.",
+            "problems": [
+              "Envia título e descrição ainda não publicados a um provedor externo, uma mudança de privacidade.",
+              "O teto de US$ 0,10 por dia não é padrão do código; o plano cria um teto próprio min(env, 10), mas a reserva por item precisa ser a estimativa real.",
+              "Complexidade alta (validador, cache, reserva, estado) para um teste de hipótese.",
+              "Entra no prepare_media, que é caminho comum a todos os Shorts."
+            ],
+            "correction": "Mantenha só com teto fixo no código de 10 centavos/dia, desligado por padrão e ativado por variável explícita. Peça o OK do dono para enviar texto não publicado ao provedor. Comece com tradução gerada na revisão (localizations.en vindo de apply_editorial_review) e adie o provedor automático até medir o ganho do C3a-2."
+          },
+          {
+            "id": "C4",
+            "verdict": "keep",
+            "references_checked": "Não conferi daily_studio.py:57/226, daily_publication.py:882/948-952, daily_workflow.py:1173, daily_commands.py:238 nem README.md:221 e docs/AGENTS_NOTES.md:98/100. Só confirmei que get_video_details existe.",
+            "problems": [
+              "O trailer depende do C1a.",
+              "Muda o formato do resultado de publish (nova chave tarefas_studio); qualquer consumidor que compare o resultado inteiro pode quebrar.",
+              "O caminho do menu do Studio pode mudar."
+            ],
+            "correction": "Mantenha como lista local sem escrita. Entregue a parte de Vídeo relacionado já, sem depender do C1a, e o trailer depois dele. Garanta que a chave nova seja aditiva."
+          }
+        ],
+        "gate_violations": [
+          "C1a/C1b: o plano edita origins.md na própria execução, mas origins.md só muda por ordem do dono. Falta a ordem antes da implementação, embora execution_order já a coloque como primeiro passo.",
+          "C1b e C2b: nova escrita remota (channels.update, playlists.insert). Cada uma só pode rodar por ordem exata do dono e passa pelo gateway; está correto no desenho, mas o rollback do channels.update (reenvio do bloco inteiro) e a ausência de rollback no C2b enfraquecem a trava.",
+          "C3a e C3b: nova operação update_localizations dentro de publicar muda o que a ordem publicar autoriza; exige o aval do dono para ampliar o escopo.",
+          "C3b: envio de texto não publicado a provedor de IA e tetos de custo são decisões do dono, e o teto de US$ 0,10 não é padrão do código (DAILY_MARKET_BUDGET_CENTS vazio dá teto infinito)."
+        ],
+        "missing": [
+          "Spec da área em specs/NNN-slug com critérios mensuráveis e handoff.md, exigida pelo CLAUDE.md.",
+          "Tarefa para corrigir o teto de custo nos caminhos existentes: a copy da capa épica chama primary_text() sem reserva.",
+          "Teste de regressão provando que as ordens existentes (live ativa, publicar, live finalizada, otimizar o vídeo) não mudam de comportamento.",
+          "Atualização do fake_youtube_api e dos stubs de teste, citada só de passagem.",
+          "Plano para a migração de ordens ou pacotes preparados antes da mudança de hash.",
+          "Decisão sobre vidIQ: o plano o cita nas decisões abertas, mas ele só pode entrar por ordem e nunca bloqueia."
+        ],
+        "simpler_alternatives": [
+          "Entregar primeiro só a correção do idioma pt-BR no upload (C3a-1): é um bug real, tem evidência local e não precisa de operação nova.",
+          "Dropar C2b: criar playlist manualmente no Studio leva dois minutos.",
+          "Trocar o provedor de tradução automático por tradução escrita na revisão editorial (apply_editorial_review).",
+          "Fazer o C1b só depois do C1a ser usado manualmente pelo dono, colando o texto no Studio, para provar o formato de keywords antes de abrir uma nova escrita remota.",
+          "Fazer o C4 como texto no resultado do publicar, sem agregar tudo em tarefas_studio até as outras áreas fecharem."
+        ]
+      }
+    }
+  ],
+  "workflowProgress": [
+    {
+      "type": "workflow_phase",
+      "index": 1,
+      "title": "Desenho"
+    },
+    {
+      "type": "workflow_phase",
+      "index": 2,
+      "title": "Revisao"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 1,
+      "label": "desenho:fundacao",
+      "phaseIndex": 1,
+      "phaseTitle": "Desenho",
+      "agentId": "a5304dbfd55d135cc",
+      "agentType": "Plan",
+      "model": "claude-fable-5-2",
+      "state": "done",
+      "startedAt": 1796562042174,
+      "queuedAt": 1796562042151,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "Fundação: login do vidIQ, cadência sem rajadas e medição",
+      "promptPreview": "Voce e o arquiteto de software da area \"Fundacao: login do vidIQ, cadencia sem rajadas e medicao\". Trabalho somente leitura: nao edite nem escreva arquivos, nao rode comandos que mudem estado, nao chame APIs externas nem o vidIQ. Responda em portugues do Brasil.\n\nREPOSITORIO: ~/Projects/YouTube-Automation-System (Python 3.14, Clean Architecture). Leia origins.md e .specify/memory/constit…",
+      "promptFramed": true,
+      "lastProgressAt": 1796566641279,
+      "tokens": 454976,
+      "toolCalls": 145,
+      "durationMs": 4599102,
+      "resultPreview": "{\"area\":\"Fundação: login do vidIQ, cadência sem rajadas e medição\",\"summary\":\"Treze mudanças pequenas em quatro frentes. Achado principal: a \\\"rajada\\\" de 04/12 não foi publicação simultânea. Os vídeos subiram juntos como privados agendados (`publishedAt` de vídeo privado é a hora do upload) e saem 2 por dia até 09/12. O defeito de publicar na hora existe e é fechado, mas o problema real é volume:…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 2,
+      "label": "desenho:produto",
+      "phaseIndex": 1,
+      "phaseTitle": "Desenho",
+      "agentId": "a4fb26d65548bf3a0",
+      "agentType": "Plan",
+      "model": "claude-fable-5-2",
+      "state": "done",
+      "startedAt": 1796562042175,
+      "queuedAt": 1796562042151,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "Produto: vídeo da semana e Shorts",
+      "promptPreview": "Voce e o arquiteto de software da area \"Produto: video da semana e Shorts\". Trabalho somente leitura: nao edite nem escreva arquivos, nao rode comandos que mudem estado, nao chame APIs externas nem o vidIQ. Responda em portugues do Brasil.\n\nREPOSITORIO: ~/Projects/YouTube-Automation-System (Python 3.14, Clean Architecture). Leia origins.md e .specify/memory/constitution.md antes de propo…",
+      "promptFramed": true,
+      "lastProgressAt": 1796565185383,
+      "tokens": 446145,
+      "toolCalls": 99,
+      "durationMs": 3141865,
+      "resultPreview": "{\"area\":\"Produto: vídeo da semana e Shorts\",\"summary\":\"Nove mudanças pequenas sobre o que já existe. O vídeo da semana vira um perfil do montador gigante (alvo 20 min, aceite 15–22, arco contínuo de uma sessão, abertura de 12 s), sem render novo. `live finalizada` passa a preparar só 1 Short por live. Confirmei no código e no storage três pontos fora do briefing: o Whisper escolhe o idioma sozinho…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 3,
+      "label": "desenho:canal",
+      "phaseIndex": 1,
+      "phaseTitle": "Desenho",
+      "agentId": "a5c1dfd1c2609ee5b",
+      "agentType": "Plan",
+      "model": "claude-fable-5-2",
+      "state": "done",
+      "startedAt": 1796562042176,
+      "queuedAt": 1796562042152,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "Canal e distribuição: branding, playlists, traduções",
+      "promptPreview": "Voce e o arquiteto de software da area \"Canal e distribuicao: branding, playlists, traducoes\". Trabalho somente leitura: nao edite nem escreva arquivos, nao rode comandos que mudem estado, nao chame APIs externas nem o vidIQ. Responda em portugues do Brasil.\n\nREPOSITORIO: ~/Projects/YouTube-Automation-System (Python 3.14, Clean Architecture). Leia origins.md e .specify/memory/constitutio…",
+      "promptFramed": true,
+      "lastProgressAt": 1796564197750,
+      "tokens": 482299,
+      "toolCalls": 103,
+      "durationMs": 2154230,
+      "resultPreview": "{\"area\":\"Canal e distribuição: branding, playlists, traduções\",\"summary\":\"Sete mudanças aditivas sobre o gateway atual: branding do canal com ordem própria (`preparar o canal`, local; `aplicar o canal`, verbo `channel_branding`), playlist por série ou mapa dentro do `publicar`, idioma pt-BR declarado e tradução em inglês no mesmo pacote, e lista manual do Studio legível. Achados: um upload do flux…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 4,
+      "label": "revisao:canal",
+      "phaseIndex": 2,
+      "phaseTitle": "Revisao",
+      "agentId": "a5fab2b48c890bc6b",
+      "agentType": "revisor",
+      "model": "claude-sonnet-5-5",
+      "state": "done",
+      "startedAt": 1796564197767,
+      "queuedAt": 1796564197757,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "promptPreview": "Voce e um revisor cetico e independente. Trabalho somente leitura: nao edite nem escreva arquivos, nao rode comandos que mudem estado, nao chame APIs externas. Responda em portugues do Brasil.\nAbaixo esta o plano de implementacao da area \"Canal e distribuicao: branding, playlists, traducoes\" para o repositorio ~/Projects/YouTube-Automation-System. Seu trabalho e achar falhas, nao confirm…",
+      "promptFramed": true,
+      "lastProgressAt": 1796564228445,
+      "tokens": 24720,
+      "toolCalls": 2,
+      "durationMs": 30677,
+      "resultPreview": "{\"verdicts\":[{\"id\":\"C1a\",\"verdict\":\"modify\",\"references_checked\":\"Confirmei: get_authenticated_channel em youtube_client.py:77, scripts/apply_channel_playlist_improvements_2026_11_14.py existe. Não conferi: linhas de daily_commands.py (137, 486, 401, 778), daily_workflow.py:45, series_templates.py:45, nem o conteúdo de origins.md:61 e README.md:141.\",\"problems\":[\"Mudar origins.md exige ordem do do…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 5,
+      "label": "revisao:produto",
+      "phaseIndex": 2,
+      "phaseTitle": "Revisao",
+      "agentId": "aa0167ef53cbb0c55",
+      "agentType": "revisor",
+      "model": "claude-sonnet-5-5",
+      "state": "done",
+      "startedAt": 1796565185398,
+      "queuedAt": 1796565185390,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "promptPreview": "Voce e um revisor cetico e independente. Trabalho somente leitura: nao edite nem escreva arquivos, nao rode comandos que mudem estado, nao chame APIs externas. Responda em portugues do Brasil.\nAbaixo esta o plano de implementacao da area \"Produto: video da semana e Shorts\" para o repositorio ~/Projects/YouTube-Automation-System. Seu trabalho e achar falhas, nao confirmar.\nConfira no repo…",
+      "promptFramed": true,
+      "lastProgressAt": 1796565222027,
+      "tokens": 25635,
+      "toolCalls": 2,
+      "durationMs": 36628,
+      "resultPreview": "{\"verdicts\":[{\"id\":\"P3a\",\"verdict\":\"modify\",\"references_checked\":\"Conferi daily_media.py:183 (_ANALYSIS_KEY_FIELDS = game, platform, enable_whisper), :186-194 (_analysis, chave só de campos não None), local_content_analysis.py:158 (whisper_language or metadata.get('language')). Não conferi whisper_transcription_service.py:119,153, daily_seo._profile nem o YAML, nem a transcrição em sueco no storag…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 6,
+      "label": "revisao:fundacao",
+      "phaseIndex": 2,
+      "phaseTitle": "Revisao",
+      "agentId": "a1ee9b9037ea3c199",
+      "agentType": "revisor",
+      "model": "claude-sonnet-5-5",
+      "state": "done",
+      "startedAt": 1796566641298,
+      "queuedAt": 1796566641286,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "promptPreview": "Voce e um revisor cetico e independente. Trabalho somente leitura: nao edite nem escreva arquivos, nao rode comandos que mudem estado, nao chame APIs externas. Responda em portugues do Brasil.\nAbaixo esta o plano de implementacao da area \"Fundacao: login do vidIQ, cadencia sem rajadas e medicao\" para o repositorio ~/Projects/YouTube-Automation-System. Seu trabalho e achar falhas, nao con…",
+      "promptFramed": true,
+      "lastProgressAt": 1796566671104,
+      "tokens": 26484,
+      "toolCalls": 2,
+      "durationMs": 29805,
+      "resultPreview": "{\"verdicts\":[{\"id\":\"F3a\",\"verdict\":\"modify\",\"references_checked\":\"collect_analytics.py:42 confere (storage_path padrão './storage'); conftest.py:5-13 confere (sem STORAGE_PATH). Não conferi linhas dos testes, ledger_store.py:33-35 nem rodei a suíte.\",\"problems\":[\"Os ganchos de sessão que comparam SHA-256 dos ledgers são complexidade extra; a correção na raiz (parâmetro + env) basta\",\"Alarme falha …"
+    }
+  ],
+  "totalTokens": 1460259,
+  "totalToolCalls": 353
+}

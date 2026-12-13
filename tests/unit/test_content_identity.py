@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 
-import click
 import pytest
 
 from src.application.services.local_content_analysis import derive_heuristic_identity
@@ -139,25 +138,17 @@ class TestPipelineGameResolution:
         )
         assert _resolve_effective_game(store, "") == "Arma Reforger"
 
-    def test_low_confidence_without_user_game_fails(self, store):
+    def test_low_confidence_without_user_game_falls_back_to_identity_game(self, store):
         store.put("content_identity", ContentIdentity(game="Maybe Game", confidence=0.3).to_dict())
-        with pytest.raises(click.ClickException) as excinfo:
-            _resolve_effective_game(store, "")
-        message = str(excinfo.value.message)
-        assert "--game" in message
-        assert "Maybe Game" in message
-        assert store.step_status("ANALYZE") == "FAILED"
+        assert _resolve_effective_game(store, "") == "Maybe Game"
 
-    def test_no_identity_without_user_game_fails(self, store):
-        with pytest.raises(click.ClickException) as excinfo:
-            _resolve_effective_game(store, "")
-        assert "--game" in str(excinfo.value.message)
+    def test_no_identity_without_user_game_resolves_to_general(self, store):
+        assert _resolve_effective_game(store, "") == "GENERAL"
 
     def test_stored_game_survives_resume(self, store):
         store.state["game"] = "Stored Game"
         assert _resolve_effective_game(store, "") == "Stored Game"
 
-    def test_legacy_unknown_game_placeholder_fails(self, store):
+    def test_legacy_unknown_game_placeholder_resolves_to_general(self, store):
         store.state["game"] = "Unknown Game"
-        with pytest.raises(click.ClickException):
-            _resolve_effective_game(store, "")
+        assert _resolve_effective_game(store, "") == "GENERAL"

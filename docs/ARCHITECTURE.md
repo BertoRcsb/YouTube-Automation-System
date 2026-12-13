@@ -262,6 +262,36 @@ Key principles:
 - Audit events for important operations
 - Environment-based configuration
 
+## Critical Files for Maintenance
+
+### High-Priority Refactoring Targets
+
+**`src/interfaces/cli/pipeline_commands.py`** (2672 lines)
+- Monolithic command file covering video pipeline orchestration
+- Contains dry-run guards, approval gates, and state management
+- Refactoring opportunity: extract workflow logic to orchestrators in `src/application/workflow/`
+- Current owner: pipeline execution, local→remote transitions
+
+**`src/application/workflow/release.py`**
+- DryRunGuard implementation and approval gate logic
+- Handles publication authorization, remote write safety
+- Critical for preventing accidental YouTube writes
+- Requires careful review before any changes
+
+**`src/infrastructure/youtube/youtube_client.py`**
+- YouTube Data API v3 client wrapper
+- Quota management (multiple credential sets: default, YOUTUBE_CREDENTIAL_SET=2/3/4)
+- Each credential has independent 10,000 unit/day quota
+- Before bulk operations, test quota with `inspect-video` or `channels.list`
+- Current production setup: 4 OAuth apps, 40,000 total units/day
+
+### Operational Knowledge
+
+- **Credentials**: `src/infrastructure/youtube/youtube_oauth.py` implements multi-credential rotation via `YOUTUBE_CREDENTIAL_SET` env var
+- **Audio Language Bug (Fixed)**: Always GET full snippet before `videos.update(part="snippet")` to avoid silent field zeroing
+- **Thumbnail Verification**: dHash comparison may report false failures due to YouTube CDN lag (wait 10-15s before concluding failure)
+- **Session State**: `storage/working/channel_audit/SESSION_2026-10-30_HANDOFF.md` documents channel audit, bug fixes, and operational context
+
 ## Future Evolution
 
 The architecture supports future additions without redesign:

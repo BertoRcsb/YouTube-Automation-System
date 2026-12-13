@@ -10,11 +10,12 @@ import asyncio
 import json
 import os
 import sys
+from pathlib import Path
 from uuid import UUID
 
 import click
 
-from src.infrastructure.secrets.keyring_provider import KeyringSecretProvider
+from src.infrastructure.secrets import get_secret_provider
 from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
 from src.infrastructure.youtube.youtube_analytics_client import YouTubeAnalyticsClient
 from src.infrastructure.persistence.repositories.video_repository_impl import (
@@ -24,14 +25,6 @@ from src.infrastructure.persistence.repositories.metrics_repository_impl import 
     MetricsRepositoryImpl,
 )
 from src.application.use_cases.analytics.collect_analytics import CollectMetricsUseCase
-
-
-def get_secret_provider():
-    """Get configured secret provider."""
-    provider_type = os.getenv("SECRET_PROVIDER", "keyring")
-    if provider_type == "keyring":
-        return KeyringSecretProvider()
-    raise ValueError(f"Unknown secret provider: {provider_type}")
 
 
 def _async_database_url(db_url: str) -> str:
@@ -113,24 +106,118 @@ async def _collect_metrics(
                 throttle_qps=throttle_qps,
             )
 
-            # If learn flag is set and analyzer exists, try to use it
-            if learn:
-                try:
-                    from src.application.services.niche_pattern_analyzer import (
-                        analyze,
-                    )
-
-                    # analyzer would be called here if needed
-                    # For now, we just accept the flag silently
-                except ImportError:
-                    pass
-
-            # Commit transaction
+            # Commit transaction before best-effort learning so the primary job
+            # (collecting metrics) is never at risk from the --learn path.
             await session.commit()
+
+        if learn:
+            # Scoping decision: we only have the snapshots just collected in THIS run
+            # (channel_id-scoped historical snapshots/videos would require repository
+            # read methods beyond this file's scope — see Phase 7 notes). We fetch the
+            # video metadata (title/tags/duration) for the videos touched in this run
+            # via video_repo, outside the now-closed session, using a fresh session.
+            try:
+                await _learn_from_run(result, video_ids)
+            except Exception as exc:
+                click.echo(f"Warning: --learn pattern analysis skipped: {exc}", err=True)
 
         return result
     finally:
         await engine.dispose()
+
+
+async def _fetch_videos_metadata(video_ids: list[str]) -> list[dict]:
+    """Fetch minimal video metadata (video_id, title, tags, duration_seconds) needed by
+    niche_pattern_analyzer.analyze() for the given YouTube video IDs, via a fresh DB
+    session. Returns [] on any failure (best-effort, never raises)."""
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+    db_url = os.getenv(
+        "DATABASE_URL", "postgresql+asyncpg://youtube:youtube@localhost:5432/youtube_automation"
+    )
+    engine = create_async_engine(_async_database_url(db_url))
+    try:
+        async with AsyncSession(engine) as session:
+            video_repo = VideoRepositoryImpl(session)
+            videos = []
+            for vid in video_ids:
+                video = await video_repo.find_by_youtube_id(vid)
+                if video is None:
+                    continue
+                videos.append(
+                    {
+                        "video_id": vid,
+                        "title": getattr(video, "title", "") or "",
+                        "tags": getattr(video, "tags", None) or [],
+                        "duration_seconds": getattr(video, "duration_seconds", None),
+                    }
+                )
+            return videos
+    finally:
+        await engine.dispose()
+
+
+def build_learn_snapshots(
+    result: dict, video_ids: list[str], storage_path: str = "./storage"
+) -> list[dict]:
+    """Build the minimal snapshot list consumable by niche_pattern_analyzer.analyze()
+    from this run's collect-metrics result.
+
+    Uses the exact observed rows from this collection plus persisted Analytics
+    JSONL rows for the same videos and exact reporting period. Newest observation
+    wins per video. This preserves the analyzer's existing input contract and
+    prevents mixing incomparable windows.
+    """
+    snapshots = result.get("snapshots_detail") if isinstance(result, dict) else None
+    if not snapshots:
+        return []
+    by_video = {row["video_id"]: row for row in snapshots if row.get("video_id")}
+    ids = set(video_ids) | set(result.get("video_ids", [])) | set(by_video)
+    period = {
+        (str(row.get("period_start")), str(row.get("period_end")))
+        for row in snapshots
+        if row.get("period_start") is not None and row.get("period_end") is not None
+    }
+    for video_id in ids:
+        path = Path(storage_path) / "analytics" / video_id / "snapshots.jsonl"
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            row_period = (str(row.get("period_start")), str(row.get("period_end")))
+            video_id = row.get("video_id")
+            if video_id and row_period in period:
+                current = by_video.get(video_id)
+                if current is None or str(row.get("collected_at", "")) > str(current.get("collected_at", "")):
+                    by_video[video_id] = row
+    return list(by_video.values())
+
+
+async def _learn_from_run(result: dict, video_ids: list[str]) -> None:
+    """Best-effort: analyze this run's data and persist learned patterns.
+
+    Scoping decision (documented per Phase 7 instructions): uses only the data
+    naturally available from this collect-metrics run (the snapshots just collected
+    and the subset of videos processed), not full channel history, since reconstructing
+    full history cleanly requires repository changes outside this file's ownership.
+    """
+    from src.application.services.niche_pattern_analyzer import analyze, save_learned_patterns
+
+    storage_path = os.getenv("STORAGE_PATH", "./storage")
+    snapshots = build_learn_snapshots(result, video_ids, storage_path)
+    if not snapshots:
+        return
+
+    video_ids = list(dict.fromkeys(video_ids + [row["video_id"] for row in snapshots]))
+    videos = await _fetch_videos_metadata(video_ids)
+    if not videos:
+        return
+
+    analysis_result = analyze(snapshots, videos)
+    save_learned_patterns(analysis_result, storage_path=storage_path)
 
 
 async def _metrics_report(worst_n: int | None, video_id: str | None) -> None:
@@ -303,14 +390,16 @@ async def _generate_shorts(video_id: str, platforms: str, max_clips: int, execut
 
     # Load state from pipeline run
     state = json.loads(state_file.read_text(encoding="utf-8"))
+    outputs = state.get("outputs", {})
 
     # Parse platforms
     platforms_list = [p.strip() for p in platforms.split(",")]
 
     # Prepare analysis dict
     analysis = {
-        "value_signals": state.get("value_signals", []),
-        "key_moments": state.get("key_moments", []),
+        "video_id": video_id,
+        "value_signals": outputs.get("value_signals", state.get("value_signals", [])),
+        "key_moments": outputs.get("key_moments", state.get("key_moments", [])),
     }
 
     # Call use case to generate shorts
@@ -320,7 +409,7 @@ async def _generate_shorts(video_id: str, platforms: str, max_clips: int, execut
         platforms=platforms_list,
         max_clips=max_clips,
         execute=execute,
-        source_video_path=state.get("rendered_file"),
+        source_video_path=outputs.get("rendered_file", state.get("rendered_file")),
     )
 
     # Package shorts for each platform
@@ -337,7 +426,7 @@ async def _generate_shorts(video_id: str, platforms: str, max_clips: int, execut
                 run_id=video_id,
                 platform=platform,
                 clips=clips,
-                content_identity=state.get("content_identity", {}),
+                content_identity=outputs.get("content_identity", state.get("content_identity", {})),
                 storage_path=storage_path,
             )
             manifests[platform] = manifest
@@ -387,6 +476,26 @@ async def _apply_batch(batch_id: str, throttle_s: float) -> None:
 
     batch_data = json.loads(batch_file.read_text())
     videos = batch_data.get("videos", [])
+
+    # A batch with no owner-approved changeset is a local no-op. Resolve that
+    # state before touching credentials or the legacy-write gate so review
+    # reports can be closed gracefully without any remote side effect.
+    approved_entries = 0
+    for video_entry in videos:
+        video_id = video_entry.get("video_id")
+        try:
+            load_latest_changeset(video_id, "APPROVED")
+        except FileNotFoundError:
+            video_entry["state"] = "SKIPPED"
+            click.echo(f"Skipping {video_id}: not approved")
+        else:
+            approved_entries += 1
+    if approved_entries == 0:
+        batch_file.write_text(json.dumps(batch_data, indent=2, ensure_ascii=False, sort_keys=True))
+        return
+
+    from src.application.services.publication.legacy_write_gate import reject_legacy_remote_write
+    reject_legacy_remote_write("batch metadata")
 
     # Get OAuth credentials and YouTube client
     secret_provider = get_secret_provider()

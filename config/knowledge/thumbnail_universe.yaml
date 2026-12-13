@@ -1,0 +1,406 @@
+# Universo visual da capa de live (spec 014, ordem do dono de 2026-12-09).
+# O gerador `src/application/services/daily_epic_prompt.py` monta o prompt a partir
+# deste arquivo. O dono pode editar os textos sem mexer no código; as chaves são
+# obrigatórias. Referências de composição: assets/thumbnail_references/approved/.
+
+operador: >-
+  rosto coberto por balaclava escura e óculos balísticos de lente espelhada refletindo a luz da cena;
+  capacete FAST high-cut; no suporte frontal, o óculos de visão noturna GPNVG-18
+  (posição e modelo exato descritos no bloco ÓCULOS DE VISÃO NOTURNA);
+  pack de bateria de contrapeso atrás do capacete; headset tático; patch da bandeira do Brasil no ombro
+
+# Ficha do óculos de visão noturna (mapeada das 13 fotos do dono em 2026-12-11 e da ficha da L3Harris).
+# `posicao` escolhe entre `prompt_abaixado` e `prompt_rebatido`, que entram no prompt das capas;
+# o resto é documentação para quem for ajustar.
+nvg:
+  modelo: L3Harris GPNVG-18 (Ground Panoramic Night Vision Goggle), o mesmo item do Arma Reforger
+  # Ordem do dono de 2026-12-11: o GPNVG-18 é o que o Gemini desenhar. Nenhum outro modelo (GPT/Codex,
+  # Canva...) redesenha, redimensiona ou "corrige" o óculos até existir um método certo de desenhá-lo.
+  travado: true
+  canonico: storage/reference_assets/nvg_gpnvg18/canonico-gemini-recorte.png
+  posicao: abaixado
+  fonte_oficial: >-
+    L3Harris, spec sheet de jan/2025 (l3harris.com): 4 tubos de 18 mm, campo de visão 97° x 40°,
+    23,11 x 11,68 x 10,41 cm (largura da barra de tubos x profundidade x altura), menos de 800 g,
+    quatro pilhas CR123A num pack separado
+  forma:
+    tubos: quatro corpos cilíndricos lado a lado; os dois do centro maiores e paralelos, os dois das pontas
+      um pouco menores e anguladas para fora e levemente mais recuadas
+    corpo: uma barra larga e baixa; os quatro tubos saem de um corpo-ponte único (não são peças soltas)
+    lentes: objetivas com anel serrilhado/ranhurado e vidro escuro côncavo (reflexo azul ou verde só ao
+      olhar de frente); oculares voltados para o rosto
+    montagem: braço articulado preso a uma placa metálica na frente do capacete (acima da testa); um cabo
+      fino leva ao pack de bateria atrás do capacete
+    encaixe: >-
+      (das fotos 02, 03, 04, 07, 09 do dono) um shroud de NVG é parafusado no centro da frente da casca; o braço
+      de montagem trava no shroud; abaixo do braço corre uma barra horizontal, paralela à linha da testa, com os
+      quatro tubos pendurados em fileira diante dos olhos, à frente da aba do capacete; os dois tubos de dentro
+      apontam para a frente e os das pontas ficam levemente anguladas para fora; às vezes há um iluminador ou
+      laser sobre o braço, e o cabo corre pelo topo do capacete até o pack de bateria atrás
+    orientacao: >-
+      o conjunto acompanha a rotação da cabeça: em vista de três quartos o shroud, a barra, a fileira de lentes,
+      a linha dos óculos balísticos e a testa do capacete compartilham a MESMA perspectiva e o mesmo ponto de
+      fuga; a barra fica esquadrejada com o capacete (sem rolar nem pender para um lado) e os tubos apontam
+      exatamente para onde o soldado olha, os mais próximos maiores e os mais distantes em escorço; nunca de
+      frente para a câmera com a cabeça virada
+    cor: preto fosco, coiote (tan) ou verde oliva, plástico e alumínio texturizados, sem brilho
+  proporcoes:
+    observacao: medidas da L3Harris para o aparelho; as relações com o capacete são estimativas visuais das fotos
+    largura_barra_vs_capacete: de 85% a 95% (a barra tem quase a largura do capacete)
+    objetiva_vs_barra: cada objetiva tem cerca de um quinto da largura da barra
+    abaixado: as quatro lentes em fileira diante dos olhos, a 2 a 4 cm do rosto; de perfil aparecem três a quatro
+      barris em fila que avançam uns 12 cm à frente da testa
+    rebatido: o braço gira para cima e para trás; a barra fica deitada sobre a frente do capacete com as lentes
+      apontando para cima e um pouco para a frente (50 a 70 graus); de frente ou de três quartos parece um V raso
+      de dois pequenos binóculos lado a lado; sobe de 30% a 40% da altura do capacete acima da casca; cada tubo tem
+      cerca de um terço do comprimento do capacete
+  referencia_visual: storage/reference_assets/nvg_gpnvg18/sheet.png
+  prompt_abaixado: >-
+    L3Harris GPNVG-18 de QUATRO tubos na posição ABAIXADA, em uso: barra horizontal presa por um braço curto ao
+    shroud no centro da frente do capacete, logo acima da testa; os quatro tubos numa só fileira reta e nivelada
+    diante dos olhos, colados ao rosto, os dois do centro apontando para a frente e os das pontas levemente
+    angulados para fora, todos na mesma altura; a fileira é paralela à linha dos olhos e ao horizonte e acompanha
+    a mesma perspectiva do rosto e do capacete; objetivas com anel serrilhado e vidro escuro com reflexo azulado;
+    cabo fino até o pack de bateria atrás do capacete. NUNCA inclinado, caído para um lado, girado ou apontado
+    para baixo; NUNCA tubos soltos em pé
+  prompt_rebatido: >-
+    L3Harris GPNVG-18 de QUATRO tubos na posição REBATIDA: uma barra larga e baixa, preta fosca (ou coiote),
+    com quatro corpos cilíndricos de tubo lado a lado ligados por um corpo-ponte único (os dois do centro
+    maiores e paralelos, os dois das pontas menores e anguladas para fora), objetivas com anel serrilhado e
+    vidro escuro, presa por um braço articulado a uma placa na frente do capacete. Rebatida, a barra fica deitada
+    sobre a frente do capacete com as quatro lentes apontando para CIMA e um pouco para a frente (uns 50 a 70
+    graus), parecendo dois pequenos binóculos lado a lado num V raso; a largura da barra é quase a largura do
+    capacete (85 a 95%), sobe cerca de um terço da altura do capacete acima da casca, e cada tubo tem cerca de
+    um terço do comprimento do capacete; um cabo fino desce até o pack de bateria atrás do capacete.
+    NUNCA quatro cilindros soltos em pé, NUNCA um único binóculo pequeno, NUNCA apontado para o rosto, NUNCA
+    lentes verdes brilhantes
+  prompt_com_referencia: >-
+    A imagem anexa é a folha de referência do óculos: a foto grande à esquerda é o modelo principal.
+    Copie a FORMA, o ENCAIXE no capacete e as proporções do óculos na posição pedida acima, sem copiar
+    fundo, rosto, capacete, camuflagem nem nenhum texto da folha
+
+equipamento: >-
+  colete porta-placas extremamente pesado, cheio de carregadores, rádio e equipamentos; joelheiras
+
+# Camuflagem e botas por ambiente (bioma vem do mapa e do cenário confirmado da live).
+camuflagem:
+  inverno: uniforme camuflado MultiCam Alpine ou Marpat de neve, com neve e gelo no tecido
+  mata: uniforme camuflado Marpat Woodland
+  deserto: uniforme camuflado Marpat Desert
+  oriente_medio: uniforme camuflado MultiCam Arid, lenço shemagh no pescoço, poeira fina no tecido
+
+botas:
+  inverno: botas de gelo
+  mata: botas táticas
+  deserto: botas táticas de deserto
+  oriente_medio: botas táticas de deserto
+
+# Armamento padrão do grupo (ordem do dono de 2026-12-09). Uma variante por capa, em rodízio.
+armas:
+  - >-
+    fuzil de precisão SR-25 calibre 7,62x51 com silenciador longo, módulo laser e iluminador infravermelho no trilho,
+    batente de mão Magpul no guarda-mão, bipé dobrado na ponta do guarda-mão RIS e carregador STANAG de 30 tiros
+  - >-
+    fuzil de precisão SR-25 calibre 7,62x51 com silenciador longo, módulo laser e iluminador infravermelho no trilho,
+    batente de mão Magpul, bipé dobrado na ponta do guarda-mão RIS e carregador tambor de 60 tiros
+  - >-
+    fuzil SIG MCX Spear calibre 6,8x51 com silenciador, módulo laser e iluminador infravermelho no trilho e
+    carregador de 30 tiros
+  - >-
+    fuzil HK516 modificado, guarda-mão todo em RIS, mira holográfica EOTech com magnificador 3x atrás, módulo laser
+    infravermelho e carregador de 30 tiros
+  - >-
+    fuzil HK516 modificado, guarda-mão todo em RIS, luneta de ampliação variável 1-6x, módulo laser infravermelho e
+    carregador de 30 tiros
+
+empunhadura: >-
+  arma reconhecível e reta, segura com as duas mãos junto ao corpo, cano apontado para baixo e para a frente
+
+anatomia: >-
+  proporções anatômicas reais, cabeça proporcional ao capacete e ao tronco, os dois braços do mesmo tamanho,
+  cinco dedos em cada mão, nenhum gesto para a câmera
+
+# Postura da cabeça (chave opcional, entra no parágrafo do OPERADOR). Evita o capacete inclinado,
+# que deixava o óculos torto (rejeitado pelo dono em 2026-12-11).
+postura_cabeca: >-
+  cabeça NIVELADA e ereta, olhar na horizontal para a frente; a linha dos olhos, a aba do capacete e a fileira
+  de lentes do óculos paralelas ao horizonte; o capacete não pende para a frente nem para os lados
+
+esquadrao: >-
+  vários operadores aliados igualmente equipados (mesmo capacete, óptica, balaclava e armamento), em ação coordenada
+
+inimigo: >-
+  muitos soldados inimigos genéricos de estilo leste-europeu, sem insígnias nem símbolos reais, em grande número,
+  apoiados por tanques e blindados
+
+escala: >-
+  batalha heroica e épica em escala de guerra total: helicópteros, tanques e blindados em cena, tracers cruzando o
+  céu, morteiros caindo, muitos disparos, impactos levantando poeira e faíscas, inimigos caindo ao longe, destruição
+  pesada e fumaça de combate, tudo ligado à mesma batalha
+
+ambiente: >-
+  vilas europeias com bairros, ruas estreitas e mata ao redor, simulando um combate atual na Europa
+
+# Ambiente e inimigo por bioma (spec 016). Sem linha para o bioma, valem `ambiente` e `inimigo`.
+ambiente_por_bioma:
+  deserto: >-
+    terreno árido e aberto com vilarejos de concreto, cercas, postos de controle e estradas de terra, sob poeira
+  oriente_medio: >-
+    cidade do Oriente Médio com casas de adobe e concreto de telhado plano, becos estreitos, mercados abandonados
+    e minaretes ao fundo, simulando um combate atual na região
+inimigo_por_bioma:
+  oriente_medio: >-
+    muitos combatentes inimigos genéricos de uniforme e lenço, sem insígnias nem símbolos reais, em grande número,
+    apoiados por picapes armadas e blindados
+
+climas:
+  noite: >-
+    noite escura de combate, iluminada por incêndios, tracers, holofote de helicóptero e clarões de disparo
+  dia_destruido: >-
+    dia nublado e pesado sobre um campo devastado, colunas de fumaça preta, prédios em ruína e incêndios
+
+inverno: >-
+  inverno: neve cobrindo o chão, telhados, veículos e equipamento, nevasca, vapor da respiração e gelo no muro
+
+luz: >-
+  uma fonte de luz dominante e coerente com a história (incêndio, holofote, tracers ou clarões), o resto em
+  tons frios; paleta realista, sem saturação exagerada
+
+primeiro_plano:
+  - um muro de pedra baixo onde o operador se protege
+  - destroços de concreto e ferragens de um prédio destruído
+  - uma rocha grande na beira da estrada
+  - sacos de areia de uma posição defensiva
+  - a carcaça de um blindado destruído
+
+# Chave = trecho do nome do mapa (sem acento, minúsculas). "padrao" vale quando nenhum casa.
+marcos:
+  everon:
+    - a vila de Everon com casas de pedra e a igreja de torre pontuda parcialmente destruída
+    - um bairro de Everon com casas de pedra em ruínas e a mata fechada logo atrás
+    - o porto de Everon com guindastes e barcos atingidos à beira-mar
+    - a antena de rádio no alto da colina de Everon, cercada de pinheiros
+  arland:
+    - o aeródromo de Arland com hangares em chamas e a torre de controle
+  kolguyev:
+    - as ruínas da fortaleza de Kolguyev no alto da tundra
+    - uma vila de Kolguyev com casas de madeira e blocos de concreto soviéticos, cercada de mata
+  gulbrand:
+    - uma vila de Gulbrand com bairros de casas europeias e a mata cobrindo as colinas
+  dagestan:
+    - uma vila de montanha do Dagestan com casas de pedra em degraus e mata nas encostas
+  daguestao:
+    - uma vila de montanha do Daguestão com casas de pedra em degraus e mata nas encostas
+  anizay:
+    - a vila de casas de pedra de Anizay subindo o morro, com telhados de barro
+  texas:
+    - a cerca de aço da fronteira com torre de vigia e postes de luz
+  padrao:
+    - uma cidade militarizada em ruínas no horizonte, com torres de rádio
+
+marca: >-
+  no topo à esquerda, pequeno e numa linha só: o símbolo da PlayStation seguido de "PS5", um traço vertical fino,
+  e o logo "ARMA REFORGER" ("ARMA" com asas estilizadas, "REFORGER" menor embaixo), tudo em branco, nítido e sem deformar
+
+# Linha de marca por plataforma do perfil do canal (spec 016). Sem linha para a plataforma, vale `marca`.
+marca_por_plataforma:
+  PC: >-
+    no topo à esquerda, pequeno e numa linha só: a palavra "PC" em branco condensado, um traço vertical fino,
+    e o logo "ARMA REFORGER" ("ARMA" com asas estilizadas, "REFORGER" menor embaixo), tudo em branco, nítido e sem deformar
+  Xbox: >-
+    no topo à esquerda, pequeno e numa linha só: o símbolo do Xbox, um traço vertical fino,
+    e o logo "ARMA REFORGER" ("ARMA" com asas estilizadas, "REFORGER" menor embaixo), tudo em branco, nítido e sem deformar
+
+assinatura: >-
+  no rodapé, pequeno, em branco condensado: "{assinatura}"
+
+proibido:
+  - mão estendida para a câmera
+  - rosto à mostra
+  - NVG desproporcional, derretido, inclinado, caído para um lado ou apontado para baixo
+  - NVG como quatro cilindros ou tubos soltos em pé, parecendo velas ou um candelabro sobre o capacete
+  - armas tortas ou irreconhecíveis
+  - cores, gradientes ou respingos coloridos nas letras
+  - logos grandes ou empilhados
+  - faixa amarela grande
+  - fumaça colorida
+  - sangue ou ferimentos visíveis
+  - elementos soltos sem relação com a história
+  - insígnias, bandeiras ou nomes de grupos reais além da bandeira do Brasil no ombro
+  - marca d'água, bordas e interface de jogo
+
+# Estilos opcionais de capa (spec 018, T13). Sem `style` vale tudo acima, como sempre.
+# `estudo_018` é o teste do estilo do estudo (ordem do dono de 2026-12-11): cena de dia, um soldado em
+# destaque, letreiro curto, sem selo e sem barra de marca. O óculos usa `nvg.prompt_abaixado` (o rebatido saiu como tubos em pé).
+estilos:
+  estudo_018:
+    luz: >-
+      dia claro, luz natural do sol, céu visível e azul, cores naturais, brilho alto e contraste forte
+    composicao: >-
+      um soldado em destaque, em primeiro plano, enquadrado da cintura para cima, de três quartos, olhando para
+      a ação; ele ocupa cerca de um terço da imagem e a cena acontece atrás dele. O fuzil é uma peça rígida e
+      reta: coronha, corpo e cano formam UMA linha reta contínua, a coronha encostada no ombro e alinhada com o
+      cano, sem dobra nem degrau; o óculos de visão noturna fica reto e nivelado na frente dos olhos
+    figuras_fundo: >-
+      no máximo 2 figuras ao fundo, desfocadas; sem multidão e sem explosões espalhadas pela imagem
+    detalhe: >-
+      um detalhe pequeno de história, opcional, como uma distância "600M" ou a bandeira do Brasil no ombro
+    letreiro: >-
+      letreiro de 1 a 3 palavras, grande, branco com contorno escuro, no topo, em largura total ou na metade da imagem
+    marca: >-
+      num canto, pequeno, em branco, numa linha só: "{plataforma} | ARMA REFORGER"
+    proibido:
+      - selo ou pílula de qualquer tipo, em qualquer canto
+      - barra de marca no topo
+      - nome do canal
+      - rodapé com assinatura
+      - gradiente ou faixa de cor atrás do letreiro
+      - cena escura, pôr do sol escuro ou luz baixa
+      - multidão e explosões espalhadas pela imagem
+      - coronha torta, dobrada ou desalinhada do cano; fuzil curvado, quebrado ou com peças tortas
+      - óculos de visão noturna torto, inclinado ou com tubos em pé sobre o capacete
+
+# Cena tirada do título (spec 018, T3; prioridade do T14). A PRIMEIRA entrada que casar vence, então a
+# ordem é: papel (quem está na cena) > lugar > hora. Ex.: "noturna" + "luneta" vira atirador, não noite.
+# Sem casamento, vale o banco. Palavras sem acento e sem caixa, por palavra inteira (plural com "s" também casa).
+# `clima` acompanha a cena (chave de `climas`); `cena_dia` é a versão de dia usada no estilo estudo_018.
+cenas_titulo:
+  - palavras: [sniper, luneta, mira, atirador]
+    cena: atirador de precisão deitado com a luneta segura a posição no alto, de olho na linha inimiga
+    clima: dia_destruido
+  - palavras: [piloto]
+    cena: o piloto mantém o helicóptero no ar enquanto o esquadrão desembarca sob fogo
+    clima: dia_destruido
+  - palavras: [helicoptero, heli]
+    cena: helicóptero desembarca o esquadrão no meio do tiroteio
+    clima: dia_destruido
+  - palavras: [tanque, blindado]
+    cena: o esquadrão avança atrás de blindados sob fogo de tanques
+    clima: dia_destruido
+  - palavras: [amazonia, selva]
+    cena: o esquadrão avança pela selva densa, emboscado entre a vegetação
+    clima: dia_destruido
+  - palavras: [texas, fronteira]
+    cena: o esquadrão avança pela cerca da fronteira sob fogo inimigo
+    clima: dia_destruido
+  - palavras: [noite, noturna, noturno]
+    cena: o esquadrão avança na noite, iluminado por clarões de disparo
+    cena_dia: o esquadrão avança em campo aberto, à luz do dia, com a linha de árvores ao fundo
+    clima: noite
+
+# Universos por jogo (spec 018, T3). `arma_reforger: raiz` aponta para as chaves de nível superior
+# deste arquivo (o universo de sempre, com soldado, GPNVG-18 e marca ARMA REFORGER).
+# Os outros são só de gameplay: sem soldado, sem arma, sem GPNVG-18, sem militar.
+universos:
+  arma_reforger: raiz
+  gran_turismo_7:
+    protagonista: >-
+      um carro em destaque, de rua ou de corrida, sem piloto em primeiro plano: o carro é o protagonista
+    composicao: >-
+      foto realista de UM carro em destaque, visto de trás em três quartos ou de lado, em estrada, pista ou
+      cidade, à luz do dia, com cores naturais; como variação, dois carros lado a lado separados pela palavra
+      VS, com uma lista curta de testes em letra pequena
+    acao: o carro em destaque, em movimento, com a estrada ou a pista ao fundo
+    primeiro_plano:
+      - guard-rail e poste de iluminação na beira da estrada, em foco leve
+      - faixa de zebra e pneus na beira da curva, em foco leve
+      - placa de distância da pista, fora de foco e sem texto legível
+      - asfalto liso com marcas de pista, refletindo o céu
+    ambiente: >-
+      estrada, pista de circuito ou rua de cidade, com asfalto, guard-rails e árvores ou prédios ao fundo,
+      sem público nem multidão
+    climas:
+      dia_ensolarado: sol forte, céu azul, sombras nítidas no asfalto e cores naturais
+      dia_nublado: céu nublado, luz difusa e cores naturais, sem sombras duras
+      chuva_de_dia: chuva de dia, asfalto molhado refletindo o céu cinza, cores naturais
+    luz: >-
+      luz do dia como fonte principal (sol ou céu nublado), paleta realista, sem saturação exagerada
+    escala: >-
+      carro nítido em foco, fundo levemente borrado para dar sensação de velocidade, sem poeira exagerada
+    marca: >-
+      no canto superior esquerdo, pequeno e numa linha só, em branco: "PS5" e, ao lado, "GRAN TURISMO 7" em
+      letra pequena, nítido e sem deformar
+    assinatura: >-
+      no rodapé, pequeno, em branco condensado: "{assinatura}"
+    proibido:
+      - soldado
+      - arma
+      - fuzil
+      - GPNVG-18
+      - óculos de visão noturna
+      - militar
+      - capacete militar
+      - explosão
+      - marca ARMA REFORGER
+      - mão estendida para a câmera
+      - rosto à mostra
+      - logos grandes ou empilhados
+      - marca d'água, bordas e interface de jogo (HUD)
+      - cores, gradientes ou respingos coloridos nas letras
+    cenas_titulo:
+      - palavras: [chuva, molhada, molhado]
+        cena: carro na pista molhada de chuva, asfalto refletindo o céu cinza e cores naturais
+      - palavras: [nurburgring, nordschleife]
+        cena: um carro de corrida na curva da Nordschleife, à luz do dia, em alta velocidade
+      - palavras: [drift]
+        cena: um carro derrapando em drift na curva, fumaça de pneu e luz do dia
+      - palavras: [endurance, 24h, 24 horas]
+        cena: um carro de endurance na reta da pista, à luz do dia, com a pista ao fundo
+    cenas_banco:
+      - clima: dia_ensolarado
+        cena: um carro de rua em alta velocidade numa estrada reta, com o asfalto e os guard-rails ao fundo
+      - clima: dia_nublado
+        cena: um carro de corrida na curva do circuito, em alta velocidade, com a zebra e os pneus em primeiro plano
+      - clima: chuva_de_dia
+        cena: um carro de corrida na pista molhada, com o asfalto refletindo o céu cinza
+      - clima: dia_ensolarado
+        cena: dois carros lado a lado na reta de chegada, com a palavra VS entre eles
+    manchetes:
+      - [QUAL É O, "{MAPA}?"]
+      - [VELOCIDADE EM, "{MAPA}"]
+      - [A VOLTA DECISIVA, "{MAPA}"]
+      - [QUEM ACELERA, "MAIS?"]
+      - [QUAL É O, "SEU CARRO?"]
+      - [ESSE CARRO, "VALE?"]
+  neutro:
+    protagonista: >-
+      gameplay do jogo em ação, sem personagem humano em destaque
+    composicao: >-
+      cena de gameplay em primeiro plano em três quartos, com a ação do jogo ao fundo
+    acao: a ação central do jogo, com o cenário em foco
+    primeiro_plano:
+      - elemento de cenário em primeiro plano, iluminado pela luz da cena
+      - detalhe do próprio jogo em primeiro plano, fora de foco
+    ambiente: cenário do próprio jogo, sem elementos de outros jogos
+    climas:
+      padrao: luz e atmosfera do próprio jogo, sem clima forçado
+    cenas_banco:
+      - clima: padrao
+        cena: a ação central do próprio jogo em primeiro plano, com um destaque claro e o cenário ao fundo
+      - clima: padrao
+        cena: um detalhe do próprio jogo em destaque, com a ação acontecendo ao fundo
+    manchetes:
+      - [A MELHOR JOGADA, "{MAPA}"]
+      - [QUEM SEGURA, "{MAPA}?"]
+      - [A MELHOR JOGADA, HOJE]
+    luz: uma fonte de luz dominante e coerente com a cena, paleta realista, sem saturação exagerada
+    escala: ação e movimento do próprio jogo, em enquadramento de gameplay
+    marca: >-
+      no topo à esquerda, pequeno e numa linha só, em branco: "{plataforma} | {jogo}", nítido e sem deformar
+    assinatura: >-
+      no rodapé, pequeno, em branco condensado: "{assinatura}"
+    proibido:
+      - soldado
+      - arma
+      - fuzil
+      - GPNVG-18
+      - óculos de visão noturna
+      - militar
+      - capacete militar
+      - explosão
+      - marca ARMA REFORGER
+      - mão estendida para a câmera
+      - rosto à mostra
+      - logos grandes ou empilhados
+      - marca d'água, bordas e interface de jogo (HUD)
+      - cores, gradientes ou respingos coloridos nas letras

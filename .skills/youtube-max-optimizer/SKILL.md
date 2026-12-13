@@ -186,15 +186,15 @@ Use action-to-action editing. The final video should advance from relevant actio
 
 Avoid long gaps between events. Do not preserve traversal just because it happened chronologically. Keep traversal only when it creates tension, explains positioning, prepares an attack, contains important conversation, presents risk, or leads immediately to payoff.
 
-## Mandatory vidIQ Video Watch
+## Full visual analysis
 
-Watch the full video with vidIQ Video Watch. Do not analyze only metadata, transcript, thumbnail, or title.
+Watch the full video using a verified local source or an equivalent visual analyzer. Use vidIQ Video Watch only when the current owner order requests vidIQ and it is available.
 
 The watch must identify visually: shots, enemies, contact, base entries, chases, vehicles, explosions, deaths, near-deaths, ambushes, objectives, radio/communication, important movement, empty movement, menus, waiting, healing, respawn, loading, funny moments, failures, and climax.
 
 ## Benchmark Against Winners
 
-Do not analyze a video in isolation. Research with vidIQ:
+Research current comparables with YouTube Data and available Analytics, channel history, and public market evidence. When the current owner order requests vidIQ, collect these signals there when available:
 
 - Trending Videos
 - Outliers
@@ -206,7 +206,7 @@ Prefer same game, same gameplay type, long-form when our video is long-form, PT-
 
 ## Watch Relevant Winners
 
-Do not inspect only title and views for strong competitors. When a competitor is relevant and performing very well, use vidIQ Video Watch on it.
+Inspect relevant winners' content when their pacing or structure drives a recommendation. Use vidIQ Video Watch for this only when authorized for the current order.
 
 Analyze the first 5 seconds, first 15 seconds, first 30 seconds, time to first action, time between strong events, downtime amount, cut frequency, action block duration, development, climax, ending, rhythm, curiosity creation, and payoff delivery.
 
@@ -361,15 +361,15 @@ Never optimize a real video using only title, description, and tags. A maximum o
 
 1. Inspect the real video with YouTube Data API: `snippet`, `contentDetails`, `status`, `statistics`.
 2. Capture a BEFORE snapshot with rollback metadata. Do not store OAuth tokens.
-3. Watch the full video with vidIQ Video Watch or equivalent visual analyzer.
-4. Use vidIQ Video Transcript when speech/radio/context matters.
+3. Watch the full video using a verified local source or equivalent visual analyzer.
+4. Enrich the analysis with available transcript evidence when speech, radio or context matters.
 5. Pull YouTube Analytics when authorized: retention, traffic sources, watch time, AVD, AVP, engagement.
-6. Run vidIQ research before final packaging: keyword research, trending videos, outliers, similar videos, similar thumbnails.
+6. Collect current market and keyword evidence before final packaging. Include vidIQ research when the current owner order requests it and the runtime can provide it.
 7. Build a complete timeline and score every segment.
 8. Generate a retention-first cut plan. Reduction is the default assumption.
 9. Generate one primary title, description, tags set, and thumbnail strategy grounded in evidence.
 10. Persist a changeset in `READY_FOR_REVIEW`.
-11. Stop for human approval before any remote write.
+11. Require the owner's corresponding explicit order before any remote write. In the daily workflow `live ativa` and `publicar` are the human approval for their exact packages.
 
 ## Content Analysis
 
@@ -424,9 +424,9 @@ Score each hook candidate from 0-100 using:
 
 Choose the hook from evidence, not from title assumptions.
 
-## vidIQ Requirements
+## Optional vidIQ evidence
 
-Before SEO/packaging, collect:
+When the current owner order requests vidIQ, collect available signals before SEO/packaging:
 
 - vidIQ Keyword Research
 - vidIQ Trending Videos

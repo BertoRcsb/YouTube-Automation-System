@@ -1,0 +1,21 @@
+# Padrões aprendidos pelo sistema (spec 017, T4.3).
+# Cada item é algo que realmente funcionou no canal. A geração de títulos, descrições,
+# tags, capas, Shorts e Reels lê este arquivo pela classe LearnedPatterns
+# (src/application/services/learned_patterns.py).
+#
+# Formato de cada item em `patterns`:
+#   id: identificador único, ex.: titulo-pergunta-ps5
+#   kind: um de title, description, tags, cover, short_edit, reel_caption,
+#         reel_hashtags, posting_time
+#   scope: onde o padrão vale; chaves game, format, platform.
+#          Chave ausente = vale para qualquer valor.
+#   rule: a regra em si (dados livres, ex.: {texto: "...", exemplo: "..."})
+#   evidence: n (amostra), lift (ganho medido), window (janela da medição).
+#             Padrão rejeitado guarda o motivo em rejected_reason.
+#   status: baseline (em uso), candidate (aguarda confirmação), rejected (descartado)
+#   promoted_at: quando virou baseline; null se nunca foi promovido
+#   updated_at: última alteração feita pelo sistema
+#
+# Este arquivo é alterado pelo código. Não edite à mão sem necessidade.
+version: 1
+patterns: []

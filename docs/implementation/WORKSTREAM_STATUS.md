@@ -1,5 +1,9 @@
 # WORKSTREAM STATUS
 
+> Controle histórico preservado. O estado corrente da execução da MASTER SPEC
+> 3.0 está em [`docs/MASTER_SPEC_3.0.md`](../MASTER_SPEC_3.0.md); esta tabela
+> continua sendo a referência histórica dos workstreams anteriores.
+
 | ID | Workstream | Status | Tests | Blockers |
 |----|------------|--------|-------|----------|
 | WS01 | Video Understanding | BLOCKED | 7 pass / 0 fail | Whisper com idioma fixo em "pt" (whisper_transcription_service.py:105) — viola regra de "nenhum default hardcoded"; precisa parametrizar/auto-detect |

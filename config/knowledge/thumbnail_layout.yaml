@@ -1,0 +1,14 @@
+# Gabarito da thumbnail (spec 002 RF-08), medido nas duas referências aprovadas
+# assets/thumbnail_references/arma_reforger_anizay_incendio.png e
+# arma_reforger_operador_tempestade_poeira.png (1672x941, 16:9).
+# Caixas em frações da largura (x, w) e da altura (y, h) da imagem final.
+canvas: [1280, 720]
+left_shade: {to_x: 0.62, max_alpha: 0.62}   # escurecimento à esquerda para leitura do texto
+logos: {x: 0.030, y: 0.035, h: 0.075, gap: 0.014, divider: true}
+headline_small: {x: 0.036, y: 0.320, w: 0.50, h: 0.080, font: Anton-Regular.ttf}
+headline_big: {x: 0.034, y: 0.405, w: 0.50, h: 0.255, font: Anton-Regular.ttf, grunge: true}
+live_badge: {x: 0.036, y: 0.672, h: 0.060, font: Anton-Regular.ttf, text: "AO VIVO"}
+footer: {x: 0.038, y: 0.905, h: 0.045, font: Oswald-Bold.ttf, text: "BERTO RCSB PLAYS | J4CKASS"}
+logo_files:
+  ps5: assets/branding/logo_ps5.png
+  arma_reforger: assets/branding/logo_arma_reforger.png

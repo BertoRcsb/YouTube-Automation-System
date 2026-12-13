@@ -1,0 +1,22 @@
+{
+  "spec_id": "youtube_max_v1",
+  "version": "1.0.0",
+  "mode": "MAX",
+  "retry_policy": {"semantic_revisions": 3, "independent_alternatives": 2},
+  "stages": [
+    {"id": "INGEST", "depends_on": [], "output": "SOURCE_PROFILE"},
+    {"id": "MEDIA_PROBE", "depends_on": ["INGEST"], "output": "MEDIA_PROBE"},
+    {"id": "CONTENT_PROFILE", "depends_on": ["MEDIA_PROBE"], "output": "CONTENT_PROFILE"},
+    {"id": "CAPABILITY_PLAN", "depends_on": ["CONTENT_PROFILE"], "output": "CAPABILITY_PLAN"},
+    {"id": "SEGMENT_PLAN", "depends_on": ["CAPABILITY_PLAN"], "output": "SEGMENT_MANIFEST"},
+    {"id": "ANALYZE", "depends_on": ["SEGMENT_PLAN"], "output": "EVIDENCE_BUNDLE"},
+    {"id": "MERGE_EVIDENCE", "depends_on": ["ANALYZE"], "output": "TIMELINE_MAP"},
+    {"id": "SELECT_EDIT_OBJECTIVE", "depends_on": ["MERGE_EVIDENCE"], "output": "EDIT_OBJECTIVE"},
+    {"id": "BUILD_EDIT_PLAN", "depends_on": ["SELECT_EDIT_OBJECTIVE"], "output": "EDIT_PLAN"},
+    {"id": "RENDER_QA", "depends_on": ["BUILD_EDIT_PLAN"], "output": "FINAL_CONTENT_MAP"},
+    {"id": "SEO_AUDIT", "depends_on": ["RENDER_QA"], "output": "SEO_PLAN"},
+    {"id": "THUMBNAIL_AUDIT", "depends_on": ["RENDER_QA"], "output": "THUMBNAIL_PACKAGE"},
+    {"id": "RELEASE_AUDIT", "depends_on": ["SEO_AUDIT", "THUMBNAIL_AUDIT"], "output": "RELEASE_MANIFEST"},
+    {"id": "READY_FOR_REVIEW", "depends_on": ["RELEASE_AUDIT"], "output": "REVIEW_REPORT"}
+  ]
+}

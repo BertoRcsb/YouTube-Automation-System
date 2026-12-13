@@ -9,7 +9,7 @@ from src.application.services.workflow_state_machine import (
     validate_transition,
 )
 from src.application.workflow.contracts import WorkflowState
-from src.interfaces.cli.main import ActionRequiredWorkflowApprovalError, _upload_video
+from src.interfaces.cli.main import _upload_video
 
 
 @pytest.mark.unit
@@ -45,7 +45,9 @@ def test_thumbnail_pair_scores_redundant_text_lower():
 
 @pytest.mark.asyncio
 async def test_upload_video_requires_approved_workflow_run():
-    with pytest.raises(ActionRequiredWorkflowApprovalError):
+    # The legacy upload path is blocked before any workflow lookup: it has no
+    # OrderLedger authorization/readback, so it must refuse with RuntimeError.
+    with pytest.raises(RuntimeError, match=r"Legacy remote upload/metadata/thumbnail is blocked"):
         await _upload_video(
             file_path="/tmp/nonexistent.mp4",
             game="Arma Reforger",

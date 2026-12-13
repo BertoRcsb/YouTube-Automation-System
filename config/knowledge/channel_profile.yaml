@@ -1,0 +1,43 @@
+# Channel profile applied by `preparar o canal` / `aplicar o canal` (spec 007 T18).
+# Source: specs/007-video-da-semana/spec.md and canal.md, with the channel read
+# measured via the official API on 2026-12-06 (keywords empty, defaultLanguage
+# "en", description with 633 characters). Search brought 2,404 views in 90 days,
+# led by "arma reforger ps5".
+# Limits: keywords as the API stores them (space separated, compound terms in
+# quotes, quotes and spaces counted) up to 500 characters; description up to 1000.
+# Keywords are listed by priority; the owner reviews this text before applying.
+keywords:
+  - arma reforger ps5
+  - arma reforger
+  - arma reforger brasil
+  - arma reforger pve
+  - arma reforger gameplay
+  - arma reforger ao vivo
+  - simulador militar
+  - milsim
+  - jogos de guerra ps5
+  - fps tático
+  - simulação de guerra
+  - servidor brasileiro
+  - j4ckass
+  - gameplay ps5
+  - gameplay em português
+  - arma reforger console
+  - arma reforger crossplay
+  - jogos de tiro realistas
+  - arma reforger dicas
+  - milsim brasil
+# YouTube stores the primary subtag: sending pt-BR reads back as pt (first real run, 2026-12-06).
+default_language: pt
+description: |-
+  BertoRCSBPlays | Arma Reforger no PS5, milsim e guerra tática em português.
+
+  🎬 Dois vídeos novos por semana: as melhores histórias das nossas operações no servidor brasileiro J4CKASS, editadas do começo ao fim.
+  🔴 Lives de Arma Reforger PS5 todos os dias às 21h: captura de bases, resgates, sniper, veículos e combate combinado.
+  🎯 Um Short por dia com o melhor momento da live.
+
+  O servidor é o [BR] J4CKASS MISSIONS [PVE][CROSSPLAY]: console e PC jogando juntos contra a IA. Quer entrar? Procure por J4CKASS no navegador de servidores e chame no chat da live.
+
+  Inscreva-se e ative o sino para acompanhar as próximas operações.
+
+  #armareforger #armareforgerps5 #milsim

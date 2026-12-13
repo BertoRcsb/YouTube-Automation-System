@@ -22,7 +22,18 @@ class MetricsRepositoryImpl:
             Number of snapshots inserted
         """
         count = 0
+        # The deployed table has NOT NULL numeric columns and no migration is
+        # in this change's authorized scope. Do not coerce unavailable API
+        # fields to zero to satisfy that legacy schema: keep the complete,
+        # nullable evidence in the use case's JSONL snapshot and insert only
+        # rows whose persisted numeric columns were actually observed.
+        required_metrics = (
+            "views", "impressions", "ctr", "avg_view_duration_s",
+            "avg_view_pct", "watch_time_min", "subs_gained",
+        )
         for snapshot_data in snapshots:
+            if any(snapshot_data.get(field) is None for field in required_metrics):
+                continue
             model = VideoMetricSnapshotModel(
                 video_id=snapshot_data.get("video_id", ""),
                 collected_at=snapshot_data.get("collected_at", datetime.now(UTC)),

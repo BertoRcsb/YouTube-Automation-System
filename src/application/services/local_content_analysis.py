@@ -27,6 +27,8 @@ class LocalContentAnalysisResult:
     ai_analysis: Any  # VideoAnalysisResult (key_moments, pacing_issues, engagement_score, scenes)
     frame_samples: list[FrameSample]  # Paths + immutable timestamps from extraction
 
+    transcript_error: str | None = None
+
     @property
     def frame_paths(self) -> list[str]:
         return [sample.path for sample in self.frame_samples]
@@ -171,7 +173,7 @@ async def run_local_content_analysis(
                 }
                 for seg in transcription_result.segments
             ]
-            transcript_status = "AVAILABLE"
+            transcript_status = "AVAILABLE" if transcript_text.strip() else "NO_SPEECH"
             logger.info(
                 "audio_transcribed",
                 transcript_length=len(transcript_text),
@@ -225,6 +227,7 @@ Transcript:
         probe_result=probe_result,
         transcript=transcript_text,
         transcript_status=transcript_status,
+        transcript_error=transcript_error,
         transcript_segments=transcript_segments,
         ai_analysis=ai_analysis,
         frame_samples=frame_samples,

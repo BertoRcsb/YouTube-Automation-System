@@ -1,11 +1,10 @@
-"""Publication quality score: composite math, neutrality, env threshold, remote gate."""
+"""Publication quality score: composite math, strict missing gates, env threshold, remote gate."""
 
 from types import SimpleNamespace
 
 import pytest
 
 from src.application.services.publication_score import (
-    NEUTRAL_COMPONENT_SCORE,
     PUBLICATION_SCORE_THRESHOLD,
     WEIGHTS,
     compute_publication_score,
@@ -42,19 +41,20 @@ def test_composite_math_and_breakdown():
     assert result["weakest_components"] == ["thumbnail", "title"]
 
 
-def test_missing_components_scored_neutrally_and_reported():
+def test_missing_components_block_max_and_are_reported():
     result = compute_publication_score()
-    assert result["score"] == pytest.approx(NEUTRAL_COMPONENT_SCORE)
+    assert result["score"] == 0
+    assert result["passes"] is False
     for item in result["breakdown"].values():
-        assert item["status"] == "MISSING_NEUTRAL"
-        assert item["score"] == NEUTRAL_COMPONENT_SCORE
+        assert item["status"] == "MISSING_BLOCKING"
+        assert item["score"] is None
 
 
 def test_partial_signals_do_not_crash():
     result = compute_publication_score(engagement_score=0.2)
     assert result["breakdown"]["engagement"]["status"] == "MEASURED"
-    assert result["breakdown"]["title"]["status"] == "MISSING_NEUTRAL"
-    expected = 20 * 0.35 + NEUTRAL_COMPONENT_SCORE * 0.65
+    assert result["breakdown"]["title"]["status"] == "MISSING_BLOCKING"
+    expected = 20 * 0.35
     assert result["score"] == pytest.approx(expected, abs=0.01)
 
 
@@ -128,20 +128,25 @@ def _remote_gate_run(tmp_path, monkeypatch, run_id: str, publication_score: floa
         "publication_score_breakdown",
         {
             "score": publication_score,
-            "threshold": 70,
-            "passes": publication_score >= 70,
+            "threshold": 90,
+            "passes": publication_score >= 90,
             "breakdown": {},
             "weakest_components": ["engagement", "title"],
         },
     )
-    for step in ("READY_FOR_REVIEW",):
-        store.mark(step, "DONE")
+    release, artifacts, release_path = pipeline_commands._release_artifacts(store)
+    store.put("release_id", release.release_id)
+    store.put("spec_hash", release.spec_hash)
+    store.put("release_manifest_path", str(release_path))
+    store.put("release_artifacts", artifacts)
+    store.mark("READY_FOR_REVIEW", "DONE")
     manifest = pipeline_commands._publication_manifest(store)
     store.put("publication_manifest", manifest)
     store.put("publication_manifest_sha256", pipeline_commands._manifest_sha256(manifest))
     store.state["approval"] = {
         "approved": True,
         "manifest_sha256": pipeline_commands._manifest_sha256(manifest),
+        "release_id": release.release_id,
     }
     store.save()
 
@@ -149,31 +154,32 @@ def _remote_gate_run(tmp_path, monkeypatch, run_id: str, publication_score: floa
     return fake_client, result, PipelineRunStore(run_id)
 
 
+def _assert_remote_legacy_blocked(fake_client, result, store) -> None:
+    """Contrato atual: `resume-run` sem OwnerOrder é bloqueado antes de qualquer
+    chamada ao canal. Nenhum evento remoto, nenhum SCORE_GATE, nenhum PUBLISH."""
+    assert result.exit_code != 0, result.output
+    assert "Remote publication requires --order-id" in result.output
+    assert fake_client.events == []
+    assert not store.done("SCORE_GATE")
+    assert not store.done("PUBLISH")
+
+
 def test_remote_gate_blocks_public_below_threshold(tmp_path, monkeypatch):
+    """Score abaixo do limiar: o público não sai. Hoje o bloqueio legado vem antes
+    do SCORE_GATE, então nada é escrito, nem a visibilidade muda."""
     fake_client, result, store = _remote_gate_run(tmp_path, monkeypatch, "score-gate-low", 42.0)
-    assert result.exit_code == 0, result.output
-    assert "set_public" not in fake_client.events
-    assert store.state.get("final_privacy") == "private"
-    gate = store.state["steps"]["SCORE_GATE"]
-    assert gate["status"] == "BLOCKED"
-    assert gate["score"] == 42.0
-    assert gate["threshold"] == 70
-    assert gate["weakest_components"] == ["engagement", "title"]
-    assert "SCORE_GATE blocked" in result.output
-    assert "42.0" in result.output and "70" in result.output
+    _assert_remote_legacy_blocked(fake_client, result, store)
 
 
 def test_remote_gate_allows_public_at_or_above_threshold(tmp_path, monkeypatch):
-    fake_client, result, store = _remote_gate_run(tmp_path, monkeypatch, "score-gate-high", 88.0)
-    assert result.exit_code == 0, result.output
-    assert "set_public" in fake_client.events
-    assert store.state.get("final_privacy") == "public"
-    assert store.state["steps"]["SCORE_GATE"]["status"] == "DONE"
+    """Score acima do limiar: o score não é atalho. O comando legado segue bloqueado
+    e nada é publicado, mesmo com score 95."""
+    fake_client, result, store = _remote_gate_run(tmp_path, monkeypatch, "score-gate-high", 95.0)
+    _assert_remote_legacy_blocked(fake_client, result, store)
 
 
 def test_remote_gate_respects_env_threshold(tmp_path, monkeypatch):
+    """Limiar via env (90) com score 88: bloqueado pelo legado, sem escrita no canal."""
     monkeypatch.setenv("PUBLICATION_SCORE_THRESHOLD", "90")
     fake_client, result, store = _remote_gate_run(tmp_path, monkeypatch, "score-gate-env", 88.0)
-    assert result.exit_code == 0, result.output
-    assert "set_public" not in fake_client.events
-    assert store.state["steps"]["SCORE_GATE"]["status"] == "BLOCKED"
+    _assert_remote_legacy_blocked(fake_client, result, store)

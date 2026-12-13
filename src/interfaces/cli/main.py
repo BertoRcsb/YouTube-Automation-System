@@ -9,7 +9,7 @@ from pathlib import Path
 import click
 import structlog
 
-from src.infrastructure.secrets.keyring_provider import KeyringSecretProvider
+from src.infrastructure.secrets import get_secret_provider
 from src.infrastructure.youtube.youtube_client import YouTubeClient
 from src.infrastructure.youtube.youtube_oauth import WRITE_SCOPE, YouTubeOAuthClient
 from src.application.services.optimization_flow import (
@@ -18,20 +18,15 @@ from src.application.services.optimization_flow import (
     build_optimization_proposal,
     write_changeset,
     load_latest_changeset,
+    load_exact_changeset,
+    changeset_approval_manifest_sha256,
+    assert_approved_manifest_unchanged,
     compare_before_to_remote,
     verify_after_publish,
     changeset_dir,
 )
 
 logger = structlog.get_logger(__name__)
-
-
-def get_secret_provider():
-    """Get configured secret provider."""
-    provider_type = os.getenv("SECRET_PROVIDER", "keyring")
-    if provider_type == "keyring":
-        return KeyringSecretProvider()
-    raise ValueError(f"Unknown secret provider: {provider_type}")
 
 
 @click.group()
@@ -444,12 +439,32 @@ class ActionRequiredWorkflowApprovalError(Exception):
     """Raised when a remote write is attempted without workflow approval."""
 
 
+class InvalidReleaseBindingError(ActionRequiredWorkflowApprovalError):
+    """Approval does not bind the exact immutable release being published."""
+
+
 class RemoteStateChangedError(Exception):
     """Raised when remote metadata differs from the approved BEFORE snapshot."""
 
 
-async def _publish_approved_metadata(video_id: str) -> dict:
-    path, changeset = load_latest_changeset(video_id, "APPROVED")
+def _load_approved_changeset_for_publish(
+    video_id: str,
+    changeset_id: str | None = None,
+) -> tuple[Path, dict]:
+    if changeset_id:
+        return load_exact_changeset(video_id, changeset_id, state="APPROVED")
+    return load_latest_changeset(video_id, "APPROVED")
+
+
+async def _publish_approved_metadata(
+    video_id: str,
+    changeset_id: str | None = None,
+) -> dict:
+    from src.application.services.publication.legacy_write_gate import reject_legacy_remote_write
+
+    reject_legacy_remote_write("metadata/thumbnail/privacy/playlist")
+    path, changeset = _load_approved_changeset_for_publish(video_id, changeset_id)
+    assert_approved_manifest_unchanged(changeset)
     oauth_client = YouTubeOAuthClient(get_secret_provider())
     credentials = await oauth_client.get_authenticated_service()
     if not _has_write_scope(credentials):
@@ -472,15 +487,34 @@ async def _publish_approved_metadata(video_id: str) -> dict:
         description=approved["description"],
         tags=approved["tags"],
     )
+    approved_privacy = approved.get("privacyStatus")
+    if approved_privacy is not None and approved_privacy != before_remote.get("privacy_status"):
+        await youtube_client.update_video_privacy(video_id, approved_privacy)
 
     changeset["state"] = "APPLIED"
     changeset["applied_at"] = datetime.now(UTC).isoformat()
     _write_changeset_file(path, changeset)
 
-    after_remote = await youtube_client.get_video_details(video_id)
-    verification_errors = verify_after_publish(changeset, before_remote, after_remote)
-    if verification_errors:
-        raise RuntimeError("\n".join(verification_errors))
+    # YouTube's read-after-write is not always immediately consistent for
+    # snippet fields (title/description/tags): a read right after
+    # videos.update can still return the pre-update values for a few
+    # seconds. Retry a handful of times before concluding the write didn't
+    # take, rather than reporting a false publish failure for a write that
+    # actually succeeded.
+    #
+    # Live broadcasts lag the longest: an active live needed well over the
+    # ~11 s the short backoff allowed before `videos.list` returned the new
+    # tags, so the ladder runs to ~53 s.
+    retry_delays = (1.0, 2.0, 3.0, 5.0, 8.0, 13.0, 21.0)
+    for attempt, delay in enumerate((0.0, *retry_delays)):
+        if delay:
+            await asyncio.sleep(delay)
+        after_remote = await youtube_client.get_video_details(video_id)
+        verification_errors = verify_after_publish(changeset, before_remote, after_remote)
+        if not verification_errors:
+            break
+        if attempt == len(retry_delays):
+            raise RuntimeError("\n".join(verification_errors))
 
     changeset["state"] = "VERIFIED"
     changeset["verified_at"] = datetime.now(UTC).isoformat()
@@ -493,8 +527,80 @@ async def _publish_approved_metadata(video_id: str) -> dict:
         "privacyStatus": _before_value(changeset, "privacy_status"),
         "publishedAt": _before_value(changeset, "published_at"),
     }
+
+    thumbnail_path = (changeset.get("after") or {}).get("thumbnail_path")
+    if thumbnail_path and Path(thumbnail_path).is_file():
+        try:
+            await youtube_client.set_thumbnail(video_id, thumbnail_path)
+            distance = await _verify_remote_thumbnail(youtube_client, video_id, thumbnail_path)
+            changeset["thumbnail_applied_at"] = datetime.now(UTC).isoformat()
+            changeset["thumbnail_dhash_distance"] = distance
+            max_distance = int(os.getenv("MAX_THUMBNAIL_DHASH_DISTANCE", "48"))
+            if distance is not None and distance > max_distance:
+                changeset["state"] = "THUMBNAIL_FAILED"
+        except Exception as exc:
+            changeset["thumbnail_error"] = str(exc)[:300]
+            changeset["state"] = "THUMBNAIL_FAILED"
+
+    distribution = changeset.get("distribution")
+    if distribution:
+        from src.application.services.distribution import apply_distribution
+
+        dist_result = await apply_distribution(youtube_client, video_id, distribution)
+        changeset["distribution_result"] = {
+            "playlist": dist_result.playlist,
+            "comment": dist_result.comment,
+            "caption": dist_result.caption,
+            "overall_status": dist_result.overall_status,
+        }
+        if dist_result.overall_status == "PARTIAL" and changeset["state"] == "VERIFIED":
+            changeset["state"] = "VERIFIED_PARTIAL_DISTRIBUTION"
+
     _write_changeset_file(path, changeset)
-    return {"changeset_id": changeset["changeset_id"]}
+
+    if changeset.get("kind") == "vod" and changeset["state"] in ("VERIFIED", "VERIFIED_PARTIAL_DISTRIBUTION"):
+        try:
+            import shutil
+
+            vod_dir = Path("storage/incoming/vod") / video_id
+            if vod_dir.is_dir():
+                freed = sum(f.stat().st_size for f in vod_dir.rglob("*") if f.is_file())
+                shutil.rmtree(vod_dir)
+                changeset["cleanup"] = {"vod_source_deleted": True, "freed_bytes": freed}
+                _write_changeset_file(path, changeset)
+        except Exception as exc:
+            logger.warning("vod_cleanup_skipped", video_id=video_id, error=str(exc)[:200])
+
+    return {"changeset_id": changeset["changeset_id"], "state": changeset["state"]}
+
+
+async def _verify_remote_thumbnail(youtube_client, video_id: str, local_path: str) -> int | None:
+    """Best-effort dHash comparison between the just-applied local thumbnail and the
+    remote one YouTube now serves. Returns None (never raises) if the remote thumbnail
+    can't be fetched for any reason -- this is a diagnostic signal, not a hard gate,
+    since YouTube's CDN can lag briefly after `thumbnails.set`.
+    """
+    try:
+        import urllib.request
+
+        from src.infrastructure.imaging.io import load_rgb
+        from src.infrastructure.imaging.metrics import dhash, hash_distance
+
+        details = await youtube_client.get_video_details(video_id)
+        thumb_url = (
+            (details.get("thumbnails") or {}).get("maxres")
+            or (details.get("thumbnails") or {}).get("high")
+            or {}
+        ).get("url")
+        if not thumb_url:
+            return None
+        with urllib.request.urlopen(thumb_url, timeout=15) as response:  # noqa: S310
+            remote_bytes = response.read()
+        remote_hash = dhash(load_rgb(remote_bytes))
+        local_hash = dhash(load_rgb(local_path))
+        return hash_distance(local_hash, remote_hash)
+    except Exception:
+        return None
 
 
 def _has_write_scope(credentials) -> bool:
@@ -647,26 +753,39 @@ def seo(video_id):
 @cli.command()
 @click.argument("video_id")
 @click.option("--approved-by", default=None, help="Human approver name for the workflow gate")
-def approve(video_id, approved_by):
+@click.option(
+    "--changeset-id",
+    default=None,
+    help="Approve this exact local READY_FOR_REVIEW changeset instead of a DB workflow run.",
+)
+def approve(video_id, approved_by, changeset_id):
     """Approve video for publication."""
     try:
         from src.interfaces.cli import workflow_commands
 
         approval_name = approved_by or os.getenv("APPROVED_BY", "manual")
-        try:
-            result = asyncio.run(workflow_commands.approve(video_id, approval_name))
-            click.echo("Workflow Approval")
-            click.echo("=" * 50)
-            click.echo(f"run_id: {result['run_id']}")
-            click.echo(f"approved_by: {result['approved_by']}")
-            click.echo(f"approved_at: {result['approved_at']}")
-            click.echo(f"manifest_hash: {result['manifest_hash']}")
-            click.echo("Status: APPROVED")
-            return
-        except ValueError:
-            pass
+        if changeset_id:
+            path, changeset = load_exact_changeset(
+                video_id,
+                changeset_id,
+                state="READY_FOR_REVIEW",
+            )
+        else:
+            try:
+                result = asyncio.run(workflow_commands.approve(video_id, approval_name))
+                click.echo("Workflow Approval")
+                click.echo("=" * 50)
+                click.echo(f"run_id: {result['run_id']}")
+                click.echo(f"approved_by: {result['approved_by']}")
+                click.echo(f"approved_at: {result['approved_at']}")
+                click.echo(f"manifest_hash: {result['manifest_hash']}")
+                click.echo("Status: APPROVED")
+                return
+            except (ValueError, OSError):
+                # No DB-backed workflow run (or DB unreachable): fall back to the file changeset.
+                pass
 
-        path, changeset = load_latest_changeset(video_id, "READY_FOR_REVIEW")
+            path, changeset = load_latest_changeset(video_id, "READY_FOR_REVIEW")
         click.echo("Approve Changeset")
         click.echo("=" * 50)
         click.echo(f"Changeset: {changeset.get('changeset_id')}")
@@ -682,8 +801,11 @@ def approve(video_id, approved_by):
 
         changeset["state"] = "APPROVED"
         changeset["approved_at"] = datetime.now(UTC).isoformat()
+        changeset["approved_by"] = approval_name
+        changeset["approval_manifest_sha256"] = changeset_approval_manifest_sha256(changeset)
         _write_changeset_file(path, changeset)
         click.echo()
+        click.echo(f"Approval manifest: {changeset['approval_manifest_sha256']}")
         click.echo("Status: APPROVED")
     except Exception as e:
         click.echo(f"✗ Approval failed: {e}", err=True)
@@ -692,7 +814,12 @@ def approve(video_id, approved_by):
 
 @cli.command()
 @click.argument("video_id")
-def publish(video_id):
+@click.option(
+    "--changeset-id",
+    default=None,
+    help="Publish this exact local APPROVED changeset instead of the latest file.",
+)
+def publish(video_id, changeset_id):
     """Publish an APPROVED metadata changeset to YouTube (real API call + verification).
 
     This calls the YouTube Data API (videos.update) through YouTubeClient and
@@ -706,7 +833,7 @@ def publish(video_id):
     use `publish-local` / `approve-run` / `resume-run` instead.
     """
     try:
-        result = asyncio.run(_publish_approved_metadata(video_id))
+        result = asyncio.run(_publish_approved_metadata(video_id, changeset_id))
         click.echo("Publish Metadata")
         click.echo("=" * 50)
         click.echo(f"Changeset: {result['changeset_id']}")
@@ -779,16 +906,18 @@ def analysis_status(video_id: str):
 
 @cli.command(name="status")
 @click.argument("video_id")
-def status(video_id: str):
+@click.pass_context
+def status(ctx: click.Context, video_id: str):
     """Alias for workflow status."""
-    analysis_status(video_id)
+    ctx.invoke(analysis_status, video_id=video_id)
 
 
 @cli.command(name="process")
 @click.argument("video_id")
-def process(video_id: str):
+@click.pass_context
+def process(ctx: click.Context, video_id: str):
     """Alias for the deterministic workflow execution."""
-    analyze_wait(video_id)
+    ctx.invoke(analyze_wait, video_id=video_id)
 
 
 @cli.command(name="retry")
@@ -909,44 +1038,48 @@ async def _upload_video(
     category_id: str,
     workflow_run_id: str | None,
 ) -> dict:
+    from src.application.services.publication.legacy_write_gate import reject_legacy_remote_write
+
+    reject_legacy_remote_write("upload/metadata/thumbnail")
     if not workflow_run_id:
         raise ActionRequiredWorkflowApprovalError()
 
     from src.interfaces.cli import workflow_commands
+    from src.application.workflow.local_store import LocalRunStore
 
-    approval = await workflow_commands.approval_for_run(workflow_run_id)
+    approval = LocalRunStore().approval(workflow_run_id)
+    if approval is None:
+        approval = await workflow_commands.approval_for_run(workflow_run_id)
     if approval is None:
         raise ActionRequiredWorkflowApprovalError()
+
+    release, release_artifacts = _load_approved_release(workflow_run_id, approval)
+    if any(value is not None for value in (title, description, tags, thumbnail)):
+        raise InvalidReleaseBindingError(
+            "MAX publication accepts metadata only from the approved ReleaseManifest; "
+            "remove manual title/description/tags/thumbnail overrides"
+        )
+    try:
+        metadata = json.loads(Path(release_artifacts["metadata"]).read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        raise InvalidReleaseBindingError("approved metadata artifact is unreadable") from exc
+    final_title = metadata.get("title")
+    final_description = metadata.get("description")
+    final_tags = metadata.get("tags")
+    thumbnail = release_artifacts["thumbnail"]
+    if not isinstance(final_title, str) or not final_title.strip():
+        raise InvalidReleaseBindingError("approved metadata title is missing")
+    if not isinstance(final_description, str) or not final_description.strip():
+        raise InvalidReleaseBindingError("approved metadata description is missing")
+    if not isinstance(final_tags, list) or not final_tags:
+        raise InvalidReleaseBindingError("approved metadata tags are missing")
 
     oauth_client = YouTubeOAuthClient(get_secret_provider())
     credentials = await oauth_client.get_authenticated_service()
     if not _has_write_scope(credentials):
         raise ActionRequiredWriteOAuthError()
 
-    final_title = title
-    final_description = description
-    final_tags = tags
     seo_recommendations: list[str] = []
-
-    if final_title is None or final_description is None or final_tags is None:
-        from src.infrastructure.ai.real_seo_provider import MetadataRecoverySeoProvider
-
-        base_title = title or Path(file_path).stem.replace("_", " ").replace("OTIMIZADO", "").replace("YouTube", "").strip()
-        provider = MetadataRecoverySeoProvider()
-        seo = await provider.generate_seo(
-            title=base_title,
-            transcript="",
-            metadata={"game": game, "description": "", "existing_tags": []},
-        )
-        if final_title is None:
-            final_title = seo.title_candidates[0] if seo.title_candidates else base_title
-        if final_description is None:
-            final_description = seo.description
-            if seo.hashtags:
-                final_description = f"{final_description}\n\n{' '.join(seo.hashtags)}"
-        if final_tags is None:
-            final_tags = seo.tags
-        seo_recommendations = seo.recommendations
 
     youtube_client = YouTubeClient(credentials)
     # BLOCKER FIX (ERR-WS07-002): initial upload must ALWAYS be private, even
@@ -994,6 +1127,16 @@ async def _upload_video(
         "description": final_description,
         "tags": final_tags,
         "thumbnail_set": thumbnail_set,
+        "workflow_run_id": workflow_run_id,
+        "release_id": release.release_id,
+        "release_spec_hash": release.spec_hash,
+        "release_hashes": {
+            "video": release.video_hash,
+            "metadata": release.metadata_hash,
+            "thumbnail": release.thumbnail_hash,
+            "timeline": release.timeline_hash,
+            "evidence": release.evidence_hash,
+        },
         "seo_recommendations": seo_recommendations,
         "uploaded_at": datetime.now(UTC).isoformat(),
     }
@@ -1010,6 +1153,48 @@ async def _upload_video(
         "privacy_status": upload_privacy_status,
         "requested_privacy": requested_privacy,
     }
+
+
+def _load_approved_release(run_id: str, approval: dict) -> tuple[object, dict[str, str]]:
+    """Load and verify the exact immutable release approved for this run."""
+    from src.application.workflow.release import ReleaseBuilder
+    from src.application.workflow.universal_contracts import ReleaseManifest
+
+    if approval.get("run_id") not in (None, run_id):
+        raise InvalidReleaseBindingError("approval run_id does not match requested run")
+    manifest_value = approval.get("release_manifest_path")
+    if not manifest_value:
+        raise InvalidReleaseBindingError("approval has no release_manifest_path")
+    manifest_path = Path(manifest_value)
+    if not manifest_path.is_absolute():
+        manifest_path = Path.cwd() / manifest_path
+    if not manifest_path.is_file():
+        raise InvalidReleaseBindingError("approved release manifest is missing")
+    try:
+        release = ReleaseManifest.model_validate(json.loads(manifest_path.read_text()))
+    except Exception as exc:
+        raise InvalidReleaseBindingError("approved release manifest is invalid") from exc
+    if release.release_id != approval.get("release_id"):
+        raise InvalidReleaseBindingError("approval release_id does not match manifest")
+    if release.release_id.startswith("simulation-"):
+        raise InvalidReleaseBindingError("simulation releases cannot authorize remote writes")
+    if approval.get("spec_hash") and approval["spec_hash"] != release.spec_hash:
+        raise InvalidReleaseBindingError("approval spec_hash does not match manifest")
+    artifacts = dict(approval.get("release_artifacts") or release.artifact_paths)
+    required = ("video", "metadata", "thumbnail", "timeline", "evidence")
+    if any(name not in artifacts for name in required):
+        raise InvalidReleaseBindingError("approval does not enumerate every release artifact")
+    normalized: dict[str, str] = {}
+    for name in required:
+        path = Path(artifacts[name])
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        if not path.is_file():
+            raise InvalidReleaseBindingError(f"release artifact missing: {name}")
+        normalized[name] = str(path)
+    if not ReleaseBuilder(release.spec_hash).verify(release, normalized):
+        raise InvalidReleaseBindingError("release artifact bytes do not match approved hashes")
+    return release, normalized
 
 
 def check_python() -> bool:
@@ -1114,18 +1299,172 @@ def check_worker() -> bool:
         return False
 
 
+def check_studio_browser() -> bool:
+    """Check that a YouTube Studio window is reachable via Windows UI
+    Automation from WSL (Edge already logged in). Read-only: lists window
+    titles only, never drives any control. Returns False (not an error) when
+    powershell.exe or the Studio window is unavailable -- this check is
+    informational for `doctor`, never a hard dependency.
+    """
+    import shutil
+    import subprocess
+
+    powershell = shutil.which("powershell.exe")
+    if not powershell:
+        return False
+    # PowerShell's console defaults to the OEM codepage, not UTF-8; without
+    # forcing it, any non-ASCII window title (accented Portuguese titles are
+    # common here) makes the pipe produce bytes `text=True` cannot decode.
+    command = (
+        "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); "
+        "(Get-Process msedge -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.MainWindowTitle -match 'Studio' } | "
+        "Select-Object -First 1).MainWindowTitle"
+    )
+    try:
+        result = subprocess.run(
+            [powershell, "-NoProfile", "-Command", command],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
+    except Exception:
+        return False
+    return result.returncode == 0 and bool(result.stdout.strip())
+
+
+@cli.command("workflow-simulate")
+@click.option("--duration-ms", type=click.IntRange(min=1), required=True)
+@click.option("--run-id", default=None)
+@click.option("--store-root", default=".youtube-automation/runs", show_default=True)
+def workflow_simulate(duration_ms: int, run_id: str | None, store_root: str) -> None:
+    """Execute the universal MAX graph locally without remote writes."""
+    from src.interfaces.cli.workflow_commands import simulate_max
+
+    result = simulate_max(duration_ms, run_id=run_id, store_root=store_root)
+    click.echo(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+
+
+@cli.command("workflow-validate-spec")
+@click.option("--path", "spec_path", type=click.Path(exists=True, dir_okay=False), default=None)
+def workflow_validate_spec(spec_path: str | None) -> None:
+    """Validate the versioned workflow DAG without starting a run."""
+    from src.application.workflow.spec_compiler import WorkflowSpecCompiler
+
+    path = Path(spec_path) if spec_path else Path(__file__).resolve().parents[3] / "config" / "workflows" / "youtube_max_v1.yaml"
+    spec, spec_hash = WorkflowSpecCompiler().compile(path)
+    click.echo(json.dumps({"spec_id": spec["spec_id"], "version": spec["version"], "spec_hash": spec_hash}, indent=2))
+
+
+@cli.command("workflow-start")
+@click.argument("input_path", type=click.Path(exists=True, dir_okay=False))
+@click.option("--mode", type=click.Choice(["MAX"]), default="MAX", show_default=True)
+@click.option("--dry-run", is_flag=True, help="Run locally and stop at human review.")
+@click.option("--skip-vidiq", is_flag=True, help="Skip optional external research providers.")
+@click.option("--run-id", default=None)
+@click.option("--store-root", default=".youtube-automation/runs", show_default=True)
+def workflow_start(input_path: str, mode: str, dry_run: bool, skip_vidiq: bool, run_id: str | None, store_root: str) -> None:
+    """Start the universal workflow for a local media file."""
+    from src.interfaces.cli.pipeline_commands import _run_prepare
+
+    effective_run_id = run_id or f"workflow-{hashlib.sha256(str(Path(input_path).resolve()).encode()).hexdigest()[:12]}"
+    # workflow-start is a local orchestrator entry point. The --dry-run flag
+    # documents that no remote write is allowed; even without it this command
+    # only prepares and stops at human review. Remote writes require approve-run
+    # plus resume-run and an immutable manifest.
+    store = asyncio.run(
+        _run_prepare(
+            video_file=input_path,
+            final_privacy="private",
+            optimization_level=mode,
+            game="",
+            title=None,
+            run_id=effective_run_id,
+            skip_vidiq=skip_vidiq,
+        )
+    )
+    result = {
+        "status": "READY_FOR_REVIEW" if store.done("READY_FOR_REVIEW") else "BLOCKED",
+        "run_id": effective_run_id,
+        "input": str(Path(input_path).resolve()),
+        "mode": mode,
+        "dry_run": dry_run,
+        "remote_writes": 0,
+        "pipeline_state": store.state,
+    }
+    click.echo(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+
+
+@cli.command("workflow-local-status")
+@click.argument("run_id")
+@click.option("--store-root", default=".youtube-automation/runs", show_default=True)
+def workflow_local_status(run_id: str, store_root: str) -> None:
+    """Read a local run without connecting to external services."""
+    from src.application.workflow.local_store import LocalRunStore
+
+    try:
+        result = LocalRunStore(store_root).load(run_id)
+    except FileNotFoundError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+
+
+@cli.command("workflow-local-approve")
+@click.argument("run_id")
+@click.option("--approved-by", required=True)
+@click.option("--store-root", default=".youtube-automation/runs", show_default=True)
+def workflow_local_approve(run_id: str, approved_by: str, store_root: str) -> None:
+    """Persist explicit human approval for a local release."""
+    from src.application.workflow.local_store import LocalRunStore
+    path = LocalRunStore(store_root).approve(run_id, approved_by)
+    click.echo(json.dumps({"run_id": run_id, "status": "APPROVED", "approval_file": str(path)}))
+
+
 from src.interfaces.cli.media_commands import register as _register_media_commands  # noqa: E402
 from src.interfaces.cli.pipeline_commands import (  # noqa: E402
     register as _register_pipeline_commands,
 )
 from src.interfaces.cli.vidiq_commands import register as _register_vidiq_commands  # noqa: E402
 from src.interfaces.cli.growth_commands import register as _register_growth_commands  # noqa: E402
+from src.interfaces.cli.secrets_commands import register as _register_secrets_commands  # noqa: E402
+from src.interfaces.cli.storage_commands import register as _register_storage_commands  # noqa: E402
+from src.interfaces.cli.thumbnail_commands import register as _register_thumbnail_commands  # noqa: E402
+from src.interfaces.cli.live_commands import register as _register_live_commands  # noqa: E402
+from src.interfaces.cli.vod_commands import register as _register_vod_commands  # noqa: E402
+from src.interfaces.cli.short_batch_commands import register as _register_short_batch_commands  # noqa: E402
+from src.interfaces.cli.live_shorts_commands import register as _register_live_shorts_commands  # noqa: E402
+from src.interfaces.cli.live_graph_commands import register as _register_live_graph_commands  # noqa: E402
+from src.interfaces.cli.live_session_commands import register as _register_live_session_commands  # noqa: E402
+from src.interfaces.cli.daily_commands import register as _register_daily_commands  # noqa: E402
+from src.interfaces.cli.setup_commands import register as _register_setup_commands  # noqa: E402
 
 _register_media_commands(cli)
 _register_vidiq_commands(cli)
 _register_pipeline_commands(cli)
 _register_growth_commands(cli)
+_register_secrets_commands(cli)
+_register_storage_commands(cli)
+_register_thumbnail_commands(cli)
+_register_live_commands(cli)
+_register_live_session_commands(cli)
+_register_vod_commands(cli)
+_register_short_batch_commands(cli)
+_register_live_shorts_commands(cli)
+_register_live_graph_commands(cli)
+_register_daily_commands(cli)
+_register_setup_commands(cli)
 
 
 if __name__ == "__main__":
+    # Load .env only for real CLI invocations, not when this module is
+    # imported (e.g. by the test suite, where a real .env must never leak
+    # env vars like YOUTUBE_EXPECTED_CHANNEL_ID into fixtures). Only
+    # docker-compose's env_file wired these up before; running
+    # `python -m src.interfaces.cli.main ...` directly on the host never
+    # saw them.
+    from dotenv import load_dotenv
+
+    load_dotenv(override=False)
     cli()

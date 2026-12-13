@@ -7,7 +7,7 @@ from click.testing import CliRunner
 from src.interfaces.cli import main as cli_main
 from src.interfaces.cli import pipeline_commands
 from src.interfaces.cli.pipeline_commands import PipelineRunStore
-from tests.e2e import FakeYouTubeClient, make_synthetic_video
+from tests.e2e import FakeYouTubeClient, make_synthetic_video, register_fake_publication_order
 
 
 class FakeVidiqToolClient:
@@ -76,7 +76,8 @@ def _invoke_publish_local(tmp_path, monkeypatch, fake_client, run_id: str, *, ma
         approval = CliRunner().invoke(pipeline_commands.approve_run, [run_id])
         if approval.exit_code != 0:
             return source_path, approval
-        result = CliRunner().invoke(pipeline_commands.resume_run, [run_id])
+        order_id = register_fake_publication_order(run_id, f"{run_id}-order")
+        result = CliRunner().invoke(pipeline_commands.resume_run, [run_id, "--order-id", order_id])
     return source_path, result
 
 
@@ -178,9 +179,10 @@ def test_vidiq_unavailable_degrades(tmp_path, monkeypatch):
             ["e2e-vidiq-unavailable"],
             env=command_env,
         ).exit_code == 0
+        order_id = register_fake_publication_order("e2e-vidiq-unavailable", "e2e-vidiq-unavailable-order")
         result = CliRunner().invoke(
             pipeline_commands.resume_run,
-            ["e2e-vidiq-unavailable"],
+            ["e2e-vidiq-unavailable", "--order-id", order_id],
             env=command_env,
         )
     assert result.exit_code == 0, result.output
@@ -217,9 +219,10 @@ def test_vidiq_insufficient_credits_degrades(tmp_path, monkeypatch):
             ["e2e-vidiq-credits"],
             env=command_env,
         ).exit_code == 0
+        order_id = register_fake_publication_order("e2e-vidiq-credits", "e2e-vidiq-credits-order")
         result = CliRunner().invoke(
             pipeline_commands.resume_run,
-            ["e2e-vidiq-credits"],
+            ["e2e-vidiq-credits", "--order-id", order_id],
             env=command_env,
         )
     assert result.exit_code == 0, result.output

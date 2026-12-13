@@ -15,11 +15,40 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 
+def include_object(obj, name, type_, reflected, compare_to):
+    """Filter objects to exclude from migration autogenerate.
+
+    Specifically excludes the 'langgraph' schema and its contents. This is
+    crucial because LangGraph checkpoint tables (checkpoints, writes, etc.)
+    are created and managed by AsyncPostgresSaver.setup(), not by Alembic.
+
+    Without this filter, the next `alembic revision --autogenerate` would
+    propose DROP TABLE commands for live checkpoint tables, potentially
+    causing data loss.
+
+    Args:
+        obj: The SQLAlchemy object (Table, Index, Column, etc.)
+        name: Object name
+        type_: Object type ('table', 'index', 'column', etc.)
+        reflected: Whether the object was reflected from the database
+        compare_to: The target metadata object (if any)
+
+    Returns:
+        False if the object is in the langgraph schema (ignore it),
+        True otherwise (include it in migration).
+    """
+    # Exclude entire langgraph schema from autogenerate
+    if hasattr(obj, "schema") and obj.schema == "langgraph":
+        return False
+    return True
+
+
 def do_run_migrations(connection):
     """Execute migrations within a sync connection context."""
     context.configure(
         connection=connection,
         target_metadata=target_metadata,
+        include_object=include_object,
     )
 
     with context.begin_transaction():
@@ -51,6 +80,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        include_object=include_object,
     )
 
     with context.begin_transaction():

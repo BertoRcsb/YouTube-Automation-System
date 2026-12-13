@@ -157,6 +157,12 @@ class VidIQAnalysisPipeline:
                 video_watch_blocker = _VIDIQ_CAPABILITY_BLOCKERS[type(exc)]
                 logger.warning("phase_b_vidiq_capability_error", run_id=run.run_id, error=exc.__class__.__name__)
                 run.sections["VIDEO_WATCH"] = "UNAVAILABLE"
+            except TransientProviderError as exc:
+                # vidIQ job failed/expired server-side. Non-fatal: fall through with
+                # whatever local_evidence was already captured in Phase A, instead of
+                # letting this propagate to the outer handler and discard it.
+                logger.warning("phase_b_vidiq_transient_error", run_id=run.run_id, error=str(exc))
+                run.sections["VIDEO_WATCH"] = "UNAVAILABLE"
 
             # === FINAL GATE: Check if we have ANY usable evidence ===
             if not local_evidence and not video_watch_evidence:

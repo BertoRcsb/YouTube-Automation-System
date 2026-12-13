@@ -1,0 +1,8 @@
+# Editorial parameters for the two-Shorts-per-day action/frequency experiment
+# (docs/LIVE_SHORTS_PIPELINE.md, "Experimento de ação imediata e frequência").
+# Loaded by src.application.services.shorts_experiment.load_shorts_experiment_config().
+# Override the path with the SHORTS_EXPERIMENT_CONFIG environment variable.
+first_day: "2026-11-20"
+days: 14
+slots: ["11:00", "19:00"]
+min_score: 80
