@@ -409,11 +409,15 @@ class SocialPublication:
             state = self._state()
             remote = {network: [] for network in self.accounts}
             errors = {}
+            # Shorts this order names. The scheduler names none, so for it a stopped or
+            # refused send follows only the limits of ``recoverable``.
+            ordered = set(inventory)
+            if review is not None:
+                ordered &= {row["video_id"] for row in review.get("items", [])}
             for item in state["items"].values():
                 try:
                     if item["status"] in {"UNCERTAIN", "SCHEDULED", "SUBMITTED"} or (
-                        publish
-                        and (item["video_id"] in inventory or recoverable(item, self.now))
+                        publish and (item["video_id"] in ordered or recoverable(item, self.now))
                     ):
                         self._advance(item, state)
                     self._sync(item, state, native)
@@ -422,7 +426,7 @@ class SocialPublication:
             if publish and review:
                 self._prepare(inventory, review, state, remote, backfill)
                 for item in state["items"].values():
-                    if item["status"] != "READY" or item["video_id"] not in inventory:
+                    if item["status"] != "READY" or item["video_id"] not in ordered:
                         continue
                     try:
                         self._advance(item, state)

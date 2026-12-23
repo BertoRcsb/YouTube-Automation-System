@@ -291,3 +291,17 @@ def test_old_refusals_are_never_retried_by_surprise(setup):
     # A record written before this rule has no release mark and stays as it is.
     legacy = {"network": "instagram", "status": "REJECTED"}
     assert not social_publication.recoverable(legacy, workflow.now)
+
+
+def test_scheduler_keeps_the_limit_for_shorts_that_are_in_the_inventory(setup):
+    workflow, publisher, _, inventory, review = setup
+    _refuse_instagram(publisher)
+    workflow.run(inventory, review, publish=True)
+    workflow.now = NOW + timedelta(hours=12)
+    for _ in range(5):
+        workflow.run(inventory, {"items": []}, publish=True)
+        workflow.now += timedelta(minutes=5)
+    assert publisher.publish_calls.count("instagram") == social_publication.MAX_SEND_ATTEMPTS
+    # An order that names the Short still sends it again.
+    workflow.run(inventory, review, publish=True)
+    assert publisher.publish_calls.count("instagram") == social_publication.MAX_SEND_ATTEMPTS + 1
