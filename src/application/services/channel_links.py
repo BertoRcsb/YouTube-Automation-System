@@ -26,12 +26,11 @@ def has_links(description: str) -> bool:
 
 
 def _fit(text: str, limit: int) -> str:
-    """Cut whole paragraphs from the end until the text fits the byte limit."""
-    while len(text.encode("utf-8")) > limit and "\n\n" in text:
-        text = text.rsplit("\n\n", 1)[0]
-    while len(text.encode("utf-8")) > limit:
-        text = text[:-1]
-    return text.rstrip()
+    """Cut from the end (paragraphs, then lines, then words) until the text fits the byte limit."""
+    for separator in ("\n\n", "\n", " "):
+        while len(text.encode("utf-8")) > limit and separator in text:
+            text = text.rsplit(separator, 1)[0]
+    return text.encode("utf-8")[: max(limit, 0)].decode("utf-8", "ignore").rstrip()
 
 
 def ensure_links_block(description: str, *, limit: int = DESCRIPTION_LIMIT_BYTES) -> str:
@@ -42,10 +41,10 @@ def ensure_links_block(description: str, *, limit: int = DESCRIPTION_LIMIT_BYTES
     block = links_block()
     if not text:
         return block
-    head, sep, tail = text.partition("\n\n")
-    fixed = f"{head}\n\n{block}"
+    head, _, tail = text.partition("\n\n")
+    # The block is mandatory: it is budgeted first, even against a huge first paragraph.
+    head = _fit(head, limit - len(block.encode("utf-8")) - 2)
+    fixed = f"{head}\n\n{block}" if head else block
     room = limit - len(fixed.encode("utf-8")) - 2
-    if not sep or not tail.strip():
-        return fixed
-    tail = _fit(tail.strip(), max(room, 0)) if room > 0 else ""
+    tail = _fit(tail.strip(), room) if room > 0 else ""
     return f"{fixed}\n\n{tail}" if tail else fixed

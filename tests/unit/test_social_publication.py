@@ -250,3 +250,44 @@ def test_rejected_item_keeps_the_destination_error():
     chained.__cause__ = cause
     detail = social_publication._publish_error_detail(chained)
     assert "HTTP 400" in detail and "2207026" in detail
+
+
+def _refuse_instagram(publisher):
+    from src.infrastructure.social.direct import SocialPublishError
+
+    accept = publisher.publish
+
+    def publish(item, url):
+        if item["network"] == "instagram":
+            publisher.publish_calls.append("instagram")
+            raise SocialPublishError("recusado")
+        return accept(item, url)
+
+    publisher.publish = publish
+    return accept
+
+
+def test_refused_reel_is_retried_without_the_inventory_up_to_the_limit(setup):
+    workflow, publisher, _, inventory, review = setup
+    _refuse_instagram(publisher)
+    workflow.run(inventory, review, publish=True)
+    workflow.now = NOW + timedelta(hours=12)
+    for _ in range(5):
+        workflow.run({}, publish=True)
+        workflow.now += timedelta(minutes=5)
+    assert publisher.publish_calls.count("instagram") == social_publication.MAX_SEND_ATTEMPTS
+
+
+def test_old_refusals_are_never_retried_by_surprise(setup):
+    workflow, publisher, _, inventory, review = setup
+    accept = _refuse_instagram(publisher)
+    workflow.run(inventory, review, publish=True)
+    workflow.now = NOW + timedelta(hours=12)
+    workflow.run({}, publish=True)
+    publisher.publish = accept
+    workflow.now += social_publication.RETRY_WINDOW + timedelta(minutes=1)
+    workflow.run({}, publish=True)
+    assert publisher.publish_calls.count("instagram") == 1
+    # A record written before this rule has no release mark and stays as it is.
+    legacy = {"network": "instagram", "status": "REJECTED"}
+    assert not social_publication.recoverable(legacy, workflow.now)

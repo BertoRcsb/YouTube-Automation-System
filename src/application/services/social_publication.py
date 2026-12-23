@@ -32,6 +32,25 @@ NATIVE_METRICS = {
 
 
 MAX_REEL_VIDEO_BPS = 10_000_000
+MAX_SEND_ATTEMPTS = 3
+RETRY_WINDOW = timedelta(hours=6)
+
+
+def recoverable(item, now):
+    """Whether a send that stopped or was refused may be tried again without a new order.
+
+    Only Instagram, where ``publish`` creates a container and nothing is posted when it
+    fails. ``released_at`` marks items released under this rule, so older records are
+    never sent by surprise. ``UNCERTAIN`` is never retried.
+    """
+    released = item.get("released_at")
+    return (
+        bool(released)
+        and item.get("network") == "instagram"
+        and item.get("status") in {"READY", "REJECTED"}
+        and item.get("attempts", 0) < MAX_SEND_ATTEMPTS
+        and now - instant(released) <= RETRY_WINDOW
+    )
 
 
 def _publish_error_detail(exc: BaseException) -> str:
@@ -267,11 +286,15 @@ class SocialPublication:
             item["status"] = "SCHEDULED"
             self._save(state)
             return
+        if "released_at" not in item:
+            item["released_at"] = self.now.isoformat()
+            self._save(state)
         if sha256_file(Path(item["asset"])) != item["asset_sha256"]:
             raise ValueError("O arquivo aprovado mudou.")
         if item["network"] == "instagram" and self.delivery is not None:
             item["url"] = self.delivery.put(item)
         item["status"] = "UNCERTAIN"
+        item["attempts"] = item.get("attempts", 0) + 1
         self._save(state)
         try:
             item["remote_id"] = self.publisher.publish(item, item.get("url"))
@@ -389,7 +412,8 @@ class SocialPublication:
             for item in state["items"].values():
                 try:
                     if item["status"] in {"UNCERTAIN", "SCHEDULED", "SUBMITTED"} or (
-                        publish and item["video_id"] in inventory
+                        publish
+                        and (item["video_id"] in inventory or recoverable(item, self.now))
                     ):
                         self._advance(item, state)
                     self._sync(item, state, native)
