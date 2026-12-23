@@ -33,6 +33,13 @@ def test_respects_byte_limit_by_cutting_tail_paragraphs():
     assert text.startswith("Abertura.")
 
 
+def test_huge_first_paragraph_still_leaves_room_for_the_links():
+    for body in ("palavra " * 700, "á" * 6000, "palavra " * 700 + "\n\nCorpo."):
+        text = ensure_links_block(body, limit=5000)
+        assert len(text.encode("utf-8")) <= 5000
+        assert has_links(text)
+
+
 def test_prepare_links_only_changes_only_the_description(tmp_path):
     from src.application.services.daily_optimize import OptimizeError, prepare_links_only
 
