@@ -20,3 +20,8 @@ Regras: 1 troca de título por vídeo; 28 dias de descanso por vídeo; o GPNVG-1
 - Baseline com 1 a 4 views é sinal fraco; não declare vitória nem derrota com ele.
 - Sem CTR, o efeito de uma capa só aparece em views; ative a Reporting API para medir de verdade.
 - Padrões de mercado são candidatos; só viram base após 3 promoções no nosso canal.
+- Veredito só com 14 dias e 50 views; antes disso o relatório diz "sem amostra".
+- O placar muda de um dia para o outro com coleta parcial; compare sempre a mesma data de referência.
+- Queda na mediana de Shorts de coorte recente pode ser só janela imatura; confirme com a coleta completa antes de agir.
+- Erro 403 "Analytics API has not been used" bloqueia toda a medição; ative a API no projeto Google antes de qualquer análise.
+- Veredito previsto que passa da data sem medição continua "sem amostra"; não trate como neutro.

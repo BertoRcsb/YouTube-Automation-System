@@ -449,7 +449,7 @@ def test_new_orders_are_recognised():
 def test_cli_routes_the_batch_orders(monkeypatch, tmp_path):
     calls = []
 
-    async def fake(action, store, read_youtube, review_path=None, quantity=None):
+    async def fake(action, store, read_youtube, review_path=None, quantity=None, options=None):
         calls.append((action, review_path, quantity))
         return {"status": "OK"}
 
@@ -496,3 +496,46 @@ def test_cancel_archives_only_unsent_batch_items_and_allows_rescheduling(batch):
 
 def test_cancel_order_is_recognised():
     assert parse_order("cancelar lote nas redes")[0] == "social_backfill_cancel"
+
+
+def test_republish_now_archives_published_posts_and_publishes_everything(batch):
+    batch.workflow().run(batch.inventory, batch.review, publish=True,
+                         backfill={**POLICY, "max_items": 2})
+    later = datetime(2026, 12, 9, 16, 0, tzinfo=UTC)
+    batch.workflow(later).run({}, None, publish=True)  # both are published now
+    assert batch.publisher.published == VIDEOS[:2]
+
+    policy = {**POLICY, "republish": True, "immediate": True, "max_items": 6}
+    batch.workflow(later).run(batch.inventory, batch.review, publish=True, backfill=policy)
+    state = json.loads((batch.storage / "social_shorts" / "state.json").read_text())
+    archived = {a["video_id"]: a for a in state["archived"]}
+    assert set(archived) == set(VIDEOS[:2])
+    assert {a["status"] for a in archived.values()} == {"SUPERSEDED"}
+    assert {a["previous_status"] for a in archived.values()} == {"PUBLISHED"}
+    items = {k: v for k, v in state["items"].items() if not k.startswith("old")}
+    assert len(items) == 6  # the pilot rule did not shrink the batch to one
+    assert {v["due_at"] for v in items.values()} == {"2026-12-09T16:01:00+00:00"}
+
+    batch.workflow(datetime(2026, 12, 9, 16, 6, tzinfo=UTC)).run({}, None, publish=True)
+    assert sorted(batch.publisher.published) == sorted(VIDEOS[:2] * 2 + VIDEOS[2:6])
+
+
+def test_republish_is_refused_while_a_send_is_in_progress(batch):
+    batch.workflow().run(batch.inventory, batch.review, publish=True,
+                         backfill={**POLICY, "max_items": 1})
+    state_path = batch.storage / "social_shorts" / "state.json"
+    state = json.loads(state_path.read_text())
+    key = f"{VIDEOS[0]}:instagram:ig-1"
+    state["items"][key]["status"] = "SUBMITTED"
+    write_json(state_path, state)
+    with pytest.raises(ValueError, match="envio em andamento"):
+        batch.workflow().run(batch.inventory, batch.review, publish=True,
+                             backfill={**POLICY, "republish": True, "immediate": True})
+    assert json.loads(state_path.read_text())["items"][key]["status"] == "SUBMITTED"
+
+
+def test_a_clip_already_trimmed_passes_even_if_youtube_reports_a_longer_original(batch):
+    batch.inventory[VIDEOS[0]]["duration"] = 43  # the YouTube original; the file is 30 s
+    batch.workflow().run(batch.inventory, batch.review, publish=True,
+                         backfill={**POLICY, "max_items": 1})
+    assert f"{VIDEOS[0]}:instagram:ig-1" in _state(batch)

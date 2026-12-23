@@ -12,6 +12,8 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from src.application.services.channel_links import ensure_links_block
+
 TAG_LIST_MAX_CHARS = 500
 DEFAULT_MAX_HASHTAGS = 12
 TITLE_MAX_CHARS = 70  # channel convention (2026-11-09); YouTube's hard cap is 100
@@ -91,6 +93,7 @@ def fit_tags(candidates: Sequence[str], *, budget: int = TAG_LIST_MAX_CHARS) -> 
     return selected
 
 
+
 def _hashtag_block(hashtags: Sequence[str], max_hashtags: int) -> str:
     return " ".join(hashtags[: max(0, max_hashtags)])
 
@@ -130,7 +133,7 @@ def build_description(
     hashtags = _hashtags_for(_series_entry(game))
     block = _hashtag_block(hashtags, max(0, max_hashtags - reserved))
     parts = [summary, str(body).strip(), action, block]
-    return "\n\n".join(part for part in parts if part)
+    return ensure_links_block("\n\n".join(part for part in parts if part))
 
 
 def build_title(

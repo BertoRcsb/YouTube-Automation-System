@@ -261,6 +261,10 @@ class DirectSocialPublisher:
             body = response.json()
         except (httpx.HTTPError, ValueError) as exc:
             raise SocialPublishError("Falha na comunicação com a API da rede social.") from exc
-        if body.get("error", {}).get("code") not in {None, 0}:
-            raise SocialPublishError("A API da rede social recusou a solicitação.")
+        error = body.get("error", {})
+        if error.get("code") not in {None, 0}:
+            raise SocialPublishError(
+                "A API da rede social recusou a solicitação "
+                f"(código {error.get('code')}): {str(error.get('message'))[:200]}"
+            )
         return body

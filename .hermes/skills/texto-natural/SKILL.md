@@ -56,3 +56,6 @@ Capa vertical 9:16:
 - Nossos melhores Shorts de Arma (479, 336, 290 views) soam como quem estava lá; os piores (2 a 15 views) soam como rótulo ou aviso ("O inimigo está tomando a base!", "Apoio tático...").
 - Nos Shorts de fora, o que cresce é reação ou dado curto, não o nome do jogo na frente: arma_int tem jogo no começo em 30% dos outliers e 32% dos demais.
 - O tom mecânico nasce dos rótulos fixos do código; a correção é no texto (variações + conferir contra o trecho), não em mais emojis.
+- Título de Short com sufixo de live ("| ... AO VIVO") e mais de 14 palavras teve a pior leitura (6 views); corte o sufixo.
+- Toda reescrita traz "confirme com o trecho"; o texto não pode afirmar o que a cena não mostra.
+- Títulos genéricos ("Qual é a melhor rota?") ficam perto de 60 views; os que descrevem cena concreta passam de 300.

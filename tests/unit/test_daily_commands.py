@@ -564,7 +564,7 @@ def test_cli_titulo_short_sem_trecho_continua_recusado_nas_outras_ordens(monkeyp
     _short_text_daily(monkeypatch, tmp_path)
     result = _daily("preparar os shorts", "--titulo-short", "Gancho bom")
     assert result.exit_code != 0
-    assert "Use --titulo-short junto com --trecho." in result.output
+    assert "Use --titulo-short junto com --trecho ou --gameplay." in result.output
 
 
 def test_cli_descricao_recusado_fora_de_variar_texto_e_ajustar_short(monkeypatch, tmp_path):

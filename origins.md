@@ -152,6 +152,12 @@ continua condicionada à ordem autorizadora exata descrita abaixo.
   `<gancho> | <jogo>`; os de Shorts terminam com as hashtags do nicho. Cada
   derivado registra em `title_niche_check` o que falta para o padrão dos líderes;
   é aviso para a revisão editorial e não bloqueia.
+- Por ordem do dono de 2026-12-19 (spec 021), toda descrição publicada (vídeo, Short, corte,
+  gameplay, live e otimização) leva, bem visível logo depois do 1º parágrafo, o site
+  `https://j4ckass.pages.dev/` e o Instagram `https://www.instagram.com/gameplay_do_berto`,
+  pelo bloco único de `src/application/services/channel_links.py` (idempotente, dentro de 5.000
+  bytes). Nos vídeos já publicados, `daily 'preparar otimização do vídeo <id>' --so-links` muda
+  só a descrição, e `aplicar otimização do vídeo` segue com ordem, snapshot e readback.
 - Na preparação de cada live, use os detalhes editoriais da sessão para chegar
   o mais perto possível de 5.000 bytes na descrição. Apresente o jogo e o
   contexto confirmado logo na abertura, incorpore os termos de busca na

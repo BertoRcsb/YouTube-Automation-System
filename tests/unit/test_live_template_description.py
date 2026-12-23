@@ -144,4 +144,6 @@ class TestLiveTemplateDescription:
         entry = {"description_template": "Fixed description text"}
 
         result = templates.render_description(entry)
-        assert result == "Fixed description text"
+        # Spec 021: every rendered description also carries the site and Instagram block.
+        assert result.startswith("Fixed description text")
+        assert "https://j4ckass.pages.dev/" in result
