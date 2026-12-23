@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from src.application.services.channel_links import ensure_links_block, links_block
 from src.application.services.channel_profile import load_channel_profile
 
 
@@ -197,7 +198,8 @@ def build_editorial_description(
 
     items = list(sections)
     text = render(items)
-    while _bytes(text) > limit:  # drop whole optional paragraphs, never cut mid-sentence
+    limit_without_links = limit - _bytes(links_block()) - 2
+    while _bytes(text) > limit_without_links:  # drop whole optional paragraphs, never cut mid-sentence
         for position in range(len(items) - 1, -1, -1):
             if items[position][2]:
                 del items[position]
@@ -205,4 +207,4 @@ def build_editorial_description(
         else:
             break
         text = render(items)
-    return text
+    return ensure_links_block(text, limit=limit)

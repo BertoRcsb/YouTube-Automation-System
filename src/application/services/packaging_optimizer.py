@@ -435,7 +435,9 @@ class PackagingOptimizer:
             lines.append("")
             lines.append("Keywords: " + ", ".join(keywords_list))
 
-        return "\n".join(lines)
+        from src.application.services.channel_links import ensure_links_block
+
+        return ensure_links_block("\n".join(lines))
 
     def _build_tags(
         self, keywords: list[dict[str, Any]], existing_tags: list[str]

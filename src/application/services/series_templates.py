@@ -93,8 +93,10 @@ class SeriesTemplates:
                 f"Template does not consume provided slots: {', '.join(sorted(unused_fields))}"
             )
 
+        from src.application.services.channel_links import ensure_links_block
+
         safe_slots = defaultdict(str, **slots)
-        return template.format_map(safe_slots)
+        return ensure_links_block(template.format_map(safe_slots))
 
 
 def _apply_channel_profile(games: dict, defaults: dict) -> tuple[dict, dict]:

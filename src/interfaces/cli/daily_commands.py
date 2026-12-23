@@ -435,6 +435,18 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
     help="Em `preparar a gameplay gigante`: `combate` prioriza tiros e explosões (áudio impulsivo).",
 )
 @click.option(
+    "--agora",
+    "now_flag",
+    is_flag=True,
+    help="Em `publicar lote nas redes`: todos os Reels vencem na próxima passada do agendador.",
+)
+@click.option(
+    "--republicar",
+    "republish",
+    is_flag=True,
+    help="Em `publicar lote nas redes`: arquiva os registros anteriores dos mesmos Shorts e publica de novo.",
+)
+@click.option(
     "--quantidade",
     "quantity",
     type=click.IntRange(min=1, max=50),
@@ -527,6 +539,21 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
     is_flag=True,
     help="Em `preparar otimização do vídeo`: troca só o título (exige --title). Não baixa nem analisa o vídeo.",
 )
+@click.option(
+    "--so-links",
+    "so_links",
+    is_flag=True,
+    help="Em `preparar otimização do vídeo`: põe só o site e o Instagram na descrição (spec 021). Título, tags e capa ficam como estão.",
+)
+@click.option(
+    "--texto-proprio",
+    "texto_proprio",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help=(
+        "Em `preparar otimização do vídeo`: arquivo JSON com title, description e tags escritos e "
+        "revisados por uma pessoa. Não baixa nem analisa o vídeo; a capa atual é mantida."
+    ),
+)
 @click.option("--wait-seconds", default=120, type=click.IntRange(0, 900), show_default=True)
 def daily(
     order,
@@ -551,6 +578,8 @@ def daily(
     foco,
     partes,
     target_min,
+    now_flag,
+    republish,
     quantity,
     reset_map,
     live_id,
@@ -578,6 +607,8 @@ def daily(
     descricao,
     tipo_texto,
     so_titulo,
+    so_links,
+    texto_proprio,
     so_checar,
 ):
     """Execute uma ordem do proprietário, como `daily 'preparar a live'`.
@@ -614,6 +645,8 @@ def daily(
                 "Use --social-review com `publicar nas redes`, `publicar lote nas redes` "
                 "ou `medir redes`."
             )
+        if (now_flag or republish) and action != "social_backfill_publish":
+            raise DailySessionError("Use --agora e --republicar com `publicar lote nas redes`.")
         if quantity is not None and action not in {"social_backfill_prepare", "cover_prepare"}:
             raise DailySessionError(
                 "Use --quantidade somente com `preparar lote nas redes` ou `preparar capas`."
@@ -639,6 +672,18 @@ def daily(
             raise DailySessionError(
                 "Use --so-titulo somente com `preparar otimização do vídeo`."
             )
+        if so_links and (action != "optimize_prepare" or so_titulo or texto_proprio or live_title):
+            raise DailySessionError(
+                "Use --so-links só com `preparar otimização do vídeo`, sem --so-titulo, --title nem --texto-proprio."
+            )
+        if texto_proprio and action != "optimize_prepare":
+            raise DailySessionError(
+                "Use --texto-proprio somente com `preparar otimização do vídeo`."
+            )
+        if texto_proprio and (so_titulo or live_title):
+            raise DailySessionError(
+                "--texto-proprio já traz o título: não combine com --so-titulo nem --title."
+            )
         if action in {
             "social_publish",
             "social_inventory",
@@ -651,7 +696,14 @@ def daily(
 
             _emit(
                 asyncio.run(
-                    execute_social(action, store, _read_client, social_review, quantity)
+                    execute_social(
+                        action,
+                        store,
+                        _read_client,
+                        social_review,
+                        quantity,
+                        {"immediate": now_flag, "republish": republish},
+                    )
                 )
             )
             return
@@ -669,8 +721,8 @@ def daily(
             raise DailySessionError(
                 "Use --trecho com `live finalizada` ou `preparar os shorts`."
             )
-        if short_title and not segments and action != "short_text":
-            raise DailySessionError("Use --titulo-short junto com --trecho.")
+        if short_title and not segments and not gameplay_spec and action != "short_text":
+            raise DailySessionError("Use --titulo-short junto com --trecho ou --gameplay.")
         if reopen and action not in {"media", "gigante"}:
             raise DailySessionError("Use --reabrir somente com `preparar os shorts/cortes/gameplay`.")
         if (partes or target_min is not None) and action != "gigante":
@@ -729,7 +781,8 @@ def daily(
         if action == "optimize_prepare":
             result = _optimize_prepare(
                 store, channel, updates["video_id"], game, source, wait_seconds,
-                so_titulo=so_titulo, title=live_title,
+                so_titulo=so_titulo, title=live_title, texto_proprio=texto_proprio,
+                so_links=so_links,
             )
             _emit(result)
             return
@@ -880,6 +933,8 @@ def daily(
             if owner_cuts:
                 workflow.set_owner_cuts(selected, owner_cuts)
             if owner_gameplay:
+                if short_title:
+                    workflow.set_owner_short_title(selected, short_title)
                 workflow.set_owner_cuts(selected, owner_gameplay, key="owner_gameplay")
                 # A new montage never inherits the opening chosen for an earlier one.
                 workflow.set_owner_cuts(
@@ -1330,11 +1385,14 @@ def _optimize_prepare(
     *,
     so_titulo: bool = False,
     title: str | None = None,
+    texto_proprio: Path | None = None,
+    so_links: bool = False,
 ) -> dict:
     """`preparar otimização do vídeo`: package and cover from real content. No order, no write.
 
     Records the reviewed package (path and sha256) in `latest.json` for `aplicar otimização`.
     With `so_titulo` only the title changes: no download, no analysis, cover kept.
+    With `texto_proprio` the title, description and tags come from a reviewed JSON file.
     """
     from src.application.services import daily_media, daily_optimize
     from src.application.services.daily_vod import fetch_own_vod
@@ -1348,7 +1406,23 @@ def _optimize_prepare(
         raise DailySessionError("A conta conectada pertence a outro canal.")
     workdir = _optimize_workdir(store, video_id)
 
-    if so_titulo:
+    if texto_proprio:
+        try:
+            own_text = json.loads(Path(texto_proprio).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise DailySessionError(f"Não consegui ler o texto próprio: {exc}") from exc
+        if not isinstance(own_text, dict):
+            raise DailySessionError("O texto próprio deve ser um JSON com title, description e tags.")
+        prepared = daily_optimize.prepare_own_text(
+            video_id, channel_id=channel, client=client, workdir=workdir, text=own_text
+        )
+        art = {"status": "SKIPPED", "reasons": ["--texto-proprio: a capa atual é mantida"]}
+    elif so_links:
+        prepared = daily_optimize.prepare_links_only(
+            video_id, channel_id=channel, client=client, workdir=workdir
+        )
+        art = {"status": "SKIPPED", "reasons": ["--so-links: a capa atual é mantida"]}
+    elif so_titulo:
         prepared = daily_optimize.prepare_title_only(
             video_id, channel_id=channel, client=client, workdir=workdir, title=title or ""
         )

@@ -647,3 +647,73 @@ def test_limite_de_tempo_invalido_e_erro_claro(tmp_path, monkeypatch):
     )
     assert out.exit_code != 0
     assert "OPTIMIZE_ANALYSIS_TIMEOUT_S deve ser um número de segundos maior que zero" in out.output
+
+
+# --- `--texto-proprio` (título, descrição e tags escritos e revisados por uma pessoa) -------
+
+TEXTO_PROPRIO = {
+    "title": "A travessia da ponte que quase acabou mal | Arma Reforger PS5",
+    "description": "Cruzamos a ponte do norte sob fogo e quase tudo deu errado.\n\n#armareforger #ps5",
+    "tags": ["Arma Reforger", "arma reforger ps5", "travessia da ponte"],
+}
+
+
+def _own_text(tmp_path, client, text=None):
+    from src.application.services.daily_optimize import prepare_own_text
+
+    return prepare_own_text(
+        LIVE_ID, channel_id=CHANNEL, client=client, workdir=tmp_path / "work",
+        text=TEXTO_PROPRIO if text is None else text,
+    )
+
+
+def test_texto_proprio_monta_o_pacote_sem_escrever_no_video(tmp_path):
+    client = _title_client()
+    result = _own_text(tmp_path, client)
+    package = result["package"]
+    assert package["title"] == TEXTO_PROPRIO["title"]
+    from src.application.services.channel_links import ensure_links_block
+
+    assert package["description"] == ensure_links_block(TEXTO_PROPRIO["description"])
+    assert package["tags"] == TEXTO_PROPRIO["tags"]
+    assert package["report"]["scope"] == "texto_proprio"
+    assert package["report"]["before"]["title"] == "Existing live"
+    assert "thumbnail_path" not in package
+    assert Path(result["package_path"]).is_file()
+    assert not any(e[0] == "update_video_metadata" for e in client.events)
+
+
+@pytest.mark.parametrize(
+    "mudanca, motivo",
+    [
+        ({"tags": []}, "precisa de tags"),
+        ({"tags": ["a", "A"]}, "repetidas"),
+        ({"tags": [f"tag-longa-{n:02d}-" + "x" * 30 for n in range(15)]}, "500 caracteres"),
+        ({"description": ""}, "title e description"),
+        ({"title": "Partida de 20 minutos na ponte"}, "minutos"),
+    ],
+)
+def test_texto_proprio_recusa_texto_ruim(tmp_path, mudanca, motivo):
+    with pytest.raises(OptimizeError, match=motivo):
+        _own_text(tmp_path, _title_client(), text={**TEXTO_PROPRIO, **mudanca})
+
+
+def test_texto_proprio_passa_pelo_registro_e_muda_so_titulo_descricao_e_tags(tmp_path, monkeypatch):
+    client = _title_client()
+    result = _own_text(tmp_path, client)
+    before = dict(client.videos[LIVE_ID])
+    monkeypatch.setattr(
+        "src.application.services.daily_publication.PublicationGateway", RecordingGateway
+    )
+    service = DailyPublication(
+        store=DailySessionStore(tmp_path / "live_sessions", CHANNEL),
+        ledger=OrderLedger(tmp_path / "orders"), client_factory=lambda: client,
+    )
+    state = synthetic_state(result["package"])
+    order_id = service.register_optimization(state=state, package_path=result["package_path"])
+    applied = service.apply_optimization(order_id=order_id, state=state, video_id=LIVE_ID)
+
+    assert applied["status"] == "VERIFIED"
+    after = client.videos[LIVE_ID]
+    assert {k for k in after if after[k] != before.get(k)} == {"title", "description", "tags"}
+    assert not any(e[0] in {"set_thumbnail", "update_video_privacy", "schedule_video"} for e in client.events)

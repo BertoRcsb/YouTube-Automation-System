@@ -1500,7 +1500,7 @@ def prepare_daily_media(
         )
         title, description, tags = _metadata(game=game, moment=moment, research=research, kind=kind)
         owner_title = str(context.get("owner_short_title") or "").strip()
-        if kind == "shorts" and moment.get("moment_source") == "owner" and owner_title:
+        if kind in {"shorts", "gameplay"} and moment.get("moment_source") == "owner" and owner_title:
             # Owner order: a hook the owner wrote for the segment they chose is the observed
             # summary, so it goes through the same builder as any other Short. It wins over a
             # title built from the speech inside the segment (2026-12-10: the transcript line
