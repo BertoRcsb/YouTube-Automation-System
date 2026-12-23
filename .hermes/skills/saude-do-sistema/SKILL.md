@@ -42,3 +42,17 @@ description: Use para diagnosticar a saúde do sistema (IAs, relatório diário,
 - Depois da meia-noite, `live finalizada` pode pegar uma sessão antiga ainda em `LIVE_ACTIVE` (aconteceu com `2026-12-05-3`). Passe sempre `--session-id` e `--live-id` da live que acabou.
 - Descrição de Short automático que começa com "Combate observado no jogo" (rótulo do detector): use `ajustar texto do short <id> --titulo-short ... --descricao ...` antes de publicar.
 - Script solto fora da raiz com `load_dotenv()` não acha o `.env`; passe o caminho do `.env` do projeto.
+- Gemini com `503 UNAVAILABLE` ("high demand") é pico temporário do provedor, não chave ruim: a cadeia cai para claude-cli/codex-cli. Rode `diagnosticar ia` de novo mais tarde antes de mexer em algo.
+- Aviso de vencimento do ChatGPT Plus no diagnóstico: depois da data o `codex-cli` para (texto cai para claude-cli e gemini; capas voltam para a caixa do Gemini). Avise o dono antes, é renovação dele.
+- Gemini com status OK mas resposta muito lenta (~57 s em 2026-12-17) conta como OK; só vira problema se a cadeia depender dele (após o vencimento do Plus). Reavalie em outro horário.
+- Depois do vencimento do Plus (2026-12-17) o `codex-cli` sai com código 1 e `imagem codex` ainda aparece DISPONIVEL (só checa o binário); não conte com ele para capas até a renovação.
+- `CHAVE_TRUNCADA` (anthropic_api_key com 23 caracteres) não trava nada enquanto o `claude-cli` está OK; regravar com `secrets set anthropic_api_key` só importa se o claude-cli falhar.
+- Gemini a 66 s em 2026-12-19 (30 s em 12-18) com o codex-cli fora: tendência de piora; avise o dono se persistir, é o único reserva do texto.
+- `experimentos` com "sem views no período depois; continua aberto" ou "amostra abaixo do mínimo" é espera (fecha por prazo em `fecha_sem_amostra_em`), não defeito.
+- Com codex-cli fora, a cadeia de texto fica com 2 provedores (claude-cli e gemini): se um cair, a live não prepara. Rode `diagnosticar ia` antes de `preparar a live`.
+- `medir`/`experimentos` com HttpError 403 "YouTube Analytics API has not been used in project N": é a Analytics API (diferente da Reporting API) desligada no projeto; o dono ativa em `https://console.developers.google.com/apis/api/youtubeanalytics.googleapis.com/overview?project=N` e roda `medir o canal`.
+- Se o número do projeto Google nas mensagens de 403 muda de um dia para o outro, o JSON de cliente OAuth foi trocado: ative as APIs no projeto citado na mensagem mais recente.
+- Com codex-cli com código 1 e gemini com 503 no mesmo diagnóstico (2026-12-21), só o claude-cli responde: não é crítico, mas rode `diagnosticar ia` de novo antes de `preparar a live`.
+- O número do projeto Google ficou igual entre 12-20 e 12-21: as APIs Analytics e Reporting continuam pendentes de ativação pelo dono, não é regressão nova.
+- Gemini voltou a 8 s em 2026-12-22 depois de 503 (12-21) e 66 s (12-19): a lentidão era pico do provedor; não troque modelo por uma medição ruim, compare 2-3 dias.
+- `medir` com `janelas_devidas` subindo a cada dia (17 em 12-22, 22 em 12-23) e 0 gravadas: backlog acumulando por causa da Analytics API desligada; depois de ativá-la, um único `medir o canal` pode precisar de mais de uma rodada para zerar.

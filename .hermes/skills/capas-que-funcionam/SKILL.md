@@ -30,3 +30,9 @@ Base: 3.812 vídeos de 80 canais; outlier = views ≥ 2× a mediana do próprio 
 - No Arma, brilho e contraste médios de outliers e típicos são quase iguais (85,6 × 87,1); o que separa é um sujeito claro e 1 a 3 palavras grandes, não a cor.
 - No GT7, outliers têm menos texto no topo (0,06 × 0,13) e menos saturação (77,9 × 91,1): carro de trás, de dia, sem letreiro.
 - Capas repetidas (mesmo soldado e mesmo letreiro em 8 de 16 das nossas) não se diferenciam entre si; varie cena, luz e palavra, sem mexer no GPNVG-18.
+- Nas nossas 16 capas, 10 repetem o soldado de pôr do sol (FRONTEIRA/TEXAS) e todas têm logos e quase todas selo; as de neve com "QUANTO TEMPO VOCÊ AGUENTA?" também são parecidas entre si. Brilho 65 × 84 e contraste 63 × 74 dos outliers de Arma.
+- Nos outliers de Arma, o letreiro é de 1 a 3 palavras em letra limpa branca ou amarela (LONE SNIPER, AMAZÔNIA, REALISMO EXTREMO) e não há selo nem barra de marca; nas nossas, há 2 a 4 palavras com subtítulo, selo e barra.
+- Número de série grande (#1, #2), círculo e seta vermelhos aparecem nos outliers de PS5 BR, mas só por causa de GTA 6; não copie para Arma ou GT7.
+- No GT7, 10 de 16 capas de outliers são carro visto de trás ou em 3/4, de dia, em cena real e sem letreiro; 3 têm seta laranja apontando o carro e só as de evento oficial levam texto.
+- Nos outliers de Arma, 12 de 16 capas têm 1 a 3 palavras e o texto no topo pesa mais que nos típicos (0,091 × 0,056); nenhuma tem selo de CORTE ou AO VIVO.
+- Nossas capas novas já têm 1 palavra, céu claro e sem selo, mas ficaram em 1,0× a 2,1×, abaixo das de pôr do sol com AO VIVO (até 5,0×); com 106 views no topo isso é sinal fraco, então teste uma troca por vez.
