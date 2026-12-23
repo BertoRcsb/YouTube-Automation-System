@@ -31,6 +31,26 @@ NATIVE_METRICS = {
 }
 
 
+MAX_REEL_VIDEO_BPS = 10_000_000
+
+
+def _publish_error_detail(exc: BaseException) -> str:
+    """Short, secret-free reason a destination refused a post (kept on the rejected item).
+
+    The destination message is the exception text; when it came from an HTTP failure,
+    the status code and the start of the response body (Meta's error code and message)
+    are added. Tokens travel in the request body or headers, never in this text.
+    """
+    detail = str(exc)[:200]
+    cause = exc.__cause__
+    response = getattr(cause, "response", None)
+    if response is not None:
+        detail += f" | HTTP {response.status_code}: {response.text[:300]}"
+    elif cause is not None:
+        detail += f" | {type(cause).__name__}: {str(cause)[:200]}"
+    return detail
+
+
 def _media(source, output, variant):
     probe = json.loads(
         subprocess.check_output(
@@ -60,11 +80,15 @@ def _media(source, output, variant):
         and 0 <= cover < (end - start) * 1000
     ):
         raise ValueError("Intervalo ou quadro de capa fora dos limites.")
+    # A file above ~10 Mbps (e.g. 60 fps at crf 17) made Meta answer "ProcessingFailedError",
+    # so it is re-encoded under a cap instead of being sent as it is.
+    light = int(video.get("bit_rate") or probe["format"].get("bit_rate") or 0) <= MAX_REEL_VIDEO_BPS
     if (
         start == 0
         and end == duration
         and video["codec_name"] == "h264"
         and audio["codec_name"] == "aac"
+        and light
     ):
         return Path(source), end - start
     subprocess.run(
@@ -88,6 +112,10 @@ def _media(source, output, variant):
             "libx264",
             "-crf",
             "17",
+            "-maxrate",
+            "8M",
+            "-bufsize",
+            "16M",
             "-pix_fmt",
             "yuv420p",
             "-c:a",
@@ -124,13 +152,16 @@ def _slots(now, remote, count, preferred=None, network="instagram"):
     return result
 
 
-def _backfill_slots(now, queue, count, times):
+def _backfill_slots(now, queue, count, times, immediate=False):
     """Free ``times`` (HH:MM, Brasília) from today on, earliest first, ``count`` at most.
 
     Unlike ``_slots`` there is no one-per-day or weekly cap: the owner fixes how many
     Reels a day the batch publishes. A slot already occupied by another post of the
     network, in the past or less than 15 minutes ahead is skipped.
     """
+    if immediate:
+        # Owner's "agora": every item is due at the next scheduler pass.
+        return [(now + timedelta(minutes=1)).isoformat()] * count
     local = now.astimezone(SAO_PAULO)
     busy = {
         instant(post["dueAt"]).replace(second=0, microsecond=0)
@@ -246,10 +277,12 @@ class SocialPublication:
             item["remote_id"] = self.publisher.publish(item, item.get("url"))
         except TikTokAuditRequiredError:
             item["status"] = "BLOCKED_TIKTOK_AUDIT"
-        except SocialPublishError:
+        except SocialPublishError as exc:
             item["status"] = "REJECTED"
+            item["last_error"] = _publish_error_detail(exc)
         else:
             item["status"] = "SUBMITTED"
+            item.pop("last_error", None)
         self._save(state)
 
     def _sync(self, item, state, native):
@@ -402,6 +435,30 @@ class SocialPublication:
                 "errors": errors,
             }
 
+    def _supersede(self, state, video_ids, networks):
+        """Archive earlier items of these Shorts so they can be republished (spec 010).
+
+        The earlier posts stay on the profile (the API cannot delete media); only the
+        local record moves to ``archived`` as ``SUPERSEDED``. A send in progress blocks it.
+        """
+        archived = state.setdefault("archived", [])
+        for key, item in list(state["items"].items()):
+            if item["video_id"] not in video_ids or item["network"] not in networks:
+                continue
+            if item["status"] in {"UNCERTAIN", "SUBMITTED"}:
+                raise ValueError(
+                    f"{item['video_id']}: há um envio em andamento; aguarde antes de republicar."
+                )
+            archived.append(
+                {
+                    **item,
+                    "previous_status": item["status"],
+                    "status": "SUPERSEDED",
+                    "superseded_at": self.now.isoformat(),
+                }
+            )
+            del state["items"][key]
+
     def _prepare(self, inventory, review, state, remote, backfill=None):
         """Authorize a batch. ``backfill`` (spec 010) is the policy of the Instagram batch:
         fixed daily times, no weekly cap, a duration limit without a delivery bucket."""
@@ -410,9 +467,14 @@ class SocialPublication:
             if "instagram" not in self.accounts:
                 raise ValueError("O lote de Reels exige o perfil do Instagram configurado.")
             targets = ("instagram",)
+        if backfill and backfill.get("republish"):
+            self._supersede(state, {row["video_id"] for row in review["items"]}, targets)
         verified = {}
         for item in state["items"].values():
             if item["status"] == "PUBLISHED":
+                verified.setdefault(item["video_id"], set()).add(item["network"])
+        for item in state.get("archived", []):
+            if item.get("previous_status") == "PUBLISHED":
                 verified.setdefault(item["video_id"], set()).add(item["network"])
         pilot = not any(done == set(targets) for done in verified.values())
         if pilot and any(item["status"] != "EXPIRED" for item in state["items"].values()):
@@ -452,7 +514,9 @@ class SocialPublication:
                 and instant(item["due_at"]) > self.now
             )
             if backfill:
-                slots[network] = _backfill_slots(self.now, queue, limit, backfill["times"])
+                slots[network] = _backfill_slots(
+                    self.now, queue, limit, backfill["times"], backfill.get("immediate", False)
+                )
                 continue
             timing = review.get("timing", {}).get(network)
             preferred = None
@@ -484,10 +548,13 @@ class SocialPublication:
                     or sum(word.startswith("#") for word in caption.split()) > 5
                 ):
                     raise ValueError("Legenda inválida para a rede.")
-                if backfill and self.delivery is None and network == "instagram":
-                    span = float(variant.get("end_seconds", source.get("duration") or 0)) - float(
-                        variant.get("start_seconds", 0)
-                    )
+                if (
+                    backfill
+                    and self.delivery is None
+                    and network == "instagram"
+                    and "end_seconds" in variant
+                ):
+                    span = float(variant["end_seconds"]) - float(variant.get("start_seconds", 0))
                     if span > backfill["instagram_max_seconds"]:
                         raise ValueError(
                             f"{video_id}: o Reel tem {span:.0f} s e o envio direto aceita até "
@@ -524,7 +591,9 @@ class SocialPublication:
                     "source_sha256": source["asset_sha256"],
                     "duration": duration,
                     "timing_evidence": (
-                        f"Ordem do dono: lote com horários fixos {', '.join(backfill['times'])} "
+                        "Ordem do dono: republicar agora com a capa embutida."
+                        if backfill and backfill.get("immediate")
+                        else f"Ordem do dono: lote com horários fixos {', '.join(backfill['times'])} "
                         "(America/Sao_Paulo)."
                         if backfill
                         else review.get("timing", {}).get(network, {}).get("evidence")

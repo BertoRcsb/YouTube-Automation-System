@@ -86,7 +86,9 @@ async def _prepare_backfill(store, youtube, analytics, quantity):
     }
 
 
-async def execute_social(action, store, read_youtube, review_path=None, quantity=None):
+async def execute_social(
+    action, store, read_youtube, review_path=None, quantity=None, options=None
+):
     if action == "social_backfill_cancel":
         # Local only: archives scheduled batch items that were not sent yet.
         return social_publication.cancel_backfill(store.root.parent)
@@ -175,12 +177,11 @@ async def execute_social(action, store, read_youtube, review_path=None, quantity
     if action == "social_backfill_publish":
         if not review_path:
             raise RuntimeError("Informe a revisão do lote com --social-review <arquivo>.")
+        document = read_json(review_path)
+        policy = {**social_backfill_policy(), **(options or {})}
+        policy["max_items"] = max(policy["max_items"], len(document.get("items", [])))
         return await asyncio.to_thread(
-            workflow.run,
-            sources,
-            read_json(review_path),
-            publish=True,
-            backfill=social_backfill_policy(),
+            workflow.run, sources, document, publish=True, backfill=policy
         )
     document = read_json(review_path) if review_path else _automatic_review(sources)
     return await asyncio.to_thread(

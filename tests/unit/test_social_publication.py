@@ -190,7 +190,7 @@ def test_conversational_cli_uses_social_path(monkeypatch, tmp_path):
     path = tmp_path / "review.json"
     path.write_text("{}")
 
-    async def execute(action, _store, _reader, review, quantity=None):
+    async def execute(action, _store, _reader, review, quantity=None, options=None):
         assert (action, review) == ("social_publish", path)
         return {"status": "SCHEDULED"}
 
@@ -235,3 +235,18 @@ def test_instagram_reel_uses_the_private_signed_url():
             )
             == "container:container-id"
         )
+
+
+def test_rejected_item_keeps_the_destination_error():
+    from src.infrastructure.social.direct import SocialPublishError
+
+    plain = SocialPublishError("A API da rede social recusou a solicitação (código 36003): vídeo longo demais")
+    assert "36003" in social_publication._publish_error_detail(plain)
+
+    response = SimpleNamespace(status_code=400, text='{"error":{"message":"Upload falhou","code":2207026}}')
+    chained = SocialPublishError("Falha na comunicação com a API da rede social.")
+    cause = RuntimeError("falha de rede")
+    cause.response = response
+    chained.__cause__ = cause
+    detail = social_publication._publish_error_detail(chained)
+    assert "HTTP 400" in detail and "2207026" in detail

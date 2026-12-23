@@ -14,5 +14,16 @@ Data: 2026-12-08 · Estado: **código pronto e testado; 14 Shorts baixados e rev
 - Áudio dos clipes não foi ouvido (só quadros). Alguns clipes têm cartões do YouTube queimados ("LIVE COMPLETA NO CANAL TODO DIA AS 21H", "INSCREVA-SE NO CANAL"); os cortes tiram os do fim de 3 clipes.
 - Commit só com "pode commitar".
 
+## Atualização 2026-12-11 — lote e capas
+- 14 Reels agendados (08/12 19h a 15/12 12h); 6 publicados até 10/12 22h51 (links no `state.json`). O laço `scripts/social_loop.sh` morre se o WSL reiniciar (aconteceu em 09/12 01h24; religado em 10/12 22h42). Ordem nova `cancelar lote nas redes` (arquiva itens não enviados; testada).
+- Capas dos 14 Reels: `storage/social_shorts/capas/<video_id>.png` (1080x1920). Imagens base geradas pelo Codex CLI logado no ChatGPT do dono (`codex exec` com a skill imagegen; ~2 min cada; `base/`), título e linha "ARMA REFORGER · PS5" compostos por `PIL` (script no scratchpad da sessão, fonte Ubuntu Condensed Bold com desgaste). Uma capa (t3Sbmz5s4J0) veio do Canva (outro tipo de fonte). Sem logos oficiais PS5/ARMA (arquivos ausentes em `assets/branding`). O filtro do ChatGPT bloqueou o prompt de "inimigos agrupados" (violência); reescrito como observação tática.
+- Capa só pode ser aplicada pelo app do Instagram ("Editar capa"); a API exige URL pública (sem bucket).
+
+## Atualização 2026-12-11 01h50 — republicação com capa embutida
+- Ordem do dono: republicar os 15 agora com a capa como 1º quadro do vídeo (`backfill/final/<id>.mp4`, 2 quadros de capa + clipe; Ma523p/msXcYw cortados em 38,9 s). Código novo: `--republicar` (arquiva registros anteriores como `SUPERSEDED`, mantém evidência de "primeira publicação feita") e `--agora` (todos vencem na próxima passada). Estado anterior guardado no scratchpad (`state-before-republish.json`).
+- Resultado: os 15 `PUBLISHED` (links no `state.json`). 3 itens exigiram reconciliação manual: `GGw7KYozOEg` (contêiner já `PUBLISHED` na Meta; o código não trata `status_code=PUBLISHED` do contêiner → ficou `SUBMITTED`; apontei `remote_id=media:18095594225239314`), `cqpOzx4Qa3Y` e `msXcYwXTFzs` (REJECTED sem causa registrada; nova tentativa manual criou o contêiner e o laço concluiu).
+- Duplicatas no perfil (API não apaga mídia): 6 Reels antigos sem capa, a apagar pelo app: Dgq8N7vOcI9, DgtNfMeNIos, DgykzcJMvfM, Dgyk3b5PqA9, Dgyk75tBuHr, DgylAaXOjSG.
+- Pendências técnicas: tratar contêiner `PUBLISHED` em `direct._read_instagram`; guardar a mensagem de erro quando um item vira `REJECTED`; o laço leva >5 min por passada com muitos itens; rodar a suíte completa depois das últimas mudanças (só os testes sociais foram rodados).
+
 ## Prompt de retomada
 "Leia CLAUDE.md, origins.md e specs/010-reels-lote-shorts/handoff.md. O código do lote está pronto; siga o Pendente. Nenhuma escrita remota sem a ordem exata do dono."
