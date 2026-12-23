@@ -6,3 +6,8 @@ Só envia itens já agendados (revisão vazia); não agenda Reel novo e não cha
 Pronto quando: timer ativo e o comando rodando no ambiente do systemd.
 Limite: só com o computador ligado e o WSL aberto; atrasados saem quando voltar.
 Desligar: `systemctl --user disable --now reels-agendados.timer`.
+
+## Nova tentativa (2026-12-23)
+
+Envio do Instagram interrompido ou recusado é tentado de novo sozinho: até 3 tentativas em 6 horas, só para itens
+liberados depois desta regra (`released_at`). `UNCERTAIN` e TikTok nunca são repetidos sem ordem.
