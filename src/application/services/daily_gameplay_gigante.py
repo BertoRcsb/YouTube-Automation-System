@@ -45,9 +45,10 @@ SEGMENT_MIN = 20.0
 SEGMENT_MAX = 240.0
 MERGE_GAP = 5.0
 UNIT_MAX_SEGMENTS = 10
-RENDERER = "daily-gigante-v1"
+RENDERER = "daily-gigante-v2-no-upscale"
 COMMAND = "preparar a gameplay gigante"
-MIN_SOURCE_HEIGHT = 720
+MIN_SOURCE_HEIGHT = 1080
+MIN_SOURCE_WIDTH = 1920
 _GROUP_GAP = 15.0
 _PAD = 8.0
 _COMBAT = {"COMBAT", "DEATH", "EXPLOSION"}
@@ -425,9 +426,10 @@ def _concat(units: list[Path], staging: Path) -> None:
                        "-c", "copy", "-movflags", "+faststart", str(staging)]
         else:
             probes = [FFProbeWrapper.probe_video(str(path)) for path in units]
-            best = max(probes, key=lambda p: (p.width * p.height, p.fps))
-            width, height = best.width - best.width % 2, best.height - best.height % 2
-            fps = max(p.fps for p in probes)
+            width = min(p.width for p in probes)
+            height = min(p.height for p in probes)
+            width, height = width - width % 2, height - height % 2
+            fps = min(p.fps for p in probes)
             filters, joined = [], ""
             for i in range(len(units)):
                 filters.append(
@@ -729,6 +731,11 @@ def _acquire_source(
 
     state = store.load(session_id)
     live_id = state.get("live_id")
+    # A stable hash and ffprobe describe the file, not the original capture.
+    # The Berto profile requires a native-source attestation. This legacy route
+    # does not ingest one yet; never mark such sources publish-ready by inference.
+    if store.channel_id == "UC6nfEaEIdeBvJzt_jTfE0Dw":
+        return None, "prova de resolucao nativa ainda indisponivel nesta rota; nao renderizar"
     try:
         source = _local_source(store, session_id, state)
     except Exception as exc:  # noqa: BLE001 - a part must never block the others
@@ -753,9 +760,11 @@ def _acquire_source(
             return None, f"VOD baixado ilegível ({type(exc).__name__})"
         if source is None:
             return None, "VOD baixado não pôde ser validado"
-    if min(source.get("width", 0), source.get("height", 0)) < MIN_SOURCE_HEIGHT:
+    if (source.get("width", 0) < MIN_SOURCE_WIDTH
+            or source.get("height", 0) < MIN_SOURCE_HEIGHT
+            or source.get("width", 0) <= source.get("height", 0)):
         return None, f"fonte abaixo de {MIN_SOURCE_HEIGHT}p"
-    if not source.get("has_audio", True):
+    if not source.get("has_audio", False):
         return None, "fonte sem áudio"
     return {**source, "session_id": session_id, "live_id": live_id}, None
 
@@ -807,12 +816,23 @@ def prepare_gameplay_gigante(
     scorer: Callable[..., list[dict[str, Any]]] | None = None,
     renderer: Callable[..., dict[str, Any]] | None = None,
     focus: str = "intensidade",
+    weekly_mode: str = "single",
+    minimum_reviewed_seconds: float | None = None,
+    quality_minimum_reason: str | None = None,
 ) -> dict:
     """Prepare the local `gameplay` candidate of a compilation session. No remote effect.
 
     ``target_seconds``, ``min_seconds`` and ``max_seconds`` exist so tests can use short
     synthetic media; the CLI only passes ``target_minutes`` (20 to 75).
     """
+    from src.application.services.weekly_compilation_runtime import BERTO_CHANNEL, execute_weekly
+
+    if store.channel_id == BERTO_CHANNEL:
+        if reopen:
+            raise DailySessionError("Compilado semanal reservado não pode ser reaberto como novo vídeo.")
+        return execute_weekly(store, part_ids, target_minutes=target_minutes, weekly_mode=weekly_mode,
+                              minimum_reviewed_seconds=minimum_reviewed_seconds,
+                              quality_minimum_reason=quality_minimum_reason, renderer=renderer)
     ids = list(dict.fromkeys(part_ids))
     if not ids or len(ids) != len(list(part_ids)):
         raise DailySessionError("Informe ao menos uma sessão, sem repetir, em --partes.")
@@ -905,6 +925,11 @@ def prepare_gameplay_gigante(
         rendered = renderer(selection.segments, directory / "media" / "gigante",
                             min_seconds=min_seconds, max_seconds=max_seconds)
         probe = rendered["probe"]
+        if (probe.get("width", 0) < MIN_SOURCE_WIDTH
+                or probe.get("height", 0) < MIN_SOURCE_HEIGHT
+                or probe.get("width", 0) <= probe.get("height", 0)
+                or not probe.get("has_audio", False)):
+            raise DailySessionError("Compilacao final abaixo da qualidade exigida ou sem audio.")
         timeline = build_timeline(selection.segments)
         part_numbers = {src["session_id"]: src["part_number"] for src in entries}
         chapters = build_chapters(timeline, part_numbers)
@@ -996,3 +1021,109 @@ def prepare_gameplay_gigante(
             selecao=summary, partes_pendentes=pending, capa=result["capa"], avisos=warnings,
             reaproveitado=rendered["final_reused"] or rendered["reused_units"] > 0,
         )
+
+
+def _prepare_verified_weekly_window(store, manifest, actuals, *, renderer=None) -> dict:
+    """Called only under the weekly reservation lock with exact reviewed source cuts."""
+    from src.application.services.weekly_compilation_runtime import _actual_media, _sha
+
+    renderer = renderer or render_multi_source
+    manifest_sha = manifest["manifest_sha256"]
+    # Stable separate namespace; never reuse or modify legacy/approved compilations.
+    compilation_id = f"compilacao-{manifest['week_start']}-{manifest_sha[:16]}"
+    directory = store.directory(compilation_id)
+    entries, segments = [], []
+    for number, source in enumerate(manifest["sources"], 1):
+        sid = source["session_id"]
+        actual = actuals[sid]
+        entries.append({"part_number": number, "session_id": sid, "live_id": source["live_id"],
+                        "source_sha256": source["source_sha256"]})
+        for row in source["segments"]:
+            segments.append({**row, "part": number - 1, "part_number": number, "session_id": sid,
+                             "source_path": actual["path"], "source_sha256": source["source_sha256"],
+                             "score": 1.0})
+    duration = sum(row["end"] - row["start"] for row in segments)
+    first = store.load(entries[0]["session_id"])
+    with store.lock(compilation_id):
+        if (directory / "daily.json").exists():
+            state = store.load(compilation_id)
+            if (state.get("compilation") or {}).get("weekly_manifest") != manifest:
+                raise DailySessionError("Existing weekly compilation does not match reserved manifest.")
+            if state["candidates"]:
+                key = state["compilation"].get("candidate_id")
+                item = state["candidates"].get(key)
+                if not item:
+                    raise DailySessionError("Existing compilation requires manual audit.")
+                # Never rerender a previously prepared version if the bytes differ.
+                if not Path(item["video_path"]).is_file() or _sha(Path(item["video_path"])) != item["video_sha256"]:
+                    raise DailySessionError("Previously prepared compilation changed; manual audit required.")
+                return _reply(compilation_id, "READY_FOR_REVIEW", candidate_id=key, reused=True)
+        else:
+            state = {"version": 2, "phase": "IDLE", "session_id": compilation_id,
+                     "channel_id": store.channel_id, "date": first["date"],
+                     "created_at": datetime.now(UTC).isoformat(),
+                     "ended_at": first["ended_at"], "live_id": first["live_id"],
+                     "context": dict(first.get("context") or {}), "candidates": {}, "formats": {},
+                     "sources": [], "references": [],
+                     "compilation": {"kind": "weekly", "weekly_manifest": manifest}}
+            store.save(state)
+        if state["phase"] == "IDLE":
+            store.record(state, COMMAND, "LIVE_FINISHED")
+        if state["phase"] == "LIVE_FINISHED":
+            store.record(state, COMMAND, "POST_PROCESSING", inputs={"manifest_sha256": manifest_sha})
+        if state["phase"] != "POST_PROCESSING":
+            raise DailySessionError("Weekly compilation in unexpected state.")
+        rendered = renderer(segments, directory / "media" / "gigante",
+                            min_seconds=max(0.001, duration - 3.0), max_seconds=duration + 3.0)
+        video = Path(rendered["path"]).resolve(strict=True)
+        if not video.is_relative_to(directory.resolve()):
+            raise DailySessionError("Rendered output outside weekly compilation directory.")
+        actual = _actual_media(video)
+        probe = {**rendered["probe"], **{k: actual[k] for k in
+                                        ("width", "height", "duration_seconds", "fps", "has_audio")}}
+        if (actual["sha256"] != rendered["sha256"]
+                or abs(actual["duration_seconds"] - duration) > 3.0
+                or actual["width"] > min(v["width"] for v in actuals.values())
+                or actual["height"] > min(v["height"] for v in actuals.values())
+                or actual["fps"] > min(v["fps"] for v in actuals.values())
+                or any(_sha(Path(v["path"])) != v["sha256"] for v in actuals.values())):
+            raise DailySessionError("Weekly master or source integrity/quality check failed.")
+        timeline = build_timeline(segments)
+        chapters = build_chapters(timeline, {e["session_id"]: e["part_number"] for e in entries})
+        chapter_summary = _write_chapters(video.with_suffix(".chapters.txt"), chapters, actual["sha256"],
+                                          actual["duration_seconds"], [e["source_sha256"] for e in entries])
+        context = state["context"]
+        title, description, tags = build_gigante_metadata(
+            game=str(context.get("game") or "Arma Reforger"), platform=str(context.get("platform") or ""),
+            map_name=None, lives=entries, chapters=chapters, duration_seconds=actual["duration_seconds"],
+        )
+        title = title.replace("da live", "da semana")
+        description = description.replace("partes da live", "lives da semana").replace(
+            "Os trechos foram escolhidos por análise automática da movimentação de cena e do áudio "
+            "das gravações do próprio canal, buscando deixar de fora menus e tempo parado.",
+            "Trechos revisados de gravações próprias do canal, selecionados pela qualidade editorial.")
+        description = _utf8(description, 5000)
+        key = manifest_sha[:20]
+        evidence = {"weekly_manifest": manifest, "sources": entries, "edit_timeline": timeline,
+                    "metadata_basis": "reviewed exact source segments and confirmed session context",
+                    "native_source_receipts": {s["session_id"]: s["source_sha256"] for s in entries}}
+        qc = {"passed": True, "ffprobe": probe, "local_only": True, "published": False,
+              "upscaled": False, "full_decode_verified": True}
+        item = {"candidate_id": key, "kind": "gameplay", "live_id": first["live_id"],
+                "source_path": actuals[entries[0]["session_id"]]["path"],
+                "source_sha256": entries[0]["source_sha256"], "video_path": str(video),
+                "video_sha256": actual["sha256"], "title": _utf8(title, 100),
+                "description": description, "tags": tags, "chapters": chapter_summary,
+                "moment_source": "weekly", "studio": [], "start_seconds": 0.0,
+                "end_seconds": actual["duration_seconds"], "evidence": evidence, "qc": qc,
+                "report": {"status": "READY_FOR_REVIEW", "evidence": evidence, "quality": qc}}
+        state["candidates"][key] = item
+        state["sources"] = [v["path"] for v in actuals.values()]
+        state["formats"]["gameplay"] = "READY_FOR_REVIEW"
+        state["compilation"]["candidate_id"] = key
+        store.record(state, COMMAND, "POST_PROCESSING", result={"candidate_id": key, "weekly": True})
+        return _reply(compilation_id, "READY_FOR_REVIEW", candidate_id=key, reused=False,
+                      candidate={"candidate_id": key, "kind": "gameplay", "title": item["title"],
+                                 "video_path": str(video), "chapters": chapter_summary,
+                                 "duracao_segundos": actual["duration_seconds"]},
+                      capa="AUSENTE", avisos=["Revisar master completo e anexar capa específica antes de upload."])

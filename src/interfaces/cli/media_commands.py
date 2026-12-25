@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
+from pathlib import Path
 from dataclasses import asdict
 
 import click
@@ -50,5 +53,43 @@ def render_short_command(
     click.echo(json.dumps(asdict(result), indent=2, default=str))
 
 
+
+@media_group.command(name="render-plan")
+@click.argument("job", type=click.Path(exists=True, dir_okay=False))
+@click.option("--background", is_flag=True)
+def render_plan_command(job: str, background: bool) -> None:
+    """Render an ordered local edit plan from a JSON file."""
+    from src.infrastructure.video.render import RenderOptions, render_edit_plan
+    job_path = Path(job).resolve()
+    try:
+        data = json.loads(job_path.read_text())
+        options = RenderOptions(**data.get("options", {}))
+        work = Path(data["work_dir"]).resolve()
+        if background:
+            work.mkdir(parents=True, exist_ok=True)
+            with (work / "background.log").open("ab") as log:
+                subprocess.Popen(
+                    [sys.executable, "-m", "src.interfaces.cli.media_commands", "render-plan", str(job_path)],
+                    stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+                )
+            click.echo(str(work))
+        else:
+            click.echo(render_edit_plan(data["source"], data["output"], data["segments"], data["work_dir"], options=options))
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@media_group.command(name="render-status")
+@click.argument("work_dir", type=click.Path(file_okay=False))
+def render_status_command(work_dir: str) -> None:
+    """Inspect the durable local render state."""
+    from src.infrastructure.video.render import render_status
+    click.echo(json.dumps(render_status(work_dir), indent=2))
+
+
 def register(cli: click.Group) -> None:
     cli.add_command(media_group)
+
+
+if __name__ == "__main__":
+    media_group()

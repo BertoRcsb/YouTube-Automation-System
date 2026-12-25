@@ -983,6 +983,38 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         "e ative o sino para saber quando a próxima live começar."
     )
 
+    # Spec 033: neighboring-game market affinity is not content relevance.
+    # Match whole terms, not substrings (e.g. "squad" as an unrelated title).
+    strict_live = (
+        (context.get("channel_id") or research.get("channel_id")) == "UC6nfEaEIdeBvJzt_jTfE0Dw"
+        and game.casefold() == "arma reforger"
+    )
+    confirmed_mode = set(re.findall(r"[a-z0-9]+", mode.casefold()))
+    confirmed_platform = platform.casefold()
+    confirmed_crossplay = bool(re.search(r"\bcrossplay\b", server.casefold()))
+    tag_rejections = {}
+
+    def acceptable(term: str) -> bool:
+        if not strict_live:
+            return True
+        folded = term.casefold().lstrip("#")
+        tokens = set(re.findall(r"[^\W_]+", folded))
+        compact = re.sub(r"[^\w]", "", folded)
+        if re.search(r"\barma\s*[34]\b", folded) or compact in {"arma3", "arma4", "squad"}:
+            reason = "UNRELATED_GAME"
+        elif ("pvp" in tokens or "pvp" in compact) and "pvp" not in confirmed_mode and "pvpve" not in confirmed_mode:
+            reason = "UNCONFIRMED_MODE"
+        elif (tokens & {"pc", "xbox"} or "xbox" in compact) and not confirmed_crossplay and not (
+            tokens & set(confirmed_platform.split())
+        ):
+            reason = "UNCONFIRMED_PLATFORM"
+        elif ("ps5" in compact or "playstation" in compact) and confirmed_platform not in {"ps5", "playstation 5"}:
+            reason = "UNCONFIRMED_PLATFORM"
+        else:
+            return True
+        tag_rejections[term.casefold()] = reason
+        return False
+
     # Collect hashtags
     context_tokens = set(
         re.findall(
@@ -1013,7 +1045,7 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     market_hashtags = (
         raw.lower()
         for raw in profile.get("hashtags_market", [])
-        if isinstance(raw, str) and raw.startswith("#")
+        if isinstance(raw, str) and raw.startswith("#") and acceptable(raw)
     )
     hashtags = list(dict.fromkeys([*selected_hashtags, *market_hashtags]))
 
@@ -1046,7 +1078,7 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
             curated.insert(0, f"{display_game} {map_name}".strip())
         for term in curated:
             key = term.casefold()
-            if not term or key in seen_terms:
+            if not term or key in seen_terms or not acceptable(term):
                 continue
             if len(", ".join([*search_terms, term])) > 300:
                 break
@@ -1062,6 +1094,23 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         slots = {"payoff": opening_call, "context": context_slot, "cta": "", "hashtags": ""}
         if "{keywords}" in live_template:
             slots["keywords"] = seo_paragraph
+        # Channel conventions do not establish the current server's capabilities.
+        # Crossplay is an audience fact, never a claim that the footage is PC/Xbox.
+        crossplay_slots = {
+            "live_server_clause": f"no servidor {server}" if server else "em uma sessão online",
+            "crossplay_heading": (
+                "PS5, CROSSPLAY E COMUNIDADE BRASILEIRA"
+                if confirmed_crossplay else "PS5 E COMUNIDADE BRASILEIRA"
+            ),
+            "crossplay_detail": (
+                "O servidor tem crossplay ativo entre PlayStation, Xbox e PC. "
+                if confirmed_crossplay else ""
+            ),
+            "crossplay_faq_suffix": ", e o servidor tem crossplay" if confirmed_crossplay else "",
+        }
+        for name, value in crossplay_slots.items():
+            if "{" + name + "}" in live_template:
+                slots[name] = value
         try:
             rendered = templates.render_description(
                 {**profile, "description_template": live_template}, **slots
@@ -1083,7 +1132,7 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         for raw in ([f"{display_game} {map_name}".strip()] if map_name else []) + [
             _clean_text(t) for t in profile.get("tags_core", []) or []
         ]:
-            if raw and raw.casefold() not in {t.casefold() for t in editorial_terms}:
+            if raw and acceptable(raw) and raw.casefold() not in {t.casefold() for t in editorial_terms}:
                 if len(", ".join([*editorial_terms, raw])) > 300:
                     break
                 editorial_terms.append(raw)
@@ -1120,7 +1169,7 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
             continue
         term = _clean_text(entry.get("keyword"))
         tokens = set(re.findall(r"[a-zà-ÿ0-9]+", term.casefold()))
-        if not term or not tokens or not tokens.issubset(relevance_tokens):
+        if not term or not acceptable(term) or not tokens or not tokens.issubset(relevance_tokens):
             continue
         overlap = len(tokens.intersection(relevance_tokens))
         try:
@@ -1137,7 +1186,7 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
             continue
         term = _clean_text(entry.get("keyword"))
         tokens = set(re.findall(r"[a-zà-ÿ0-9]+", term.casefold()))
-        if not term or not tokens:
+        if not term or not acceptable(term) or not tokens:
             continue
         # Skip terms already in factual (they're ranked higher)
         if tokens.issubset(relevance_tokens):
@@ -1161,6 +1210,8 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     for term, weight in vidiq_terms_list:
         clean = _clean_text(term)
         tokens = set(re.findall(r"[a-zà-ÿ0-9]+", clean.casefold()))
+        if not acceptable(clean):
+            continue
         if clean and tokens and tokens.issubset(relevance_tokens):
             factual_ranked.append(
                 (2, weight + len(tokens.intersection(relevance_tokens)) * 3, clean)
@@ -1234,7 +1285,7 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     seen: set[str] = set()
     for raw in candidates:
         tag = _utf8_limit(_clean_text(raw), 100)
-        if not tag or tag.casefold() in seen or "\n" in tag or "\r" in tag:
+        if not tag or not acceptable(tag) or tag.casefold() in seen or "\n" in tag or "\r" in tag:
             continue
         if _tag_cost([*tags, tag]) <= YOUTUBE_TAGS_LIMIT:
             tags.append(tag)
@@ -1260,6 +1311,7 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         "description": description,
         "tags": tags,
         "keywords": tags.copy(),
+        "tag_rejections": tag_rejections,
         "hashtags": hashtags,
         "opening_call": opening_call,
         "community_call": community_call,
@@ -1624,6 +1676,8 @@ def summarize_daily_research(research: dict) -> dict:
         ],
         "analytics": analytics_summary,
         "research_date": research.get("research_date"),
+        "research_scope": research.get("research_scope"),
+        "historical_checkpoint": research.get("historical_checkpoint"),
         "keywords": research.get("keywords", [])[:15],
         "market_advisory": research.get("market_advisory", {"status": "NOT_CONFIGURED"}),
         "live_packaging_advisory": research.get(

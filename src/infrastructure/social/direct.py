@@ -55,6 +55,12 @@ class DirectSocialPublisher:
             return
         raise ValueError(f"Rede não suportada: {network}")
 
+    def instagram_inventory(self, account: dict, now):
+        """Published media alone cannot prove manual schedules or pending posts."""
+        raise SocialPublishError(
+            "Inventario completo do Instagram indisponivel (publicados, agendados e pendentes)."
+        )
+
     def publish(self, item: dict, instagram_video_url: str | None = None) -> str:
         if item["network"] == "instagram":
             return self._publish_instagram(item, instagram_video_url)
@@ -161,7 +167,11 @@ class DirectSocialPublisher:
             raise SocialPublishError("Falha ao enviar o MP4 diretamente ao TikTok.") from exc
         return f"publish:{publish_id}"
 
-    def _read_instagram(self, item: dict) -> dict:
+    def read_guarded_instagram(self, item: dict, before_publish) -> dict:
+        """Persist a promotion claim immediately before the remote mutation."""
+        return self._read_instagram(item, before_publish=before_publish)
+
+    def _read_instagram(self, item: dict, before_publish=None) -> dict:
         remote_id = item["remote_id"]
         if remote_id.startswith("container:"):
             container = remote_id.removeprefix("container:")
@@ -175,6 +185,8 @@ class DirectSocialPublisher:
                 return {"status": "failed"}
             if state != "FINISHED":
                 return {"status": "processing"}
+            if before_publish is not None:
+                before_publish()
             media = self._request(
                 "POST",
                 f"https://graph.facebook.com/{self.meta_version}/{item['account']}/media_publish",

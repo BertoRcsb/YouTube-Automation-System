@@ -355,6 +355,17 @@ def _write_candidate_package(
             },
         },
     }
+    if kind == "shorts":
+        package["report"]["quality"].update(source_resolution=[3840, 2160], upscaled=False)
+        package["report"]["short_editorial_review"] = {
+            "status": "VERIFIED",
+            **{key: package[key] for key in ("video_sha256", "source_sha256", "title", "description")},
+            "opening_evidence": "Reviewed opening",
+            "context_evidence": "Reviewed context",
+            "payoff_evidence": "Reviewed payoff",
+            **dict.fromkeys(("standalone", "factual_title", "native_crop", "mobile_legible",
+                             "no_severe_letterbox"), True),
+        }
     path = tmp_path / f"{kind}-package.json"
     path.write_text(json.dumps(package))
     return path, package
@@ -368,6 +379,61 @@ def _owned_completed_live():
         "actual_start": _live_start(),
         "actual_end": datetime.now(SAO_PAULO).isoformat(),
     }
+
+
+def test_berto_studio_gate_never_resolves_configured_factory(tmp_path, monkeypatch):
+    from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+
+    channel_id = BERTO_EDITORIAL_CHANNEL_ID
+    store = DailySessionStore(tmp_path / "live_sessions", channel_id)
+    publication = DailyPublication(store=store, ledger=OrderLedger(tmp_path / "orders"))
+    original = tmp_path / "original.mp4"
+    original.write_bytes(b"original live bytes")
+    package_path = tmp_path / "package.json"
+    package_path.write_text("{}")
+    order_id = publication._register(
+        state={"session_id": SESSION, "channel_id": channel_id},
+        target=LIVE_ID,
+        operations={"studio_extras"},
+        path=package_path,
+        digest=hashlib.sha256(package_path.read_bytes()).hexdigest(),
+    )
+    auth = publication.ledger.authorization_for(order_id)
+    touches = []
+
+    def forbidden_import(module):
+        touches.append(module)
+        raise RuntimeError("the configured factory must not be imported")
+
+    monkeypatch.setenv("DAILY_STUDIO_ADAPTER", "dangerous_adapter:make")
+    monkeypatch.setattr(
+        "src.application.services.daily_studio.import_module", forbidden_import
+    )
+    operations = [
+        {"operation": "card", "required": True},
+        {"operation": "trim", "preserve_original": True},
+    ]
+    result = publication._run_studio(
+        operations, auth=auth, channel_id=channel_id, video_id=LIVE_ID,
+        ledger_operation="studio_extras", target=LIVE_ID,
+    )
+    assert touches == []
+    assert "_studio_adapter" not in publication.__dict__
+    assert result[0]["status"] == "PENDING"
+    assert "Studio assistido" in result[0]["reason"]
+    assert result[0]["target"] == {"channel_id": channel_id, "video_id": LIVE_ID}
+    assert result[1]["status"] == "BLOCKED"
+    assert original.read_bytes() == b"original live bytes"
+    assert operations == [
+        {"operation": "card", "required": True},
+        {"operation": "trim", "preserve_original": True},
+    ]
+    with pytest.raises(OrderLedgerError):
+        publication._run_studio(
+            operations, auth=auth, channel_id=channel_id, video_id=LIVE_ID,
+            ledger_operation="set_privacy", target=LIVE_ID,
+        )
+    assert touches == []
 
 
 def test_studio_resume_uses_only_the_original_package_and_remote_video(tmp_path, monkeypatch):
@@ -649,6 +715,11 @@ def test_started_after_preparation_handles_midnight_and_stale_lives():
 
 
 def _publish_short_with_thumbnail(tmp_path, monkeypatch, *, refuse):
+    # Isolate legacy thumbnail gateway behavior from the currently closed
+    # editorial gate. This mock is not a production review path.
+    monkeypatch.setattr(
+        "src.application.services.shorts_editorial_gate.short_review_reasons", lambda _: []
+    )
     store, state = _make_store(tmp_path, ended=True, live_id=LIVE_ID)
     client = FakeYouTubeClient(remote_duration=42, completed_broadcasts=[_owned_completed_live()])
     service = _install_service(monkeypatch, store, client)
@@ -713,6 +784,9 @@ def test_candidate_upload_carries_the_language_the_package_declares(tmp_path, mo
 
 def test_manual_studio_belongs_to_the_result_and_never_to_the_package_hash(tmp_path, monkeypatch):
     """Spec 007 RF-11: the Studio hints of a Short are outside the authorized package."""
+    monkeypatch.setattr(
+        "src.application.services.shorts_editorial_gate.short_review_reasons", lambda _: []
+    )
     store, state = _make_store(tmp_path, ended=True, live_id=LIVE_ID)
     client = FakeYouTubeClient(remote_duration=42, completed_broadcasts=[_owned_completed_live()])
     service = _install_service(monkeypatch, store, client)
@@ -820,3 +894,29 @@ def test_next_day_live_starting_before_created_at_is_refused(tmp_path, monkeypat
             start_clock=time(0, 25),
             created_at=created,
         )
+
+
+def test_legacy_short_rejected_at_registration_and_at_upload(tmp_path, monkeypatch):
+    """An old READY_FOR_REVIEW flag cannot authorize a new upload."""
+    store, state = _make_store(tmp_path, ended=True, live_id=LIVE_ID)
+    client = FakeYouTubeClient(remote_duration=42, completed_broadcasts=[_owned_completed_live()])
+    service = _install_service(monkeypatch, store, client)
+    package_path, package = _write_candidate_package(tmp_path, state, kind="shorts")
+    package["report"]["quality"]["ffprobe"].update(width=1080, height=1920)
+    package["report"].pop("short_editorial_review")
+    package_path.write_text(json.dumps(package))
+    register = dict(channel_id=CHANNEL, session_id=SESSION, live_id=LIVE_ID,
+                    package_path=str(package_path))
+
+    with pytest.raises(ValueError, match="REVIEW_REQUIRED"):
+        service.register_candidate(**register)
+
+    # Simulate an order that was registered before the new gate existed.
+    # The real gate remains active at upload, and the ledger package is immutable.
+    with monkeypatch.context() as m:
+        m.setattr(type(service), "_validate_media", staticmethod(lambda _package: 42))
+        order_id = service.register_candidate(**register)
+    with pytest.raises(ValueError, match="REVIEW_REQUIRED"):
+        service.publish_candidate(order_id=order_id, session_id=SESSION)
+    assert not client.events
+    assert RecordingGateway.instances == []

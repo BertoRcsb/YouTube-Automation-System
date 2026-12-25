@@ -23,6 +23,139 @@ _SUPPORTED = {"related_video", "card", "end_screen", "pinned_comment", "cover", 
 _VIDEO_KINDS = {"video", "long", "live", "cuts", "gameplay"}
 
 
+
+# Spec 033 / RF15: documentation establishes a possible route, not channel access.
+_CAPABILITY_ROUTES = {
+    "metadata": "API", "chapters": "API", "playlist": "API",
+    "captions": "API", "cover": "API", "card": "STUDIO_ASSISTED",
+    "end_screen": "STUDIO_ASSISTED", "related_video": "STUDIO_ASSISTED",
+    "ab_test": "STUDIO_ASSISTED", "trim": "PROHIBITED",
+}
+_CAPABILITY_KINDS = {
+    "short": "short", "shorts": "short", "live": "live", "live_active": "live",
+    "live_replay": "live_replay", "vod": "live_replay",
+    "video": "long", "long": "long", "gameplay": "long", "cuts": "long",
+}
+
+
+def studio_capability_checklist(
+    *,
+    channel_id: str,
+    video_id: str,
+    kind: str,
+    target_evidence: Mapping[str, Any] | None = None,
+    capabilities: Mapping[str, Mapping[str, Any]] | None = None,
+    artifacts: Mapping[str, Any] | None = None,
+) -> list[dict]:
+    """Produce optional ID-bound tasks, never an executable authorization.
+
+    Evidence must come from a current authenticated read of the exact target.
+    Capability receipts must bind that target and the documented route. The
+    caller is responsible for their provenance and freshness. Even confirmed
+    capability requires separate exact approval, snapshot and field readback.
+    No credentials, visibility changes, UI access or edits to media here.
+    """
+    if not isinstance(channel_id, str) or not channel_id.strip():
+        raise ValueError("channel_id cannot be empty")
+    if not isinstance(video_id, str) or not _VIDEO_ID.fullmatch(video_id):
+        raise ValueError("video_id must be an 11-character YouTube video ID")
+    normalized = _CAPABILITY_KINDS.get(kind.strip().lower())
+    if normalized is None:
+        raise ValueError("Formato de vídeo inválido.")
+    target = {"channel_id": channel_id, "video_id": video_id}
+    observed = dict(target_evidence or {})
+    observed_kind = _CAPABILITY_KINDS.get(str(observed.get("kind", "")).lower())
+    bound = (
+        all(observed.get(key) == value for key, value in target.items())
+        and observed_kind == normalized
+        and observed.get("authenticated") is True
+        and bool(observed.get("evidence"))
+    )
+    access = capabilities or {}
+    data = artifacts or {}
+    duration = observed.get("duration_seconds")
+    duration_ok = (
+        isinstance(duration, (float, int)) and not isinstance(duration, bool)
+        and 0 < duration < float("inf")
+    )
+    processed = observed.get("processing_status") == "succeeded"
+    privacy = observed.get("privacy")
+    not_for_kids = observed.get("made_for_kids") is False
+    eligible = {
+        "metadata": (True, "Metadados específicos e revisados."),
+        "playlist": (True, "Playlist própria, ID e vínculo verificados."),
+        "chapters": (
+            normalized in {"long", "live_replay"} and processed,
+            "Capítulos em vídeo processado, 00:00, >=3 trechos de >=10s.",
+        ),
+        "captions": (
+            normalized != "live" and processed,
+            "Faixa preparada e conferida, após processamento.",
+        ),
+        "cover": (
+            normalized != "short" or processed,
+            "Capa revisada; Short somente após processamento e capacidade confirmada.",
+        ),
+        "card": (
+            normalized in {"long", "live_replay"} and processed and not_for_kids,
+            "Card contextual em vídeo elegível, com tempo e destino verificados.",
+        ),
+        "end_screen": (
+            normalized in {"long", "live_replay"} and processed and not_for_kids
+            and duration_ok and duration >= 25,
+            "Vídeo elegível >=25s; tela final nos últimos 5–20s.",
+        ),
+        "related_video": (
+            normalized == "short" and processed
+            and observed.get("advanced_features") is True,
+            "Short processado com recursos avançados; destino próprio público/não listado.",
+        ),
+        "ab_test": (
+            normalized == "long" and processed and privacy == "public" and not_for_kids,
+            "Long-form público elegível, até 3 variantes, aprovação específica e amostra.",
+        ),
+        "trim": (False, "Preservar mídia integral; editar derivados apenas localmente."),
+    }
+    tasks = []
+    for name, route in _CAPABILITY_ROUTES.items():
+        receipt = access.get(name) or {}
+        # The verified desktop Short-cover route is possible if API is unavailable.
+        if name == "cover" and normalized == "short" and receipt.get("route") == "STUDIO_ASSISTED":
+            route = "STUDIO_ASSISTED"
+        applicable, condition = eligible[name]
+        if name == "trim":
+            status, reason = "NOT_APPLICABLE", condition
+        elif (
+            (name in {"chapters", "card", "end_screen"} and normalized not in {"long", "live_replay"})
+            or (name == "captions" and normalized == "live")
+            or (name == "related_video" and normalized != "short")
+            or (name == "ab_test" and normalized != "long")
+        ):
+            status, reason = "NOT_APPLICABLE", condition
+        elif not bound:
+            status, reason = "PENDING", "Alvo/canal/formato e acesso autenticado não confirmados."
+        elif not applicable:
+            status, reason = "NOT_AVAILABLE", condition
+        elif not (
+            receipt.get("route") == route and receipt.get("verified") is True
+            and all(receipt.get(key) == value for key, value in target.items())
+            and bool(receipt.get("evidence"))
+        ):
+            status, reason = "NOT_AVAILABLE", "Capacidade desta operação não confirmada neste alvo."
+        else:
+            status = "PENDING"
+            reason = "Capacidade confirmada; falta autorização e validação do payload exato."
+        tasks.append({
+            "operation": name, "route": route, "mode": "CAPABILITY_CHECKLIST_ONLY",
+            "required": False, "status": status, "target": target.copy(),
+            "kind": normalized, "payload": deepcopy(data.get(name, {})), "reason": reason,
+            "preconditions": [condition, "Autorização exata, snapshot e readback por campo."],
+            "studio_url": f"https://studio.youtube.com/video/{video_id}/"
+                          + ("editor" if name in {"card", "end_screen", "trim"} else "edit"),
+        })
+    return tasks
+
+
 def load_studio_adapter() -> Any:
     """Load the operator-configured adapter. Its factory only constructs the adapter."""
     configuration = os.getenv("DAILY_STUDIO_ADAPTER", "").strip()
@@ -220,6 +353,10 @@ def plan_daily_studio(
                 "show a preview before applying",
                 "require exact human confirmation with HH:MM:SS.mmm timecodes",
             ]
+        if normalized_kind == "live" and name == "trim":
+            operation["preserve_original"] = True
+            operation["status"] = "BLOCKED"
+            operation["reason"] = "Live original deve ser preservada integralmente."
         operations.append(operation)
     return operations
 
@@ -247,11 +384,31 @@ def run_daily_studio(
     adapter = surface
     for item in results:
         name = item.get("operation")
+        bound_target = item.get("target") or {}
+        if any(
+            bound_target.get(key) is not None and bound_target[key] != value
+            for key, value in (("channel_id", channel_id), ("video_id", video_id))
+        ):
+            item.update(status="BLOCKED", reason="Studio plan target does not match the requested target.")
+            continue
+        if item.get("mode") == "CAPABILITY_CHECKLIST_ONLY":
+            # No capability receipt is an authorization to call an adapter.
+            continue
+        if item.get("preserve_original") is True:
+            item.update(status="BLOCKED", reason="Original live must remain intact.")
+            continue
         item["target"] = {"channel_id": channel_id, "video_id": video_id}
         editor = "editor" if name in {"card", "end_screen", "trim"} else "edit"
         item["studio_url"] = f"https://studio.youtube.com/video/{video_id}/{editor}"
         if name not in _SUPPORTED:
             item.update(status="BLOCKED", reason="Unknown Studio operation.")
+            continue
+        from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+
+        if channel_id == BERTO_EDITORIAL_CHANNEL_ID:
+            # Spec 033 allows assisted Studio only; a legacy configured adapter
+            # cannot imply permission to automate the reference channel.
+            item.update(status="PENDING", reason="Studio assistido: exige autorização e readback específicos.")
             continue
         if adapter is None:
             item.update(status="PENDING", reason="No Studio adapter supplied.")
@@ -492,7 +649,7 @@ def related_video_tasks(
     for short in shorts:
         video_id = str(short.get("video_id") or "")
         target = weekly[1] if weekly else str(short.get("live_id") or "")
-        if not _VIDEO_ID.fullmatch(video_id) or not _VIDEO_ID.fullmatch(target):
+        if video_id == target or not _VIDEO_ID.fullmatch(video_id) or not _VIDEO_ID.fullmatch(target):
             continue
         edit_url = f"https://studio.youtube.com/video/{video_id}/edit"
         related_url = f"https://youtu.be/{target}"
@@ -514,4 +671,4 @@ def related_video_tasks(
     return tasks
 
 
-__all__ = ["plan_daily_studio", "related_video_tasks", "run_daily_studio"]
+__all__ = ["plan_daily_studio", "related_video_tasks", "run_daily_studio", "studio_capability_checklist"]

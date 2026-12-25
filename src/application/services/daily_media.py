@@ -190,6 +190,8 @@ _SELECTION_ONLY_CONTEXT = frozenset(
         "owner_gameplay_opening",
         "live_id",
         "shorts_limit",
+        "priority_windows",
+        "_priority_fallback",
     }
 )
 
@@ -406,7 +408,8 @@ def _detect_media_windows(path: Path, duration: float, has_audio: bool) -> list[
 
 
 def _activity_moments(
-    windows: list[dict[str, Any]], duration: float, kind: str, *, limit: int | None = None
+    windows: list[dict[str, Any]], duration: float, kind: str, *, limit: int | None = None,
+    priority_windows: list[dict] | None = None,
 ) -> list[dict[str, Any]]:
     """Select chronological footage around measured activity, avoiding long inactive gaps."""
     anchors = [
@@ -479,6 +482,11 @@ def _activity_moments(
             }
         )
 
+    from src.application.services.live_priority_markers import intersects_priority
+
+    def priority(moment: dict) -> bool:
+        return intersects_priority(moment["start"], moment["end"], priority_windows or [])
+
     def energy(moment: dict) -> float:
         return sum(
             window.get("activity_score") or window.get("scene_score") or 0.0
@@ -517,6 +525,7 @@ def _activity_moments(
             key=lambda moment: (
                 moment["duration_exception"] is None,
                 bool(moment["semantic_evidence"]),
+                priority(moment),
                 energy(moment),
             ),
             reverse=True,
@@ -592,6 +601,7 @@ def _activity_moments(
         key=lambda moment: (
             moment["duration_exception"] is None,
             bool(moment["semantic_evidence"]),
+            priority(moment),
             energy(moment),
         ),
         reverse=True,
@@ -1080,10 +1090,17 @@ def _render_locked(
     maximum: float,
     minimum: float,
     source_probe: Any,
+    narrative_draft: bool = False,
 ) -> tuple[dict[str, Any], str]:
     """Serialize same-candidate renders and reuse only an intact immutable artifact."""
     from src.application.services.daily_session_store import file_lock
 
+    from src.application.services.narrative_short_renderer import (
+        render_narrative_short, verify_narrative_render,
+    )
+
+    if kind == "shorts" and not narrative_draft and len(segments) != 1:
+        raise RuntimeError("Legacy Shorts renderer cannot render a multi-interval plan")
     output.parent.mkdir(parents=True, exist_ok=True)
     lock_path = output.with_suffix(output.suffix + ".lock")
     manifest_path = output.with_suffix(output.suffix + ".manifest.json")
@@ -1092,12 +1109,14 @@ def _render_locked(
         "source_sha256": source["sha256"],
         "kind": kind,
         "segments": [{"start": item["start"], "end": item["end"]} for item in segments],
-        "renderer": "daily-media-v3",
+        "renderer": "narrative-native-v1" if narrative_draft else "daily-media-v3",
         "min_duration": minimum,
         "max_duration": maximum,
     }
     fingerprint = hashlib.sha256(json.dumps(fingerprint_input, sort_keys=True).encode()).hexdigest()
     with file_lock(lock_path):
+        if narrative_draft and _sha256(source_path) != source["sha256"]:
+            raise RuntimeError("Source changed before narrative render or cache reuse")
         for abandoned in output.parent.glob(f".{output.stem}.*.partial{output.suffix}"):
             abandoned.unlink(missing_ok=True)
         if output.exists() or manifest_path.exists():
@@ -1120,6 +1139,8 @@ def _render_locked(
                         and manifest.get("video_sha256") == digest
                         and _valid_render_probe(probe, source_probe, kind, minimum, maximum)
                     ):
+                        if narrative_draft:
+                            verify_narrative_render(output, source_probe, segments)
                         return asdict(probe), digest
                 except (OSError, ValueError, KeyError, TypeError):
                     pass
@@ -1132,7 +1153,13 @@ def _render_locked(
         staging = output.with_name(f".{output.stem}.{os.getpid()}.partial{output.suffix}")
         staging_manifest = staging.with_suffix(staging.suffix + ".manifest.json")
         try:
-            if kind == "shorts":
+            render_details = {}
+            if narrative_draft:
+                render_details = render_narrative_short(source_path, staging, segments, source_probe)
+                probe = FFProbeWrapper.probe_video(str(staging))
+                if _sha256(source_path) != source["sha256"]:
+                    raise RuntimeError("Source changed during narrative render")
+            elif kind == "shorts":
                 rendered = ShortsRenderer().render(
                     source_path,
                     staging,
@@ -1170,6 +1197,7 @@ def _render_locked(
                     "fingerprint": fingerprint,
                     "video_sha256": digest,
                     "probe": asdict(probe),
+                    "render_details": render_details,
                     "published": False,
                     "local_only": True,
                 },
@@ -1318,6 +1346,151 @@ def _label_opening_chapter(summary: dict[str, Any]) -> None:
     write_json_atomic(report_path, report)
 
 
+def _narrative_short_moments(
+    *, source: dict[str, Any], context: dict[str, Any], analysis: dict[str, Any],
+    activity_windows: list[dict[str, Any]], semantic_events: list[dict[str, Any]],
+    duration: float, work_dir: Path, source_probe: Any,
+) -> list[dict[str, Any]]:
+    """Discover signals separately from human-supplied narrative edit plans (spec 034)."""
+    from src.application.services.shorts_narrative_gate import evaluate_narrative_gate
+    from src.application.services.live_priority_markers import intersects_priority
+
+    priority_windows = list(context.get("priority_windows") or [])
+    partial = analysis.get("analysis_scope") == "priority_windows"
+    scopes = analysis.get("analyzed_windows") or []
+    def covered(start, end):
+        return any(scope["start"] <= start <= end <= scope["end"] for scope in scopes)
+
+    directory = work_dir / "analysis" / source["sha256"]
+    review_path = directory / "narrative-reviewed.json"
+    manifest_path = directory / "narrative-plan.json"
+    source_id = str(context.get("live_id") or source["sha256"])
+    owner = list(context.get("owner_segments") or [])
+    owner_spans = [(float(row["start_s"]), float(row["end_s"])) for row in owner]
+    signals = []
+    for kind, rows in (
+        ("speech", analysis.get("transcript_segments") or []),
+        ("activity", activity_windows),
+        ("sampled_event", semantic_events),
+        ("owner", [{"start": a, "end": b} for a, b in owner_spans]),
+    ):
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                start = float(row.get("start", row.get("timestamp")))
+                end = float(row.get("end", start))
+            except (ValueError, TypeError):
+                continue
+            if 0 <= start <= end <= duration and (not partial or covered(start, end)):
+                signals.append({"kind": kind, "start": start, "end": end,
+                                "signal": row, "decision": "DISCOVERED",
+                                "priority_marker": intersects_priority(start, end, priority_windows)})
+    report_errors = []
+    reviews = []
+    if review_path.is_file():
+        try:
+            report = json.loads(review_path.read_text(encoding="utf-8"))
+            if (not isinstance(report, dict) or report.get("source_sha256") != source["sha256"]
+                    or not isinstance(report.get("candidates"), list)):
+                raise ValueError("Review manifest does not match current source")
+            reviews = report["candidates"]
+        except (OSError, ValueError, TypeError) as exc:
+            report_errors.append(str(exc))
+    if not reviews and not report_errors:
+        report_errors.append("Reviewed narrative plans absent.")
+    evaluated = []
+    eligible = []
+    for candidate in reviews:
+        result = evaluate_narrative_gate(candidate)
+        row = {"candidate": candidate, "gate": result}
+        evaluated.append(row)
+        if not result["passed"]:
+            continue
+        segments = candidate["segments"]
+        if partial and not all(covered(part["start"], part["end"]) for part in segments):
+            row["gate"] = {**result, "passed": False, "decision": "REVIEW_REQUIRED",
+                           "errors": [*result["errors"], "Reviewed intervals outside analyzed priority scope"]}
+            continue
+        errors = []
+        if (any(part["sha256"] != source["sha256"] or part["source_id"] != source_id
+                or part["end"] > duration for part in segments)):
+            errors.append("Reviewed intervals do not match selected local source")
+        # Experimental five-axis rubric; legacy four-axis scores cannot be mapped
+        # without reviewer evidence. Critical zero is a veto even with a high total.
+        rubric_keys = ("context", "payoff", "legibility", "factuality", "pace")
+        scores = candidate.get("scores")
+        if not isinstance(scores, dict) or any(
+            type(scores.get(key)) is not int or not 0 <= scores[key] <= 2
+            for key in rubric_keys
+        ):
+            errors.append("Missing five-axis reviewer rubric scores (0-2)")
+        else:
+            if any(scores[key] == 0 for key in rubric_keys[:-1]):
+                errors.append("Critical narrative rubric veto (context/payoff/legibility/factuality)")
+            if sum(scores[key] for key in rubric_keys) < 8:
+                errors.append("Experimental narrative rubric total below 8/10")
+        score_evidence = candidate.get("score_evidence")
+        known_refs = {beat.get("evidence_ref") for beat in candidate["beats"]}
+        if not isinstance(score_evidence, dict) or any(
+            not isinstance(score_evidence.get(key), list) or not score_evidence[key]
+            or any(not isinstance(ref, str) or ref not in known_refs for ref in score_evidence[key])
+            for key in rubric_keys
+        ):
+            errors.append("Missing per-axis reviewer evidence references")
+        # Without native geometry and audio do not even prepare a render here.
+        # Framing and intelligibility still require post-render human review.
+        if source_probe.width < 1080 or source_probe.height < 1920 or not source_probe.has_audio:
+            errors.append("Source does not support native 1080x1920 with audio")
+        if errors:
+            row["gate"] = {**result, "passed": False, "decision": "REVIEW_REQUIRED",
+                           "errors": [*result["errors"], *errors]}
+            continue
+        start, end = segments[0]["start"], segments[-1]["end"]
+        owner_priority = any(a == start and b == end for a, b in owner_spans)
+        # Owner selection is priority only after the same review and quality checks.
+        # Metadata uses reviewed descriptions, never raw discovery labels.
+        beats = candidate["beats"]
+        moment = {
+            "start": start, "end": end, "segments": segments,
+            "event_timestamp": beats[0]["start"], "episode_id": segments[0]["episode_id"],
+            "moment_source": "owner" if owner_priority else "narrative_review",
+            "semantic_evidence": [
+                {"timestamp": beat["start"], "description": beat["description"]}
+                for beat in beats
+            ],
+            "transcript_evidence": [],
+            "narrative_edit_plan": candidate, "narrative_gate": result,
+        }
+        marked = any(intersects_priority(part["start"], part["end"], priority_windows)
+                     for part in segments)
+        rank = (owner_priority, marked, sum(scores[key] for key in rubric_keys),
+                result["preferred_duration"], -start)
+        eligible.append((rank, moment))
+    eligible.sort(key=lambda pair: pair[0], reverse=True)
+    # One candidate is a preparation ceiling; spec 033 owns the day-level reservation.
+    moments = [eligible[0][1]] if eligible and int(context.get("shorts_limit", 1)) > 0 else []
+    verified = list(moments)
+    if moments and moments[0]["narrative_gate"]["duration_seconds"] < SHORT_MIN:
+        report_errors.append("Verified plan retained; duration below local renderer minimum.")
+        moments = []
+    write_json_atomic(manifest_path, {
+        "schema": 1, "source_id": source_id, "source_sha256": source["sha256"],
+        "source_duration_seconds": duration,
+        "analysis_scope": "PRIORITY_WINDOWS" if partial else "FULL_SOURCE",
+        "analyzed_windows": scopes if partial else [{"start": 0, "end": duration}],
+        "decision": "EDIT_PLAN_VERIFIED" if verified else "REVIEW_REQUIRED",
+        "draft_render_eligible": bool(moments),
+        "signals": sorted(signals, key=lambda row: (not row["priority_marker"], row["start"])),
+        "priority_windows": priority_windows,
+        "evaluated": evaluated, "errors": report_errors,
+        "selected": [m["narrative_edit_plan"] for m in verified],
+        "upload_allowed": False, "review_input_path": str(review_path),
+        "note": "Discovery is not editorial evidence. Only reviewed plans may produce local drafts.",
+    })
+    return moments
+
+
 def prepare_daily_media(
     *,
     source: dict[str, Any],
@@ -1335,23 +1508,36 @@ def prepare_daily_media(
     source_probe = FFProbeWrapper.probe_video(str(source_path))
     if min(source_probe.width, source_probe.height) < 720:
         raise ValueError("source resolution is below existing 720p minimum")
+    from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+
+    narrative_required = kind == "shorts" and context.get("channel_id") == BERTO_EDITORIAL_CHANNEL_ID
     work_dir = Path(work_dir).expanduser().resolve()
     reviewed = work_dir / "analysis" / source["sha256"] / "reviewed-scenes.json"
-    analysis = _analysis(source, work_dir, {**context, "use_reviewed_scenes": reviewed.is_file() and kind == "shorts"})
+    partial_analysis = None
+    if narrative_required and context.get("priority_windows") and not context.get("_priority_fallback"):
+        from src.application.services.priority_window_analysis import analyze_priority_windows
+        try:
+            partial_analysis = analyze_priority_windows(source, work_dir, context)
+        except (ValueError, OSError, subprocess.SubprocessError, KeyError, RuntimeError):
+            # Unsupported or failed targeted analysis may fall back to the complete
+            # source; never claim that a partial scope was scanned successfully.
+            partial_analysis = None
+    analysis = partial_analysis or _analysis(source, work_dir, {**context, "use_reviewed_scenes": reviewed.is_file() and kind == "shorts" and not narrative_required})
     semantic_events = analysis.get("semantic_events") or _matched_semantic_events(analysis)
     game_events = analyze_game_events(source, analysis, work_dir, context)
     semantic_events = [*semantic_events, *(
         row["event"] for row in game_events["windows"]
         if row.get("status") == "CORROBORATED" and row.get("event")
     )]
-    write_chapters(
-        work_dir / "chapters.txt",
-        source_sha256=source["sha256"],
-        media_sha256=source["sha256"],
-        media_duration=float(source_probe.duration_seconds),
-        analysis=analysis,
-        semantic_events=semantic_events,
-    )
+    if not partial_analysis:
+        write_chapters(
+            work_dir / "chapters.txt",
+            source_sha256=source["sha256"],
+            media_sha256=source["sha256"],
+            media_duration=float(source_probe.duration_seconds),
+            analysis=analysis,
+            semantic_events=semantic_events,
+        )
     maximum = {"shorts": SHORT_MAX, "cuts": CUT_MAX, "gameplay": GAMEPLAY_MAX}[kind]
     padding = 15.0 if kind == "shorts" else 90.0
     detected = _segments(
@@ -1364,7 +1550,7 @@ def prepare_daily_media(
     low_value_times, exclusions = _low_value_marks(analysis, float(source_probe.duration_seconds))
     _mark_low_value(activity_windows, low_value_times)
     reviewed_shorts = []
-    if kind == "shorts" and reviewed.is_file():
+    if kind == "shorts" and reviewed.is_file() and not narrative_required:
         report = json.loads(reviewed.read_text(encoding="utf-8"))
         if report["source_sha256"] != source["sha256"]:
             raise ValueError("Revisão pertence a outra fonte.")
@@ -1377,7 +1563,36 @@ def prepare_daily_media(
                 "start": start, "end": end, "event_timestamp": stamp, "episode_id": scene.get("episode_id"),
                 "semantic_evidence": [scene], "transcript_evidence": [],
             })
-    if kind == "shorts":
+    if narrative_required:
+        maximum = 60.0
+        moments = _narrative_short_moments(
+            source=source, context=context, analysis=analysis, activity_windows=activity_windows,
+            semantic_events=semantic_events, duration=float(source_probe.duration_seconds),
+            work_dir=work_dir, source_probe=source_probe,
+        )
+        if partial_analysis and not moments:
+            manifest = json.loads((work_dir / "analysis" / source["sha256"] /
+                                   "narrative-plan.json").read_text(encoding="utf8"))
+            # A review file is not proof that the marked scope is exhausted:
+            # it may be malformed, stale, incomplete, or cover another interval.
+            # Only a genuinely empty, successfully sampled scope may widen the
+            # search automatically. No trusted review-exhaustion contract exists yet.
+            scopes = partial_analysis.get("analyzed_windows") or []
+            samples = partial_analysis.get("coverage_seconds") or []
+            empty_scope = (
+                not manifest["signals"] and not manifest["selected"]
+                and partial_analysis.get("transcript_status") in {"AVAILABLE", "NO_SPEECH"}
+                and bool(scopes) and all(
+                    any(scope["start"] <= at < scope["end"] for at in samples)
+                    for scope in scopes
+                )
+            )
+            if empty_scope:
+                return prepare_daily_media(source=source, context={**context, "_priority_fallback": True},
+                                           kind=kind, work_dir=work_dir, research=research)
+            # Unresolved discoveries or incomplete scope evidence preserve
+            # REVIEW_REQUIRED; do not silently scan the whole live.
+    elif kind == "shorts":
         # Spec 007 RF-06: Shorts per live come from the post-live policy; five without it.
         limit = int(context.get("shorts_limit") or SHORTS_LIMIT)
         # RF-09: owner segments and reviewed scenes go first, as chosen; the automatic
@@ -1412,7 +1627,10 @@ def prepare_daily_media(
             opening=openings[0][0] if openings and openings[0] else None,
         )
     elif activity_windows:
-        moments = _activity_moments(activity_windows, float(source_probe.duration_seconds), kind)
+        moments = _activity_moments(
+            activity_windows, float(source_probe.duration_seconds), kind,
+            priority_windows=list(context.get("priority_windows") or []),
+        )
     elif kind == "cuts":
         moments = _longform_groups(detected, target_min=CUT_MIN, maximum=CUT_MAX, max_gap=60.0)
     elif kind == "gameplay":
@@ -1488,11 +1706,14 @@ def prepare_daily_media(
                         [round(x["start"], 3), round(x["end"], 3)] for x in render_segments
                     ],
                     "schema": _ANALYSIS_SCHEMA,
+                    **({"narrative": moment["narrative_edit_plan"]} if narrative_required else {}),
                 },
                 sort_keys=True,
             ).encode()
         ).hexdigest()[:20]
         output = work_dir / "rendered" / kind / f"{candidate_id}.mp4"
+        if narrative_required:
+            output = work_dir / "drafts" / kind / f"{candidate_id}.mp4"
         minimum = (
             15.0
             if kind == "gameplay" and moment.get("duration_exception")
@@ -1519,16 +1740,27 @@ def prepare_daily_media(
             tags = [game]
         if not title:
             continue
-        qc, video_digest = _render_locked(
-            source_path=source_path,
-            source=source,
-            output=output,
-            kind=kind,
-            segments=render_segments,
-            minimum=minimum,
-            maximum=maximum,
-            source_probe=source_probe,
-        )
+        try:
+            qc, video_digest = _render_locked(
+                source_path=source_path,
+                source=source,
+                output=output,
+                kind=kind,
+                segments=render_segments,
+                minimum=minimum,
+                maximum=maximum,
+                source_probe=source_probe,
+                **({"narrative_draft": True} if narrative_required else {}),
+            )
+        except Exception as exc:
+            if not narrative_required:
+                raise
+            plan_path = work_dir / "analysis" / source["sha256"] / "narrative-plan.json"
+            pending = json.loads(plan_path.read_text(encoding="utf-8"))
+            pending["draft_render_eligible"] = False
+            pending["errors"].append(f"Verified plan retained; local draft failed: {exc}")
+            write_json_atomic(plan_path, pending)
+            continue
         chapters = {}
         if kind in {"cuts", "gameplay"}:
             chapters["chapters"] = write_chapters(
@@ -1564,9 +1796,13 @@ def prepare_daily_media(
                              "edited_start": offset, "edited_end": offset + length})
             offset += length
         evidence = {
+            **({"narrative_edit_plan": moment["narrative_edit_plan"],
+                "narrative_gate": moment["narrative_gate"],
+                "publication_allowed": False} if narrative_required else {}),
             "edit_timeline": timeline,
             "source_sha256": source["sha256"],
             "analysis_schema": _ANALYSIS_SCHEMA,
+            "analysis_scope": "PRIORITY_WINDOWS" if partial_analysis else "FULL_SOURCE",
             "analysis_coverage_seconds": analysis.get("coverage_seconds", []),
             "transcript_status": analysis.get("transcript_status"),
             "transcript_segments": moment.get("transcript_evidence", []),
@@ -1587,7 +1823,7 @@ def prepare_daily_media(
             "activity_windows": moment.get("activity_windows", []),
             "pacing": _pacing_report(moment),
             "cleanup_paths": {
-                "analysis_cache": str(work_dir / "analysis" / source["sha256"] / "analysis.json"),
+                "analysis_cache": analysis.get("analysis_cache") or str(work_dir / "analysis" / source["sha256"] / "analysis.json"),
                 "rendered_candidate": str(output),
                 "render_manifest": str(output.with_suffix(output.suffix + ".manifest.json")),
                 "cleanup_status": "retained; no cleanup performed",
@@ -1607,6 +1843,7 @@ def prepare_daily_media(
             {
                 "candidate_id": candidate_id,
                 "kind": kind,
+                **({"status": "RENDER_REVIEW_REQUIRED", "draft_only": True} if narrative_required else {}),
                 "source_path": str(source_path),
                 "source_sha256": source["sha256"],
                 "video_path": str(output),

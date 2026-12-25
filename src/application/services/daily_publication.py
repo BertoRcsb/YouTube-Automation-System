@@ -127,10 +127,20 @@ class DailyPublication:
         ledger_operation: str,
         target: str,
     ) -> list[dict]:
+        from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
         from src.application.services.daily_studio import run_daily_studio
 
         if not operations:
             return []
+        if channel_id == BERTO_EDITORIAL_CHANNEL_ID:
+            # Do not resolve the configured adapter: even importing its factory
+            # may start an unauthorized browser operation. Keep assisted tasks
+            # subject to the same ledger checks and local target validation.
+            for operation in operations:
+                self.ledger.check(
+                    auth, channel_id=channel_id, operation=ledger_operation, target=target
+                )
+            return run_daily_studio(operations, channel_id=channel_id, video_id=video_id)
         try:
             adapter = self._studio_adapter
         except Exception as exc:
@@ -1213,6 +1223,12 @@ class DailyPublication:
         ):
             raise ValueError("A mídia preparada não passou na verificação de áudio e duração.")
         if package["kind"] == "shorts":
+            if not package.get("existing_video_id"):
+                from src.application.services.shorts_editorial_gate import short_review_reasons
+
+                reasons = short_review_reasons(package)
+                if reasons:
+                    raise ValueError("REVIEW_REQUIRED: " + " ".join(reasons))
             width, height = probe.get("width", 0), probe.get("height", 0)
             if not height or abs(width / height - 9 / 16) > 0.01:
                 raise ValueError("O Short renderizado não tem proporção 9:16.")

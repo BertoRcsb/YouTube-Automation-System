@@ -10,6 +10,7 @@ from src.application.services.daily_studio import (
     plan_daily_studio,
     related_video_tasks,
     run_daily_studio,
+    studio_capability_checklist,
 )
 
 VIDEO = "abcdefghijk"
@@ -542,3 +543,122 @@ def test_related_video_tasks_list_one_task_per_short_with_a_video():
     assert [task["candidate_id"] for task in tasks] == ["short-1", "short-2"]
     assert tasks[1]["edit_url"] == "https://studio.youtube.com/video/yyyyyyyyyyy/edit"
     assert related_video_tasks([], sessions=[], now=NOW) == []
+
+
+def _target_evidence(kind="short", **updates):
+    return {
+        "channel_id": "UC_owner", "video_id": VIDEO, "kind": kind,
+        "authenticated": True, "evidence": "mock-target-read",
+        "processing_status": "succeeded", "privacy": "public",
+        "advanced_features": True, "made_for_kids": False,
+        "duration_seconds": 60, **updates,
+    }
+
+
+def _capability_receipt(route):
+    return {
+        "channel_id": "UC_owner", "video_id": VIDEO, "route": route,
+        "evidence": "mock-capability-read", "verified": True,
+    }
+
+
+def test_capability_checklist_without_access_has_no_ready_tasks_and_no_adapter_calls():
+    plan = studio_capability_checklist(channel_id="UC_owner", video_id=VIDEO, kind="short")
+    rows = {row["operation"]: row for row in plan}
+    assert rows["related_video"]["status"] == "PENDING"
+    assert rows["cover"]["route"] == "API"
+    assert rows["end_screen"]["status"] == "NOT_APPLICABLE"
+    assert rows["trim"]["route"] == "PROHIBITED"
+    assert all(row["required"] is False for row in plan)
+    adapter = _Adapter()
+    assert run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO, surface=adapter) == plan
+    assert adapter.calls == []
+
+
+def test_capabilities_require_authenticated_exact_target_and_route():
+    kwargs = dict(channel_id="UC_owner", video_id=VIDEO, kind="short")
+    capabilities = {"cover": _capability_receipt("API"), "related_video": _capability_receipt("API")}
+    bad = studio_capability_checklist(**kwargs, target_evidence=_target_evidence(video_id=LIVE), capabilities=capabilities)
+    assert "Alvo/canal" in next(row["reason"] for row in bad if row["operation"] == "cover")
+    rows = {row["operation"]: row for row in studio_capability_checklist(
+        **kwargs, target_evidence=_target_evidence(), capabilities=capabilities
+    )}
+    assert rows["cover"]["status"] == "PENDING"
+    assert "autorização" in rows["cover"]["reason"]
+    assert rows["related_video"]["status"] == "NOT_AVAILABLE"
+    assert all(row["status"] != "VERIFIED" for row in rows.values())
+
+
+def test_short_cover_requires_processing_and_can_use_confirmed_assisted_route():
+    kwargs = dict(channel_id="UC_owner", video_id=VIDEO, kind="short")
+    capabilities = {"cover": _capability_receipt("STUDIO_ASSISTED")}
+    for processing, status in [("processing", "NOT_AVAILABLE"), ("succeeded", "PENDING")]:
+        rows = {row["operation"]: row for row in studio_capability_checklist(
+            **kwargs, target_evidence=_target_evidence(processing_status=processing),
+            capabilities=capabilities,
+        )}
+        assert rows["cover"]["status"] == status
+        assert rows["cover"]["route"] == "STUDIO_ASSISTED"
+
+
+def test_live_replay_preserved_and_ab_only_public_long_form():
+    for kind, privacy, ab_status in [
+        ("gameplay", "public", "PENDING"), ("gameplay", "private", "NOT_AVAILABLE"),
+        ("live_replay", "public", "NOT_APPLICABLE"), ("live", "public", "NOT_APPLICABLE"),
+    ]:
+        rows = {row["operation"]: row for row in studio_capability_checklist(
+            channel_id="UC_owner", video_id=VIDEO, kind=kind,
+            target_evidence=_target_evidence(kind, privacy=privacy),
+            capabilities={"ab_test": _capability_receipt("STUDIO_ASSISTED")},
+        )}
+        assert rows["ab_test"]["status"] == ab_status
+        assert rows["trim"]["status"] == "NOT_APPLICABLE"
+        assert rows["playlist"]["route"] == "API"
+
+
+def test_bound_plan_cannot_be_retargeted_or_trim_original_live():
+    adapter = _Adapter()
+    plan = plan_daily_studio(kind="short", live_id=LIVE)
+    plan[0]["target"] = {"channel_id": "UC_owner", "video_id": LIVE}
+    assert run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO, surface=adapter)[0]["status"] == "BLOCKED"
+    assert adapter.calls == []
+    plan = plan_daily_studio(kind="live", live_id=LIVE, required=["trim"],
+                             artifacts={"trim_start_seconds": 1, "trim_end_seconds": 3})
+    result = run_daily_studio(plan, channel_id="UC_owner", video_id=VIDEO, surface=adapter)
+    assert next(row for row in result if row["operation"] == "trim")["status"] == "BLOCKED"
+    assert not any(call[:2] == ("execute", "trim") for call in adapter.calls)
+
+
+def test_reference_channel_legacy_adapter_does_not_imply_permission():
+    from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+    adapter = _Adapter()
+    result = run_daily_studio(plan_daily_studio(kind="short", live_id=LIVE),
+                              channel_id=BERTO_EDITORIAL_CHANNEL_ID, video_id=VIDEO, surface=adapter)
+    assert result[0]["status"] == "PENDING"
+    assert adapter.calls == []
+
+
+def test_daily_result_handoff_has_checklist_for_exact_reference_candidate_only(tmp_path):
+    from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+    from src.application.services.daily_session_store import DailySessionStore
+    from src.application.services.daily_workflow import DailyWorkflow
+    channel = BERTO_EDITORIAL_CHANNEL_ID
+    workflow = DailyWorkflow(DailySessionStore(tmp_path, channel), None, lambda _: None)
+    state = {
+        "channel_id": channel,
+        "live_id": LIVE,
+        "candidates": {key: {"kind": "shorts"} for key in ("ok", "source", "pending")},
+    }
+    result = {"results": {
+        "ok": {"status": "VERIFIED", "video_id": VIDEO},
+        "source": {"status": "VERIFIED", "video_id": LIVE},
+        "pending": {"status": "PENDING", "video_id": "ooooooooooo"},
+    }}
+    before = deepcopy((state, result))
+    handoff = workflow._with_studio_tasks(state, result)
+    checklist = handoff["checklist_studio"]
+    assert checklist
+    assert all(task["video_id"] == VIDEO for task in handoff["tarefas_studio"])
+    assert all(row["target"] == {"channel_id": channel, "video_id": VIDEO} for row in checklist)
+    assert all(row["status"] != "VERIFIED" and not row["required"] for row in checklist)
+    assert (state, result) == before

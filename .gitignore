@@ -77,3 +77,14 @@ config/channel.yaml
 CLAUDE.local.md
 assets/minha_thumbnail/*
 !assets/minha_thumbnail/LEIA-ME.md
+
+# Local media and private editorial evidence (public repository)
+/downloads/
+/exports/
+/specs/audit-*/
+/specs/030-auditoria-edicao-shorts/
+/specs/031-fluxo-studio-hibrido/
+/specs/032-gate-editorial-shorts/
+/specs/033-cadencia-editorial-j4ckass/
+/specs/034-filtro-narrativo-shorts/*
+!/specs/034-filtro-narrativo-shorts/public-methodology.md

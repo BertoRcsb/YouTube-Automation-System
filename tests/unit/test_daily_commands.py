@@ -152,7 +152,7 @@ def test_gameplay_montage_up_to_the_maximum_is_accepted_with_opening():
 
 def _recording_daily(monkeypatch, tmp_path) -> list:
     """Run the real Click command against a recording workflow; no session store is touched."""
-    from src.interfaces.cli import daily_commands
+    from src.interfaces.cli import daily_commands, live_priority_commands
 
     calls: list = []
 
@@ -177,6 +177,7 @@ def _recording_daily(monkeypatch, tmp_path) -> list:
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
     monkeypatch.setattr(daily_commands, "DailySessionStore", Store)
     monkeypatch.setattr(daily_commands, "DailyWorkflow", Workflow)
+    monkeypatch.setattr(live_priority_commands, "snapshot", lambda *_args: {"status": "NOT_TRACKED"})
     return calls
 
 
@@ -458,16 +459,44 @@ def test_medir_o_canal_refuses_options_of_other_orders(monkeypatch, tmp_path):
 
 
 def test_measurement_is_wired_only_to_its_own_order():
-    """Spec 007 RF-12: it never runs inside `preparar a live` — no other module reaches it."""
+    """Spec 007 RF-12: only the explicit measurement order runs ledger collection."""
+    import ast
+    import io
+    import tokenize
+
     source = Path(__file__).resolve().parents[2] / "src"
+
+    def references_age_metrics(path):
+        tokens = tokenize.generate_tokens(io.StringIO(path.read_text(encoding="utf-8")).readline)
+        # Keep code and string literals (including dynamic import paths), but not
+        # comments describing compatible conventions, as in spec 030.
+        return any(
+            token.type != tokenize.COMMENT and re.search(r"\bage_metrics\b", token.string)
+            for token in tokens
+        )
+
     users = sorted(
         str(path.relative_to(source))
         for path in source.rglob("*.py")
-        # Word boundary: `image_metrics` is an unrelated helper.
-        if path.name != "age_metrics.py"
-        and re.search(r"\bage_metrics\b", path.read_text(encoding="utf-8"))
+        if path.name != "age_metrics.py" and references_age_metrics(path)
     )
     assert users == ["interfaces/cli/daily_commands.py"]
+
+    # Verify dispatch as well as the module dependency. A second call from
+    # preparar a live or another daily action would violate the isolation.
+    module = ast.parse((source / users[0]).read_text(encoding="utf-8"))
+    calls = [
+        node for node in ast.walk(module)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name) and node.func.id == "_measure"
+    ]
+    assert len(calls) == 1
+    guarded = [
+        node for node in ast.walk(module)
+        if isinstance(node, ast.If) and ast.unparse(node.test) == "action == 'measure'"
+        and any(calls[0] is child for statement in node.body for child in ast.walk(statement))
+    ]
+    assert len(guarded) == 1
 
 
 # --- ajustar texto do short (spec 018, T33) -----------------------------------------
@@ -589,6 +618,8 @@ def test_finalizar_synonyms_map_to_finish_with_summary(phrase):
 
 def test_live_ativa_and_live_finalizada_keep_their_old_parse():
     assert parse_order("live ativa") == ("activate", (), {})
+    assert parse_order("live iniciada") == ("activate", (), {})
+    assert parse_order("A live iniciada.") == ("activate", (), {})
     assert parse_order("live finalizada") == ("finish", (), {})
 
 
@@ -596,7 +627,7 @@ def _iniciar_fakes(monkeypatch, tmp_path, *, state, preflight=None, publication=
     """Real Click command over fake store and workflow; records what would touch the YouTube."""
     import copy
 
-    from src.interfaces.cli import daily_commands
+    from src.interfaces.cli import daily_commands, live_priority_commands
 
     calls: list = []
 
@@ -634,6 +665,10 @@ def _iniciar_fakes(monkeypatch, tmp_path, *, state, preflight=None, publication=
         "_publication",
         lambda *_: calls.append(("publication",)) or publication or "PUB",
     )
+    async def verified_clock(*_args):
+        return {"status": "CLOCK_CONFIRMED", "clock_confirmed": True}
+
+    monkeypatch.setattr(live_priority_commands, "bind_start", verified_clock)
     return calls
 
 

@@ -161,6 +161,11 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
     if state and state.get("privacy_status") not in {None, privacy_status}:
         raise ValueError("existing upload state has a different privacy status")
 
+    # Legacy approvals predate the trusted editorial/geometry review. Never
+    # upload new Short bytes through this bridge until that workflow exists.
+    if not state.get("video_id"):
+        raise ValueError("REVIEW_REQUIRED: novo upload de Short aguarda revisão editorial confiável.")
+
     oauth = YouTubeOAuthClient(get_secret_provider())
     credentials = await oauth.get_authenticated_service()
     if not _has_write_scope(credentials):

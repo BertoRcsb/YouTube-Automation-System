@@ -76,7 +76,7 @@ class YouTubeAnalyticsClient(AnalyticsPort):
             startDate=start.isoformat(),
             endDate=end.isoformat(),
             dimensions="video",
-            filters=f"video=={video_id};creatorContentType==SHORTS",
+            filters=f"video=={video_id};creatorContentType==shorts",
             metrics="views,engagedViews,averageViewDuration,averageViewPercentage,shares",
         ).execute()
         rows = response.get("rows") or []

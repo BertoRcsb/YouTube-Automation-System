@@ -79,8 +79,8 @@ class FFProbeWrapper:
 
             return VideoProbeResult(
                 duration_seconds=float(data["format"]["duration"]),
-                width=video_stream.get("width", 1920),
-                height=video_stream.get("height", 1080),
+                width=video_stream.get("width", 0),
+                height=video_stream.get("height", 0),
                 fps=fps,
                 codec_video=video_stream.get("codec_name", "unknown"),
                 codec_audio=audio_stream.get("codec_name", "none") if audio_stream else "none",

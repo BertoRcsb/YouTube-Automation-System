@@ -52,7 +52,7 @@ series:
 
       SOBRE ESTA TRANSMISSÃO
 
-      Arma Reforger ao vivo direto do PlayStation 5, sem captura intermediária, no servidor brasileiro [BR] J4CKASS MISSIONS [PVE][CROSSPLAY], modo Conflict PvE. A campanha é contínua: o que o esquadrão conquista em uma noite é o ponto de partida da seguinte, e o que se perde precisa ser retomado.
+      Arma Reforger ao vivo direto do PlayStation 5, sem captura intermediária, {live_server_clause}, modo Conflict PvE. A campanha é contínua: o que o esquadrão conquista em uma noite é o ponto de partida da seguinte, e o que se perde precisa ser retomado.
 
       CURTE PVP? TESTA O NOSSO PVE HARDCORE
 
@@ -66,9 +66,9 @@ series:
 
       No modo Conflict, o mapa é disputado base por base. Cada ponto capturado precisa de rádio, suprimento e defesa, e a logística é tão decisiva quanto o tiroteio: alguém tem que dirigir o caminhão, levar munição, montar o posto avançado e manter a linha de frente abastecida. Veículos, armamento e equipamento são conquistados ao longo da partida, então uma decisão ruim no começo da noite ainda cobra o preço três objetivos depois.
 
-      PS5, CROSSPLAY E COMUNIDADE BRASILEIRA
+      {crossplay_heading}
 
-      Tudo o que você vê é gameplay de PS5 em um servidor BR com crossplay ativo, então o esquadrão mistura jogadores de console e PC. A comunidade J4CKASS é o coração disso: gente brasileira que gosta de jogos de guerra, campanhas militares, operações cooperativas e da conversa que acontece entre um objetivo e outro. Tem tensão, tem erro, tem fogo amigo e tem risada.
+      Tudo o que você vê é gameplay de PS5, direto do console. {crossplay_detail}A comunidade J4CKASS é o coração disso: gente brasileira que gosta de jogos de guerra, campanhas militares, operações cooperativas e da conversa que acontece entre um objetivo e outro. Tem tensão, tem erro, tem fogo amigo e tem risada.
 
       SE VOCÊ JOGA ARMA 3, SQUAD, HELL LET LOOSE OU DAYZ
 
@@ -76,7 +76,7 @@ series:
 
       PERGUNTAS FREQUENTES
 
-      Precisa de PC? Não: a transmissão é PS5, direto do console, e o servidor tem crossplay.
+      Precisa de PC? Não: a transmissão é PS5, direto do console{crossplay_faq_suffix}.
       Como entro no servidor? Procure por [BR] J4CKASS MISSIONS no navegador de servidores do Arma Reforger.
       É PvP? O servidor é PvE, então a disputa é contra a IA e contra o relógio, com dificuldade alta.
       Dá pra jogar junto? Dá: chega no chat, fala com a galera e combina o próximo objetivo com o esquadrão.

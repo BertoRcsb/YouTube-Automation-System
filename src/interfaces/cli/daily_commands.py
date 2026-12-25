@@ -184,9 +184,15 @@ def parse_opening(value: str | None, montages: list[list[dict]]) -> dict | None:
 def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
     original = " ".join(phrase.strip().rstrip(".!?").split())
     normalized = _fold(original)
-    live = re.fullmatch(r"(?:prepara|prepare|preparar) a live(?: sobre (.+))?", normalized)
+    from src.application.services.live_priority_markers import parse_priority_command
+    try:
+        if parse_priority_command(phrase):
+            return "priority_marker", (), {}
+    except ValueError as exc:
+        raise DailySessionError(str(exc)) from exc
+    live = re.fullmatch(r"(?:prepara|prepare|preparar) (?:a )?live(?: de hoje| sobre (.+))?", normalized)
     if live:
-        game = original.split(" ", 4)[4] if live[1] else None
+        game = re.split(r"\s+sobre\s+", original, maxsplit=1, flags=re.IGNORECASE)[-1] if live[1] else None
         return "prepare", (), {"game": game}
     preparations = {
         "os shorts": "shorts",
@@ -210,7 +216,7 @@ def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
         return "start", (), {}
     if normalized in {"finalizar", "finalizar a live"}:
         return "finish", (), {"resumo": True}
-    if normalized == "live ativa":
+    if normalized in {"live ativa", "live iniciada", "a live iniciada"}:
         return "activate", (), {}
     if normalized in {
         "live finalizou",
@@ -424,8 +430,16 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
     "--alvo-min",
     "target_min",
     type=int,
-    help="Em `preparar a gameplay gigante`: duração-alvo em minutos, de 20 a 75 (padrão 60).",
+    help="Em `preparar a gameplay gigante`: 20–75 min (padrão 60); Berto semanal: 15–25 min.",
 )
+@click.option(
+    "--weekly-mode", type=click.Choice(["single", "split"]),
+    help="Canal Berto: compilação semanal fechada única ou dividida, conforme revisão.",
+)
+@click.option("--minimum-reviewed-seconds", type=click.IntRange(60, 900),
+              help="Canal Berto: minimo editorial revisado, sem preencher com cenas fracas.")
+@click.option("--quality-minimum-reason",
+              help="Justificativa editorial obrigatoria se o minimo for menor que 900 segundos.")
 @click.option(
     "--foco",
     "foco",
@@ -578,6 +592,9 @@ def daily(
     foco,
     partes,
     target_min,
+    weekly_mode,
+    minimum_reviewed_seconds,
+    quality_minimum_reason,
     now_flag,
     republish,
     quantity,
@@ -613,7 +630,8 @@ def daily(
 ):
     """Execute uma ordem do proprietário, como `daily 'preparar a live'`.
 
-    Ordens: preparar a live [sobre <jogo>], o cenário de hoje é <texto>, live ativa, live finalizada (encadeia VOD, derivados e publicação agendada),
+    Ordens: preparar live de hoje [ou preparar a live sobre <jogo>], o cenário de hoje é <texto>, live ativa, live finalizada (encadeia VOD, derivados e publicação agendada),
+    ultimos N minutos bons para short/corte/gameplay (marca prioridade),
     preparar os shorts, preparar os cortes, preparar a gameplay,
     preparar a gameplay gigante --partes <sessão>,<sessão>, publicar,
     publicar nas redes, preparar lote nas redes [--quantidade N] (baixa os melhores Shorts, só local),
@@ -623,6 +641,8 @@ def daily(
     auditar as capas (só leitura), preparar capas [--quantidade N] (local), aplicar capas (escrita),
     melhorar o canal [--sombra], autorizar melhoria contínua, pausar melhoria contínua (spec 017) e status.
     """
+    occurred_at = datetime.now(UTC)
+    from src.interfaces.cli import live_priority_commands as priority
     if not structlog.is_configured():
         structlog.configure(logger_factory=lambda *_: structlog.PrintLogger(file=sys.stderr))
     storage = Path(os.getenv("STORAGE_PATH", "storage")).resolve()
@@ -707,9 +727,9 @@ def daily(
                 )
             )
             return
-        if (live_id and action != "finish") or (video_id and action != "trim"):
+        if (live_id and action not in {"finish", "activate", "start", "priority_marker"}) or (video_id and action != "trim"):
             raise DailySessionError(
-                "Use --live-id ao encerrar a live e --video-id na proposta de corte."
+                "Use --live-id para iniciar, marcar ou encerrar a live e --video-id na proposta de corte."
             )
         if so_encerrar and action != "finish":
             raise DailySessionError("Use --so-encerrar somente com `live finalizada`.")
@@ -725,6 +745,10 @@ def daily(
             raise DailySessionError("Use --titulo-short junto com --trecho ou --gameplay.")
         if reopen and action not in {"media", "gigante"}:
             raise DailySessionError("Use --reabrir somente com `preparar os shorts/cortes/gameplay`.")
+        if (minimum_reviewed_seconds is not None or quality_minimum_reason is not None) and action != "gigante":
+            raise DailySessionError("Use o minimo revisado somente com `preparar a gameplay gigante`.")
+        if weekly_mode is not None and action != "gigante":
+            raise DailySessionError("Use --weekly-mode somente com `preparar a gameplay gigante`.")
         if (partes or target_min is not None) and action != "gigante":
             raise DailySessionError(
                 "Use --partes e --alvo-min somente com `preparar a gameplay gigante`."
@@ -737,6 +761,10 @@ def daily(
         if cuts_spec and not (action == "media" and "cuts" in formats):
             raise DailySessionError("Use --corte somente com `preparar os cortes`.")
         owner_segments = parse_segments(segments)
+        from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+
+        if channel == BERTO_EDITORIAL_CHANNEL_ID and len(owner_segments) > 1:
+            raise DailySessionError("Informe somente um trecho do dono para o Short diario.")
         owner_cuts = parse_cuts(cuts_spec)
         if gameplay_spec and not (action == "media" and "gameplay" in formats):
             raise DailySessionError("Use --gameplay somente com `preparar a gameplay`.")
@@ -868,11 +896,14 @@ def daily(
                 ),
             }
         elif action == "gigante":
-            result = _gigante(store, partes, target_min, reopen, foco)
+            result = _gigante(store, partes, target_min, reopen, foco, weekly_mode=weekly_mode,
+                              minimum_reviewed_seconds=minimum_reviewed_seconds,
+                              quality_minimum_reason=quality_minimum_reason)
         elif action == "prepare":
             result = workflow.prepare(
                 session_id, context=updates, references=reference, sources=source
             )
+            result["priority_clock"] = priority.arm(store, result["session_id"])
             cover = load_channel_profile()
             if (
                 not thumbnail
@@ -925,7 +956,7 @@ def daily(
                 and not session_id
                 and any(not state.get("ended_at") for state in store.all())
                 and kind == "live"
-                else ("activate" if action == "start" else action),
+                else ("activate" if action in {"start", "priority_marker"} else action),
             )
             if owner_segments:
                 workflow.set_owner_segments(selected, owner_segments)
@@ -943,7 +974,9 @@ def daily(
                     key="owner_gameplay_opening",
                 )
             if action == "status":
-                result = store.load(selected)
+                result = {**store.load(selected), "priority_clock": priority.snapshot(store, selected)}
+            elif action == "priority_marker":
+                result = priority.mark(store, selected, order, occurred_at, live_id)
             elif action == "start" and so_checar:
                 result = {
                     "status": "CONFERENCIA",
@@ -974,11 +1007,14 @@ def daily(
                     description=descricao or "",
                 )
             elif action == "finish" and so_encerrar:
+                clock = asyncio.run(priority.close(store, selected, _read_client, live_id))
                 result = workflow.finish(selected, sources=source, live_id=live_id)
+                result["priority_clock"] = clock
             elif action == "finish":
                 from src.application.graphs.daily_graph import run_post_live
                 from src.application.services.daily_publication import DailyPublication
 
+                clock = asyncio.run(priority.close(store, selected, _read_client, live_id))
                 result = run_post_live(
                     workflow,
                     session_id=selected,
@@ -988,10 +1024,20 @@ def daily(
                     wait_seconds=wait_seconds,
                     publication_factory=lambda: _publication(DailyPublication, store),
                 )
+                result["priority_clock"] = clock
             elif action == "media":
-                result = workflow.prepare_media(
-                    selected, kinds=formats, sources=source, required_studio=(), reopen=reopen
+                from src.application.services.daily_short_capacity import (
+                    BERTO_EDITORIAL_CHANNEL_ID, prepare_one_daily_short,
                 )
+
+                if channel == BERTO_EDITORIAL_CHANNEL_ID and "shorts" in formats:
+                    if tuple(formats) != ("shorts",):
+                        raise DailySessionError("Prepare somente um Short diario nesta ordem.")
+                    result = prepare_one_daily_short(workflow, selected, sources=source, reopen=reopen)
+                else:
+                    result = workflow.prepare_media(
+                        selected, kinds=formats, sources=source, required_studio=(), reopen=reopen
+                    )
             else:
                 from src.application.services.daily_publication import DailyPublication
 
@@ -1002,11 +1048,18 @@ def daily(
                         _emit({"status": "NAO_INICIADA", "session_id": selected, "preflight": preflight})
                         blocks = [item["detalhe"] for item in preflight["checks"] if item["status"] == "BLOQUEIO"]
                         raise click.ClickException("Live não iniciada: " + " ".join(blocks))
+                clock = None
+                if action in {"activate", "start"}:
+                    clock = asyncio.run(priority.bind_start(store, selected, _read_client, live_id))
+                    if not clock.get("clock_confirmed"):
+                        _emit({**clock, "priority_clock": clock})
+                        return
                 publication = _publication(DailyPublication, store)
                 if action in {"activate", "start"}:
                     result = workflow.activate(
                         selected, publication=publication, wait_seconds=wait_seconds
                     )
+                    result = {**result, "priority_clock": clock}
                     if preflight is not None:
                         result = {**result, "preflight": preflight}
                 elif privacy is None and publish_at is None:
@@ -1026,6 +1079,8 @@ def daily(
                         wait_seconds=wait_seconds,
                         candidate_id=candidate_id,
                     )
+        if action == "media":
+            result["priority_clock"] = priority.snapshot(store, selected)
         if result.get("session_id") and action != "status":
             current = store.load(result["session_id"])
             result = {**result, "phase": current["phase"], "state": current["status"]}
@@ -1126,7 +1181,9 @@ def _measure(storage: Path, channel: str) -> dict:
 
 
 def _gigante(
-    store: DailySessionStore, partes: str, target_min: int | None, reopen: bool, focus: str = "intensidade"
+    store: DailySessionStore, partes: str, target_min: int | None, reopen: bool,
+    focus: str = "intensidade", *, weekly_mode: str | None = None,
+    minimum_reviewed_seconds: int | None = None, quality_minimum_reason: str | None = None
 ) -> dict:
     """`preparar a gameplay gigante`: local compilation of every part; no remote write.
 
@@ -1140,6 +1197,18 @@ def _gigante(
     from src.application.services.daily_vod import fetch_own_vod
 
     ids = [item.strip() for item in partes.split(",") if item.strip()]
+    from src.application.services.weekly_compilation_runtime import BERTO_CHANNEL
+
+    if store.channel_id == BERTO_CHANNEL:
+        if target_min is not None and not 15 <= target_min <= 25:
+            raise DailySessionError("No compilado semanal, --alvo-min deve ficar entre 15 e 25 minutos.")
+        return prepare_gameplay_gigante(
+            store, ids, target_minutes=target_min, reopen=reopen, focus=focus,
+            weekly_mode=weekly_mode or "single", minimum_reviewed_seconds=minimum_reviewed_seconds,
+            quality_minimum_reason=quality_minimum_reason,
+        )
+    if weekly_mode is not None or minimum_reviewed_seconds is not None or quality_minimum_reason is not None:
+        raise DailySessionError("--weekly-mode é exclusivo do perfil Berto.")
     minutes = validate_target_minutes(target_min)
 
     def fetch(live_id: str, session_dir: Path) -> dict:

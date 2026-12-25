@@ -6,6 +6,7 @@ import re
 from datetime import UTC, datetime
 
 from src.application.services import social_backfill, social_publication
+from src.application.services.instagram_cadence import BERTO_CHANNEL
 from src.application.services.channel_profile import load_channel_profile
 from src.application.services.daily_session_store import read_json, write_json
 from src.application.services.learning.ledger_store import load_ledger
@@ -92,6 +93,12 @@ async def execute_social(
     if action == "social_backfill_cancel":
         # Local only: archives scheduled batch items that were not sent yet.
         return social_publication.cancel_backfill(store.root.parent)
+    if (
+        store.channel_id == BERTO_CHANNEL
+        and action in {"social_publish", "social_backfill_publish"}
+        and not review_path
+    ):
+        raise RuntimeError("Informe a revisao explicita dos Reels com --social-review <arquivo>.")
     sources = {}
     if action != "social_metrics":
         youtube = await read_youtube()
@@ -170,6 +177,7 @@ async def execute_social(
         publisher,
         delivery,
         accounts,
+        channel_id=store.channel_id,
         destination={"provider": "direct-official-api", "bucket": bucket}
         if bucket
         else {"provider": "direct-official-api", "delivery": "resumable-upload"},

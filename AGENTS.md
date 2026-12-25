@@ -1,5 +1,7 @@
 # Instruções para o agente de IA
 
+> **Decisão editorial (specs 033/034):** para o canal de referência, preserve a live original, no máximo um Short por dia (zero se faltar qualidade), um compilado semanal OU duas partes não sobrepostas quando houver qualidade suficiente; 1–2 Reels/dia no Instagram, máximo 2; gameplay gravada recebe SEO próprio. Cérebro e Hermes obrigatórios no preparo, com aprendizado registrado. Guardas e rotinas implementadas e testadas localmente; revisão humana integral, inventário e gates remotos ainda precisam ser comprovados. Use apenas `daily 'live finalizada' --no-publish` quando o dono der a ordem; não execute a variante que agenda/publica automaticamente enquanto esses gates não forem verificados. Preserve a máxima qualidade nativa sem upscale e aprovações humanas separadas de upload privado e publicação. Leia a [metodologia pública](specs/034-filtro-narrativo-shorts/public-methodology.md). Outros perfis permanecem como estavam.
+
 ## Leitura obrigatória
 
 Antes de analisar, rodar comandos ou editar, leia nesta ordem:
@@ -61,14 +63,19 @@ Quando a pessoa disser **configurar** (ou quando `<py> configurar` mostrar ✗):
 | A pessoa diz | Você roda | Escreve no YouTube? |
 |---|---|---|
 | `preparar a live` (+ mapa/cenário) | `<py> daily 'preparar a live' --cenario '<mapa e cenário>'` | Não |
+| `preparar live de hoje` | `<py> daily 'preparar live de hoje'` | Não: arma a observação |
+| `live iniciada` | `<py> daily 'live iniciada' --live-id '<ID>'` | Não: confirma início real; ID opcional apenas quando inequívoco e confirmado |
+| `ultimos 5 minutos bons para short` | `<py> daily 'ultimos 5 minutos bons para short'` | Não: marca janela |
+| `ultimos 10 minutos bons para corte` | `<py> daily 'ultimos 10 minutos bons para corte'` | Não: marca janela |
+| `ultimos 12 minutos bons para gameplay` | `<py> daily 'ultimos 12 minutos bons para gameplay'` | Não: marca janela |
 | `o cenário de hoje é ...` | `<py> daily 'o cenário de hoje é ...'` | Não |
 | `anexar thumbnail <arquivo>` | `<py> daily 'anexar thumbnail' --thumbnail '<arquivo>' --confirm-art` | Não |
 | `live ativa` | `<py> daily 'live ativa'` | **Sim**: só o pacote preparado, na live que está no ar |
-| `live finalizada` | `<py> daily 'live finalizada'` | **Sim**: prepara e agenda os itens desta live |
+| `live finalizada` | `<py> daily 'live finalizada' --no-publish` | Não: preparação local enquanto gates pendentes |
 | `live finalizada, sem publicar` | `<py> daily 'live finalizada' --no-publish` | Não |
 | `iniciar` | `<py> daily 'iniciar'` | **Sim**: o mesmo que `live ativa`, depois de uma conferência (sessão, pacote, capa, disco, leitor de cenas, IA de texto); bloqueio da conferência para sem escrever |
 | `iniciar` só conferir | `<py> daily 'iniciar' --so-checar` | Não (só lê e mostra a conferência) |
-| `finalizar` | `<py> daily 'finalizar'` | **Sim**: o mesmo que `live finalizada`, escolhendo a sessão certa e gravando `resumo.md` na pasta da sessão |
+| `finalizar` | `<py> daily 'finalizar' --no-publish` | Não: preparação local enquanto gates pendentes |
 | `publicar` | `<py> daily publicar` | **Sim**: itens já preparados da sessão |
 | `status` | `<py> daily status` | Não |
 | `medir o canal` | `<py> daily 'medir o canal'` | Não (só leitura) |
@@ -91,10 +98,15 @@ Quando a pessoa disser **configurar** (ou quando `<py> configurar` mostrar ✗):
 
 Regras dessas frases:
 
-- **Só rode `live ativa`, `iniciar`, `live finalizada` (sem `--no-publish`), `finalizar`,
+- **Só rode `live ativa`, `iniciar`,
   `publicar` ou `aplicar o canal` quando a pessoa disser essa frase na mensagem atual.** Nunca
   por conta própria, nunca "para testar". `preparar ...` e `status` nunca
-  autorizam escrita.
+  autorizam escrita. Enquanto os gates de produção estiverem pendentes, finalizar apenas com
+  `--no-publish`. Marcadores usam início real confirmado e instante original da mensagem;
+  nunca reiniciam o relógio global, apenas o auxiliar. Janelas de Shorts exigem
+  digest, identidade temporal e cobertura comprovados; revisão pendente bloqueia,
+  e scan integral só após janela verificada vazia. Cortes/gameplay recebem prioridade
+  no ranking após scan integral. Nenhum marcador autoriza publicação.
 - Depois de `preparar a live`, mostre a ela o bloco **COLE ESTE PROMPT** que o
   comando imprime (também salvo em `thumbnail-prompt.md` da sessão) e diga:
   "cole no ChatGPT ou no Gemini, salve a imagem e me mande o caminho". No modo
@@ -127,6 +139,20 @@ vidIQ é opcional, só com ordem explícita da pessoa (`usar o vidIQ para otimiz
 máxima`), e nunca trava o fluxo. Para otimizar um vídeo real já publicado, use
 `.skills/youtube-max-optimizer/SKILL.md`: nada de otimizar só pelos metadados, e
 nenhuma escrita sem `READY_FOR_REVIEW` e a ordem exata do `origins.md`.
+
+Quando o dono solicitar **otimizar vídeos no Studio**, consulte a
+[metodologia pública](specs/034-filtro-narrativo-shorts/public-methodology.md). Trata-se
+de operação manual assistida pelo dono/Dot nos controles oficiais do Studio,
+com alvo e autorização específicos, não de nova automação de navegador ou código.
+Use o fluxo de `live finalizada --no-publish` enquanto faltarem os gates remotos; não publicar rascunhos
+por autorização implícita nem alterar a live original.
+
+**Gate de qualidade (25/12/2026):** nunca adquirir fonte de entrega nem publicar
+abaixo de 1080p nativo (1920×1080 paisagem, 1080×1920 vertical), sem upscale.
+Usar maior resolução/FPS disponível, muxar áudio e vídeo sem recodificar e
+conferir com ffprobe e decodificação. Em acesso negado ou sem qualidade nativa,
+bloquear e usar exportação oficial Google Takeout; não importar cookies
+exportados nem contornar 403. Proxies/referências não servem de master.
 
 ## Publicar Shorts nas redes
 

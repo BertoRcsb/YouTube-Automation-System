@@ -195,7 +195,7 @@ def test_render_with_different_resolutions_reencodes_once(tmp_path) -> None:
     segs = _segments(a, "ha", [(0, 5)]) + _segments(b, "hb", [(0, 5)])
     result = gig.render_multi_source(segs, tmp_path / "out", min_seconds=8, max_seconds=12)
     probe = FFProbeWrapper.probe_video(result["path"])
-    assert (probe.width, probe.height) == (640, 360) and probe.has_audio
+    assert (probe.width, probe.height) == (320, 240) and probe.has_audio
 
 
 def test_render_rejects_duration_outside_ca01_range(tmp_path) -> None:
@@ -260,6 +260,7 @@ def test_render_discards_partial_files_left_by_an_interruption(tmp_path) -> None
 @pytest.fixture
 def store(tmp_path, monkeypatch) -> DailySessionStore:
     monkeypatch.setattr(gig, "MIN_SOURCE_HEIGHT", 200)
+    monkeypatch.setattr(gig, "MIN_SOURCE_WIDTH", 300)
     return DailySessionStore(tmp_path / "live_sessions", CHANNEL)
 
 
@@ -459,6 +460,7 @@ def cli_env(tmp_path, monkeypatch):
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
     monkeypatch.setenv("YOUTUBE_EXPECTED_CHANNEL_ID", CHANNEL)
     monkeypatch.setattr(gig, "MIN_SOURCE_HEIGHT", 200)
+    monkeypatch.setattr(gig, "MIN_SOURCE_WIDTH", 300)
     return DailySessionStore(tmp_path / "live_sessions", CHANNEL)
 
 
@@ -546,7 +548,7 @@ def test_order_never_calls_remote_write_methods(cli_env, monkeypatch) -> None:
         video = work_dir / "gigante-fake.mp4"
         video.write_bytes(b"x")
         return {"path": str(video), "sha256": "ab" * 32, "final_reused": False, "reused_units": 0,
-                "rendered_units": 1, "probe": {"duration_seconds": 3000.0}}
+                "rendered_units": 1, "probe": {"duration_seconds": 3000.0, "width": 320, "height": 240, "has_audio": True}}
 
     def rows(source, *_a, **_k):
         return [{"start": 10.0 + i * 100, "end": 10.0 + i * 100 + 20, "score": 0.5,
@@ -583,3 +585,23 @@ def test_combat_activity_prefers_impulsive_loud_windows_over_talk():
     quiet = {}
     assert combat_activity(shots) > combat_activity(talk) >= combat_activity(quiet) == 0.0
     assert 0.0 <= combat_activity(shots) <= 1.0
+
+
+def test_acquire_source_blocks_below_floor_and_unverified_native(monkeypatch, tmp_path):
+    source = {"width": 1280, "height": 720, "has_audio": True}
+    monkeypatch.setattr(gig, "_local_source", lambda *_a: source)
+    other = DailySessionStore(tmp_path / "other", CHANNEL)
+    berto = DailySessionStore(tmp_path / "berto", "UC6nfEaEIdeBvJzt_jTfE0Dw")
+    monkeypatch.setattr(DailySessionStore, "load", lambda *_a: {"live_id": LIVE_A})
+    assert gig._acquire_source(other, "s1", None)[0] is None
+    source.update(width=1920, height=1080)
+    assert gig._acquire_source(other, "s1", None)[0] is not None
+    source.pop("has_audio")
+    assert gig._acquire_source(other, "s1", None)[0] is None
+
+    def forbidden(*_a, **_kw):
+        raise AssertionError("Berto must stop before acquiring any source")
+
+    monkeypatch.setattr(gig, "_local_source", forbidden)
+    result, reason = gig._acquire_source(berto, "s1", forbidden)
+    assert result is None and "nativa" in reason

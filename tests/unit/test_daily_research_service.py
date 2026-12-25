@@ -596,3 +596,28 @@ def test_question_hook_is_not_a_tag_and_has_no_double_punctuation():
     assert result["title"].startswith("O que nos espera na fronteira do Texas? |")
     assert not any("?" in tag for tag in result["tags"])
     assert "?." not in result["description"]
+
+
+def test_live_long_description_crossplay_claim_requires_confirmed_server():
+    context = {
+        "channel_id": "UC6nfEaEIdeBvJzt_jTfE0Dw",
+        "game": "Arma Reforger",
+        "platform": "PS5",
+        "mode": "PvE",
+        "server": "[BR] J4CKASS MISSIONS [PVE]",
+    }
+    result = service.build_live_metadata(context=context, research={})
+    description = result["description"]
+    assert "SOBRE ESTA TRANSMISSÃO" in description
+    assert "crossplay" not in description.casefold()
+    assert "Xbox" not in description
+    assert "a transmissão é PS5, direto do console." in description
+
+    result = service.build_live_metadata(
+        context={**context, "server": "[BR] J4CKASS MISSIONS [PVE][CROSSPLAY]"},
+        research={},
+    )
+    description = result["description"]
+    assert "o servidor tem crossplay" in description
+    assert "crossplay ativo entre PlayStation, Xbox e PC" in description
+    assert "gameplay de PS5, direto do console" in description

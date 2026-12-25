@@ -1438,3 +1438,247 @@ def test_short_label_from_the_classifier_never_becomes_the_title(monkeypatch) ->
     hook = title.split(" #")[0]
     assert hook in natural_text.HUMAN_BANK["EXPLOSION"]
     assert description.startswith("Explosão observada no jogo")
+
+
+# Spec 034: integration via the production media preparation entrypoint.
+def _narrative_fixture(source, start=10, *, complete=True, score=2, source_id="vod-a"):
+    identity = {"source_id": source_id, "sha256": source["sha256"], "episode_id": str(start)}
+    beats = []
+    for role, a, b in (("setup", 0, 3), ("event", 3, 9), ("reaction", 9, 16)):
+        beats.append({**identity, "start": start+a, "end": start+b,
+                      "kind": role, "modality": "audio",
+                      "description": f"Reviewed source {role}",
+                      "evidence_ref": f"fixture:{role}", "evidence_sha256": "b"*64,
+                      "reviewer_id": "synthetic-reviewer"})
+    return {
+        "mode": "episode",
+        "sources": [{"source_id": source_id, "sha256": source["sha256"]}],
+        "segments": [{**identity, "start": start, "end": start+16}],
+        "beats": beats if complete else beats[:-1],
+        "reviewer": {key: True for key in (
+            "attested", "reviewed_full_source_intervals", "coherent", "non_truncated",
+            "truthful", "meaningful_event", "no_menu_or_empty", "continuity_preserved"
+        )} | {"reviewer_id": "synthetic-reviewer"},
+        "scores": {key: 2 for key in ("context", "payoff", "legibility", "factuality")} | {"pace": score},
+        "score_evidence": {key: ["fixture:setup", "fixture:event"] for key in
+                           ("context", "payoff", "legibility", "factuality", "pace")},
+    }
+
+
+@pytest.mark.parametrize("variant", ["absent", "incomplete_owner", "wrong_source", "low_quality"])
+def test_narrative_pre_render_block(tmp_path, monkeypatch, variant):
+    from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+    source = _source(tmp_path)
+    work = tmp_path / "work"
+    directory = work / "analysis" / source["sha256"]
+    directory.mkdir(parents=True)
+    if variant != "absent":
+        review = _narrative_fixture(source, complete=variant != "incomplete_owner",
+                                    source_id="wrong" if variant == "wrong_source" else "vod-a")
+        (directory / "narrative-reviewed.json").write_text(json.dumps({
+            "source_sha256": source["sha256"], "candidates": [review]}))
+    monkeypatch.setattr(daily_media.FFProbeWrapper, "probe_video",
+                        lambda _: _probe(1920, 1080) if variant == "low_quality" else _probe(3840, 2160))
+    monkeypatch.setattr(daily_media, "_analysis", lambda *_: _event_analysis([(10, "A conversation only")]))
+    monkeypatch.setattr(daily_media, "analyze_game_events",
+                        lambda *_: {"status": "UNAVAILABLE", "windows": []})
+    def unexpected_render(**kwargs):
+        pytest.fail("No render is allowed without valid narrative and native source")
+    monkeypatch.setattr(daily_media, "_render_locked", unexpected_render)
+    result = daily_media.prepare_daily_media(
+        source=source, context={"game": "Arma Reforger", "channel_id": BERTO_EDITORIAL_CHANNEL_ID,
+            "live_id": "vod-a", "owner_segments": [{"start_s": 10, "end_s": 26}]},
+        kind="shorts", work_dir=work, research={})
+    assert result == []
+    plan = json.loads((directory / "narrative-plan.json").read_text())
+    assert plan["decision"] == "REVIEW_REQUIRED" and plan["upload_allowed"] is False
+    assert {row["kind"] for row in plan["signals"]} >= {"speech", "owner"}
+    assert not (work / "rendered").exists() and not (work / "drafts").exists()
+
+
+@pytest.mark.parametrize("owner_valid", [False, True])
+def test_narrative_ranks_only_verified_plans(tmp_path, monkeypatch, owner_valid):
+    from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+    from src.application.services.shorts_editorial_gate import short_review_reasons
+    source = _source(tmp_path)
+    work = tmp_path / "work"
+    directory = work / "analysis" / source["sha256"]
+    directory.mkdir(parents=True)
+    owner = _narrative_fixture(source, start=100, complete=owner_valid, score=1)
+    speech = _narrative_fixture(source, start=10, score=2)
+    (directory / "narrative-reviewed.json").write_text(json.dumps({
+        "source_sha256": source["sha256"], "candidates": [owner, speech]}))
+    monkeypatch.setattr(daily_media.FFProbeWrapper, "probe_video", lambda _: _probe(3840, 2160))
+    monkeypatch.setattr(daily_media, "_analysis", lambda *_: {
+        "transcript_status": "AVAILABLE", "transcript_segments": [
+            {"start": 10, "end": 26, "text": "A joke with complete reaction"}],
+        "ai_analysis": {}, "activity_windows": [],
+    })
+    monkeypatch.setattr(daily_media, "analyze_game_events",
+                        lambda *_: {"status": "UNAVAILABLE", "windows": []})
+    _mock_render(monkeypatch, 16)
+    result = daily_media.prepare_daily_media(
+        source=source, context={"game": "Arma Reforger", "channel_id": BERTO_EDITORIAL_CHANNEL_ID,
+            "live_id": "vod-a", "shorts_limit": 5, "owner_segments": [{"start_s": 100, "end_s": 116}]},
+        kind="shorts", work_dir=work, research={})
+    (draft,) = result
+    assert draft["start_seconds"] == (100 if owner_valid else 10)
+    assert draft["draft_only"] and draft["status"] == "RENDER_REVIEW_REQUIRED"
+    assert draft["evidence"]["publication_allowed"] is False
+    assert "drafts" in Path(draft["video_path"]).parts
+    assert short_review_reasons(draft)  # 032 remains an unconditional upload block.
+    assert not (work / "rendered").exists()
+
+
+def test_narrative_verified_montage_never_renders_first_segment_only(tmp_path, monkeypatch):
+    from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+    source = _source(tmp_path)
+    work = tmp_path / "work"
+    directory = work / "analysis" / source["sha256"]
+    directory.mkdir(parents=True)
+    review = _narrative_fixture(source)
+    identity = {key: review["segments"][0][key] for key in ("source_id", "sha256", "episode_id")}
+    review["segments"] = [
+        {**identity, "start": a, "end": b} for a, b in ((10, 30), (45, 60), (90, 107))
+    ]
+    for beat, (a, b) in zip(review["beats"], ((10, 30), (45, 60), (90, 107))):
+        beat.update(start=a, end=b)
+    (directory / "narrative-reviewed.json").write_text(json.dumps({
+        "source_sha256": source["sha256"], "candidates": [review]}))
+    monkeypatch.setattr(daily_media.FFProbeWrapper, "probe_video", lambda _: _probe(3840, 2160))
+    monkeypatch.setattr(daily_media, "_analysis", lambda *_: _event_analysis([]))
+    monkeypatch.setattr(daily_media, "analyze_game_events",
+                        lambda *_: {"status": "UNAVAILABLE", "windows": []})
+    def render(**kwargs):
+        assert kwargs["narrative_draft"] is True
+        assert kwargs["segments"] == review["segments"]
+        assert kwargs["maximum"] == 60
+        kwargs["output"].parent.mkdir(parents=True, exist_ok=True)
+        kwargs["output"].write_bytes(b"fixture")
+        return {"duration_seconds": 52}, "fixture-hash"
+    monkeypatch.setattr(daily_media, "_render_locked", render)
+    (draft,) = daily_media.prepare_daily_media(
+        source=source, context={"game": "Arma Reforger", "channel_id": BERTO_EDITORIAL_CHANNEL_ID,
+            "live_id": "vod-a"}, kind="shorts", work_dir=work, research={})
+    plan = json.loads((directory / "narrative-plan.json").read_text())
+    assert plan["decision"] == "EDIT_PLAN_VERIFIED"
+    assert plan["evaluated"][0]["gate"]["duration_seconds"] == 52
+    assert plan["draft_render_eligible"] is True
+    assert draft["evidence"]["edit_timeline"][-1]["edited_end"] == 52
+    assert draft["draft_only"] and draft["status"] == "RENDER_REVIEW_REQUIRED"
+
+
+@pytest.mark.parametrize("marked_valid", [True, False])
+def test_marked_narrative_discovery_order_never_bypasses_gate(tmp_path, marked_valid):
+    from types import SimpleNamespace
+    from src.application.services.daily_media import _narrative_short_moments
+
+    source = {"sha256": "a" * 64}
+    directory = tmp_path / "analysis" / source["sha256"]
+    directory.mkdir(parents=True)
+    marked = _narrative_fixture(source, start=100, complete=marked_valid, score=1)
+    unmarked = _narrative_fixture(source, start=10, score=2)
+    (directory / "narrative-reviewed.json").write_text(json.dumps({
+        "source_sha256": source["sha256"], "candidates": [unmarked, marked],
+    }))
+    moments = _narrative_short_moments(
+        source=source, context={"live_id": "vod-a", "priority_windows": [
+            {"start_seconds": 90, "end_seconds": 160}]},
+        analysis={"transcript_segments": [{"start": 10, "end": 20}, {"start": 100, "end": 110}]},
+        activity_windows=[], semantic_events=[], duration=200, work_dir=tmp_path,
+        source_probe=SimpleNamespace(width=3840, height=2160, has_audio=True),
+    )
+    assert len(moments) == 1
+    assert moments[0]["start"] == (100 if marked_valid else 10)
+    report = json.loads((directory / "narrative-plan.json").read_text())
+    assert report["signals"][0]["priority_marker"] is True
+    assert report["signals"][0]["start"] == 100
+    assert report["upload_allowed"] is False
+
+
+@pytest.mark.parametrize("veto_key", ["payoff", "legibility", "context", "factuality"])
+def test_critical_zero_vetoes_even_eight_points(tmp_path, veto_key):
+    from types import SimpleNamespace
+    from src.application.services.daily_media import _narrative_short_moments
+    source = {"sha256": "a" * 64}
+    directory = tmp_path / "analysis" / source["sha256"]
+    directory.mkdir(parents=True)
+    plan = _narrative_fixture(source)
+    plan["scores"][veto_key] = 0
+    (directory / "narrative-reviewed.json").write_text(json.dumps({
+        "source_sha256": source["sha256"], "candidates": [plan],
+    }))
+    assert _narrative_short_moments(
+        source=source, context={"live_id": "vod-a"}, analysis={}, activity_windows=[],
+        semantic_events=[], duration=200, work_dir=tmp_path,
+        source_probe=SimpleNamespace(width=3840, height=2160, has_audio=True),
+    ) == []
+    report = json.loads((directory / "narrative-plan.json").read_text())
+    assert "Critical narrative rubric veto" in " ".join(report["evaluated"][0]["gate"]["errors"])
+
+
+@pytest.mark.parametrize("review_state", [
+    "marked", "absent", "unmarked", "invalid_json", "wrong_sha", "invalid_rubric",
+    "empty_candidates", "incomplete", "empty_scope", "failed_empty_scope",
+])
+def test_priority_short_analyzes_marked_scope_before_full_source(tmp_path, monkeypatch, review_state):
+    from src.application.services import priority_window_analysis
+    from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+    source = _source(tmp_path)
+    work = tmp_path / "work"
+    directory = work / "analysis" / source["sha256"]
+    directory.mkdir(parents=True)
+    if review_state not in {"absent", "failed_empty_scope"}:
+        start = 10 if review_state in {"unmarked", "empty_scope"} else 100
+        plan = _narrative_fixture(source, start=start, complete=review_state != "incomplete")
+        if review_state == "invalid_rubric":
+            plan["scores"]["payoff"] = 0
+        review_path = directory / "narrative-reviewed.json"
+        review_path.write_text("not-json" if review_state == "invalid_json" else json.dumps({
+            "source_sha256": "b" * 64 if review_state == "wrong_sha" else source["sha256"],
+            "candidates": [] if review_state == "empty_candidates" else [plan],
+        }))
+    calls = []
+    def bounded(*_args):
+        calls.append("marked")
+        return {
+            "analysis_scope": "priority_windows", "analyzed_windows": [{"start": 90, "end": 160}],
+            "analysis_cache": str(directory / "priority.json"),
+            "transcript_status": "FAILED" if review_state == "failed_empty_scope" else (
+                "NO_SPEECH" if review_state == "empty_scope" else "AVAILABLE"),
+            "coverage_seconds": [90, 100, 120],
+            "transcript_segments": [] if review_state in {"empty_scope", "failed_empty_scope"} else [
+                {"start": 100, "end": 116, "text": "Observed joke"}],
+            "ai_analysis": {}, "activity_windows": [],
+        }
+    def full(*_args):
+        calls.append("whole")
+        return {"transcript_status": "AVAILABLE", "transcript_segments": [],
+                "ai_analysis": {}, "activity_windows": []}
+    monkeypatch.setattr(priority_window_analysis, "analyze_priority_windows", bounded)
+    monkeypatch.setattr(daily_media, "_analysis", full)
+    monkeypatch.setattr(daily_media.FFProbeWrapper, "probe_video", lambda _: _probe(3840, 2160))
+    monkeypatch.setattr(daily_media, "analyze_game_events", lambda *_: {"status": "UNAVAILABLE", "windows": []})
+    _mock_render(monkeypatch, 16)
+    result = daily_media.prepare_daily_media(
+        source=source, context={"game": "Arma Reforger", "channel_id": BERTO_EDITORIAL_CHANNEL_ID,
+            "live_id": "vod-a", "priority_windows": [{"start_seconds": 90, "end_seconds": 160}]},
+        kind="shorts", work_dir=work, research={},
+    )
+    manifest = json.loads((directory / "narrative-plan.json").read_text())
+    if review_state == "empty_scope":
+        assert calls == ["marked", "whole"]
+        assert result[0]["start_seconds"] == 10
+        assert manifest["analysis_scope"] == "FULL_SOURCE"
+    elif review_state == "marked":
+        assert calls == ["marked"]
+        assert result[0]["start_seconds"] == 100
+        assert result[0]["evidence"]["analysis_scope"] == "PRIORITY_WINDOWS"
+        assert manifest["analysis_scope"] == "PRIORITY_WINDOWS"
+        assert not (work / "chapters.txt").exists()
+    else:
+        assert calls == ["marked"]
+        assert result == []
+        assert manifest["decision"] == "REVIEW_REQUIRED"
+        assert manifest["analysis_scope"] == "PRIORITY_WINDOWS"
+        assert not (work / "chapters.txt").exists()

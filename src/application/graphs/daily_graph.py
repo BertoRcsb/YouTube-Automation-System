@@ -18,6 +18,10 @@ from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from src.application.services.daily_short_capacity import (
+    BERTO_EDITORIAL_CHANNEL_ID,
+    prepare_one_daily_short,
+)
 from src.application.services.publication_schedule import (
     DERIVATIVE_FORMATS,  # noqa: F401  default formats; re-exported under the same name
     MIN_LEAD,
@@ -160,6 +164,22 @@ def _publish_in_slots(
     return {"publish": result, "slots": slots}
 
 
+# Spec 033 is specific to the verified owner session, not the global profile.
+
+
+def _session_channel(store: Any, session_id: str) -> str:
+    session = store.load(session_id)
+    channel = session.get("channel_id")
+    if (
+        session.get("session_id") != session_id
+        or not isinstance(channel, str)
+        or not channel.strip()
+        or getattr(store, "channel_id", channel) != channel
+    ):
+        raise ValueError("Sessão e canal não correspondem.")
+    return channel
+
+
 def build_post_live_graph(
     workflow: Any,
     *,
@@ -174,12 +194,17 @@ def build_post_live_graph(
     policy = post_live_policy(schedule)
 
     def node_finish(state: PostLiveState) -> dict:
+        channel = _session_channel(store, state["session_id"])
         result = workflow.finish(
             state["session_id"],
             sources=[Path(p) for p in state.get("sources", [])],
             live_id=state.get("live_id"),
         )
-        return {"finish": result, "live_id": result.get("live_id") or state.get("live_id")}
+        return {
+            "finish": result,
+            "live_id": result.get("live_id") or state.get("live_id"),
+            "no_publish": bool(state.get("no_publish") or channel == BERTO_EDITORIAL_CHANNEL_ID),
+        }
 
     def after_finish(state: PostLiveState) -> str:
         if state["finish"].get("source"):
@@ -189,14 +214,17 @@ def build_post_live_graph(
     def node_fetch_vod(state: PostLiveState) -> dict:
         session_dir = store.directory(state["session_id"])
 
-        async def own(live_id: str) -> bool:
+        async def own(live_id: str) -> str | bool:
             client = await workflow.read_client()
             own_channel = await client.get_authenticated_channel()
             rows = await client.list_live_broadcasts(broadcast_id=live_id)
-            return bool(
-                rows
-                and own_channel.youtube_channel_id == store.load(state["session_id"])["channel_id"]
-            )
+            channel = _session_channel(store, state["session_id"])
+            if own_channel.youtube_channel_id != channel:
+                return False
+            return channel if any(
+                row.get("broadcast_id") == live_id and row.get("channel_id") == channel
+                for row in rows
+            ) else False
 
         fetch = fetch_vod
         if fetch is None:
@@ -213,16 +241,43 @@ def build_post_live_graph(
         refreshed = workflow.finish(
             state["session_id"], sources=[Path(info["path"])], live_id=state["live_id"]
         )
+        # Record the verified VOD identity only if ingestion actually selected the exact
+        # locally fetched file. Arbitrary exports/OBS recordings never inherit this proof.
+        selected = refreshed.get("source") or {}
+        exact = session_dir / "source" / f"live-{state['live_id']}.mp4"
+        from src.application.services.daily_vod import read_vod_receipt
+
+        channel = _session_channel(store, state["session_id"])
+        receipt = read_vod_receipt(exact, state["live_id"], channel)
+        if (receipt and info.get("verified_receipt") == receipt
+                and info.get("origin") == "own_channel_vod"
+                and selected.get("sha256") == receipt["sha256"] and selected.get("path")
+                and Path(info["path"]).resolve() == exact.resolve()
+                and Path(selected["path"]).resolve() == exact.resolve()):
+            with store.lock(state["session_id"]):
+                persisted = store.load(state["session_id"])
+                if (persisted.get("source") or {}).get("sha256") == selected["sha256"]:
+                    persisted["priority_vod_identity"] = {
+                        "live_id": state["live_id"], "sha256": selected["sha256"],
+                        "origin": "own_channel_vod", "channel_id": channel, "receipt_schema": 1,
+                    }
+                    store.save(persisted)
         return {"vod": info, "finish": refreshed}
 
     def after_vod(state: PostLiveState) -> str:
         return "media" if state.get("finish", {}).get("source") else "blocked"
 
     def node_media(state: PostLiveState) -> dict:
+        channel = _session_channel(store, state["session_id"])
+        if channel == BERTO_EDITORIAL_CHANNEL_ID:
+            media = prepare_one_daily_short(workflow, state["session_id"])
+            status = media.get("status")
+            return {"media": media, **({"status": status} if status else {})}
+        kinds = policy["formats"]
         limit = policy["shorts_per_live"]
         return {
             "media": workflow.prepare_media(
-                state["session_id"], kinds=policy["formats"], sources=(), required_studio=(),
+                state["session_id"], kinds=kinds, sources=(), required_studio=(),
                 **({} if limit is None else {"shorts_limit": limit}),
             )
         }
@@ -234,7 +289,41 @@ def build_post_live_graph(
         data = store.load(state["session_id"])
         out_dir = store.directory(state["session_id"]) / "social"
         packs: dict[str, Any] = {}
-        for key, row in data.get("candidates", {}).items():
+        candidates = data.get("candidates", {})
+        if _session_channel(store, state["session_id"]) == BERTO_EDITORIAL_CHANNEL_ID:
+            # Spec 033: a social derivative must correspond to the one Short
+            # prepared by this run, not historical READY candidates.
+            def skipped(reason: str) -> dict:
+                return {"social": {"dir": str(out_dir), "items": {}, "status": reason}}
+
+            media = state.get("media") or {}
+            shorts = (media.get("formats") or {}).get("shorts") or {}
+            selected = shorts.get("candidates")
+            if (
+                shorts.get("status") != "READY_FOR_REVIEW"
+                or not isinstance(selected, list)
+                or len(selected) != 1
+                or not isinstance(selected[0], dict)
+            ):
+                return skipped("SHORT_SELECTION_UNVERIFIED")
+            summary = selected[0]
+            key = summary.get("candidate_id")
+            row = candidates.get(key) if isinstance(key, str) else None
+            if (
+                not isinstance(row, dict)
+                or row.get("kind") != "shorts"
+                or summary.get("kind") != "shorts"
+                or row.get("report", {}).get("status") != "READY_FOR_REVIEW"
+                or not summary.get("video_path")
+                or summary["video_path"] != row.get("video_path")
+            ):
+                return skipped("SHORT_SELECTION_UNVERIFIED")
+            from src.application.services.shorts_editorial_gate import short_review_reasons
+
+            if short_review_reasons(row):
+                return skipped("SHORT_EDITORIAL_REVIEW_REQUIRED")
+            candidates = {key: row}
+        for key, row in candidates.items():
             if row.get("kind") != "shorts" or row.get("report", {}).get("status") != "READY_FOR_REVIEW":
                 continue
             if (out_dir / f"{key}.json").is_file():
@@ -247,9 +336,12 @@ def build_post_live_graph(
         return {"social": {"dir": str(out_dir), "items": packs}}
 
     def after_media(state: PostLiveState) -> str:
-        return "end" if state.get("no_publish") else "publish"
+        channel = _session_channel(store, state["session_id"])
+        return "end" if state.get("no_publish") or channel == BERTO_EDITORIAL_CHANNEL_ID else "publish"
 
     def node_publish(state: PostLiveState) -> dict:
+        if _session_channel(store, state["session_id"]) == BERTO_EDITORIAL_CHANNEL_ID:
+            return {"status": "LOCAL_READY_FOR_REVIEW"}
         return publish_in_slots(workflow, state["session_id"], publication_factory(),
                                 kinds=policy["formats"], wait_seconds=state.get("wait_seconds", 120),
                                 schedule=schedule)
@@ -300,7 +392,7 @@ def run_post_live(
     return {
         "session_id": session_id,
         "status": final.get("status")
-        or ("LOCAL_READY_FOR_REVIEW" if no_publish else "PUBLICAÇÃO_PROCESSADA"),
+        or ("LOCAL_READY_FOR_REVIEW" if final.get("no_publish") else "PUBLICAÇÃO_PROCESSADA"),
         "live_id": final.get("live_id"),
         "source": final.get("finish", {}).get("source"),
         "vod": final.get("vod"),

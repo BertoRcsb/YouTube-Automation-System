@@ -1439,6 +1439,15 @@ from src.interfaces.cli.live_graph_commands import register as _register_live_gr
 from src.interfaces.cli.live_session_commands import register as _register_live_session_commands  # noqa: E402
 from src.interfaces.cli.daily_commands import register as _register_daily_commands  # noqa: E402
 from src.interfaces.cli.setup_commands import register as _register_setup_commands  # noqa: E402
+from src.interfaces.cli.shorts_edit_review_commands import (  # noqa: E402
+    register as _register_shorts_edit_review_commands,
+)
+
+from src.interfaces.cli.recorded_gameplay_commands import (  # noqa: E402
+    register as _register_recorded_gameplay_commands,
+)
+
+from src.interfaces.cli.weekly_review_commands import register as _register_weekly_review_commands  # noqa: E402
 
 _register_media_commands(cli)
 _register_vidiq_commands(cli)
@@ -1455,6 +1464,9 @@ _register_live_shorts_commands(cli)
 _register_live_graph_commands(cli)
 _register_daily_commands(cli)
 _register_setup_commands(cli)
+_register_shorts_edit_review_commands(cli)
+_register_recorded_gameplay_commands(cli)
+_register_weekly_review_commands(cli)
 
 
 if __name__ == "__main__":

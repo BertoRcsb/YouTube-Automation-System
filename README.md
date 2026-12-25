@@ -1,5 +1,7 @@
 # YouTube Automation System
 
+> **Decisão editorial (specs 033/034):** para o canal de referência, preserve a live original, no máximo um Short por dia (zero se faltar qualidade), um compilado semanal OU duas partes não sobrepostas quando houver qualidade suficiente; 1–2 Reels/dia no Instagram, máximo 2; gameplay gravada recebe SEO próprio. Cérebro e Hermes obrigatórios no preparo, com aprendizado registrado. Guardas e rotinas implementadas e testadas localmente; revisão humana integral, inventário e gates remotos ainda precisam ser comprovados. Use apenas `daily 'live finalizada' --no-publish` quando o dono der a ordem; não execute a variante que agenda/publica automaticamente enquanto esses gates não forem verificados. Preserve a máxima qualidade nativa sem upscale e aprovações humanas separadas de upload privado e publicação. Leia a [metodologia pública](specs/034-filtro-narrativo-shorts/public-methodology.md). Outros perfis permanecem como estavam.
+
 > **Leitura obrigatória:** agentes e desenvolvedores devem ler primeiro o
 > contrato canônico em [`origins.md`](origins.md), depois este README e somente
 > então o código relacionado à tarefa.
@@ -160,6 +162,12 @@ garantir que a execução use esse ambiente.
 
 ```bash
 .venv/bin/python -m src.interfaces.cli.main daily 'preparar a live' --map Anizay
+.venv/bin/python -m src.interfaces.cli.main daily 'preparar live de hoje'
+.venv/bin/python -m src.interfaces.cli.main daily 'live iniciada' --live-id '<ID>'
+.venv/bin/python -m src.interfaces.cli.main daily 'ultimos 5 minutos bons para short'
+.venv/bin/python -m src.interfaces.cli.main daily 'ultimos 10 minutos bons para corte'
+.venv/bin/python -m src.interfaces.cli.main daily 'ultimos 12 minutos bons para gameplay'
+.venv/bin/python -m src.interfaces.cli.main daily status
 .venv/bin/python -m src.interfaces.cli.main daily 'live ativa'
 .venv/bin/python -m src.interfaces.cli.main daily 'live finalizou' --source /caminho/exportacao-autorizada.mp4
 .venv/bin/python -m src.interfaces.cli.main daily 'o cenário de hoje é Guerra urbana em Manhattan'
@@ -169,35 +177,37 @@ garantir que a execução use esse ambiente.
 .venv/bin/python -m src.interfaces.cli.main daily publicar
 ```
 
-Desde 2026-12-06 (spec 007) o canal publica dois vídeos da semana e um Short por dia.
-O que `live finalizada` prepara e agenda vem de `post_live` em
-`config/knowledge/publication_schedule.yaml`: hoje só Shorts, 1 por live e no
-máximo 1 por dia (`shorts.max_per_day`). Sem a chave `post_live` voltam os três
-formatos. O Short automático é o confronto confirmado de maior pontuação, tem de
-15 a 45 segundos e começa 1 segundo antes da ação; trechos do dono (`--trecho`)
-continuam de 3 a 180 segundos e entram sempre. Cortes (4 a 15 minutos) e gameplay
-seguem disponíveis quando pedidos à mão. A revisão local pode registrar
-intervalos e acontecimentos em `media/analysis/<sha256>/reviewed-scenes.json`.
+No perfil de referência, o pós-live prepara apenas Shorts, no máximo um por dia BRT
+(`post_live` e `shorts.max_per_day`); não publica sem revisão humana e aprovação
+exata. Descoberta de Shorts prefere 7–25s, até 60s se a narrativa exigir. Momentos
+do dono têm prioridade de triagem, não aprovação automática. Só o início real
+confirmado no YouTube arma o cronômetro global; a preparação apenas configura
+a observação. Cada marcador usa seu instante original e reinicia apenas o relógio
+auxiliar. Para Shorts, escanear primeiro a janela se identidade temporal, digest
+e cobertura da fonte estiverem comprovados; revisão pendente bloqueia; fallback
+integral só com janela verificada vazia. Cortes e gameplay priorizam os marcadores
+no ranking após análise integral. A revisão local registra evidências e permanece
+obrigatória antes de qualquer upload.
 
-Cada vídeo da semana tem até 30 minutos (quarta e sábado, a partir de 2026-12-09; sugestão de horário: 18h na quarta e 17h no sábado).
-Com um arco de uma live, ele leva uma abertura de 8 a 15 segundos no melhor momento;
-com vários trechos de várias lives, use `preparar a gameplay gigante --partes
-<sessão>,<sessão> --alvo-min 30 --foco combate`:
+A semana editorial vai de domingo a sábado BRT. Escolha um compilado de toda a
+semana OU duas partes exclusivas (domingo–quarta, quinta–sábado), sem misturar
+modos nem sobrepor fontes. Dividir apenas quando ambas as janelas tiverem material
+revisado suficiente; meta 15–25 min ou menos conforme qualidade. Não produzir
+filler nem inventar fontes futuras. Gameplay gravada independentemente tem SEO
+próprio. Use `preparar a gameplay` para um arco independente ou
+`preparar a gameplay gigante` para montar material revisado; consultar a
+[metodologia pública](specs/034-filtro-narrativo-shorts/public-methodology.md).
+Reserva, aprovação de upload privado e aprovação de publicação são separadas.
 
 ```bash
-.venv/bin/python -m src.interfaces.cli.main daily 'preparar a gameplay' --session-id <sessão> \
+.venv/bin/python -m src.interfaces.cli.main daily 'preparar a gameplay' --session-id '<sessão>' \
   --gameplay 00:12:10-00:19:40,00:23:05-00:38:20 --abertura 00:31:02-00:31:14
-.venv/bin/python -m src.interfaces.cli.main daily publicar --session-id <sessão> \
-  --candidate-id <id> --publish-at 2026-12-09T18:00
 .venv/bin/python -m src.interfaces.cli.main daily 'medir o canal'
 ```
 
 A abertura pode repetir um momento do arco e vira o capítulo `00:00 Abertura`.
-`medir o canal` só lê: grava, por vídeo público, as métricas com 2, 7 e 28 dias nos
-ledgers de `storage/learning/` e imprime o placar da semana. O resultado de
-`publicar` traz `tarefas_studio` com o "Vídeo relacionado" de cada Short. O passo
-a passo semanal está em
-[`specs/007-video-da-semana/quickstart.md`](specs/007-video-da-semana/quickstart.md).
+`medir o canal` só lê e grava os resultados no ledger local. As tarefas exclusivas
+do Studio são manuais, com autorização específica e confirmação de estado.
 
 Para editar o próprio canal há duas ordens. `daily 'preparar o canal'` lê o canal (só leitura),
 compara com `config/knowledge/channel_profile.yaml` e grava o pacote em
@@ -216,17 +226,12 @@ validade, e pode ser pausada com uma frase. Regras completas em
 [`specs/017-melhoria-continua/quickstart.md`](specs/017-melhoria-continua/quickstart.md).
 
 
-Para uma live que saiu em partes, `daily 'preparar a gameplay gigante' --partes
-<sessão>,<sessão>,...` (spec 005) monta uma gameplay única com os melhores trechos de
-todas as partes, em ordem cronológica. `--partes` é obrigatório e segue a ordem das
-partes; `--alvo-min` define o alvo em minutos (20 a 75, padrão 60; para o vídeo da semana use 30) e `--reabrir` refaz
-uma compilação já publicada. Cada parte usa a gravação local ou o VOD do próprio canal;
-a parte cujo VOD ainda não está pronto (`post_live`, truncado, sem 720p) vira um aviso
-com o motivo e não bloqueia as outras. Sem nenhuma parte pronta, o status é
-`AGUARDANDO_VOD`. O resultado é um candidato `gameplay` na sessão
-`compilacao-AAAA-MM-DD-N`, com capítulos por parte e por trecho, links das lives de
-origem e capa da live (ou privado e sem agenda até `anexar thumbnail`). Rodar de novo
-reaproveita renders íntegros. A ordem é só local: publicar continua com `publicar`.
+O comando legado `daily 'preparar a gameplay gigante' --partes <sessão>,<sessão>,...`
+monta rascunhos locais com capítulos e fontes rastreáveis. Para a rotina semanal
+do perfil de referência, prevalecem as janelas exclusivas, reserva idempotente,
+fontes completas verificadas e os limites acima: uma fonte faltante exige
+revisão, não autoriza tratar uma compilação parcial como semana completa.
+Não publicar rascunhos sem as aprovações exatas.
 
 O estado diário fica em `storage/live_sessions/<session_id>/`; os pacotes,
 artefatos e resultados mantêm `session_id`, `package_id` e IDs dos candidatos
@@ -335,8 +340,8 @@ A configuração inicial e o acompanhamento ficam no
 
 Para levar os melhores Shorts já públicos ao Instagram sem esperar o Short do dia
 (spec 010), use o lote: `daily 'preparar lote nas redes'` baixa e ranqueia (só local) e,
-depois da revisão, `daily 'publicar lote nas redes' --social-review <arquivo>` agenda 2
-Reels por dia (12h e 19h). Veja o runbook.
+depois da revisão, `daily 'publicar lote nas redes' --social-review <arquivo>` pode agendar 1–2
+Reels por dia (máximo 2), somente após inventário, revisão e autorização. Veja o runbook.
 
 ### Fluxo técnico legado de publicação local
 

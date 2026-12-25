@@ -188,6 +188,14 @@ def test_download_registers_the_hash_and_rejects_non_vertical_files(tmp_path):
         )
 
 
+def test_rejects_720p_vertical(tmp_path):
+    with pytest.raises(social_backfill.BackfillError):
+        social_backfill.download_short(
+            {"video_id": "low00000000", "duration": 30},
+            tmp_path, downloader=FakeDownloader(), probe=_probe(width=720, height=1280),
+        )
+
+
 def test_one_failed_download_does_not_stop_the_batch(tmp_path):
     ranked = [{"video_id": v, "duration": 30} for v in ("aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc")]
     result = social_backfill.prepare_batch(

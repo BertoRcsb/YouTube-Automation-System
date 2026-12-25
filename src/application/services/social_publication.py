@@ -4,11 +4,15 @@ import hashlib
 import json
 import math
 import subprocess
+from uuid import uuid4
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from src.application.services.daily_session_store import SAO_PAULO, file_lock, read_json, write_json
 from src.application.services.learning.ledger_store import record_observation
+from src.application.services.instagram_cadence import (
+    BERTO_CHANNEL, plan_instagram_slots, reconcile_instagram_inventory, verify_instagram_send,
+)
 from src.application.services.shorts_visual_evidence import sha256_file
 from src.application.services.social_inventory import instant
 from src.infrastructure.social.direct import SocialPublishError, TikTokAuditRequiredError
@@ -235,7 +239,8 @@ def cancel_backfill(storage, now=None):
 
 
 class SocialPublication:
-    def __init__(self, storage, publisher, delivery, accounts, *, destination=None, now=None):
+    def __init__(self, storage, publisher, delivery, accounts, *, destination=None, now=None,
+                 channel_id=None, clock=None):
         self.root = storage / "social_shorts"
         self.learning = storage / "learning"
         self.publisher = publisher
@@ -245,11 +250,49 @@ class SocialPublication:
         # so an Instagram-only setup never waits on, or touches, TikTok.
         self.networks = tuple(network for network in NETWORKS if network in accounts)
         self.destination = destination
-        self.now = now or datetime.now(UTC)
+        self.channel_id = channel_id
+        if now is not None and clock is not None:
+            raise ValueError("Informe somente now fixo ou clock.")
+        self._fixed_now = now
+        self._clock = clock if clock is not None else lambda: datetime.now(UTC)
+
+    @property
+    def now(self):
+        # Production reads the clock at each decision, including after slow
+        # remote inventory/delivery calls. Explicit now remains deterministic.
+        return self._fixed_now if self._fixed_now is not None else self._clock()
+
+    @now.setter
+    def now(self, value):
+        self._fixed_now = value
 
     def _preflight(self):
         for network, account in self.accounts.items():
             self.publisher.verify_profile(network, account)
+
+    def _guarded_instagram(self):
+        return self.channel_id == BERTO_CHANNEL and "instagram" in self.accounts
+
+    def _instagram_reservations(self, state, *, send_item=None):
+        account = self.accounts["instagram"]
+        if not account.get("id") or account.get("handle", "").lstrip("@").casefold() != "gameplay_do_berto":
+            raise ValueError("Conta do Instagram diferente do perfil autorizado.")
+        provider = getattr(self.publisher, "instagram_inventory", None)
+        if provider is None:
+            raise ValueError("Inventario completo do Instagram indisponivel.")
+        snapshot = provider(account, self.now)
+        # Evaluate freshness against the clock AFTER retrieval, not the
+        # request start time. Use that same instant to check the BRT send day.
+        checked_at = self.now
+        reservations = reconcile_instagram_inventory(snapshot, account_id=account["id"],
+                                                     now=checked_at, state=state)
+        if send_item is not None:
+            verify_instagram_send(send_item, now=checked_at, reservations=reservations)
+        return reservations
+
+    def _guard_instagram_send(self, item, state):
+        if self._guarded_instagram() and item["network"] == "instagram":
+            self._instagram_reservations(state, send_item=item)
 
     def _save(self, state):
         write_json(self.root / "state.json", state)
@@ -273,11 +316,17 @@ class SocialPublication:
             or self.accounts[item["network"]]["id"] != item["account"]
         ):
             raise ValueError("O item difere da autorização registrada.")
+        if self._guarded_instagram() and item["network"] == "instagram":
+            if ready.get("instagram_cadence_version") != 1:
+                raise ValueError("Reserva anterior a RF14 exige revisao antes de novo envio.")
+            # Check even before moving a future READY item to SCHEDULED.
+            self._instagram_reservations(state)
         if item["status"] == "UNCERTAIN":
             # A timed-out direct API call has no safe remote id to reconcile.
             # Do not retry it automatically and risk publishing a duplicate.
             return
         if item["status"] == "SCHEDULED" and instant(item["due_at"]) <= self.now:
+            self._guard_instagram_send(item, state)
             item["status"] = "READY"
             self._save(state)
         if item["status"] not in {"READY", "REJECTED"}:
@@ -286,13 +335,18 @@ class SocialPublication:
             item["status"] = "SCHEDULED"
             self._save(state)
             return
+        self._guard_instagram_send(item, state)
         if "released_at" not in item:
             item["released_at"] = self.now.isoformat()
             self._save(state)
         if sha256_file(Path(item["asset"])) != item["asset_sha256"]:
             raise ValueError("O arquivo aprovado mudou.")
         if item["network"] == "instagram" and self.delivery is not None:
+            self._guard_instagram_send(item, state)
             item["url"] = self.delivery.put(item)
+        # Delivery and hashing may take minutes or cross midnight. Do not
+        # mutate Meta or record an attempted create with an expired permit.
+        self._guard_instagram_send(item, state)
         item["status"] = "UNCERTAIN"
         item["attempts"] = item.get("attempts", 0) + 1
         self._save(state)
@@ -301,7 +355,10 @@ class SocialPublication:
         except TikTokAuditRequiredError:
             item["status"] = "BLOCKED_TIKTOK_AUDIT"
         except SocialPublishError as exc:
-            item["status"] = "REJECTED"
+            item["status"] = (
+                "UNCERTAIN" if self._guarded_instagram() and item["network"] == "instagram"
+                else "REJECTED"
+            )
             item["last_error"] = _publish_error_detail(exc)
         else:
             item["status"] = "SUBMITTED"
@@ -320,10 +377,52 @@ class SocialPublication:
             return
         if item["account"] != self.accounts[item["network"]]["id"]:
             return
-        post = self.publisher.read(item)
+        guarded_container = (
+            self._guarded_instagram() and item["network"] == "instagram"
+            and str(item["remote_id"]).startswith("container:")
+        )
+        if guarded_container:
+            if item.get("promotion_attempted"):
+                raise ValueError("Promocao anterior incerta; conciliacao manual necessaria.")
+            # The adapter's read can publish a finished container: it is a write.
+            if self._guarded_instagram():
+                package = self.root / item["package_id"] / "READY_FOR_REVIEW.json"
+                if sha256_file(package) != item["package_sha256"]:
+                    raise ValueError("O pacote autorizado mudou.")
+                ready = read_json(package)
+                if (
+                    ready.get("instagram_cadence_version") != 1
+                    or ready["owner_order"] not in ORDERS
+                    or ready.get("destination") != self.destination
+                    or ready["items"][item["key"]] != {k: item[k] for k in ready["items"][item["key"]]}
+                    or sha256_file(Path(item["asset"])) != item["asset_sha256"]
+                ):
+                    raise ValueError("O item difere da autorizacao registrada.")
+                self._guard_instagram_send(item, state)
+        if guarded_container:
+            reader = getattr(self.publisher, "read_guarded_instagram", None)
+            if reader is None:
+                raise ValueError("Adaptador sem controle de promocao idempotente.")
+            def claim():
+                # A container-status read may be slow. Re-fetch and validate
+                # the inventory immediately before the media_publish claim.
+                self._guard_instagram_send(item, state)
+                item["promotion_attempted"] = True
+                item["status"] = "UNCERTAIN"
+                self._save(state)
+            post = reader(item, claim)
+        else:
+            post = self.publisher.read(item)
         if post.get("remote_id"):
             item["remote_id"] = post["remote_id"]
+            if guarded_container and item["remote_id"].startswith("media:"):
+                item["status"] = "SUBMITTED"
+                self._save(state)
         if post.get("status") == "published":
+            if self._guarded_instagram() and item["network"] == "instagram" and (
+                not post.get("externalLink") or not post.get("sentAt")
+            ):
+                raise ValueError("Readback do Instagram sem link ou horario confirmado.")
             item.update(
                 status="PUBLISHED",
                 url_public=post.get("externalLink"),
@@ -495,6 +594,10 @@ class SocialPublication:
             if "instagram" not in self.accounts:
                 raise ValueError("O lote de Reels exige o perfil do Instagram configurado.")
             targets = ("instagram",)
+        guarded = self._guarded_instagram() and "instagram" in targets
+        reservations = self._instagram_reservations(state) if guarded else ()
+        if guarded and backfill and (backfill.get("republish") or backfill.get("immediate")):
+            raise ValueError("Cadencia RF14 nao permite republicacao ou envio imediato.")
         if backfill and backfill.get("republish"):
             self._supersede(state, {row["video_id"] for row in review["items"]}, targets)
         verified = {}
@@ -527,10 +630,23 @@ class SocialPublication:
                 continue
             if not row["reason"].strip() or not row["scene"].strip():
                 raise ValueError("Informe a cena observada e o motivo da seleção.")
+            if guarded and any(r.source_video_id == video_id for r in reservations):
+                skipped[video_id] = "Reel ja consta no inventario ou fila."
+                continue
             candidates.append((row, source))
-        limit = 1 if pilot else (backfill["max_items"] if backfill else 7)
+        limit = 1 if pilot else (backfill["max_items"] if backfill else (14 if guarded else 7))
         slots = {}
         for network in targets:
+            if guarded and network == "instagram":
+                selected = plan_instagram_slots(
+                    channel_id=self.channel_id, account_id=self.accounts[network]["id"],
+                    now=self.now, reviewed_ids=[row["video_id"] for row, _ in candidates][:limit],
+                    reservations=reservations, inventory_complete=True,
+                )
+                if [row["video_id"] for row, _ in candidates[:len(selected)]] != [video_id for video_id, _ in selected]:
+                    raise ValueError("Revisao de Reels duplicada ou nao conciliada.")
+                slots[network] = [due.isoformat() for _, due in selected]
+                continue
             queue = list(remote[network])
             known = {post["id"] for post in queue}
             queue.extend(
@@ -557,7 +673,7 @@ class SocialPublication:
         count = min(len(candidates), *(len(times) for times in slots.values()))
         if not count:
             return
-        batch = hashlib.sha256(self.now.isoformat().encode()).hexdigest()[:20]
+        batch = uuid4().hex[:20] if guarded else hashlib.sha256(self.now.isoformat().encode()).hexdigest()[:20]
         directory = self.root / batch
         directory.mkdir(parents=True, exist_ok=True)
         prepared = {}
@@ -635,6 +751,7 @@ class SocialPublication:
             {
                 "status": "READY_FOR_REVIEW",
                 "owner_order": BACKFILL_ORDER if backfill else DAILY_ORDER,
+                **({"instagram_cadence_version": 1} if guarded else {}),
                 "issued_at": self.now.isoformat(),
                 "destination": self.destination,
                 "items": prepared,

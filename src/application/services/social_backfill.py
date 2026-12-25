@@ -141,12 +141,12 @@ def download_short(
         from src.infrastructure.video.ytdlp_downloader import YtDlpError
 
         try:
-            downloader.download_vod(video_id, target, min_height=720)
+            downloader.download_vod(video_id, target, min_height=1080)
         except YtDlpError as exc:
             raise BackfillError(f"Falha no download de {video_id}: {str(exc)[-300:]}") from exc
         if not _valid(target, probe):
             target.unlink(missing_ok=True)
-            raise BackfillError(f"{video_id}: o arquivo baixado não é um MP4 9:16 com áudio.")
+            raise BackfillError(f"{video_id}: o arquivo baixado não é um MP4 9:16 nativo de pelo menos 1080×1920 com áudio.")
     return {
         **video,
         "asset": str(target),
@@ -163,6 +163,8 @@ def _valid(path: Path, probe: Callable[[Path], object]) -> bool:
     return bool(
         getattr(meta, "has_audio", False)
         and getattr(meta, "duration_seconds", 0) > 0
+        and getattr(meta, "width", 0) >= 1080
+        and getattr(meta, "height", 0) >= 1920
         and getattr(meta, "width", 0) * 16 == getattr(meta, "height", 0) * 9
     )
 

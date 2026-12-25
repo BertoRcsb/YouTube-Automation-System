@@ -305,3 +305,183 @@ def test_scheduler_keeps_the_limit_for_shorts_that_are_in_the_inventory(setup):
     # An order that names the Short still sends it again.
     workflow.run(inventory, review, publish=True)
     assert publisher.publish_calls.count("instagram") == social_publication.MAX_SEND_ATTEMPTS + 1
+
+
+
+def _berto_instagram(workflow, publisher):
+    from src.application.services.instagram_cadence import BERTO_CHANNEL
+
+    workflow.channel_id = BERTO_CHANNEL
+    workflow.accounts = {"instagram": {"id": "instagram", "handle": "gameplay_do_berto"}}
+    workflow.networks = ("instagram",)
+    publisher.verify_profile = lambda network, account: None
+
+
+def test_berto_real_path_fails_closed_without_complete_inventory(setup):
+    workflow, publisher, _, inventory, review = setup
+    _berto_instagram(workflow, publisher)
+    with pytest.raises(ValueError, match="Inventario completo"):
+        workflow.run(inventory, review, publish=True)
+    assert not publisher.publish_calls
+    assert not (workflow.root / "state.json").exists()
+
+
+def test_berto_complete_inventory_persists_two_daily_slots_and_dedupes(setup):
+    from src.application.services.instagram_cadence import InstagramInventory, ReelReservation, BRT
+
+    workflow, publisher, _, inventory, review = setup
+    _berto_instagram(workflow, publisher)
+    old = NOW - timedelta(days=1)
+    existing = ReelReservation("media:prior", "instagram", old, "prior")
+    workflow._save({"items": {}, "archived": [{
+        "key": "prior:instagram:instagram", "network": "instagram", "account": "instagram",
+        "status": "SUPERSEDED", "previous_status": "PUBLISHED", "video_id": "prior",
+        "remote_id": "media:prior", "published_at": old.isoformat(), "due_at": old.isoformat(),
+    }]})
+    publisher.instagram_inventory = lambda account, now: InstagramInventory(
+        account["id"], now, True, True, True, True, (existing,)
+    )
+    for number in range(3):
+        vid = f"other{number}"
+        inventory[vid] = dict(inventory[VIDEO])
+        review["items"].append(dict(review["items"][0], video_id=vid))
+    result = workflow.run(inventory, review, publish=True)
+    assert not publisher.publish_calls
+    days = [social_publication.instant(row["due_at"]).astimezone(BRT).date() for row in result["items"]]
+    assert len(days) == 4 and days.count(days[0]) == 2
+    assert len(workflow._state()["items"]) == 4
+    workflow.run(inventory, review, publish=True)
+    assert len(workflow._state()["items"]) == 4
+
+
+def test_berto_inventory_incomplete_blocks_before_a_pending_container_write(setup):
+    from src.application.services.instagram_cadence import InstagramInventory
+
+    workflow, publisher, _, inventory, review = setup
+    _berto_instagram(workflow, publisher)
+    publisher.instagram_inventory = lambda account, now: InstagramInventory(
+        account["id"], now, True, True, True, True, ()
+    )
+    publisher.publish = lambda *_: "container:new"
+    publisher.read_guarded_instagram = lambda item, claim: {"status": "processing"}
+    workflow.run(inventory, review, publish=True)
+    workflow.now = NOW + timedelta(hours=3)
+    workflow.run({}, publish=False)
+    assert next(iter(workflow._state()["items"].values()))["status"] == "SUBMITTED"
+    publisher.instagram_inventory = lambda account, now: InstagramInventory(
+        account["id"], now, True, False, True, True, ()
+    )
+    publisher.read = lambda _: pytest.fail("read could publish a container")
+    result = workflow.run({}, publish=False)
+    assert result["status"] == "PARTIAL"
+    assert "Inventario completo" in next(iter(result["errors"].values()))
+
+
+def _berto_ticking_clock(setup):
+    from src.application.services.instagram_cadence import InstagramInventory
+
+    old, publisher, delivery, inventory, review = setup
+    now = [NOW]
+    workflow = social_publication.SocialPublication(
+        old.root.parent, publisher, delivery, old.accounts, clock=lambda: now[0],
+    )
+    _berto_instagram(workflow, publisher)
+    publisher.instagram_inventory = lambda account, observed: InstagramInventory(
+        account["id"], observed, True, True, True, True, ()
+    )
+    workflow.run(inventory, review, publish=True)
+    return workflow, publisher, delivery, now
+
+
+def test_berto_inventory_age_checked_after_provider_returns(setup):
+    from src.application.services.instagram_cadence import InstagramInventory
+
+    workflow, publisher, _, now = _berto_ticking_clock(setup)
+    now[0] = NOW + timedelta(hours=3)
+
+    def slow_inventory(account, observed):
+        now[0] += timedelta(minutes=3)
+        return InstagramInventory(account["id"], observed, True, True, True, True, ())
+
+    publisher.instagram_inventory = slow_inventory
+    result = workflow.run({}, publish=False)
+    assert result["status"] == "PARTIAL"
+    assert "Inventario completo" in next(iter(result["errors"].values()))
+    assert not publisher.publish_calls
+
+
+@pytest.mark.parametrize("rollover", [False, True])
+def test_berto_rechecks_time_and_inventory_after_delivery_before_create(setup, rollover):
+    from src.application.services.instagram_cadence import InstagramInventory
+
+    workflow, publisher, delivery, now = _berto_ticking_clock(setup)
+    now[0] = NOW + (timedelta(hours=14, minutes=59) if rollover else timedelta(hours=3))
+    original = now[0]
+    if not rollover:
+        publisher.instagram_inventory = lambda account, _: InstagramInventory(
+            account["id"], original, True, True, True, True, ()
+        )
+
+    def slow_delivery(item):
+        now[0] += timedelta(minutes=3)
+        return "https://delivery.example/slow"
+
+    delivery.put = slow_delivery
+    result = workflow.run({}, publish=False)
+    assert result["status"] == "PARTIAL"
+    error = next(iter(result["errors"].values()))
+    assert ("Reserva de Reel vencida" if rollover else "Inventario completo") in error
+    assert not publisher.publish_calls
+    assert not next(iter(workflow._state()["items"].values())).get("attempts")
+
+
+@pytest.mark.parametrize("rollover", [False, True])
+def test_berto_rechecks_time_and_inventory_inside_promotion_claim(setup, rollover):
+    from src.application.services.instagram_cadence import InstagramInventory
+
+    workflow, publisher, _, now = _berto_ticking_clock(setup)
+    now[0] = NOW + (timedelta(hours=14, minutes=59) if rollover else timedelta(hours=3))
+    original = now[0]
+    if not rollover:
+        publisher.instagram_inventory = lambda account, _: InstagramInventory(
+            account["id"], original, True, True, True, True, ()
+        )
+    publisher.publish = lambda *_: "container:new"
+    promotions = []
+
+    def slow_reader(item, claim):
+        now[0] += timedelta(minutes=3)  # simulated remote status polling
+        claim()
+        promotions.append(item["remote_id"])
+        return {"status": "processing", "remote_id": "media:new"}
+
+    publisher.read_guarded_instagram = slow_reader
+    result = workflow.run({}, publish=False)
+    assert result["status"] == "PARTIAL"
+    error = next(iter(result["errors"].values()))
+    assert ("Reserva de Reel vencida" if rollover else "Inventario completo") in error
+    assert not promotions
+    item = next(iter(workflow._state()["items"].values()))
+    assert item["status"] == "SUBMITTED"
+    assert item["remote_id"] == "container:new"
+    assert not item.get("promotion_attempted")
+
+
+def test_berto_fresh_claim_allows_promotion_once(setup):
+    workflow, publisher, _, now = _berto_ticking_clock(setup)
+    now[0] = NOW + timedelta(hours=3)
+    publisher.publish = lambda *_: "container:new"
+    promotions = []
+
+    def reader(item, claim):
+        claim()
+        promotions.append(item["remote_id"])
+        return {"status": "processing", "remote_id": "media:new"}
+
+    publisher.read_guarded_instagram = reader
+    workflow.run({}, publish=False)
+    workflow.run({}, publish=False)
+    assert promotions == ["container:new"]
+    item = next(iter(workflow._state()["items"].values()))
+    assert item["remote_id"] == "media:new"
+    assert item["promotion_attempted"] is True

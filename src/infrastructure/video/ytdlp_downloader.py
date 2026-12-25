@@ -88,24 +88,29 @@ class YtDlpDownloader:
         return target
 
     def download_vod(
-        self, video_id: str, target: str | Path, *, min_height: int = 720, timeout: float | None = None
+        self, video_id: str, target: str | Path, *, min_height: int = 1080, timeout: float | None = None
     ) -> Path:
         """Download a (possibly very long) own VOD resumably, never below ``min_height``.
 
         Unlike :meth:`download` this has no 10-minute cap, keeps a stable file name so
         yt-dlp's ``.part`` is resumed, and has no ``/b`` fallback to low quality.
         """
+        if min_height < 1080:
+            raise YtDlpError("Native VOD acquisition requires at least 1080p")
         self._check_available()
         target = Path(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         cmd = [
             self.binary,
-            *self._base_args(),
+            "--ignore-config",
+            *(["--js-runtimes", self.js_runtimes] if self.js_runtimes else []),
+            "--format-sort-force",
+            "-S", "res,fps",
             "--continue",
             "--no-playlist",
             "--keep-video",  # keep the streams until the merged file is proven decodable
             "-f",
-            f"bv*[height>={min_height}]+ba",
+            f"bv[width>=1080][height>={min_height}]+ba/b[width>=1080][height>={min_height}]",
             "--merge-output-format",
             "mp4",
             "-o",
@@ -117,6 +122,15 @@ class YtDlpDownloader:
             raise YtDlpError(f"yt-dlp VOD download failed for {video_id}: {result.stderr[-500:]}")
         if not target.exists() or target.stat().st_size == 0:
             raise YtDlpError(f"yt-dlp reported success but {target} is missing or empty")
+        from src.infrastructure.video.ffprobe import FFProbeWrapper
+
+        try:
+            meta = FFProbeWrapper.probe_video(str(target))
+        except Exception as exc:
+            raise YtDlpError("Unable to verify the native VOD format") from exc
+        if (min(meta.width, meta.height) < 1080 or max(meta.width, meta.height) < 1920
+                or meta.height < min_height or not meta.has_audio or meta.duration_seconds <= 0):
+            raise YtDlpError("Native VOD does not meet the minimum resolution, audio or duration")
         self.verify_decodable(target)
         for leftover in target.parent.glob(f"{target.stem}.f*.*"):
             leftover.unlink(missing_ok=True)  # proven good: drop the intermediate streams

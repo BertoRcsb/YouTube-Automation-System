@@ -147,6 +147,13 @@ class DailyWorkflow:
                 prompts = self._all_prompts(state, research=research)
             # Always build package from whatever research returned, with shortfall recorded
             package = self._live_package(state, research)
+            from src.application.services.learning.live_preparation import persist_live_learning
+            learning_path = persist_live_learning(
+                package_path=package, base_dir=self.store.root.parent / "learning"
+            )
+            package_research = read_json(package)["research"]
+            if research.get("complete") and not package_research.get("complete"):
+                research = {**research, **package_research}
             research_status = "COMPLETA" if research.get("complete") else "INCOMPLETA"
             # Read coverage defensively (another agent may add it)
             coverage = research.get("coverage", {})
@@ -162,6 +169,9 @@ class DailyWorkflow:
                 "counts": research.get("counts"),
                 "research_status": research_status,
             }
+            if learning_path is not None:
+                result["learning_path"] = str(learning_path)
+                result["learning_research"] = read_json(learning_path)["hermes"]["freshness"]
             if coverage:
                 result["coverage"] = coverage
             if not research.get("complete"):
@@ -207,11 +217,14 @@ class DailyWorkflow:
             state.get("art", {}).pop("live", None)
         if any(
             context.get(field) != previous.get(field)
-            for field in ("game", "platform", "map", "campaign", "hook", "mode")
+            for field in ("game", "platform", "map", "server", "campaign", "hook", "mode", "scenario")
         ):
             directory = self.store.directory(state["session_id"])
             current = directory / "research.json"
             if current.is_file():
+                from src.application.services.learning.live_preparation import historical_checkpoint
+                state["historic_research_checkpoint"] = historical_checkpoint(
+                    read_json(current), "CONTEXT_CHANGED")
                 digest = hashlib.sha256(current.read_bytes()).hexdigest()
                 archive = directory / f"research-{digest}.json"
                 current.replace(archive)
@@ -327,7 +340,7 @@ class DailyWorkflow:
             research = self._research(state)
             if research.get("visual_benchmarks", {}).get("measured_count"):
                 prompts = self._all_prompts(state, research=research)["live"]
-            package = self._live_package(state, research) if research.get("complete") else None
+            package = self._live_package(state, research)
             result = {
                 "session_id": session_id,
                 "context": state["context"],
@@ -438,6 +451,14 @@ class DailyWorkflow:
             if raw_path.is_file()
             else (read_json(summary_path) if summary_path.is_file() else None)
         )
+        from src.application.services.learning.live_preparation import (
+            BERTO_CHANNEL, cache_rejection, historical_checkpoint, research_scope,
+        )
+        historic = state.get("historic_research_checkpoint")
+        if previous and state["channel_id"] == BERTO_CHANNEL and not state.get("ended_at"):
+            if reason := cache_rejection(previous, state):
+                historic = historical_checkpoint(previous, reason)
+                previous = None
         if previous and previous.get("complete"):
             if not previous.get("visual_benchmarks"):
                 previous["visual_benchmarks"] = collect_thumbnail_benchmarks(
@@ -477,7 +498,10 @@ class DailyWorkflow:
                         attempt,
                         _error_message(exc),
                     )
-            collected["research_date"] = state["date"]
+            collected["research_date"] = datetime.now(SAO_PAULO).date().isoformat()
+            collected["research_scope"] = research_scope(state["context"])
+            if historic:
+                collected["historical_checkpoint"] = historic
             collected["attempts"] = attempts
             collected["market_advisory"], collected["live_packaging_advisory"] = (
                 await asyncio.gather(
@@ -494,6 +518,7 @@ class DailyWorkflow:
             logger.warning("Pesquisa diária indisponível (%s)", message)
             return {
                 **(previous or {}),
+                **({"historical_checkpoint": historic} if historic else {}),
                 "complete": False,
                 "error": type(exc).__name__,
                 "error_message": message,
@@ -566,8 +591,7 @@ class DailyWorkflow:
                             updated.append(key)
             else:
                 write_json(directory / "research.json", enriched)
-                if enriched.get("complete"):
-                    self._live_package(state, enriched)
+                self._live_package(state, enriched)
             result = {
                 "session_id": session_id,
                 "status": "PESQUISA_ATUALIZADA",
@@ -587,12 +611,20 @@ class DailyWorkflow:
             summarize_daily_research,
         )
 
+        from src.application.services.learning.live_preparation import (
+            persist_live_learning, reuse_audit_terms, validate_package_research,
+        )
+
+        research = validate_package_research(research, state)
         context = state["context"]
-        metadata = build_live_metadata(context=context, research=research)
+        research = reuse_audit_terms(context=context, research=research, channel_id=state["channel_id"])
+        metadata = build_live_metadata(context={**context, "channel_id": state["channel_id"]}, research=research)
         # The daily packaging order does not authorize changing existing languages.
         metadata.update(default_language=None, default_audio_language=None)
         art = _prior_art(state, "live")
         summary = summarize_daily_research(research)
+        if "historical_search_terms" in research:
+            summary["historical_search_terms"] = research["historical_search_terms"]
         evidence = {
             name: summary.get(name) for name in ("counts", "provenance", "analytics", "vidiq")
         }
@@ -636,6 +668,7 @@ class DailyWorkflow:
                 },
             },
         )
+        persist_live_learning(package_path=package, base_dir=self.store.root.parent / "learning")
         if state.get("live_package") != str(package):
             state["live_package"] = str(package)
             state.pop("live_order", None)
@@ -692,10 +725,10 @@ class DailyWorkflow:
                 self.store.save(state)
                 if kind == "live" and not state.get("ended_at"):
                     research_path = self.store.directory(session_id) / "research.json"
-                    if research_path.is_file() and (research := read_json(research_path)).get(
-                        "complete"
-                    ):
-                        self._live_package(state, research)
+                    if research_path.is_file():
+                        self._live_package(state, read_json(research_path))
+                    elif state.get("live_package"):
+                        self._live_package(state, read_json(Path(state["live_package"]))["research"])
             return {"session_id": session_id, "candidate_id": candidate_id, "art": art}
 
     def activate(self, session_id: str, *, publication: Any, wait_seconds: int) -> dict:
@@ -897,6 +930,7 @@ class DailyWorkflow:
         from src.application.services.daily_agents import enrich_market_analysis, review_packaging
         from src.application.services.daily_chapters import chapter_summary
         from src.application.services.daily_media import prepare_daily_media
+        from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
 
         with self.store.lock(session_id):
             state = self.store.load(session_id)
@@ -951,6 +985,12 @@ class DailyWorkflow:
                 directory / "media" / "working",
             ):
                 self.store.register_temporary(state, path)
+            from src.application.services.live_priority_markers import windows_for_source
+
+            priority_by_format = {
+                kind: windows_for_source(self.store.root.parent, state, source, kind)
+                for kind in kinds
+            }
             # Spec 007 RF-06: Shorts per live of the post-live policy; absent when not given.
             limit = {} if shorts_limit is None else {"shorts_limit": int(shorts_limit)}
             with ThreadPoolExecutor(max_workers=len(kinds)) as executor:
@@ -960,7 +1000,8 @@ class DailyWorkflow:
                         source=source,
                         # Spec 002 RF-05: speech evidence (local Whisper) ranks Shorts.
                         context={**state["context"], "enable_whisper": True,
-                                 "live_id": state.get("live_id"), **limit},
+                                 "live_id": state.get("live_id"), "channel_id": state["channel_id"],
+                                 "priority_windows": priority_by_format[kind], **limit},
                         kind=kind,
                         work_dir=directory / "media",
                         research=research,
@@ -999,6 +1040,13 @@ class DailyWorkflow:
                                 "evidence": item.get("evidence"),
                                 "quality": item.get("qc") or item.get("quality"),
                             }
+                            if kind == "shorts":
+                                from src.application.services.shorts_editorial_gate import short_review_reasons
+
+                                reasons = short_review_reasons(item)
+                                if reasons:
+                                    item["report"]["status"] = "REVIEW_REQUIRED"
+                                    item["report"]["review_reasons"] = reasons
                             prompts = self._prompts(
                                 state,
                                 kind,
@@ -1026,9 +1074,25 @@ class DailyWorkflow:
                             for key in stale_ids:
                                 del state["candidates"][key]
                         outcomes[kind] = {
-                            "status": "READY_FOR_REVIEW" if results else "SEM_TRECHOS_ELEGÍVEIS",
+                            "status": (
+                                "REVIEW_REQUIRED"
+                                if results and kind == "shorts" and any(
+                                    item.get("report", {}).get("status") == "REVIEW_REQUIRED"
+                                    for item in results
+                                )
+                                else "READY_FOR_REVIEW" if results else "SEM_TRECHOS_ELEGÍVEIS"
+                            ),
                             "candidates": [self._candidate_summary(item) for item in results],
                         }
+                        if (kind == "shorts" and state["channel_id"] == BERTO_EDITORIAL_CHANNEL_ID):
+                            plan = directory / "media" / "analysis" / source["sha256"] / "narrative-plan.json"
+                            if plan.is_file():
+                                narrative = json.loads(plan.read_text(encoding="utf-8"))
+                                outcomes[kind]["narrative"] = {
+                                    "status": "RENDER_REVIEW_REQUIRED" if results else "REVIEW_REQUIRED",
+                                    "manifest": str(plan), "upload_allowed": False,
+                                }
+                                state["short_narrative_plan"] = outcomes[kind]["narrative"]
                         if kind == "shorts":
                             # The target of three never exceeds the limit asked for.
                             target = min(3, limit.get("shorts_limit", 3))
@@ -1077,6 +1141,9 @@ class DailyWorkflow:
         }
         if "chapters" in row:
             summary["chapters"] = row["chapters"]
+        if row.get("report", {}).get("status") == "REVIEW_REQUIRED":
+            summary["status"] = "REVIEW_REQUIRED"
+            summary["review_reasons"] = row["report"].get("review_reasons", [])
         return summary
 
     def publish(
@@ -1093,6 +1160,13 @@ class DailyWorkflow:
         pin_comment_id: str | None = None,
         slots: dict[str, str] | None = None,
     ) -> dict:
+        from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+
+        if self.store.channel_id == BERTO_EDITORIAL_CHANNEL_ID:
+            raise DailySessionError(
+                "Publicacao diaria bloqueada para este canal: exige aprovacao especifica "
+                "e conciliacao da reserva diaria com inventario remoto."
+            )
         if required_studio or pin_comment_id:
             raise DailySessionError("O Studio é manual no ciclo diário.")
         with self.store.lock(session_id):
@@ -1151,6 +1225,13 @@ class DailyWorkflow:
                 if row.get("result", {}).get("status") in VERIFIED:
                     results[key] = row["result"]
                     continue
+                if row["kind"] == "shorts" and not row.get("existing_video_id"):
+                    from src.application.services.shorts_editorial_gate import short_review_reasons
+
+                    reasons = short_review_reasons(row)
+                    if reasons:
+                        results[key] = {"status": "REVIEW_REQUIRED", "review_reasons": reasons}
+                        continue
                 if row.get("report", {}).get("status") != "READY_FOR_REVIEW":
                     continue
                 try:
@@ -1328,6 +1409,7 @@ class DailyWorkflow:
             for key, outcome in (result.get("results") or {}).items()
             if isinstance(outcome, dict)
             and outcome.get("status") in VERIFIED
+            and outcome.get("video_id") != state.get("live_id")
             and (state.get("candidates") or {}).get(key, {}).get("kind") == "shorts"
         ]
         try:
@@ -1339,7 +1421,41 @@ class DailyWorkflow:
                 "Vídeo da semana indisponível para as tarefas do Studio (%s)", _error_message(exc)
             )
             tasks = related_video_tasks(shorts)
-        return {**result, "tarefas_studio": tasks}
+        handoff = {**result, "tarefas_studio": tasks}
+        from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+        from src.application.services.daily_studio import studio_capability_checklist
+
+        # Only the reference profile adopts spec 033. The receipt does not
+        # establish live Studio access or the effective processing/privacy state.
+        if state.get("channel_id") == self.store.channel_id == BERTO_EDITORIAL_CHANNEL_ID:
+            checklist = []
+            for key, outcome in (result.get("results") or {}).items():
+                row = (state.get("candidates") or {}).get(key, {})
+                if (
+                    not isinstance(outcome, dict)
+                    or outcome.get("status") not in VERIFIED
+                    or row.get("kind") not in {"shorts", "cuts", "gameplay"}
+                ):
+                    continue
+                candidate_video = outcome.get("video_id")
+                if candidate_video == state.get("live_id") or not candidate_video:
+                    continue
+                related = next(
+                    (task["related_video_id"] for task in tasks if task["candidate_id"] == key),
+                    None,
+                )
+                try:
+                    checklist.extend(studio_capability_checklist(
+                        channel_id=state["channel_id"],
+                        video_id=candidate_video,
+                        kind=row["kind"],
+                        artifacts={"related_video": {"related_video_id": related}} if related else {},
+                    ))
+                except ValueError:
+                    # A malformed local receipt is not an actionable target.
+                    continue
+            handoff["checklist_studio"] = checklist
+        return handoff
 
     def _publish_existing_candidate(
         self,

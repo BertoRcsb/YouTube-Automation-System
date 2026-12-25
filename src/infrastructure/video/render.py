@@ -1,8 +1,15 @@
 """Real video rendering: apply KEEP segments with ffmpeg (per-segment encode + concat)."""
 
 import os
+import fcntl
+import hashlib
+import json
+import math
+import shutil
+import tempfile
+from contextlib import contextmanager
 import subprocess
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import structlog
@@ -12,8 +19,8 @@ from src.infrastructure.video.ffprobe import FFProbeWrapper
 logger = structlog.get_logger(__name__)
 
 
-class RenderError(Exception):
-    """Raised when rendering fails."""
+from src.infrastructure.video.binaries import media_binary
+from src.infrastructure.video.render_process import RenderError, process_identity, run_ffmpeg
 
 
 def _probe_duration(path: str) -> float:
@@ -101,60 +108,203 @@ def _encode_segment(input_file: str, start: float, end: float, out_path: str, co
         raise RenderError(f"segment encode failed: {result.stderr[-800:]}")
 
 
-def render_edit_plan(
-    input_file: str,
-    output_file: str,
-    keep_segments: list[tuple[float, float]],
-    work_dir: str,
-) -> str:
-    """Render KEEP segments into a single output file. Resumable per segment.
 
-    Returns the path of the rendered file.
-    """
-    if not keep_segments:
-        raise RenderError("no keep segments provided")
+@dataclass(frozen=True)
+class RenderOptions:
+    threads: int = 2
+    block_seconds: float = 120
+    stall_seconds: float = 120
+    timeout_seconds: float = 1800
 
-    segments = sorted([(float(s), float(e)) for s, e in keep_segments if e - s >= 2.0])
-    if not segments:
-        raise RenderError("all keep segments shorter than 2s")
 
-    work = Path(work_dir)
-    work.mkdir(parents=True, exist_ok=True)
-    codec_args = _codec_args()
-
-    seg_paths: list[str] = []
-    for i, (start, end) in enumerate(segments):
-        seg_path = str(work / f"seg_{i:04d}.mp4")
-        expected = end - start
-        if Path(seg_path).exists() and abs(_probe_duration(seg_path) - expected) <= 1.5:
-            logger.info("render_segment_cached", index=i)
-            seg_paths.append(seg_path)
-            continue
-        logger.info("render_segment_start", index=i, start=start, end=end)
+def atomic_json(path: Path, data: dict) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
+        temporary = Path(f.name)
         try:
-            _encode_segment(input_file, start, end, seg_path, codec_args)
-        except RenderError:
-            if codec_args[1] == "h264_nvenc":
-                logger.warning("nvenc_failed_fallback_libx264", index=i)
-                _encode_segment(input_file, start, end, seg_path, ["-c:v", "libx264", "-crf", "18", "-preset", "veryfast"])
-            else:
-                raise
-        seg_paths.append(seg_path)
+            json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
-    list_file = work / "concat_list.txt"
-    lines = []
-    for p in seg_paths:
-        escaped = str(Path(p).resolve()).replace("'", "'\\''")
-        lines.append(f"file '{escaped}'")
-    list_file.write_text("\n".join(lines) + "\n")
 
-    Path(output_file).parent.mkdir(parents=True, exist_ok=True)
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+@contextmanager
+def _lock(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RenderError(f"render already running: {path}") from exc
+        try:
+            yield f.fileno()
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def render_status(work_dir: str) -> dict:
+    try:
+        state = json.loads((Path(work_dir) / "render-state.json").read_text())
+    except FileNotFoundError:
+        return {"status": "PENDING"}
+    if state["status"] == "RUNNING" and (
+        not state.get("process_identity") or
+        process_identity(state.get("pid", -1)) != state["process_identity"]
+    ):
+        return {**state, "status": "INTERRUPTED", "error": "render process no longer running"}
+    return state
+
+
+def _streams(path: Path, probe: str) -> dict:
     result = subprocess.run(
-        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file), "-c", "copy", output_file],
-        capture_output=True, text=True, timeout=1800,
+        [probe, "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
+        check=True, capture_output=True, text=True, timeout=60,
     )
-    if result.returncode != 0:
-        raise RenderError(f"concat failed: {result.stderr[-800:]}")
+    return json.loads(result.stdout)
 
-    logger.info("render_complete", output_file=output_file, segments=len(seg_paths))
+
+def _run(stage, cmd, work, state, options, *, lock_fds=(), io_progress=False):
+    state["stage"] = stage
+    atomic_json(work / "render-state.json", state)
+    def progress(value):
+        state["progress"] = value
+        atomic_json(work / "render-state.json", state)
+    return run_ffmpeg(
+        cmd, work / "logs" / (stage + ".log"), on_progress=progress,
+        stall_seconds=options.stall_seconds, timeout_seconds=options.timeout_seconds,
+        io_progress=io_progress, pass_fds=lock_fds,
+    )
+
+
+def render_edit_plan(
+    input_file: str, output_file: str, keep_segments: list[tuple[float, float]],
+    work_dir: str, *, options: RenderOptions | None = None,
+) -> str:
+    """Render ordered KEEP ranges, reusing only checksum-verified blocks."""
+    options = options or RenderOptions()
+    work = Path(work_dir).resolve()
+    source = Path(input_file).resolve()
+    output = Path(output_file).resolve()
+    if output == source:
+        raise RenderError("source and destination must differ")
+    global_lock = Path(os.getenv("RENDER_LOCK_PATH", str(Path.home() / ".youtube-render.lock")))
+    with _lock(work / "render.lock") as work_fd, _lock(global_lock) as global_fd:
+        lock_fds = (work_fd, global_fd)
+        state = {"status": "RUNNING", "pid": os.getpid(), "process_identity": process_identity(os.getpid())}
+        atomic_json(work / "render-state.json", state)
+        temporary = None
+        try:
+            ffmpeg, ffprobe = media_binary("ffmpeg"), media_binary("ffprobe")
+            for name, executable in (("ffmpeg", ffmpeg), ("ffprobe", ffprobe)):
+                if not shutil.which(executable):
+                    raise RenderError(f"{name} unavailable: {executable}")
+            if options.threads < 1 or not math.isfinite(options.block_seconds) or options.block_seconds <= 0:
+                raise RenderError("invalid render options")
+            if options.stall_seconds <= 0 or options.timeout_seconds <= 0:
+                raise RenderError("invalid render timeouts")
+            media = _streams(source, ffprobe)
+            video = next((s for s in media["streams"] if s["codec_type"] == "video"), None)
+            audio = next((s for s in media["streams"] if s["codec_type"] == "audio"), None)
+            if not video or not audio:
+                raise RenderError("source requires video and audio streams")
+            num, den = map(int, video["r_frame_rate"].split("/"))
+            fps = num / den
+            duration = float(media["format"]["duration"])
+            ranges = [(float(a), float(b)) for a,b in keep_segments]
+            if not ranges or any(not math.isfinite(a) or not math.isfinite(b) or a < 0 or b <= a or b > duration + 1/fps for a,b in ranges):
+                raise RenderError("invalid keep segments")
+            frame_ranges = [(round(a*fps), round(b*fps)) for a,b in ranges]
+            if any(a >= b for a,b in frame_ranges):
+                raise RenderError("keep segment shorter than one frame")
+            step = max(1, round(options.block_seconds*fps))
+            blocks = [(a2, min(a2+step,b)) for a,b in frame_ranges for a2 in range(a,b,step)]
+            codec_args = _codec_args()
+            fingerprint = hashlib.sha256(json.dumps({
+                "version": 1, "source": file_sha256(source), "ranges": ranges,
+                "fps": fps, "codec_args": codec_args, "options": asdict(options),
+            }, sort_keys=True).encode()).hexdigest()
+            state["fingerprint"] = fingerprint
+            cache = work / "blocks" / fingerprint
+            cache.mkdir(parents=True, exist_ok=True)
+            chain = []
+            base = [ffmpeg, "-y", "-v", "error", "-xerror", "-nostdin", "-progress", "pipe:1"]
+            for i,(a,b) in enumerate(blocks):
+                block = cache / f"block-{i:04d}.mkv"
+                sidecar = block.with_suffix(".json")
+                frames = b-a
+                try:
+                    valid = block.is_file() and json.loads(sidecar.read_text()) == {
+                        "sha256": file_sha256(block), "frames": frames,
+                    }
+                except (OSError, ValueError):
+                    valid = False
+                if not valid:
+                    with tempfile.NamedTemporaryFile(dir=cache, suffix=".partial.mkv", prefix=block.stem + "-", delete=False) as handle:
+                        part = Path(handle.name)
+                    cmd = [*base, "-ss", f"{a/fps:.9f}", "-i", str(source),
+                           "-map", "0:v:0", "-map", "0:a:0",
+                           "-t", f"{frames/fps:.9f}", "-frames:v", str(frames),
+                           *codec_args, "-threads", str(options.threads), "-pix_fmt", "yuv420p",
+                           "-c:a", "pcm_s16le", str(part)]
+                    try:
+                        _run(f"encode-{i:04d}", cmd, work, state, options, lock_fds=lock_fds)
+                        _streams(part, ffprobe)
+                        os.replace(part, block)
+                        atomic_json(sidecar, {"sha256": file_sha256(block), "frames": frames})
+                    finally:
+                        part.unlink(missing_ok=True)
+                chain.append((block, frames/fps))
+            concat = cache / "concat.txt"
+            # Relative generated block names cannot contain quotes or traversal.
+            concat.write_text("".join(f"file {p.name}\nduration {d:.9f}\n" for p,d in chain))
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=output.parent, suffix=output.suffix, prefix=".render-", delete=False) as f:
+                temporary = Path(f.name)
+            _run("mux", [*base, "-f", "concat", "-safe", "1", "-i", str(concat),
+                "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                "-af", "aresample=async=1:first_pts=0", "-movflags", "+faststart", str(temporary)],
+                work, state, options, lock_fds=lock_fds, io_progress=True)
+            result = _streams(temporary, ffprobe)
+            rv = next(s for s in result["streams"] if s["codec_type"] == "video")
+            ra = next(s for s in result["streams"] if s["codec_type"] == "audio")
+            expected_frames = sum(b-a for a,b in blocks)
+            expected_seconds = expected_frames/fps
+            verified = _run("verify", [*base, "-threads", str(options.threads), "-i", str(temporary),
+                "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"],
+                work, state, options, lock_fds=lock_fds, io_progress=True)
+            decoded = int(verified.get("frame", 0))
+            if decoded != expected_frames or (rv["width"],rv["height"]) != (video["width"],video["height"]):
+                raise RenderError(f"unexpected decoded video: {decoded}/{expected_frames} frames")
+            if abs(float(result["format"]["duration"])-expected_seconds) > max(0.05, 2/fps):
+                raise RenderError("unexpected rendered duration")
+            starts = [float(s.get("start_time",0)) for s in (rv,ra)]
+            ends = [start + float(s["duration"]) for start,s in zip(starts,(rv,ra))]
+            if max(starts)-min(starts) > 0.05 or max(ends)-min(ends) > 0.05:
+                raise RenderError("audio/video synchronization failed")
+            os.replace(temporary, output)
+            state["result"] = {"path": str(output), "duration_seconds": float(result["format"]["duration"]),
+                "decoded_frames": decoded, "has_audio": True, "full_decode_verified": True,
+                "width": rv["width"], "height": rv["height"], "fps": fps}
+            state["status"] = "DONE"
+        except BaseException as exc:
+            state["status"] = "INTERRUPTED" if isinstance(exc, (KeyboardInterrupt, SystemExit)) else "FAILED"
+            state["error"] = str(exc)
+            if not isinstance(exc, (KeyboardInterrupt, SystemExit, RenderError)):
+                raise RenderError(str(exc)) from exc
+            raise
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+            atomic_json(work / "render-state.json", state)
     return output_file
