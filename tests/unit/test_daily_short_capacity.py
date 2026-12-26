@@ -139,15 +139,22 @@ def test_changed_candidate_requires_reconciliation(tmp_path):
 
 
 def test_legacy_promotion_is_blocked_before_any_remote_call(tmp_path):
-    from src.application.services.daily_session_store import DailySessionError
+    from src.application.services.daily_session_store import DailySessionError, DailySessionStore
     from src.application.services.daily_workflow import DailyWorkflow
 
-    wf = Workflow(tmp_path)
+    store = DailySessionStore(tmp_path, BERTO_EDITORIAL_CHANNEL_ID)
+    session_id = store.prepare_id("legacy-promotion", game="Arma Reforger", platform="PS5")
+    state_path = store.directory(session_id) / "daily.json"
+    before = state_path.read_bytes()
+    # Real local workflow; intentionally no remote adapters or credentials.
+    wf = DailyWorkflow(store, read_client=None, emit=None)
     with pytest.raises(DailySessionError, match="inventario remoto"):
-        DailyWorkflow.publish(
-            wf, "A", publication=object(), kinds=("shorts",), privacy="public",
+        wf.publish(
+            session_id, publication=None, kinds=("shorts",), privacy="public",
             publish_at=None, required_studio=(),
         )
+    assert state_path.read_bytes() == before
+    assert not (store.root / ".publication-schedule.lock").exists()
 
 
 def test_explicit_reopen_replaces_unreviewed_local_candidate(tmp_path):

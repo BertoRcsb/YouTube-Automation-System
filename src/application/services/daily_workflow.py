@@ -1202,7 +1202,7 @@ class DailyWorkflow:
         pin_comment_id: str | None = None,
         slots: dict[str, str] | None = None,
     ) -> dict:
-        self.require_publication_allowed()
+        require_daily_publication_allowed(self.store.channel_id)
         if required_studio or pin_comment_id:
             raise DailySessionError("O Studio é manual no ciclo diário.")
         with self.store.lock(session_id):
