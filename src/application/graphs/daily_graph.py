@@ -73,7 +73,9 @@ def _taken_slots(store: Any, session_id: str, leaving: frozenset[str] = frozense
 def publish_in_slots(workflow, session_id, publication, *, kinds, wait_seconds,
                      candidate_id=None, schedule=None, resume_delay=15.0):
     from src.application.services.daily_session_store import file_lock
+    from src.application.services.daily_workflow import require_daily_publication_allowed
 
+    require_daily_publication_allowed(_session_channel(workflow.store, session_id))
     with file_lock(workflow.store.directory(session_id).parent / ".publication-schedule.lock"):
         return _publish_in_slots(workflow, session_id, publication, kinds, wait_seconds,
                                  candidate_id, schedule,
@@ -212,6 +214,12 @@ def build_post_live_graph(
         return "fetch_vod" if state.get("live_id") else "blocked"
 
     def node_fetch_vod(state: PostLiveState) -> dict:
+        live_id = state.get("live_id")
+        if not live_id:
+            return {
+                "blockers": ["VOD: identificador da live ausente."],
+                "status": "AGUARDANDO_MÍDIA_ORIGINAL_OU_EXPORTAÇÃO",
+            }
         session_dir = store.directory(state["session_id"])
 
         async def own(live_id: str) -> str | bool:
@@ -231,7 +239,7 @@ def build_post_live_graph(
             from src.application.services.daily_vod import fetch_own_vod as fetch
         try:
             info = fetch(
-                state["live_id"],
+                live_id,
                 session_dir,
                 verify_owner=lambda lid: asyncio.run(own(lid)),
                 wait_seconds=state.get("wait_seconds", 0),
@@ -239,16 +247,16 @@ def build_post_live_graph(
         except Exception as exc:  # recorded with its message, never silent (RF-08)
             return {"blockers": [f"VOD: {exc}"], "status": "AGUARDANDO_MÍDIA_ORIGINAL_OU_EXPORTAÇÃO"}
         refreshed = workflow.finish(
-            state["session_id"], sources=[Path(info["path"])], live_id=state["live_id"]
+            state["session_id"], sources=[Path(info["path"])], live_id=live_id
         )
         # Record the verified VOD identity only if ingestion actually selected the exact
         # locally fetched file. Arbitrary exports/OBS recordings never inherit this proof.
         selected = refreshed.get("source") or {}
-        exact = session_dir / "source" / f"live-{state['live_id']}.mp4"
+        exact = session_dir / "source" / f"live-{live_id}.mp4"
         from src.application.services.daily_vod import read_vod_receipt
 
         channel = _session_channel(store, state["session_id"])
-        receipt = read_vod_receipt(exact, state["live_id"], channel)
+        receipt = read_vod_receipt(exact, live_id, channel)
         if (receipt and info.get("verified_receipt") == receipt
                 and info.get("origin") == "own_channel_vod"
                 and selected.get("sha256") == receipt["sha256"] and selected.get("path")
@@ -258,7 +266,7 @@ def build_post_live_graph(
                 persisted = store.load(state["session_id"])
                 if (persisted.get("source") or {}).get("sha256") == selected["sha256"]:
                     persisted["priority_vod_identity"] = {
-                        "live_id": state["live_id"], "sha256": selected["sha256"],
+                        "live_id": live_id, "sha256": selected["sha256"],
                         "origin": "own_channel_vod", "channel_id": channel, "receipt_schema": 1,
                     }
                     store.save(persisted)

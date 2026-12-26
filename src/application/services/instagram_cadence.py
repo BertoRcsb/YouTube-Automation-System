@@ -64,7 +64,7 @@ def plan_instagram_slots(
         if row.source_video_id:
             already.add(row.source_video_id)
     queue = [video_id for video_id in dict.fromkeys(reviewed_ids) if video_id and video_id not in already]
-    result = []
+    result: list[tuple[str, datetime]] = []
     for offset in range(7):
         day = local.date() + timedelta(days=offset)
         week = _week_start(day)
@@ -116,9 +116,9 @@ def reconcile_instagram_inventory(snapshot, *, account_id, now, state):
             continue
         status = item.get("previous_status") if item.get("status") == "SUPERSEDED" else item.get("status")
         remote_id = item.get("remote_id")
-        if status in {"CANCELLED", "EXPIRED", "FAILED", "REJECTED"} and not remote_id:
-            if not item.get("attempts") and not item.get("released_at"):
-                continue
+        if (status in {"CANCELLED", "EXPIRED", "FAILED", "REJECTED"} and not remote_id
+                and not item.get("attempts") and not item.get("released_at")):
+            continue
         if status not in {"PUBLISHED", "READY", "SCHEDULED", "SUBMITTED", "UNCERTAIN", "REJECTED", "FAILED", "EXPIRED", "CANCELLED"}:
             raise ValueError("Estado local de Instagram desconhecido.")
         if status == "PUBLISHED" and (not remote_id or not item.get("published_at")):

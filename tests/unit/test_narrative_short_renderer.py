@@ -1,4 +1,3 @@
-from pathlib import Path
 import array
 import shutil
 import subprocess
@@ -6,7 +5,8 @@ import subprocess
 import pytest
 
 from src.application.services.narrative_short_renderer import (
-    NarrativeRenderError, render_narrative_short,
+    NarrativeRenderError,
+    render_narrative_short,
 )
 from src.infrastructure.video.ffprobe import FFProbeWrapper
 
@@ -53,7 +53,7 @@ def test_actual_native_montage_preserves_order_and_audio(tmp_path):
     def frequency(stamp):
         samples = array.array("h", _ffmpeg("-ss", str(stamp), "-i", str(draft), "-t", "0.5",
                             "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"))
-        return 2 * sum(a <= 0 < b for a,b in zip(samples, samples[1:]))
+        return 2 * sum(a <= 0 < b for a,b in zip(samples, samples[1:], strict=False))
     assert frequency(.5) == pytest.approx(440, abs=10)
     assert frequency(2.5) == pytest.approx(880, abs=10)
     r, g, b = _pixel(draft, .7)

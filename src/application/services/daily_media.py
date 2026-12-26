@@ -17,11 +17,11 @@ from typing import Any
 from src.application.services.daily_chapters import write_chapters
 from src.application.services.daily_game_events import analyze_game_events
 from src.application.services.daily_media_limits import (
+    AUTO_GAMEPLAY_MAX,
     AUTO_SHORT_MAX,
     AUTO_SHORT_MIN,
     CUT_MAX,
     CUT_MIN,
-    AUTO_GAMEPLAY_MAX,
     GAMEPLAY_MAX,
     GAMEPLAY_MIN,
     OPENING_MAX,
@@ -1094,9 +1094,9 @@ def _render_locked(
 ) -> tuple[dict[str, Any], str]:
     """Serialize same-candidate renders and reuse only an intact immutable artifact."""
     from src.application.services.daily_session_store import file_lock
-
     from src.application.services.narrative_short_renderer import (
-        render_narrative_short, verify_narrative_render,
+        render_narrative_short,
+        verify_narrative_render,
     )
 
     if kind == "shorts" and not narrative_draft and len(segments) != 1:
@@ -1352,8 +1352,8 @@ def _narrative_short_moments(
     duration: float, work_dir: Path, source_probe: Any,
 ) -> list[dict[str, Any]]:
     """Discover signals separately from human-supplied narrative edit plans (spec 034)."""
-    from src.application.services.shorts_narrative_gate import evaluate_narrative_gate
     from src.application.services.live_priority_markers import intersects_priority
+    from src.application.services.shorts_narrative_gate import evaluate_narrative_gate
 
     priority_windows = list(context.get("priority_windows") or [])
     partial = analysis.get("analysis_scope") == "priority_windows"
@@ -1378,7 +1378,10 @@ def _narrative_short_moments(
             if not isinstance(row, dict):
                 continue
             try:
-                start = float(row.get("start", row.get("timestamp")))
+                raw_start = row.get("start", row.get("timestamp"))
+                if raw_start is None:
+                    continue
+                start = float(raw_start)
                 end = float(row.get("end", start))
             except (ValueError, TypeError):
                 continue

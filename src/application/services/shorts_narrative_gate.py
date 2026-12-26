@@ -35,8 +35,10 @@ def _interval(value: Any) -> tuple[float, float] | None:
     if not isinstance(value, dict):
         return None
     start, end = value.get("start"), value.get("end")
-    if any(type(n) not in (int, float) or (type(n) is float and not math.isfinite(n))
-           for n in (start, end)):
+    if (not isinstance(start, (int, float)) or not isinstance(end, (int, float))
+            or type(start) not in (int, float) or type(end) not in (int, float)
+            or (type(start) is float and not math.isfinite(start))
+            or (type(end) is float and not math.isfinite(end))):
         return None
     if start < 0 or end <= start:
         return None
@@ -118,7 +120,7 @@ def evaluate_narrative_gate(candidate: dict[str, Any]) -> dict[str, Any]:
             missing.append("Source ID and exact SHA-256 required.")
 
     segments = candidate.get("segments")
-    intervals = []
+    intervals: list[tuple[float, float]] = []
     episode_id = None
     if not isinstance(segments, list) or not segments:
         missing.append("Final edit segments absent.")

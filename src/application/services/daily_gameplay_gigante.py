@@ -830,9 +830,12 @@ def prepare_gameplay_gigante(
     if store.channel_id == BERTO_CHANNEL:
         if reopen:
             raise DailySessionError("Compilado semanal reservado não pode ser reaberto como novo vídeo.")
-        return execute_weekly(store, part_ids, target_minutes=target_minutes, weekly_mode=weekly_mode,
-                              minimum_reviewed_seconds=minimum_reviewed_seconds,
-                              quality_minimum_reason=quality_minimum_reason, renderer=renderer)
+        weekly_result = execute_weekly(store, part_ids, target_minutes=target_minutes, weekly_mode=weekly_mode,
+                                       minimum_reviewed_seconds=minimum_reviewed_seconds,
+                                       quality_minimum_reason=quality_minimum_reason, renderer=renderer)
+        if not isinstance(weekly_result, dict):
+            raise DailySessionError("Resultado inválido do compilado semanal.")
+        return weekly_result
     ids = list(dict.fromkeys(part_ids))
     if not ids or len(ids) != len(list(part_ids)):
         raise DailySessionError("Informe ao menos uma sessão, sem repetir, em --partes.")

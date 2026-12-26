@@ -1,26 +1,24 @@
 """Real video rendering: apply KEEP segments with ffmpeg (per-segment encode + concat)."""
 
-import os
-import fcntl
 import hashlib
 import json
 import math
+import os
 import shutil
+import subprocess
 import tempfile
 from contextlib import contextmanager
-import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import structlog
 
+from src.infrastructure.file_locks import lock, unlock
+from src.infrastructure.video.binaries import media_binary
 from src.infrastructure.video.ffprobe import FFProbeWrapper
+from src.infrastructure.video.render_process import RenderError, process_identity, run_ffmpeg
 
 logger = structlog.get_logger(__name__)
-
-
-from src.infrastructure.video.binaries import media_binary
-from src.infrastructure.video.render_process import RenderError, process_identity, run_ffmpeg
 
 
 def _probe_duration(path: str) -> float:
@@ -144,13 +142,13 @@ def _lock(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as f:
         try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock(f, blocking=False)
         except BlockingIOError as exc:
             raise RenderError(f"render already running: {path}") from exc
         try:
             yield f.fileno()
         finally:
-            fcntl.flock(f, fcntl.LOCK_UN)
+            unlock(f)
 
 
 def render_status(work_dir: str) -> dict:
@@ -158,6 +156,8 @@ def render_status(work_dir: str) -> dict:
         state = json.loads((Path(work_dir) / "render-state.json").read_text())
     except FileNotFoundError:
         return {"status": "PENDING"}
+    if not isinstance(state, dict) or not isinstance(state.get("status"), str):
+        raise RenderError("invalid render state")
     if state["status"] == "RUNNING" and (
         not state.get("process_identity") or
         process_identity(state.get("pid", -1)) != state["process_identity"]
@@ -171,7 +171,11 @@ def _streams(path: Path, probe: str) -> dict:
         [probe, "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
         check=True, capture_output=True, text=True, timeout=60,
     )
-    return json.loads(result.stdout)
+    media = json.loads(result.stdout)
+    if (not isinstance(media, dict) or not isinstance(media.get("streams"), list)
+            or not isinstance(media.get("format"), dict)):
+        raise RenderError(f"invalid ffprobe media metadata: {path}")
+    return media
 
 
 def _run(stage, cmd, work, state, options, *, lock_fds=(), io_progress=False):
@@ -192,6 +196,10 @@ def render_edit_plan(
     work_dir: str, *, options: RenderOptions | None = None,
 ) -> str:
     """Render ordered KEEP ranges, reusing only checksum-verified blocks."""
+    # The resumable worker depends on POSIX process groups, pipe polling,
+    # and inherited flock descriptors. Never run without those safeguards.
+    if os.name == "nt":
+        raise RenderError("resumable rendering requires Linux/WSL; native Windows is unsupported")
     options = options or RenderOptions()
     work = Path(work_dir).resolve()
     source = Path(input_file).resolve()
@@ -289,7 +297,7 @@ def render_edit_plan(
             if abs(float(result["format"]["duration"])-expected_seconds) > max(0.05, 2/fps):
                 raise RenderError("unexpected rendered duration")
             starts = [float(s.get("start_time",0)) for s in (rv,ra)]
-            ends = [start + float(s["duration"]) for start,s in zip(starts,(rv,ra))]
+            ends = [start + float(s["duration"]) for start,s in zip(starts, (rv, ra), strict=True)]
             if max(starts)-min(starts) > 0.05 or max(ends)-min(ends) > 0.05:
                 raise RenderError("audio/video synchronization failed")
             os.replace(temporary, output)

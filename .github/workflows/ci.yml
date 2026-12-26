@@ -116,17 +116,49 @@ jobs:
         continue-on-error: true
         run: pytest -m "unit" -q
 
+  test-real-local:
+    runs-on: ubuntu-latest
+    env:
+      PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      # Independent real-media/local persistence gate; do not load the legacy
+      # root conftest that substitutes providers and the Dramatiq broker.
+      - name: Run real local integration gate
+        run: python -m pytest --noconftest -o addopts='' -v tests/integration/test_real_local_gate.py tests/unit/test_database_urls.py
+
   test-integration:
     runs-on: ubuntu-latest
+    # All three databases are disposable and isolated on this job's service.
+    # Repository fixtures recreate tables; migration tests require independent
+    # databases at head and 003 respectively.
+    env:
+      PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
+      DATABASE_URL: postgresql://youtube:youtube@127.0.0.1:5432/youtube_automation_test
+      DATABASE_TEST_URL: postgresql+asyncpg://youtube:youtube@127.0.0.1:5432/youtube_automation_test
+      DATABASE_TEST_MIGRATIONS_URL: postgresql+asyncpg://youtube:youtube@127.0.0.1:5432/youtube_automation_migrations_test
+      DATABASE_TEST_UPGRADE_URL: postgresql+asyncpg://youtube:youtube@127.0.0.1:5432/youtube_automation_upgrade_test
     services:
       postgres:
         image: postgres:16-alpine
         env:
           POSTGRES_USER: youtube
           POSTGRES_PASSWORD: youtube
-          POSTGRES_DB: youtube_automation
+          POSTGRES_DB: youtube_automation_test
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U youtube -d youtube_automation_test"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
@@ -141,17 +173,50 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Install dependencies
         run: pip install -e ".[dev]"
 
-      - name: Set up test database
-        env:
-          DATABASE_URL: postgresql://youtube:youtube@localhost:5432/youtube_automation
+      - name: Provision isolated PostgreSQL migration databases
         run: |
-          echo "DATABASE_URL=${{ env.DATABASE_URL }}" >> $GITHUB_ENV
+          python - <<'PY'
+          import asyncio
+          import os
+
+          import asyncpg
+          from alembic import command
+          from alembic.config import Config
+          from sqlalchemy.engine import make_url
+
+          runtime = make_url(os.environ["DATABASE_TEST_URL"])
+          databases = {
+              "DATABASE_TEST_MIGRATIONS_URL": ("youtube_automation_migrations_test", "head"),
+              "DATABASE_TEST_UPGRADE_URL": ("youtube_automation_upgrade_test", "003"),
+          }
+          assert runtime.database == "youtube_automation_test"
+          assert runtime.host == "127.0.0.1"
+          assert runtime.get_backend_name() == "postgresql"
+
+          async def provision():
+              connection = await asyncpg.connect(
+                  runtime.set(drivername="postgresql").render_as_string(hide_password=False)
+              )
+              try:
+                  for env, (name, _) in databases.items():
+                      url = make_url(os.environ[env])
+                      assert url == runtime.set(database=name)
+                      await connection.execute(f'CREATE DATABASE "{name}"')
+              finally:
+                  await connection.close()
+
+          asyncio.run(provision())
+          for env, (_, revision) in databases.items():
+              config = Config("alembic.ini")
+              config.set_main_option("sqlalchemy.url", os.environ[env].replace("%", "%%"))
+              command.upgrade(config, revision)
+          PY
 
       - name: Run integration tests
-        continue-on-error: true
-        env:
-          DATABASE_URL: postgresql://youtube:youtube@localhost:5432/youtube_automation
-        run: pytest -m "integration" -q
+        run: pytest -m "integration" -q -rs

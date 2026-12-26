@@ -18,8 +18,7 @@ def setup(tmp_path, monkeypatch, *, row=None):
     start = datetime.now(UTC) - timedelta(minutes=3)
     live_priority_commands.arm(store, session_id)
     calls = []
-    default = dict(broadcast_id=LIVE, channel_id=CHANNEL, life_cycle_status="live",
-                   actual_start=start.isoformat())
+    default = {'broadcast_id': LIVE, 'channel_id': CHANNEL, 'life_cycle_status': "live", 'actual_start': start.isoformat()}
     class Reader:
         async def get_authenticated_channel(self):
             return SimpleNamespace(youtube_channel_id=CHANNEL)
@@ -57,8 +56,7 @@ def test_cli_starts_clock_with_actual_readback_then_marks(tmp_path, monkeypatch)
 
 def test_cli_refuses_unverified_start(tmp_path, monkeypatch):
     import json
-    _, sid, _ = setup(tmp_path, monkeypatch, row=dict(broadcast_id=LIVE, channel_id=CHANNEL,
-                                                       life_cycle_status="live"))
+    _, sid, _ = setup(tmp_path, monkeypatch, row={'broadcast_id': LIVE, 'channel_id': CHANNEL, 'life_cycle_status': "live"})
     result = CliRunner().invoke(daily_commands.daily,
                                 ["live iniciada", "--session-id", sid, "--live-id", LIVE])
     assert result.exit_code == 0, result.output

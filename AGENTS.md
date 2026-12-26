@@ -10,6 +10,10 @@ Antes de analisar, rodar comandos ou editar, leia nesta ordem:
 2. [`README.md`](README.md), a orientação operacional;
 3. o código relacionado à tarefa.
 
+## Validação sem mocks (ordem do dono, 25/12/2026)
+
+Nas correções e funcionalidades novas, não usar mocks, stubs, monkeypatches ou respostas simuladas como prova de funcionamento. Exercitar o código real pela entrada de uso, com arquivos temporários, processos e banco de teste dedicado quando aplicável. A suíte legada que contém mocks continua como regressão, mas não comprova operação externa. Se faltar acesso a uma integração real, registrar o bloqueio ou NOT_RUN; nunca mascarar, pular ou publicar conteúdo apenas para testar. CI obrigatório deve refletir falhas reais, sem continue-on-error escondendo gates exigidos. Não usar credenciais de produção em testes nem escrever em contas externas sem ordem explícita.
+
 ## Quem você ajuda
 
 Você (Claude Code, Codex ou outro agente) ajuda um criador de conteúdo a operar

@@ -408,8 +408,8 @@ def test_berto_social_blocks_preledger_short_before_render(tmp_path, monkeypatch
     ({"broadcast_id": "LIVEID12345"}, False),
 ])
 def test_vod_owner_requires_exact_broadcast_and_channel(tmp_path, row, verified):
-    from unittest.mock import AsyncMock
     from types import SimpleNamespace
+    from unittest.mock import AsyncMock
 
     wf = FakeWorkflow(tmp_path, with_source=False)
     client = AsyncMock()

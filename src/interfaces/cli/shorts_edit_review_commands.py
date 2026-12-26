@@ -6,7 +6,11 @@ from datetime import datetime
 
 import click
 
-from src.application.services.learning.shorts_edit_review import ANALYTICS_TZ, inspect_ids, validate_ids
+from src.application.services.learning.shorts_edit_review import (
+    ANALYTICS_TZ,
+    inspect_ids,
+    validate_ids,
+)
 
 
 @click.command("shorts-edit-review")

@@ -1,9 +1,9 @@
 """Spec 033: durable local Short selection quota per account and BRT day.
 A local claim is not remote reconciliation or authorization to publish.
 """
+import hashlib
 from copy import deepcopy
 from datetime import UTC, datetime
-import hashlib
 from pathlib import Path
 
 from src.application.services.daily_session_store import SAO_PAULO, file_lock, read_json
@@ -95,12 +95,17 @@ def prepare_one_daily_short(workflow, session_id, *, sources=(), reopen=False, n
         stamp = now if now is not None else datetime.now(UTC)
         day = _day(stamp.isoformat())
         ledger = read_json(path) if path.exists() else {"version": 1, "channels": {}}
-        if ledger.get("version") != 1 or not isinstance(ledger.get("channels"), dict):
+        if not isinstance(ledger, dict) or ledger.get("version") != 1:
             raise ValueError("Ledger diario invalido.")
-        claims = ledger["channels"].setdefault(channel, {})
+        channels = ledger.get("channels")
+        if not isinstance(channels, dict):
+            raise ValueError("Ledger diario invalido.")
+        claims = channels.setdefault(channel, {})
         if not isinstance(claims, dict):
             raise ValueError("Reservas diarias invalidas.")
         observations = ledger.setdefault("last_observed_at", {})
+        if not isinstance(observations, dict):
+            raise ValueError("Observacoes diarias invalidas.")
         previous = [row["claimed_at"] for row in claims.values()]
         if observations.get(channel):
             previous.append(observations[channel])

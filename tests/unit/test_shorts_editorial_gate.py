@@ -7,7 +7,7 @@ from src.application.services.shorts_editorial_gate import short_review_reasons
 
 
 def _package():
-    package = {
+    return {
         "kind": "shorts", "channel_id": "channel", "session_id": "session",
         "candidate_id": "candidate", "video_sha256": "a" * 64, "source_sha256": "b" * 64,
         "title": "Interação da equipe", "description": "Conversa completa",
@@ -19,7 +19,6 @@ def _package():
                         "duration_seconds": 17, "has_audio": True},
         }},
     }
-    return package
 
 
 def _verified(package):
@@ -113,6 +112,7 @@ def test_missing_payoff_or_upscale_blocks():
 @pytest.mark.asyncio
 async def test_legacy_bridge_blocks_new_short_before_oauth(tmp_path, monkeypatch):
     from argparse import Namespace
+
     from scripts import upload_approved_live_short as bridge
 
     report_path = tmp_path / "ready.json"

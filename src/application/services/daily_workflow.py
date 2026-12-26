@@ -14,7 +14,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Required, TypedDict
 
 from src.application.services import natural_text
 from src.application.services.daily_session_store import (
@@ -85,6 +85,33 @@ def _profile_language(game: str | None) -> str:
     from src.application.services.daily_seo import _profile
 
     return str(_profile(game or "").get("language") or "pt-BR")
+
+
+def _declare_candidate_language(row: dict, game: str | None) -> None:
+    """Declare the profile language only on a new upload; retries preserve intent."""
+    if not row.get("order_id") and not row.get("existing_video_id"):
+        language = _profile_language(game)
+        row.setdefault("default_language", language)
+        row.setdefault("default_audio_language", language)
+
+
+def require_daily_publication_allowed(channel_id: str) -> None:
+    """The reference-channel default publication path is not authorized."""
+    from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+
+    if channel_id == BERTO_EDITORIAL_CHANNEL_ID:
+        raise DailySessionError(
+            "Publicacao diaria bloqueada para este canal: exige aprovacao especifica "
+            "e conciliacao da reserva diaria com inventario remoto."
+        )
+
+
+class _MediaOutcome(TypedDict, total=False):
+    status: Required[str]
+    candidates: list[dict]
+    narrative: dict[str, str | bool]
+    shortfall: int
+    reason: str
 
 
 @dataclass
@@ -452,13 +479,21 @@ class DailyWorkflow:
             else (read_json(summary_path) if summary_path.is_file() else None)
         )
         from src.application.services.learning.live_preparation import (
-            BERTO_CHANNEL, cache_rejection, historical_checkpoint, research_scope,
+            BERTO_CHANNEL,
+            cache_rejection,
+            historical_checkpoint,
+            research_scope,
         )
+
         historic = state.get("historic_research_checkpoint")
-        if previous and state["channel_id"] == BERTO_CHANNEL and not state.get("ended_at"):
-            if reason := cache_rejection(previous, state):
-                historic = historical_checkpoint(previous, reason)
-                previous = None
+        if (
+            previous
+            and state["channel_id"] == BERTO_CHANNEL
+            and not state.get("ended_at")
+            and (reason := cache_rejection(previous, state))
+        ):
+            historic = historical_checkpoint(previous, reason)
+            previous = None
         if previous and previous.get("complete"):
             if not previous.get("visual_benchmarks"):
                 previous["visual_benchmarks"] = collect_thumbnail_benchmarks(
@@ -610,9 +645,10 @@ class DailyWorkflow:
             build_live_metadata,
             summarize_daily_research,
         )
-
         from src.application.services.learning.live_preparation import (
-            persist_live_learning, reuse_audit_terms, validate_package_research,
+            persist_live_learning,
+            reuse_audit_terms,
+            validate_package_research,
         )
 
         research = validate_package_research(research, state)
@@ -978,7 +1014,7 @@ class DailyWorkflow:
                 enrich_market_analysis(research, root=self.store.root, kinds=tuple(kinds))
             )
             directory = self.store.directory(session_id)
-            outcomes = {}
+            outcomes: dict[str, _MediaOutcome] = {}
             for path in (
                 directory / "media" / "analysis",
                 directory / "media" / "analysis-proxies",
@@ -1041,7 +1077,9 @@ class DailyWorkflow:
                                 "quality": item.get("qc") or item.get("quality"),
                             }
                             if kind == "shorts":
-                                from src.application.services.shorts_editorial_gate import short_review_reasons
+                                from src.application.services.shorts_editorial_gate import (
+                                    short_review_reasons,
+                                )
 
                                 reasons = short_review_reasons(item)
                                 if reasons:
@@ -1087,7 +1125,7 @@ class DailyWorkflow:
                         if (kind == "shorts" and state["channel_id"] == BERTO_EDITORIAL_CHANNEL_ID):
                             plan = directory / "media" / "analysis" / source["sha256"] / "narrative-plan.json"
                             if plan.is_file():
-                                narrative = json.loads(plan.read_text(encoding="utf-8"))
+                                json.loads(plan.read_text(encoding="utf-8"))
                                 outcomes[kind]["narrative"] = {
                                     "status": "RENDER_REVIEW_REQUIRED" if results else "REVIEW_REQUIRED",
                                     "manifest": str(plan), "upload_allowed": False,
@@ -1146,6 +1184,10 @@ class DailyWorkflow:
             summary["review_reasons"] = row["report"].get("review_reasons", [])
         return summary
 
+    def require_publication_allowed(self) -> None:
+        """Fail closed before opening a publication adapter or reading remote slots."""
+        require_daily_publication_allowed(self.store.channel_id)
+
     def publish(
         self,
         session_id: str,
@@ -1160,13 +1202,7 @@ class DailyWorkflow:
         pin_comment_id: str | None = None,
         slots: dict[str, str] | None = None,
     ) -> dict:
-        from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
-
-        if self.store.channel_id == BERTO_EDITORIAL_CHANNEL_ID:
-            raise DailySessionError(
-                "Publicacao diaria bloqueada para este canal: exige aprovacao especifica "
-                "e conciliacao da reserva diaria com inventario remoto."
-            )
+        self.require_publication_allowed()
         if required_studio or pin_comment_id:
             raise DailySessionError("O Studio é manual no ciclo diário.")
         with self.store.lock(session_id):
@@ -1238,14 +1274,7 @@ class DailyWorkflow:
                     art = _prior_art(state, row["kind"], key)
                     if not art.get("valid"):
                         art = self._derivative_cover(state, row["kind"])
-                    if not row.get("order_id") and not row.get("existing_video_id"):
-                        # Spec 007 RF-04: a new upload declares the profile language for
-                        # text and audio; left out, YouTube guesses the audio (en-US).
-                        # It stays on the candidate so a retry rebuilds the same package;
-                        # a registered package and an existing video keep what they have.
-                        language = _profile_language(state["context"].get("game"))
-                        row.setdefault("default_language", language)
-                        row.setdefault("default_audio_language", language)
+                    _declare_candidate_language(row, state["context"].get("game"))
                     intent = {
                         key: value
                         for key, value in row.items()

@@ -9,14 +9,23 @@ import hashlib
 import math
 import os
 import subprocess
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from src.application.services.daily_ingestion import _signature
 from src.application.services.daily_session_store import (
-    SAO_PAULO, DailySessionError, file_lock, read_json, write_json,
+    SAO_PAULO,
+    DailySessionError,
+    file_lock,
+    read_json,
+    write_json,
 )
-from src.application.services.weekly_compilation_plan import _aware, _hash, _source, plan_weekly_compilation
+from src.application.services.weekly_compilation_plan import (
+    _aware,
+    _hash,
+    _source,
+    plan_weekly_compilation,
+)
 from src.infrastructure.video.ffprobe import FFProbeWrapper
 
 BERTO_CHANNEL = "UC6nfEaEIdeBvJzt_jTfE0Dw"
@@ -64,7 +73,7 @@ def _actual_media(path: Path) -> dict:
             "duration_seconds": meta.duration_seconds, "fps": meta.fps, "has_audio": True}
 
 
-def _validate_review(store, state, receipt):
+def _validate_review(store, state, receipt) -> tuple[dict, dict]:
     source = state.get("source") or {}
     if (state.get("phase") not in _FINAL or state.get("status") not in _FINAL
             or state.get("compilation") or not _aware(state.get("ended_at"))

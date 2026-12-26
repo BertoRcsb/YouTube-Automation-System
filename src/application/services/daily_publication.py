@@ -42,7 +42,6 @@ from src.domain.value_objects.owner_order import OwnerOrder
 from src.domain.value_objects.publication_intent import PublicationIntent
 from src.infrastructure.youtube.remote_write_api import YouTubeRemoteWriteApi
 
-
 SHORT_COVER_NOT_APPLIED = (
     "o YouTube aceitou o envio, mas o Short segue com outra imagem (a API não aplica "
     "capa personalizada a Shorts); defina a capa no Studio"
@@ -136,7 +135,7 @@ class DailyPublication:
             # Do not resolve the configured adapter: even importing its factory
             # may start an unauthorized browser operation. Keep assisted tasks
             # subject to the same ledger checks and local target validation.
-            for operation in operations:
+            for _operation in operations:
                 self.ledger.check(
                     auth, channel_id=channel_id, operation=ledger_operation, target=target
                 )
@@ -564,7 +563,7 @@ class DailyPublication:
             }
 
         publish_at = package.get("publish_at")
-        refreshed = api.get_video(video_id)
+        api.get_video(video_id)
         if publish_at:
             visibility_intent = PublicationIntent(
                 record["owner_order_hash"],

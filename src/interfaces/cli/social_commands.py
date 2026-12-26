@@ -6,9 +6,9 @@ import re
 from datetime import UTC, datetime
 
 from src.application.services import social_backfill, social_publication
-from src.application.services.instagram_cadence import BERTO_CHANNEL
 from src.application.services.channel_profile import load_channel_profile
 from src.application.services.daily_session_store import read_json, write_json
+from src.application.services.instagram_cadence import BERTO_CHANNEL
 from src.application.services.learning.ledger_store import load_ledger
 from src.application.services.publication_schedule import social_backfill_policy
 from src.application.services.series_templates import SeriesTemplates

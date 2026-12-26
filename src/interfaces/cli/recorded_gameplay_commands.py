@@ -1,6 +1,6 @@
 """Standalone local recorded gameplay command (spec 033)."""
-from pathlib import Path
 import json
+from pathlib import Path
 
 import click
 

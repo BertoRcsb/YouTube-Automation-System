@@ -327,7 +327,7 @@ def test_berto_real_path_fails_closed_without_complete_inventory(setup):
 
 
 def test_berto_complete_inventory_persists_two_daily_slots_and_dedupes(setup):
-    from src.application.services.instagram_cadence import InstagramInventory, ReelReservation, BRT
+    from src.application.services.instagram_cadence import BRT, InstagramInventory, ReelReservation
 
     workflow, publisher, _, inventory, review = setup
     _berto_instagram(workflow, publisher)

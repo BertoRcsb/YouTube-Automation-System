@@ -10,10 +10,11 @@ import hashlib
 import json
 import math
 import re
-from datetime import datetime, timedelta, date
-from typing import Any, Sequence
+from collections.abc import Sequence
+from datetime import date, datetime, timedelta
+from typing import Any, TypedDict, TypeGuard
 
-from src.application.services.daily_session_store import SAO_PAULO, VIDEO_ID, SESSION_ID
+from src.application.services.daily_session_store import SAO_PAULO, SESSION_ID, VIDEO_ID
 
 _FINAL = {"LIVE_FINISHED", "POST_PROCESSING", "PUBLISHED", "CLEANED"}
 
@@ -26,8 +27,19 @@ def _aware(value: Any) -> datetime | None:
     return parsed.astimezone(SAO_PAULO) if parsed.tzinfo is not None else None
 
 
-def _finite_number(value: Any) -> bool:
-    return type(value) in (float, int) and math.isfinite(value)
+def _finite_number(value: Any) -> TypeGuard[int | float]:
+    if type(value) not in (float, int):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+class _Segment(TypedDict):
+    start: float
+    end: float
+    reason: str
 
 
 def _hash(value: Any) -> str:
@@ -49,13 +61,13 @@ def _source(state: dict, evidence: dict) -> dict | None:
                     "editorial_reviewed"))):
         return None
     width, height, duration = (evidence.get(k) for k in ("width", "height", "duration_seconds"))
-    if (not all(_finite_number(x) for x in (width, height, duration))
+    if (not _finite_number(width) or not _finite_number(height) or not _finite_number(duration)
             or width < 1920 or height < 1080 or duration <= 0 or width <= height):
         return None
     raw = evidence.get("segments")
     if not isinstance(raw, list) or not raw:
         return None
-    segments = []
+    segments: list[_Segment] = []
     for row in raw:
         if not isinstance(row, dict):
             return None
@@ -66,7 +78,7 @@ def _source(state: dict, evidence: dict) -> dict | None:
             return None
         segments.append({"start": start, "end": end, "reason": reason.strip()})
     segments.sort(key=lambda r: (r["start"], r["end"], r["reason"]))
-    if any(a["end"] > b["start"] for a, b in zip(segments, segments[1:])):
+    if any(a["end"] > b["start"] for a, b in zip(segments, segments[1:], strict=False)):
         return None
     return {"session_id": state["session_id"], "live_id": state["live_id"],
             "source_sha256": digest, "segments": segments,
@@ -154,19 +166,23 @@ def plan_weekly_compilation(
         effective = "single"
     else:
         return {**base, "status": "INSUFFICIENT_EVIDENCE", "plans": [], "excluded": excluded}
-    plans = []
+    plans: list[dict[str, Any]] = []
+    candidate: dict[str, str] = {}
     for label, start, end, rows in windows:
-        item = {"channel_id": channel_id, "week_start": week_start.isoformat(), "mode": effective,
+        key = f"{channel_id}:{week_start.isoformat()}:{label}"
+        item: dict[str, Any] = {"channel_id": channel_id, "week_start": week_start.isoformat(), "mode": effective,
                 "window": label, "start": start.isoformat(), "end_exclusive": end.isoformat(),
-                "key": f"{channel_id}:{week_start.isoformat()}:{label}", "sources": rows}
-        plans.append({**item, "manifest_sha256": _hash(item)})
+                "key": key, "sources": rows}
+        digest = _hash(item)
+        candidate[key] = digest
+        plans.append({**item, "manifest_sha256": digest})
     previous = [m for m in existing_manifests if m.get("channel_id") == channel_id
                 and m.get("week_start") == week_start.isoformat()]
-    candidate = {m["key"]: m["manifest_sha256"] for m in plans}
     if previous and (
         len(previous) != len(plans)
+        or any(not isinstance(m.get("key"), str) for m in previous)
         or {m.get("key") for m in previous} != set(candidate)
-        or any(candidate.get(m.get("key")) != m.get("manifest_sha256")
+        or any(candidate.get(m["key"]) != m.get("manifest_sha256")
                or _hash({k: v for k, v in m.items() if k != "manifest_sha256"})
                != m.get("manifest_sha256")
                for m in previous)

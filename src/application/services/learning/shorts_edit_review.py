@@ -6,6 +6,7 @@ import math
 import re
 from datetime import date, datetime, timedelta
 from statistics import median
+from typing import Any
 from zoneinfo import ZoneInfo
 
 ANALYTICS_TZ = ZoneInfo("America/Los_Angeles")
@@ -23,15 +24,19 @@ def window(published_at: str) -> tuple[date, date]:
     return start, start + timedelta(days=7)
 
 
-def metrics_from(row: dict | None) -> dict:
+def metrics_from(row: dict | None) -> dict[str, int | float | None]:
     """Preserve actual numeric zero; reject missing, non-finite and invalid values."""
-    result = {}
+    result: dict[str, int | float | None] = {}
     row = row if isinstance(row, dict) else {}
     for key in METRICS:
         value = row.get(key)
-        result[key] = (
-            value if type(value) in (int, float) and math.isfinite(value) and value >= 0 else None
-        )
+        if not isinstance(value, (int, float)) or type(value) not in (int, float):
+            result[key] = None
+            continue
+        try:
+            result[key] = value if math.isfinite(value) and value >= 0 else None
+        except OverflowError:
+            result[key] = None
     return result
 
 
@@ -62,14 +67,14 @@ def cohort_review(target: dict, peers: list[dict], today: date) -> dict:
             and all(value is not None for value in metrics_from(item.get("metrics", {})).values())
         )
 
-    result = {"status": "BLOCKED", "target": target.get("video_id"), "median": None,
+    result: dict[str, Any] = {"status": "BLOCKED", "target": target.get("video_id"), "median": None,
               "peer_ids": [], "target_metrics": metrics_from(target.get("metrics", {}))}
     if not eligible(target):
         return {**result, "reason": "evidência do alvo incompleta ou bloqueio ativo"}
-    unique = {}
+    unique: dict[str, dict] = {}
     for peer in peers:
         peer_id = peer.get("video_id")
-        if peer_id and peer_id != target.get("video_id") and eligible(peer):
+        if isinstance(peer_id, str) and peer_id and peer_id != target.get("video_id") and eligible(peer):
             unique.setdefault(peer_id, peer)
     if len(unique) >= MAX_IDS:
         return {**result, "reason": "limite de 12 candidatos excedido"}

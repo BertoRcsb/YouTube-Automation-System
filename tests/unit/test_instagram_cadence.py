@@ -4,16 +4,17 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from src.application.services.instagram_cadence import (
-    BERTO_CHANNEL, BRT, ReelReservation, plan_instagram_slots,
+    BERTO_CHANNEL,
+    BRT,
+    ReelReservation,
+    plan_instagram_slots,
 )
-
 
 NOW = datetime(2026, 12, 20, 10, tzinfo=UTC)  # Sunday in Brasília
 
 
 def plan(*, rows=(), ids=tuple(str(i) for i in range(20)), **kwargs):
-    request = dict(channel_id=BERTO_CHANNEL, account_id="ig", now=NOW,
-                   reviewed_ids=ids, reservations=rows, inventory_complete=True)
+    request = {'channel_id': BERTO_CHANNEL, 'account_id': "ig", 'now': NOW, 'reviewed_ids': ids, 'reservations': rows, 'inventory_complete': True}
     return plan_instagram_slots(**{**request, **kwargs})
 
 
@@ -56,7 +57,10 @@ def test_duplicate_raw_inventory_fails_closed():
 
 
 def test_complete_flag_cannot_hide_unknown_remote_source():
-    from src.application.services.instagram_cadence import InstagramInventory, reconcile_instagram_inventory
+    from src.application.services.instagram_cadence import (
+        InstagramInventory,
+        reconcile_instagram_inventory,
+    )
 
     remote = ReelReservation("media:known", "ig", NOW, None)
     snapshot = InstagramInventory("ig", NOW, True, True, True, True, (remote,))
@@ -65,7 +69,10 @@ def test_complete_flag_cannot_hide_unknown_remote_source():
 
 
 def test_unknown_remote_source_resolves_by_matching_persisted_identity():
-    from src.application.services.instagram_cadence import InstagramInventory, reconcile_instagram_inventory
+    from src.application.services.instagram_cadence import (
+        InstagramInventory,
+        reconcile_instagram_inventory,
+    )
 
     remote = ReelReservation("media:known", "ig", NOW, None)
     snapshot = InstagramInventory("ig", NOW, True, True, True, True, (remote,))

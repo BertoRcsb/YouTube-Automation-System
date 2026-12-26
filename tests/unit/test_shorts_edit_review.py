@@ -6,7 +6,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.application.services.learning.shorts_edit_review import cohort_review, inspect_ids, window
+from src.application.services.learning.shorts_edit_review import (
+    cohort_review,
+    inspect_ids,
+    metrics_from,
+    window,
+)
 
 TODAY = date(2026, 12, 11)
 METRICS = {"views": 100, "engagedViews": 40, "averageViewDuration": 10, "averageViewPercentage": 50}
@@ -140,3 +145,13 @@ def test_cli_valid_ids_use_only_the_read_only_diagnostic(monkeypatch, tmp_path):
     )
     forbidden.assert_not_called()
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("invalid", [None, False, "10", -1, float("inf"), float("nan"), 10**400])
+def test_metrics_reject_invalid_values_without_losing_numeric_zero(invalid):
+    assert metrics_from({"views": invalid, "engagedViews": 0}) == {
+        "views": None,
+        "engagedViews": 0,
+        "averageViewDuration": None,
+        "averageViewPercentage": None,
+    }

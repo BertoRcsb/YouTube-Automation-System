@@ -20,8 +20,8 @@ from src.application.services.daily_research import _tag_cost
 from src.application.services.daily_seo import build_media_metadata
 from src.application.services.daily_session_store import VIDEO_ID, write_json
 from src.application.services.natural_text import is_detector_text
-from src.infrastructure.video.ffprobe import FFProbeWrapper
 from src.infrastructure.video.binaries import media_binary
+from src.infrastructure.video.ffprobe import FFProbeWrapper
 
 
 class RecordedGameplayError(ValueError):
@@ -135,7 +135,7 @@ def prepare_recorded_gameplay(*, source: Path, receipt: dict, profile, channel_i
     if not isinstance(search_terms, list) or len(search_terms) > 100:
         raise RecordedGameplayError("search_terms deve ser uma lista de ate 100 termos.")
     evidence_tokens = set(re.findall(r"\w+", fields))
-    tags = []
+    tags: list[str] = []
     for term in [game, f"{game} {profile.platform}", f"{game} gameplay", profile.name,
                  profile.community, "gameplay", *search_terms, *candidates]:
         if not isinstance(term, str):

@@ -145,3 +145,10 @@ def test_incomplete_review_is_not_rejection_or_pass():
 def test_malformed_contract_fails_closed(value):
     result = evaluate_narrative_gate(value)
     assert not result["passed"]
+
+
+@pytest.mark.parametrize("invalid", [None, False, "10", float("inf"), float("nan")])
+def test_invalid_interval_endpoint_types_fail_closed(invalid):
+    value = candidate()
+    value["segments"][0]["end"] = invalid
+    assert evaluate_narrative_gate(value)["decision"] == "REJECTED"

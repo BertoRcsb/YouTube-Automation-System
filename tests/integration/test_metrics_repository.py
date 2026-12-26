@@ -1,7 +1,6 @@
-"""Unit tests for MetricsRepositoryImpl."""
+"""PostgreSQL integration tests for MetricsRepositoryImpl."""
 
 from datetime import UTC, date, datetime
-from uuid import uuid4
 
 import pytest
 
@@ -10,6 +9,7 @@ from src.infrastructure.persistence.repositories.metrics_repository_impl import 
 )
 
 
+@pytest.mark.integration
 @pytest.mark.asyncio
 class TestMetricsRepository:
     """Test suite for MetricsRepositoryImpl."""

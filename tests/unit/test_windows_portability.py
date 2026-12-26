@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -58,3 +60,34 @@ def test_session_store_lock_and_user_token(tmp_path):
 
 def test_daily_cli_imports():
     from src.interfaces.cli import daily_commands, setup_commands  # noqa: F401
+
+
+def test_render_lock_is_exclusive_between_processes(tmp_path):
+    from src.infrastructure.video.render import _lock
+
+    path = tmp_path / "render.lock"
+    child = """
+import sys
+from pathlib import Path
+from src.infrastructure.video.render import RenderError, _lock
+
+try:
+    with _lock(Path(sys.argv[1])):
+        print("acquired")
+except RenderError as exc:
+    if "already running" not in str(exc):
+        raise
+    print("busy")
+"""
+
+    def attempt():
+        result = subprocess.run(
+            [sys.executable, "-c", child, str(path)],
+            capture_output=True, text=True, check=True, timeout=15,
+        )
+        return result.stdout.strip()
+
+    with _lock(path) as fd:
+        assert isinstance(fd, int)
+        assert attempt() == "busy"
+    assert attempt() == "acquired"

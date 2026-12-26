@@ -1,11 +1,10 @@
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 
 from src.application.services import daily_gameplay_gigante as gig
 from src.application.services import weekly_compilation_runtime as weekly
-from src.application.services.daily_session_store import DailySessionStore, DailySessionError
+from src.application.services.daily_session_store import DailySessionError, DailySessionStore
 
 
 @pytest.fixture
@@ -109,8 +108,7 @@ def test_concurrent_entrypoint_creates_single_compilation(week):
 def test_untrusted_flags_are_not_a_source_review(week):
     from src.application.services.daily_session_store import write_json
     write_json(week.directory("sunday") / weekly.REVIEW_FILE,
-               {k: True for k in ("owner_verified", "native_verified", "decode_verified",
-                                 "audio_verified", "editorial_reviewed")})
+               dict.fromkeys(("owner_verified", "native_verified", "decode_verified", "audio_verified", "editorial_reviewed"), True))
     assert gig.prepare_gameplay_gigante(week, ["sunday"])["status"] == "MISSING_SOURCE_REVIEW"
 
 
@@ -133,6 +131,7 @@ def test_receipt_must_be_bound_to_session(week):
 
 def test_cli_weekly_mode_no_legacy_60_min_default(week, monkeypatch):
     from click.testing import CliRunner
+
     from src.interfaces.cli.daily_commands import daily
     monkeypatch.setenv("STORAGE_PATH", str(week.root.parent))
     monkeypatch.setenv("YOUTUBE_EXPECTED_CHANNEL_ID", weekly.BERTO_CHANNEL)
@@ -154,6 +153,7 @@ def test_cli_weekly_mode_no_legacy_60_min_default(week, monkeypatch):
 
 def test_cli_weekly_mode_rejected_on_other_orders(week, monkeypatch):
     from click.testing import CliRunner
+
     from src.interfaces.cli.daily_commands import daily
     monkeypatch.setenv("STORAGE_PATH", str(week.root.parent))
     monkeypatch.setenv("YOUTUBE_EXPECTED_CHANNEL_ID", weekly.BERTO_CHANNEL)
@@ -163,7 +163,9 @@ def test_cli_weekly_mode_rejected_on_other_orders(week, monkeypatch):
 
 def test_review_cli_binds_exact_session_and_hash(week, monkeypatch):
     import json
+
     from click.testing import CliRunner
+
     from src.interfaces.cli.main import cli
     monkeypatch.setenv("STORAGE_PATH", str(week.root.parent))
     monkeypatch.setenv("YOUTUBE_EXPECTED_CHANNEL_ID", weekly.BERTO_CHANNEL)
@@ -205,6 +207,7 @@ def test_review_cli_binds_exact_session_and_hash(week, monkeypatch):
 
 def test_cli_weekly_editorial_minimum_forwarding(week, monkeypatch):
     from click.testing import CliRunner
+
     from src.interfaces.cli.main import cli
     monkeypatch.setenv("STORAGE_PATH", str(week.root.parent))
     monkeypatch.setenv("YOUTUBE_EXPECTED_CHANNEL_ID", weekly.BERTO_CHANNEL)

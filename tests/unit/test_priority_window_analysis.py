@@ -1,11 +1,14 @@
-from pathlib import Path
 import hashlib
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
-from src.application.services.priority_window_analysis import merged_intervals, analyze_priority_windows
+from src.application.services.priority_window_analysis import (
+    analyze_priority_windows,
+    merged_intervals,
+)
 
 
 def marker(a, b):
@@ -59,6 +62,7 @@ def test_bounded_audio_rebased(tmp_path, monkeypatch):
     import wave
     from array import array
     from types import SimpleNamespace
+
     from src.application.services import priority_window_analysis as mod
     monkeypatch.setenv("DAILY_VISION_PROVIDER", "local")
     path = tmp_path / "audio.mp4"

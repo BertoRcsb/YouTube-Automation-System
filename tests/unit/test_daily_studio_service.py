@@ -576,7 +576,7 @@ def test_capability_checklist_without_access_has_no_ready_tasks_and_no_adapter_c
 
 
 def test_capabilities_require_authenticated_exact_target_and_route():
-    kwargs = dict(channel_id="UC_owner", video_id=VIDEO, kind="short")
+    kwargs = {'channel_id': "UC_owner", 'video_id': VIDEO, 'kind': "short"}
     capabilities = {"cover": _capability_receipt("API"), "related_video": _capability_receipt("API")}
     bad = studio_capability_checklist(**kwargs, target_evidence=_target_evidence(video_id=LIVE), capabilities=capabilities)
     assert "Alvo/canal" in next(row["reason"] for row in bad if row["operation"] == "cover")
@@ -590,7 +590,7 @@ def test_capabilities_require_authenticated_exact_target_and_route():
 
 
 def test_short_cover_requires_processing_and_can_use_confirmed_assisted_route():
-    kwargs = dict(channel_id="UC_owner", video_id=VIDEO, kind="short")
+    kwargs = {'channel_id': "UC_owner", 'video_id': VIDEO, 'kind': "short"}
     capabilities = {"cover": _capability_receipt("STUDIO_ASSISTED")}
     for processing, status in [("processing", "NOT_AVAILABLE"), ("succeeded", "PENDING")]:
         rows = {row["operation"]: row for row in studio_capability_checklist(
@@ -639,8 +639,8 @@ def test_reference_channel_legacy_adapter_does_not_imply_permission():
 
 
 def test_daily_result_handoff_has_checklist_for_exact_reference_candidate_only(tmp_path):
-    from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
     from src.application.services.daily_session_store import DailySessionStore
+    from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
     from src.application.services.daily_workflow import DailyWorkflow
     channel = BERTO_EDITORIAL_CHANNEL_ID
     workflow = DailyWorkflow(DailySessionStore(tmp_path, channel), None, lambda _: None)

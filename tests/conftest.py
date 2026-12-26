@@ -3,26 +3,22 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from sqlalchemy.engine import make_url
+from tests.database_urls import default_test_database_url, validate_test_database_url
 
 os.environ["SECRET_PROVIDER"] = "keyring"
 os.environ.setdefault("DATABASE_TEST_URL_EXPLICIT", str(bool(os.getenv("DATABASE_TEST_URL"))))
 # Use test database for integration tests
 os.environ["DATABASE_TEST_URL"] = os.getenv(
     "DATABASE_TEST_URL",
-    "postgresql+asyncpg://youtube:youtube@127.0.0.1:5432/youtube_automation_test",
+    default_test_database_url("DATABASE_TEST_URL"),
 )
 
 
 def _test_database_url() -> str:
-    """Return only an explicitly test-named database URL for destructive fixtures."""
-    db_url = os.environ["DATABASE_TEST_URL"]
-    database = make_url(db_url).database
-    if not database or not database.endswith(("_test", "_test_db")):
-        raise RuntimeError(
-            "DATABASE_TEST_URL must point to a database whose name ends in '_test' or '_test_db'"
-        )
-    return db_url
+    """Validate the exact dedicated local database before any connection or DDL."""
+    return validate_test_database_url(os.environ["DATABASE_TEST_URL"], "DATABASE_TEST_URL")
+
+
 # Configure Dramatiq with AsyncIO middleware for async actor tests
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 # Tests run against the reference channel profile, never the local config/channel.yaml.

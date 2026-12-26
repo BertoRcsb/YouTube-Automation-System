@@ -1,9 +1,18 @@
+import hashlib
 import json
+from datetime import UTC
 from pathlib import Path
 
 from src.application.services.daily_session_store import DailySessionStore, read_json, write_json
 from src.application.services.daily_workflow import DailyWorkflow
-from src.application.services.learning.live_preparation import BERTO_CHANNEL, persist_live_learning, research_freshness, reuse_audit_terms
+from src.application.services.learning.live_preparation import (
+    BERTO_CHANNEL,
+    EVIDENCE_ROOT,
+    _allowed_audit_terms,
+    persist_live_learning,
+    research_freshness,
+    reuse_audit_terms,
+)
 
 
 def _package(tmp, channel=BERTO_CHANNEL):
@@ -66,23 +75,67 @@ def test_research_freshness_distinguishes_stale_and_current():
 
 def test_audit_terms_are_bounded_and_contextual():
     context = {"game": "Arma Reforger", "platform": "PS5", "mode": "PvE hardcore"}
-    result = reuse_audit_terms(context=context, research={"keywords": [{"keyword": "arma reforger"}]},
-                               channel_id=BERTO_CHANNEL)
+    allowed = _allowed_audit_terms(context)
+    assert {"arma reforger", "arma reforger ps5", "arma reforger pve"} <= allowed
+    assert len(allowed) <= 9
+    other_context = {**context, "platform": "PC", "mode": "PvP"}
+    assert "arma reforger" in _allowed_audit_terms(other_context)
+    assert all("ps5" not in term and "pve" not in term
+               for term in _allowed_audit_terms(other_context))
+    assert "arma reforger servidor br" not in allowed
+    assert "arma reforger servidor br" in _allowed_audit_terms({**context, "server": "[BR] J4CKASS"})
+    assert reuse_audit_terms(context={**context, "game": "Gran Turismo"}, research={},
+                             channel_id=BERTO_CHANNEL) == {}
+    assert reuse_audit_terms(context=context, research={}, channel_id="other") == {}
+
+
+def test_audit_terms_without_private_source_preserve_existing_research(tmp_path):
+    research = {"keywords": [{"keyword": "arma reforger"}], "complete": False}
+    context = {"game": "Arma Reforger", "platform": "PS5", "mode": "PvE hardcore"}
+    assert reuse_audit_terms(context=context, research=research, channel_id=BERTO_CHANNEL,
+                             evidence_root=tmp_path) == research
+    assert not list(tmp_path.iterdir())
+
+
+def test_audit_terms_with_authorized_local_source():
+    import os
+    import re
+
+    import pytest
+
+    if os.environ.get("DAILY_LOCAL_AUDIT_TEST") != "1":
+        pytest.skip("Private editorial audit requires local opt-in")
+    audit_path = EVIDENCE_ROOT / "audit30d.md"
+    assert audit_path.is_file() and not audit_path.is_symlink() and audit_path.stat().st_size <= 2_000_000
+    context = {"game": "Arma Reforger", "platform": "PS5", "mode": "PvE hardcore"}
+    research = {"keywords": [{"keyword": "arma reforger"}], "complete": False}
+    result = reuse_audit_terms(context=context, research=research, channel_id=BERTO_CHANNEL)
     historical = {row["keyword"]: row for row in result["historical_search_terms"]}
-    assert historical["arma reforger ps5"]["historical_search_views"] == 103
-    assert historical["arma reforger pve"]["historical_search_views"] == 16
-    assert "mention_count" not in historical["arma reforger pve"]
+    assert {"arma reforger ps5", "arma reforger pve"} <= historical.keys()
+    assert historical.keys() <= _allowed_audit_terms(context)
+    assert result["complete"] is False
+    digest = hashlib.sha256(audit_path.read_bytes()).hexdigest()
+    section = audit_path.read_text(encoding="utf-8").split(
+        "## Termos encontrados nas buscas reais", maxsplit=1
+    )[1].split("##", maxsplit=1)[0]
+    for row in historical.values():
+        assert row["source"] == "OWN_SEARCH_AUDIT_HISTORICAL"
+        assert type(row["historical_search_views"]) is int
+        measured = re.search(rf"\b{re.escape(row['keyword'])}\s+(\d+)\b", section)
+        assert measured is not None
+        assert row["historical_search_views"] == int(measured.group(1))
+        assert "mention_count" not in row
+        assert row["evidence_sha256"] == digest
     assert len([row for row in result["keywords"] if row["keyword"] == "arma reforger"]) == 1
     other = reuse_audit_terms(context={**context, "platform": "PC", "mode": "PvP"},
                               research={}, channel_id=BERTO_CHANNEL)
     assert all("ps5" not in row["keyword"] and "pve" not in row["keyword"]
                for row in other["historical_search_terms"])
-    assert reuse_audit_terms(context={**context, "game": "Gran Turismo"}, research={},
-                             channel_id=BERTO_CHANNEL) == {}
 
 
 def test_cache_checks_actual_brt_day_channel_and_context():
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from src.application.services.learning.live_preparation import cache_rejection, research_scope
     state = {"channel_id": BERTO_CHANNEL, "date": "2026-12-24",
              "context": {"game": "Arma Reforger", "platform": "PS5", "mode": "PvE"}}
@@ -90,7 +143,7 @@ def test_cache_checks_actual_brt_day_channel_and_context():
               "game": "Arma Reforger", "platform": "PS5",
               "research_scope": research_scope(state["context"]),
               "generated_at": "2026-12-25T02:59:00Z"}
-    now = datetime(2026, 12, 25, 3, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 25, 3, 1, tzinfo=UTC)
     assert cache_rejection(cached, state, now=now) == "STALE_OR_UNDATED"
     cached["generated_at"] = "2026-12-25T03:00:00Z"
     assert cache_rejection(cached, state, now=now) is None
@@ -99,7 +152,6 @@ def test_cache_checks_actual_brt_day_channel_and_context():
 
 
 def test_final_package_rebuild_records_exact_file_hash(tmp_path):
-    import hashlib
     store = DailySessionStore(tmp_path / "sessions", BERTO_CHANNEL)
     session = store.prepare_id("learning-rebuild", game="Arma Reforger", platform="PS5")
     state = store.load(session)

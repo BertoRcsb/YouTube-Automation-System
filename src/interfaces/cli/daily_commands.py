@@ -1027,7 +1027,8 @@ def daily(
                 result["priority_clock"] = clock
             elif action == "media":
                 from src.application.services.daily_short_capacity import (
-                    BERTO_EDITORIAL_CHANNEL_ID, prepare_one_daily_short,
+                    BERTO_EDITORIAL_CHANNEL_ID,
+                    prepare_one_daily_short,
                 )
 
                 if channel == BERTO_EDITORIAL_CHANNEL_ID and "shorts" in formats:
@@ -1054,6 +1055,8 @@ def daily(
                     if not clock.get("clock_confirmed"):
                         _emit({**clock, "priority_clock": clock})
                         return
+                if action == "publish":
+                    workflow.require_publication_allowed()
                 publication = _publication(DailyPublication, store)
                 if action in {"activate", "start"}:
                     result = workflow.activate(

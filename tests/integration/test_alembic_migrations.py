@@ -8,15 +8,14 @@ Tests that:
 
 import asyncio
 import os
-import sqlite3
 
 import pytest
 import sqlalchemy
-from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import create_async_engine
-
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from tests.database_urls import default_test_database_url, validate_test_database_url
 
 
 @pytest.mark.integration
@@ -24,28 +23,22 @@ class TestAlembicMigrations:
     """Test Alembic migration system."""
 
     @staticmethod
-    def _test_alembic_config(db_url):
-        """Point Alembic at an isolated test database, never alembic.ini's app DB."""
+    def _test_alembic_config(variable):
+        """Point Alembic at the fixture's isolated local DB before opening a connection."""
+        db_url = validate_test_database_url(
+            os.getenv(variable, default_test_database_url(variable)), variable
+        )
         config = Config("alembic.ini")
-        database = make_url(db_url).database
-        if not database or not database.endswith(("_test", "_test_db")):
-            raise RuntimeError(
-                "Alembic test URLs must point to a database ending in '_test' or '_test_db'"
-            )
         config.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
         return config
 
     @pytest.fixture
     def alembic_config(self):
-        return self._test_alembic_config(
-            os.getenv("DATABASE_TEST_MIGRATIONS_URL") or os.environ["DATABASE_TEST_URL"]
-        )
+        return self._test_alembic_config("DATABASE_TEST_MIGRATIONS_URL")
 
     @pytest.fixture
     def alembic_upgrade_config(self):
-        return self._test_alembic_config(
-            os.getenv("DATABASE_TEST_UPGRADE_URL") or os.environ["DATABASE_TEST_URL"]
-        )
+        return self._test_alembic_config("DATABASE_TEST_UPGRADE_URL")
 
     @pytest.fixture
     def migration_context(self, alembic_config):
@@ -101,7 +94,7 @@ class TestAlembicMigrations:
             not os.getenv("DATABASE_TEST_MIGRATIONS_URL")
             and os.getenv("DATABASE_TEST_URL_EXPLICIT") != "True"
         ):
-            pytest.skip("Set DATABASE_TEST_URL to inspect an isolated PostgreSQL test database")
+            pytest.skip("Set DATABASE_TEST_MIGRATIONS_URL to inspect the isolated PostgreSQL test database")
         # Get database URL from config
         db_url = alembic_config.get_main_option("sqlalchemy.url")
 
@@ -129,21 +122,15 @@ class TestAlembicMigrations:
             "llm_budget_ledgers",
         }
 
-        if db_url.startswith("sqlite"):
-            path = db_url.removeprefix("sqlite+aiosqlite:///")
-            with sqlite3.connect(path) as connection:
-                result = connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        engine = create_async_engine(db_url, echo=False)
+        try:
+            async with engine.begin() as conn:
+                result = await conn.exec_driver_sql(
+                    "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
+                )
                 tables = {row[0] for row in result}
-        else:
-            engine = create_async_engine(db_url, echo=False)
-            try:
-                async with engine.begin() as conn:
-                    result = await conn.exec_driver_sql(
-                        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
-                    )
-                    tables = {row[0] for row in result}
-            finally:
-                await engine.dispose()
+        finally:
+            await engine.dispose()
 
         missing = required_tables - tables
         assert not missing, f"Missing tables: {missing}"
@@ -155,22 +142,16 @@ class TestAlembicMigrations:
             not os.getenv("DATABASE_TEST_MIGRATIONS_URL")
             and os.getenv("DATABASE_TEST_URL_EXPLICIT") != "True"
         ):
-            pytest.skip("Set DATABASE_TEST_URL to inspect an isolated PostgreSQL test database")
+            pytest.skip("Set DATABASE_TEST_MIGRATIONS_URL to inspect the isolated PostgreSQL test database")
         db_url = alembic_config.get_main_option("sqlalchemy.url")
-        if db_url.startswith("sqlite"):
-            path = db_url.removeprefix("sqlite+aiosqlite:///")
-            with sqlite3.connect(path) as connection:
-                result = connection.execute("SELECT version_num FROM alembic_version")
-                db_version = result.fetchone()[0]
-        else:
-            engine = create_async_engine(db_url, echo=False)
-            try:
-                async with engine.begin() as conn:
-                    # Get current version from DB
-                    result = await conn.exec_driver_sql("SELECT version_num FROM alembic_version")
-                    db_version = result.scalar()
-            finally:
-                await engine.dispose()
+        engine = create_async_engine(db_url, echo=False)
+        try:
+            async with engine.begin() as conn:
+                # Get current version from DB
+                result = await conn.exec_driver_sql("SELECT version_num FROM alembic_version")
+                db_version = result.scalar()
+        finally:
+            await engine.dispose()
 
         # Get head revision
         heads = migration_context.get_heads()
@@ -189,7 +170,7 @@ class TestAlembicMigrations:
             not os.getenv("DATABASE_TEST_UPGRADE_URL")
             and os.getenv("DATABASE_TEST_URL_EXPLICIT") != "True"
         ):
-            pytest.skip("Set DATABASE_TEST_URL to an isolated database initialized at revision 003")
+            pytest.skip("Set DATABASE_TEST_UPGRADE_URL to the isolated database initialized at revision 003")
 
         from alembic import command
 

@@ -2,8 +2,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from src.application.services.live_priority_markers import LivePriorityMarkers, parse_priority_command
-
+from src.application.services.live_priority_markers import (
+    LivePriorityMarkers,
+    parse_priority_command,
+)
 
 CHANNEL = "UC6nfEaEIdeBvJzt_jTfE0Dw"
 OTHER = "UC" + "a" * 22
@@ -180,8 +182,9 @@ def test_source_windows_require_exact_vod_identity_and_reconciled_timeline(tmp_p
     ledger = setup_live(tmp_path)
     ledger.mark("session-one", LIVE, "ultimos 5 minutos para short",
                 START + timedelta(minutes=10), observed_at=NOW)
-    from src.application.services.daily_vod import fetch_own_vod
     from types import SimpleNamespace
+
+    from src.application.services.daily_vod import fetch_own_vod
 
     class FakeDownloader:
         def download_vod(self, video_id, target, *, min_height):

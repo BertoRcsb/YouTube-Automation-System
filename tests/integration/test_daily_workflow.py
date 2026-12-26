@@ -1,7 +1,8 @@
 """CLI integration coverage for the owner-driven daily workflow.
 
-All external adapters are replaced with deterministic fakes. These tests exercise
-the real Click command, session store, workflow, package files, and lifecycle gates.
+Legacy adapter-isolated scenarios remain outside the publication safety tests.
+Publication gate coverage invokes the real CLI with isolated local disk state;
+it never authenticates or writes to YouTube.
 """
 
 from __future__ import annotations
@@ -122,109 +123,45 @@ async def _async_value(value):
     return value
 
 
-def test_daily_smoke_with_real_recording(monkeypatch, tmp_path):
+def test_daily_smoke_with_real_recording(tmp_path):
+    """Opt-in source-ingestion and publication-barrier smoke; never simulates upload."""
+    from src.application.services.daily_workflow import DailyWorkflow
+    from src.infrastructure.video.ffprobe import FFProbeWrapper
+
     source = os.getenv("DAILY_REAL_SMOKE_RECORDING")
     if not source:
         pytest.skip("set DAILY_REAL_SMOKE_RECORDING to a verified local capture")
     path = Path(source).resolve(strict=True)
-    replay_root = os.getenv("DAILY_REAL_SMOKE_STORAGE")
-    storage = _set_storage(monkeypatch, Path(replay_root).resolve() if replay_root else tmp_path)
-    _install_research(monkeypatch)
-    monkeypatch.setenv("DAILY_MARKET_ADVISORY_PROVIDERS", "")
-    monkeypatch.setenv("DAILY_VISION_PROVIDER", "local")
-    from src.interfaces.cli.main import cli
+    before = path.stat()
+    probe = FFProbeWrapper.probe_video(str(path))
+    assert probe.width >= 1920 and probe.height >= 1080
+    assert probe.duration_seconds > 0 and probe.fps > 0 and probe.has_audio
 
-    class Gateway:
-        def __init__(self):
-            self.published = {}
-
-        def register_live(self, **kwargs):
-            return "fake-live-order"
-
-        def apply_live(self, **kwargs):
-            return {"status": "VERIFIED", "video_id": LIVE_ID}
-
-        def register_candidate(self, **kwargs):
-            package = read_json(Path(kwargs["package_path"]))
-            assert package["studio_policy"] == "manual"
-            return package["candidate_id"]
-
-        def publish_candidate(self, *, order_id, session_id):
-            assert order_id not in self.published
-            self.published[order_id] = {
-                "status": "PUBLISHED",
-                "video_id": f"TEST{len(self.published):07d}",
-            }
-            return self.published[order_id]
-
-    gateway = Gateway()
-    monkeypatch.setattr(daily_commands, "_publication", lambda *_: gateway)
-    run_id = "real-recording-smoke"
-
-    def run(order, *args):
-        result = CliRunner().invoke(cli, ["daily", order, "--session-id", run_id, *args])
-        assert result.exit_code == 0, result.output
-        return _payload(result)
-
-    prepared = run("preparar a live", "--map", "Anizay")
-    assert len(prepared["prompt_families"]) == 4
-    refs = read_json(Path(prepared["prompts"]))["references"]["references"]
-    assert len(refs) == 2 and all(reference["approved"] for reference in refs)
-    assert run("live ativa", "--wait-seconds", "0")["status"] == "VERIFIED"
-    finished = run("live finalizou", "--source", str(path))
+    store = _local_session(tmp_path, "real-recording-smoke")
+    workflow = DailyWorkflow(store, None, None)
+    finished = workflow.finish("real-recording-smoke", sources=[path], live_id=LIVE_ID)
     assert finished["source_status"] == "DISPONÍVEL", finished
-    media = run("preparar os shorts, os cortes e a gameplay")
-    assert set(media["formats"]) == {"shorts", "cuts", "gameplay"}
-    directory = storage / "live_sessions" / run_id
-    assert media["source_chapters"]["status"] == "READY"
-    deliveries = [Path(media["source_chapters"][key]) for key in ("text_path", "evidence_path")]
-    candidates = read_json(directory / "daily.json")["candidates"]
-    for name, outcome in media["formats"].items():
-        assert outcome["candidates"], (name, outcome)
-        for row in outcome["candidates"]:
-            item = candidates[row["candidate_id"]]
-            video = Path(row["video_path"])
-            probe = daily_media.FFProbeWrapper.probe_video(str(video))
-            manifest_path = video.with_suffix(".mp4.manifest.json")
-            manifest = read_json(manifest_path)
-            assert manifest["video_sha256"] == item["video_sha256"]
-            assert probe.has_audio and probe.fps <= finished["source"]["fps"] + 0.05
-            assert 14 <= probe.duration_seconds <= {"shorts": 175, "cuts": 600, "gameplay": 1500}[name]
-            assert probe.width <= finished["source"]["width"]
-            if name == "shorts":
-                assert (probe.width, probe.height) == (1080, 1920)
-            else:
-                assert probe.height <= finished["source"]["height"]
-                chapters = row["chapters"]
-                assert chapters["status"] == "READY", chapters
-                chapter_report = read_json(Path(chapters["evidence_path"]))
-                assert chapter_report["media_sha256"] == manifest["video_sha256"]
-                marks = [mark["start_seconds"] for mark in chapter_report["chapters"]]
-                assert marks[0] == 0 and len(marks) >= 3
-                assert all(
-                    end - start >= 10
-                    for start, end in zip(marks, marks[1:] + [probe.duration_seconds], strict=True)
-                )
-                deliveries.extend(Path(chapters[key]) for key in ("text_path", "evidence_path"))
-            assert item["title"].strip() and item["description"].strip() and item["tags"]
-            assert item["report"]["status"] == "READY_FOR_REVIEW"
-            deliveries.extend([video, manifest_path, Path(item["thumbnail_prompts"])])
-    before = {delivery: delivery.stat().st_mtime_ns for delivery in deliveries}
-    repeated = run("preparar os shorts, os cortes e a gameplay")
-    assert repeated == media
-    assert set(read_json(directory / "daily.json")["candidates"]) == set(candidates)
-    assert all(delivery.stat().st_mtime_ns == stamp for delivery, stamp in before.items()
-               if delivery.suffix != ".json" or delivery.name.endswith((".mp4.manifest.json", ".chapters.json")))
-    published = run("publicar", "--wait-seconds", "0")
-    assert published["phase"] == "CLEANED"
-    assert run("publicar", "--wait-seconds", "0") == published
-    assert len(gateway.published) == len(candidates)
-    assert path.is_file()
-    assert all(delivery.is_file() for delivery in deliveries)
-    assert not (directory / "research-summary.json").exists()
-    assert not (directory / "media" / "working").exists()
-    assert not (directory / "media" / "analysis").exists()
-    assert len(list((storage / "learning").glob("*.json"))) == 6
+    selected = finished["source"]
+    assert Path(selected["path"]) == path
+    assert selected["width"] == probe.width and selected["height"] == probe.height
+    assert selected["fps"] == probe.fps
+    with path.open("rb") as stream:
+        assert selected["sha256"] == hashlib.file_digest(stream, "sha256").hexdigest()
+
+    # Do not infer approval or a verified remote source from an authorized local
+    # file. The reference channel rejects mixed Short/long-form commands, and
+    # publishing still requires a separate external approval and reconciliation.
+    mixed = _local_cli(
+        tmp_path, "preparar os shorts, os cortes e a gameplay", "--session-id", "real-recording-smoke",
+    )
+    assert mixed.exit_code != 0, mixed.output
+    assert "somente um Short diario" in mixed.stderr
+    publish = _local_cli(tmp_path, "publicar", "--session-id", "real-recording-smoke")
+    assert publish.exit_code != 0, publish.output
+    assert "inventario remoto" in publish.stderr
+    assert store.load("real-recording-smoke")["candidates"] == {}
+    assert path.stat().st_size == before.st_size
+    assert path.stat().st_mtime_ns == before.st_mtime_ns
 
 
 def test_daily_prepare_is_local_idempotent_and_keeps_raw_research(tmp_path, monkeypatch):
@@ -409,171 +346,56 @@ def test_daily_thumbnail_requires_hash_bound_attestation_and_updates_package(tmp
     assert package["thumbnail_path"] == str(thumbnail.resolve())
 
 
-def test_finish_seals_research_and_batch_failures_are_independent(tmp_path, monkeypatch):
-    storage = _set_storage(monkeypatch, tmp_path)
-    _install_research(monkeypatch)
-    prepared = _invoke("preparar a live", "--session-id", "batch-session")
-    assert prepared.exit_code == 0, prepared.output
-    raw_path = storage / "live_sessions" / "batch-session" / "research.json"
-    assert raw_path.is_file()
+def _local_session(tmp_path: Path, session_id: str) -> DailySessionStore:
+    """Create a real, isolated session through its persistent store, without OAuth."""
+    store = DailySessionStore(tmp_path / "storage" / "live_sessions", CHANNEL_ID)
+    store.prepare_id(session_id, game="Arma Reforger", platform="PS5")
+    return store
 
-    source = tmp_path / "broadcast.mp4"
-    source.write_bytes(b"mock source media")
 
-    def select_recording(*, sources, session_dir, session_id, live_id):
-        assert sources == [source]
-        assert session_dir.name == session_id == "batch-session"
-        return {
-            "path": str(source.resolve()),
-            "sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
-            "width": 1920,
-            "height": 1080,
-            "fps": 60,
-            "duration_seconds": 900,
-        }
-
-    from src.application.services import daily_ingestion
-
-    monkeypatch.setattr(daily_ingestion, "select_recording", select_recording)
-    finish = _invoke(
-        "live finalizou",
-        "--so-encerrar",
-        "--session-id",
-        "batch-session",
-        "--live-id",
-        LIVE_ID,
-        "--source",
-        str(source),
-    )
-    assert finish.exit_code == 0, finish.output
-    assert not raw_path.exists()
-    summary_path = raw_path.with_name("research-summary.json")
-    assert summary_path.is_file()
-    summary = read_json(summary_path)
-    assert "raw_payload" not in json.dumps(summary)
-    assert summary["counts"]["brazilian_references"] == 10
-    state = DailySessionStore(storage / "live_sessions", CHANNEL_ID).load("batch-session")
-    assert state["phase"] == "LIVE_FINISHED"
-    assert state["last_step"]["command"] == "live finalizou"
-
-    calls = []
-
-    def prepare_media(*, source, context, kind, work_dir, research):
-        calls.append(kind)
-        if kind == "cuts":
-            raise RuntimeError("cuts renderer unavailable")
-        return [
-            {
-                "candidate_id": "short-candidate-01",
-                "video_sha256": "a" * 64,
-                "video_path": str(tmp_path / "short.mp4"),
-                "title": "Resgate tático",
-                "description": "Momento confirmado",
-                "tags": ["arma reforger"],
-                "category_id": "20",
-                "evidence": {"source": "mock"},
-                "qc": {"passed": True},
-            }
-        ]
-
-    monkeypatch.setattr(daily_media, "prepare_daily_media", prepare_media)
-    batch = _invoke("preparar os shorts e os cortes", "--session-id", "batch-session")
-    assert batch.exit_code == 0, batch.output
-    batch_result = _payload(batch)
-    assert set(calls) == {"shorts", "cuts"}
-    assert batch_result["formats"]["shorts"]["status"] == "READY_FOR_REVIEW"
-    assert batch_result["formats"]["cuts"]["status"] == "PENDENTE"
-
-    class Publication:
-        def __init__(self):
-            self.registered = []
-            self.published = []
-
-        def register_candidate(self, **kwargs):
-            package = read_json(Path(kwargs["package_path"]))
-            self.registered.append(package)
-            return "order-" + package["candidate_id"]
-
-        def publish_candidate(self, *, order_id, session_id):
-            self.published.append(order_id)
-            return {"status": "VERIFIED", "video_id": "Published01"}
-
-    publication = Publication()
-    monkeypatch.setattr(daily_commands, "_publication", lambda cls, root: publication)
-    published = _invoke("publicar", "--session-id", "batch-session")
-    assert published.exit_code == 0, published.output
-    assert len(publication.registered) == len(publication.published) == 1
-    short_package = publication.registered[0]
-    assert short_package["studio_policy"] == "manual"
-    assert "studio" not in short_package
-    # Keep the compact evidence summary available after the mocked publication
-    # boundary; the raw reference dump was already removed at finish.
-    assert summary_path.is_file()
-
-    def recovered_cut(*, source, context, kind, work_dir, research):
-        return [
-            {
-                "candidate_id": "cut-candidate-01",
-                "video_sha256": "b" * 64,
-                "video_path": str(tmp_path / "cut.mp4"),
-                "title": "Trecho da partida",
-                "description": "Sequência verificada",
-                "tags": ["arma reforger"],
-                "category_id": "20",
-                "evidence": {"source": "mock"},
-                "qc": {"passed": True},
-            }
-        ]
-
-    monkeypatch.setattr(daily_media, "prepare_daily_media", recovered_cut)
-    assert _invoke("preparar os cortes", "--session-id", "batch-session").exit_code == 0
-    completed = _invoke("publicar", "--session-id", "batch-session")
-    assert completed.exit_code == 0, completed.output
-    assert _payload(completed)["phase"] == "CLEANED"
-    repeated = _invoke("publicar", "--session-id", "batch-session")
-    # `slots` only lists slots assigned in that call; nothing is left to schedule.
-    assert {k: v for k, v in _payload(repeated).items() if k != "slots"} == {
-        k: v for k, v in _payload(completed).items() if k != "slots"
+def _local_cli(tmp_path: Path, *args: str):
+    # Exercise the real Click entrypoint using the tracked reference profile and
+    # an isolated home/storage. No attempt to authenticate or publish is allowed.
+    root = Path(__file__).resolve().parents[2]
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home),
+        "STORAGE_PATH": str(tmp_path / "storage"),
+        "CHANNEL_PROFILE": str(root / "config/channels/berto-rcsb-plays.yaml"),
+        "YOUTUBE_EXPECTED_CHANNEL_ID": CHANNEL_ID,
+        "SECRET_PROVIDER": "disabled",
     }
-    assert publication.published == ["order-short-candidate-01", "order-cut-candidate-01"]
-    assert not summary_path.exists()
-    assert source.is_file()
-    assert (
-        read_json(storage / "live_sessions" / "batch-session" / "daily.json")["phase"] == "CLEANED"
+    from src.interfaces.cli.main import cli
+
+    return CliRunner().invoke(cli, ["daily", *args], env=env)
+
+
+def test_finish_seals_research_and_missing_source_blocks_batch(tmp_path):
+    from src.application.services.daily_session_store import write_json
+    from src.application.services.daily_workflow import DailyWorkflow
+
+    store = _local_session(tmp_path, "batch-session")
+    directory = store.directory("batch-session")
+    raw = directory / "research.json"
+    # An honest incomplete research checkpoint: no evidence was collected.
+    write_json(raw, {"complete": False, "counts": {}, "partial_failures": []})
+    workflow = DailyWorkflow(store, None, None)
+    finished = workflow.finish("batch-session", sources=(), live_id=LIVE_ID)
+    assert finished["source_status"] == "AGUARDANDO_MÍDIA_ORIGINAL_OU_EXPORTAÇÃO"
+    assert not raw.exists()
+    summary = read_json(directory / "research-summary.json")
+    assert summary["complete"] is False
+    assert store.load("batch-session")["phase"] == "LIVE_FINISHED"
+
+    batch = workflow.prepare_media(
+        "batch-session", kinds=("shorts", "cuts"), sources=(), required_studio=(),
     )
-    assert len(list((storage / "learning").glob("*.json"))) == 6
-
-    # Spec 003: a cleaned session only takes new derivatives when explicitly reopened.
-    def later_cut(*, source, context, kind, work_dir, research):
-        return [
-            {
-                "candidate_id": "cut-candidate-02",
-                "video_sha256": "c" * 64,
-                "video_path": str(tmp_path / "cut2.mp4"),
-                "title": "Segundo trecho da partida",
-                "description": "Sequência verificada",
-                "tags": ["arma reforger"],
-                "category_id": "20",
-                "evidence": {"source": "mock"},
-                "qc": {"passed": True},
-            }
-        ]
-
-    monkeypatch.setattr(daily_media, "prepare_daily_media", later_cut)
-    closed = _invoke("preparar os cortes", "--session-id", "batch-session")
-    assert closed.exit_code == 0, closed.output
-    assert _payload(closed)["status"] == "CLEANED"
-    assert _invoke("preparar os shorts", "--session-id", "batch-session", "--reabrir").exit_code == 0
-    reopened = _invoke("preparar os cortes", "--session-id", "batch-session", "--reabrir")
-    assert reopened.exit_code == 0, reopened.output
-    assert _payload(reopened)["formats"]["cuts"]["status"] == "READY_FOR_REVIEW"
-    state = DailySessionStore(storage / "live_sessions", CHANNEL_ID).load("batch-session")
-    assert state["phase"] == "POST_PROCESSING"
-    assert {"short-candidate-01", "cut-candidate-01", "cut-candidate-02"} <= set(state["candidates"])
-    again = _invoke("publicar", "--session-id", "batch-session")
-    assert again.exit_code == 0, again.output
-    assert publication.published[-1] == "order-cut-candidate-02"
-    assert publication.published.count("order-cut-candidate-01") == 1
+    assert batch["status"] == "AGUARDANDO_MÍDIA_ORIGINAL_OU_EXPORTAÇÃO"
+    assert store.load("batch-session")["candidates"] == {}
+    assert (directory / "research-summary.json").is_file()
 
 
 def test_scenario_becomes_description_fact_and_segments_are_recorded(tmp_path, monkeypatch):
@@ -658,345 +480,142 @@ def _candidate(tmp_path: Path, candidate_id: str, digest: str = "a") -> dict:
     }
 
 
-class _Publication:
-    """Publication double: keeps each registered package; results come from ``outcomes``."""
-
-    def __init__(self, outcomes: dict | None = None):
-        self.registered: list[dict] = []
-        self.published: list[str] = []
-        self.outcomes = outcomes or {}
-
-    def register_candidate(self, **kwargs):
-        package = read_json(Path(kwargs["package_path"]))
-        self.registered.append(package)
-        return "order-" + package["candidate_id"]
-
-    def publish_candidate(self, *, order_id, session_id):
-        self.published.append(order_id)
-        return self.outcomes.get(order_id, {"status": "VERIFIED", "video_id": "Published01"})
-
-
-def test_explicit_privacy_and_publish_at_keep_their_behaviour(tmp_path, monkeypatch):
-    """Spec 007 RF-08: the slot rules leave the explicit orders as they were."""
-    _ended_session(monkeypatch, tmp_path, "explicit-session")
-    monkeypatch.setattr(
-        daily_media,
-        "prepare_daily_media",
-        lambda **_: [
-            _candidate(tmp_path, "short-candidate-01"),
-            _candidate(tmp_path, "short-candidate-02", "b"),
-        ],
-    )
-    assert _invoke("preparar os shorts", "--session-id", "explicit-session").exit_code == 0
-    publication = _Publication()
-    monkeypatch.setattr(daily_commands, "_publication", lambda cls, root: publication)
-
-    at_once = _invoke(
-        "publicar", "--session-id", "explicit-session",
-        "--candidate-id", "short-candidate-01", "--privacy", "public",
-    )
-    assert at_once.exit_code == 0, at_once.output
-    assert "slots" not in _payload(at_once)  # an explicit order never goes through the schedule
-    package = publication.registered[-1]
-    assert (package["candidate_id"], package["final_privacy"], package["publish_at"]) == (
-        "short-candidate-01", "public", None,
-    )
-
-    later = _invoke(
-        "publicar", "--session-id", "explicit-session",
-        "--candidate-id", "short-candidate-02", "--publish-at", "2099-01-05T21:00",
-    )
-    assert later.exit_code == 0, later.output
-    assert "slots" not in _payload(later)
-    package = publication.registered[-1]
-    assert (package["candidate_id"], package["final_privacy"], package["publish_at"]) == (
-        "short-candidate-02", "public", "2099-01-06T00:00:00+00:00",
-    )
-    assert publication.published == ["order-short-candidate-01", "order-short-candidate-02"]
+@pytest.mark.parametrize(
+    "options",
+    [
+        ("--privacy", "public"),
+        ("--publish-at", "2099-01-05T21:00"),
+        ("--privacy", "private"),
+        (),
+    ],
+    ids=["public", "scheduled", "private", "implicit"],
+)
+def test_reference_publication_requires_specific_approval_before_adapter(tmp_path, options):
+    store = _local_session(tmp_path, "publication-session")
+    path = store.directory("publication-session") / "daily.json"
+    before = path.read_bytes()
+    result = _local_cli(tmp_path, "publicar", "--session-id", "publication-session", *options)
+    assert result.exit_code != 0, result.stdout
+    assert "exige aprovacao especifica" in result.stderr
+    assert "inventario remoto" in result.stderr
+    assert path.read_bytes() == before
+    assert not (path.parent / "packages").exists()
+    assert not (store.root / ".publication-schedule.lock").exists()
 
 
-def test_stale_slot_gets_a_new_future_schedule_in_the_package(tmp_path, monkeypatch):
-    """Spec 007 CA-08 end to end: plain `publicar` never sends a slot that already passed."""
+def test_stale_slot_is_never_reused_and_reference_scheduler_is_blocked(tmp_path):
     from datetime import timedelta
 
-    store = _ended_session(monkeypatch, tmp_path, "stale-session")
-    monkeypatch.setattr(
-        daily_media, "prepare_daily_media", lambda **_: [_candidate(tmp_path, "short-candidate-01")]
+    from src.application.graphs.daily_graph import publish_in_slots
+    from src.application.services.daily_session_store import DailySessionError
+    from src.application.services.daily_workflow import DailyWorkflow
+    from src.application.services.publication_schedule import MIN_LEAD, assign_slots
+
+    now = datetime.now(UTC)
+    stale = now - timedelta(hours=2)
+    schedule = {
+        "timezone": "America/Sao_Paulo",
+        "shorts": {"times": ["12:00", "19:00"], "step_days": 1, "start_offset_days": 1},
+    }
+    slots = assign_slots(["shorts"], live_day=stale.date(), taken=[stale], schedule=schedule)
+    assert len(slots) == 1
+    assert slots[0][2] - now >= MIN_LEAD
+    store = _local_session(tmp_path, "stale-session")
+    with pytest.raises(DailySessionError, match="inventario remoto"):
+        publish_in_slots(
+            DailyWorkflow(store, None, None), "stale-session", None,
+            kinds=("shorts",), wait_seconds=0,
+        )
+
+
+def test_generic_profile_scheduler_without_candidates_stays_local(tmp_path):
+    from src.application.graphs.daily_graph import publish_in_slots
+    from src.application.services.daily_workflow import DailyWorkflow
+
+    # A local non-reference channel identity; no remote metadata or adapter.
+    store = DailySessionStore(tmp_path / "storage" / "live_sessions", "local-generic-profile")
+    store.prepare_id("generic-session", game="Arma Reforger", platform="PS5")
+    workflow = DailyWorkflow(store, None, None)
+    workflow.finish("generic-session", sources=(), live_id=LIVE_ID)
+    result = publish_in_slots(
+        workflow, "generic-session", None,
+        kinds=("shorts", "cuts", "gameplay"), wait_seconds=0,
     )
-    assert _invoke("preparar os shorts", "--session-id", "stale-session").exit_code == 0
-    publication = _Publication(
-        {"order-short-candidate-01": {"status": "PENDING_PROCESSING", "video_id": "Published01"}}
-    )
-    monkeypatch.setattr(daily_commands, "_publication", lambda cls, root: publication)
-    first = _invoke("publicar", "--session-id", "stale-session", "--wait-seconds", "0")
-    assert first.exit_code == 0, first.output
-    # Time went by with the upload still open: the slot it had is now in the past.
-    state = store.load("stale-session")
-    stale = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
-    state["candidates"]["short-candidate-01"]["release"]["publish_at"] = stale
-    store.save(state)
-
-    again = _invoke("publicar", "--session-id", "stale-session", "--wait-seconds", "0")
-
-    assert again.exit_code == 0, again.output
-    package = publication.registered[-1]
-    assert package["final_privacy"] == "public"
-    assert package["publish_at"] != stale
-    assert datetime.fromisoformat(package["publish_at"]) - datetime.now(UTC) >= timedelta(minutes=15)
-    assert _payload(again)["slots"]["short-candidate-01"] == package["publish_at"]
+    assert result["slots"] == {}
+    assert result["publish"]["status"] == "SEM_CANDIDATOS_ELEGÍVEIS"
+    assert store.load("generic-session")["candidates"] == {}
+    assert not (store.directory("generic-session") / "packages").exists()
 
 
-def test_new_derivative_package_declares_pt_br(tmp_path, monkeypatch):
-    """Spec 007 CA-04: a new Short, cut or gameplay package declares pt-BR for text and audio."""
-    _ended_session(monkeypatch, tmp_path, "language-session")
-    digests = {"shorts": "a", "cuts": "b", "gameplay": "c"}
-    monkeypatch.setattr(
-        daily_media,
-        "prepare_daily_media",
-        lambda *, kind, **_: [_candidate(tmp_path, f"{kind}-candidate-01", digests[kind])],
-    )
-    prepared = _invoke(
-        "preparar os shorts, os cortes e a gameplay", "--session-id", "language-session"
-    )
-    assert prepared.exit_code == 0, prepared.output
-    publication = _Publication()
-    monkeypatch.setattr(daily_commands, "_publication", lambda cls, root: publication)
+def test_explicit_schedule_parses_local_time_and_rejects_stale_or_private():
+    from src.application.services.daily_session_store import DailySessionError
 
-    published = _invoke("publicar", "--session-id", "language-session")
-
-    assert published.exit_code == 0, published.output
-    assert {package["kind"] for package in publication.registered} == set(digests)
-    for package in publication.registered:
-        assert package["default_language"] == "pt-BR", package["kind"]
-        assert package["default_audio_language"] == "pt-BR", package["kind"]
+    assert daily_commands._utc_schedule("2099-01-05T21:00", "public") == "2099-01-06T00:00:00+00:00"
+    with pytest.raises(DailySessionError, match="futuro"):
+        daily_commands._utc_schedule("2000-01-01T12:00", "public")
+    with pytest.raises(DailySessionError, match="pública"):
+        daily_commands._utc_schedule("2099-01-05T21:00", "private")
 
 
-def test_registered_package_keeps_the_language_it_declared(tmp_path, monkeypatch):
-    """Spec 007 RF-04: a retry rebuilds the registered package; it never gains a language."""
-    store = _ended_session(monkeypatch, tmp_path, "retry-session")
-    monkeypatch.setattr(
-        daily_media, "prepare_daily_media", lambda **_: [_candidate(tmp_path, "short-candidate-01")]
-    )
-    assert _invoke("preparar os shorts", "--session-id", "retry-session").exit_code == 0
-    # The upload is still processing, so every `publicar` registers the package again.
-    publication = _Publication(
-        {"order-short-candidate-01": {"status": "PENDING_PROCESSING", "video_id": "Published01"}}
-    )
-    monkeypatch.setattr(daily_commands, "_publication", lambda cls, root: publication)
+@pytest.mark.parametrize("kind", ["shorts", "cuts", "gameplay"])
+def test_new_derivative_language_policy_and_existing_video_are_preserved(kind):
+    from src.application.services.daily_workflow import _declare_candidate_language
 
-    def publish() -> dict:
-        result = _invoke("publicar", "--session-id", "retry-session", "--wait-seconds", "0")
-        assert result.exit_code == 0, result.output
-        return publication.registered[-1]
+    new = {"kind": kind}
+    _declare_candidate_language(new, "Arma Reforger")
+    assert new["default_language"] == new["default_audio_language"] == "pt-BR"
+    new["order_id"] = "local-order"
+    before = new.copy()
+    _declare_candidate_language(new, "Arma Reforger")
+    assert new == before
 
-    first = publish()
-    assert first["default_language"] == first["default_audio_language"] == "pt-BR"
-    assert publish() == first  # same content, so the same package file and the same order
-
-    # A candidate registered before spec 007 carries no language and stays that way.
-    state = store.load("retry-session")
-    row = state["candidates"]["short-candidate-01"]
-    del row["default_language"], row["default_audio_language"]
-    store.save(state)
-    legacy = publish()
+    legacy = {"kind": kind, "order_id": "local-order"}
+    _declare_candidate_language(legacy, "Arma Reforger")
     assert "default_language" not in legacy and "default_audio_language" not in legacy
-    assert legacy == {
-        key: value for key, value in first.items()
-        if key not in {"default_language", "default_audio_language"}
-    }
+    existing = {"kind": kind, "existing_video_id": LIVE_ID}
+    _declare_candidate_language(existing, "Arma Reforger")
+    assert "default_language" not in existing and "default_audio_language" not in existing
 
 
-def test_package_for_an_existing_video_does_not_gain_a_language(tmp_path, monkeypatch):
-    """The daily order does not change the language of a video that already exists."""
-    store = _ended_session(monkeypatch, tmp_path, "existing-session")
-    monkeypatch.setattr(
-        daily_media, "prepare_daily_media", lambda **_: [_candidate(tmp_path, "short-candidate-01")]
-    )
-    assert _invoke("preparar os shorts", "--session-id", "existing-session").exit_code == 0
-    state = store.load("existing-session")
-    state["candidates"]["short-candidate-01"]["existing_video_id"] = "Existing001"
-    store.save(state)
+def test_studio_tasks_require_authenticated_target_and_do_not_execute():
+    from src.application.services.daily_studio import studio_capability_checklist
 
-    class Existing(_Publication):
-        def publish_existing_candidate(self, *, order_id, session_id, video_id):
-            self.published.append(order_id)
-            return {"status": "VERIFIED", "video_id": video_id}
-
-    publication = Existing()
-    monkeypatch.setattr(daily_commands, "_publication", lambda cls, root: publication)
-
-    published = _invoke("publicar", "--session-id", "existing-session")
-
-    assert published.exit_code == 0, published.output
-    (package,) = publication.registered
-    assert package["existing_video_id"] == "Existing001"
-    assert "default_language" not in package and "default_audio_language" not in package
+    checklist = studio_capability_checklist(channel_id=CHANNEL_ID, video_id=LIVE_ID, kind="shorts")
+    task = next(item for item in checklist if item["operation"] == "related_video")
+    assert task["status"] == "PENDING"
+    assert task["mode"] == "CAPABILITY_CHECKLIST_ONLY"
+    assert not task["required"]
+    assert task["target"] == {"channel_id": CHANNEL_ID, "video_id": LIVE_ID}
+    assert all(item["status"] in {"PENDING", "NOT_APPLICABLE"} for item in checklist)
 
 
-def test_publish_result_lists_the_related_video_task_of_each_short(tmp_path, monkeypatch):
-    """Spec 007 CA-11: `publicar` lists the manual Studio task and the package stays as authorized."""
-    store = _ended_session(monkeypatch, tmp_path, "tasks-session")
-    digests = {"shorts": "a", "cuts": "b"}
-    monkeypatch.setattr(
-        daily_media,
-        "prepare_daily_media",
-        lambda *, kind, **_: [_candidate(tmp_path, f"{kind}-candidate-01", digests[kind])],
-    )
-    prepared = _invoke("preparar os shorts e os cortes", "--session-id", "tasks-session")
-    assert prepared.exit_code == 0, prepared.output
-    short_id, weekly_id = "ShortVideo1", "WeeklyVid01"
-    edit_url = f"https://studio.youtube.com/video/{short_id}/edit"
-    publication = _Publication(
-        {
-            "order-shorts-candidate-01": {
-                "status": "SCHEDULED",
-                "video_id": short_id,
-                "manual_studio": {"edit_url": edit_url, "related_video_id": LIVE_ID},
-            }
-        }
-    )
-    monkeypatch.setattr(daily_commands, "_publication", lambda cls, root: publication)
+def test_studio_task_calculation_is_additive_and_safe_without_verified_receipts(tmp_path):
+    from src.application.services.daily_workflow import DailyWorkflow
 
-    published = _invoke("publicar", "--session-id", "tasks-session")
-
-    assert published.exit_code == 0, published.output
-    payload = _payload(published)
-    (task,) = payload["tarefas_studio"]  # the cut gets no "Vídeo relacionado"
-    assert task["task"] == "Vídeo relacionado"
-    assert (task["candidate_id"], task["video_id"]) == ("shorts-candidate-01", short_id)
-    assert task["edit_url"] == edit_url
-    # No weekly video is public yet: the Short points to its source live, as before.
-    assert (task["related_video_id"], task["target"]) == (LIVE_ID, "source_live")
-    assert task["related_video_url"] == f"https://youtu.be/{LIVE_ID}"
-
-    # Nothing reaches the authorized package: its content still hashes to its file name.
-    package = next(item for item in publication.registered if item["kind"] == "shorts")
-    (package_path,) = (store.directory("tasks-session") / "packages").glob("shorts-candidate-01-*.json")
-    assert read_json(package_path) == package
-    canonical = json.dumps(package, sort_keys=True, ensure_ascii=False, allow_nan=False)
-    digest = hashlib.sha256(canonical.encode()).hexdigest()
-    assert package_path.name == f"shorts-candidate-01-{digest}.json"
-    assert "tarefas_studio" not in package and "manual_studio" not in package
-    state = store.load("tasks-session")
-    assert state["phase"] == "CLEANED"
-    assert "tarefas_studio" not in state["publish_result"]  # derived on return, never stored
-    assert "tarefas_studio" not in state["candidates"]["shorts-candidate-01"]
-
-    # Once a weekly video (gameplay) is public in any session, the same result points to it.
-    store.save(
-        {
-            "session_id": "weekly-session",
-            "channel_id": CHANNEL_ID,
-            "date": "2026-11-28",
-            "created_at": "2026-11-28T12:00:00+00:00",
-            "context": {"game": "Arma Reforger", "platform": "PS5"},
-            "candidates": {
-                "weekly": {
-                    "kind": "gameplay",
-                    "title": "Segurei o posto SOZINHO | Arma Reforger",
-                    "result": {"status": "SCHEDULED", "video_id": weekly_id},
-                    "release": {"publish_at": "2026-11-29T20:00:00+00:00"},
-                }
-            },
-            "formats": {},
-            "sources": [],
-            "references": [],
-        }
-    )
-    repeated = _invoke("publicar", "--session-id", "tasks-session")
-    assert repeated.exit_code == 0, repeated.output
-    again = _payload(repeated)
-    (task,) = again["tarefas_studio"]
-    assert task["edit_url"] == edit_url
-    assert (task["related_video_id"], task["target"]) == (weekly_id, "weekly_video")
-    assert task["related_video_title"] == "Segurei o posto SOZINHO | Arma Reforger"
-    # The new key is additive: every other key of the result is what it was.
-    ignored = {"tarefas_studio", "slots"}
-    assert {k: v for k, v in again.items() if k not in ignored} == {
-        k: v for k, v in payload.items() if k not in ignored
-    }
-    assert len(publication.registered) == 2  # the repeat registered nothing new
-
-
-def test_studio_tasks_never_fail_a_finished_publication(tmp_path, monkeypatch, caplog):
-    """A neighbour session that cannot be read leaves the result intact and the live as target."""
-    store = _ended_session(monkeypatch, tmp_path, "robust-session")
-    monkeypatch.setattr(
-        daily_media, "prepare_daily_media", lambda **_: [_candidate(tmp_path, "short-candidate-01")]
-    )
-    assert _invoke("preparar os shorts", "--session-id", "robust-session").exit_code == 0
-    publication = _Publication(
-        {"order-short-candidate-01": {"status": "PUBLISHED", "video_id": "ShortVideo1"}}
-    )
-    monkeypatch.setattr(daily_commands, "_publication", lambda cls, root: publication)
-    broken = store.root / "broken-session"
-    broken.mkdir()
-    (broken / "daily.json").write_text("{not json", encoding="utf-8")
-
-    published = _invoke(
-        "publicar", "--session-id", "robust-session",
-        "--candidate-id", "short-candidate-01", "--privacy", "public",
-    )
-
-    assert published.exit_code == 0, published.output
-    payload = _payload(published)
-    assert payload["results"]["short-candidate-01"]["status"] == "PUBLISHED"
-    (task,) = payload["tarefas_studio"]
-    assert task["edit_url"] == "https://studio.youtube.com/video/ShortVideo1/edit"
-    assert (task["related_video_id"], task["target"]) == (LIVE_ID, "source_live")
-    assert "tarefas do Studio" in caplog.text  # the unreadable session was reported, not hidden
+    store = _local_session(tmp_path, "studio-session")
+    state = store.load("studio-session")
+    initial = state.copy()
+    outcome = {"results": {}, "status": "SEM_CANDIDATOS_ELEGÍVEIS"}
+    result = DailyWorkflow(store, None, None)._with_studio_tasks(state, outcome)
+    assert result["tarefas_studio"] == [] and result["checklist_studio"] == []
+    assert {key: result[key] for key in outcome} == outcome
+    assert store.load("studio-session") == initial
 
 
 @pytest.mark.parametrize(
-    ("post_live", "kinds", "limit"),
+    ("schedule", "kinds", "limit"),
     [
-        ({"formats": ["shorts"], "shorts_per_live": 1}, {"shorts"}, 1),
-        (None, {"shorts", "cuts", "gameplay"}, None),
+        ({"post_live": {"formats": ["shorts"], "shorts_per_live": 1}}, ("shorts",), 1),
+        ({"timezone": "America/Sao_Paulo"}, ("shorts", "cuts", "gameplay"), None),
     ],
     ids=["only-shorts", "without-the-post-live-key"],
 )
-def test_live_finalizada_follows_the_post_live_policy(
-    tmp_path, monkeypatch, post_live, kinds, limit
-):
-    """Spec 007 CA-06: the chain prepares and publishes what the schedule says; without the
-    `post_live` key, the three formats and no Shorts limit, as before."""
-    from src.application.services import publication_schedule
+def test_post_live_policy_preserves_explicit_and_generic_defaults(schedule, kinds, limit):
+    from src.application.services.publication_schedule import post_live_policy
 
-    # An explicit schedule keeps this test independent of the shipped YAML.
-    schedule = {
-        "timezone": "America/Sao_Paulo",
-        "shorts": {"times": ["12:00", "19:00"], "start_offset_days": 1, "step_days": 1},
-        "cuts": {"times": ["16:00", "21:30"], "start_offset_days": 1},
-        "gameplay": {"times": ["16:00", "21:30"], "start_offset_days": 1},
-    }
-    if post_live:
-        schedule["post_live"] = post_live
-    monkeypatch.setattr(publication_schedule, "load_schedule", lambda *_: schedule)
-    # Spec 016: the channel profile may override `post_live`; this test is about the schedule.
-    monkeypatch.setattr(publication_schedule, "_profile_post_live", lambda policy: policy)
-    _, source = _prepared_session(monkeypatch, tmp_path, "policy-session")
-    digests = {"shorts": "a", "cuts": "b", "gameplay": "c"}
-    limits = {}
-
-    def prepare_media(*, source, context, kind, work_dir, research):
-        limits[kind] = context.get("shorts_limit")
-        return [_candidate(tmp_path, f"{kind}-candidate-01", digests[kind])]
-
-    monkeypatch.setattr(daily_media, "prepare_daily_media", prepare_media)
-    publication = _Publication()
-    monkeypatch.setattr(daily_commands, "_publication", lambda cls, root: publication)
-
-    finished = _invoke(
-        "live finalizada", "--session-id", "policy-session",
-        "--live-id", LIVE_ID, "--source", str(source), "--wait-seconds", "0",
-    )
-
-    assert finished.exit_code == 0, finished.output
-    payload = _payload(finished)
-    assert limits == dict.fromkeys(kinds, limit)  # what reached the media preparation
-    assert set(payload["media"]["formats"]) == kinds
-    assert {package["kind"] for package in publication.registered} == kinds
-    assert set(payload["slots"]) == {f"{kind}-candidate-01" for kind in kinds}
+    assert post_live_policy(schedule) == {"formats": kinds, "shorts_per_live": limit}
+    # Actual checked-in reference profile remains Shorts-only.
+    assert post_live_policy() == {"formats": ("shorts",), "shorts_per_live": 1}
 
 
 def test_shorts_limit_reaches_prepare_daily_media_context(tmp_path, monkeypatch):

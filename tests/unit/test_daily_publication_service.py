@@ -905,8 +905,7 @@ def test_legacy_short_rejected_at_registration_and_at_upload(tmp_path, monkeypat
     package["report"]["quality"]["ffprobe"].update(width=1080, height=1920)
     package["report"].pop("short_editorial_review")
     package_path.write_text(json.dumps(package))
-    register = dict(channel_id=CHANNEL, session_id=SESSION, live_id=LIVE_ID,
-                    package_path=str(package_path))
+    register = {'channel_id': CHANNEL, 'session_id': SESSION, 'live_id': LIVE_ID, 'package_path': str(package_path)}
 
     with pytest.raises(ValueError, match="REVIEW_REQUIRED"):
         service.register_candidate(**register)

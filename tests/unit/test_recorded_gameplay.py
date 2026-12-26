@@ -1,13 +1,13 @@
-from dataclasses import replace
 import hashlib
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
 
-from src.application.services.channel_profile import ChannelProfile
 from src.application.services import recorded_gameplay as rg
+from src.application.services.channel_profile import ChannelProfile
 from src.interfaces.cli import recorded_gameplay_commands as cli
 
 

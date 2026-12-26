@@ -12,8 +12,9 @@ import math
 import os
 import re
 import subprocess
-from pathlib import Path
 from dataclasses import asdict
+from pathlib import Path
+from typing import TypedDict
 
 from src.application.services.daily_session_store import file_lock
 from src.application.services.learning.ledger_store import write_json_atomic
@@ -21,6 +22,12 @@ from src.infrastructure.ai.local_visual_provider import LocalVisualAiProvider
 from src.infrastructure.audio.whisper_transcription_service import WhisperTranscriptionService
 from src.infrastructure.video.ffmpeg_processor import FrameSample
 from src.infrastructure.video.ffprobe import FFProbeWrapper
+
+
+class _TranscriptSegment(TypedDict):
+    start: float
+    end: float
+    text: str
 
 
 def merged_intervals(windows: list[dict], duration: float, live_id: str) -> list[tuple[float, float]]:
@@ -35,7 +42,7 @@ def merged_intervals(windows: list[dict], duration: float, live_id: str) -> list
         if not (0 <= start < end <= duration):
             raise ValueError("Invalid marker bounds")
         spans.append((start, end))
-    merged = []
+    merged: list[tuple[float, float]] = []
     for start, end in sorted(spans):
         if merged and start <= merged[-1][1]:
             merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
@@ -140,13 +147,14 @@ def analyze_priority_windows(source: dict, work_dir: Path, context: dict) -> dic
         if cache.is_file():
             try:
                 raw = json.loads(cache.read_text(encoding="utf-8"))
-                if raw["source_sha256"] == source["sha256"] and raw["scope_key"] == key:
+                if (isinstance(raw, dict) and raw.get("source_sha256") == source["sha256"]
+                        and raw.get("scope_key") == key and raw.get("analysis_scope") == "priority_windows"):
                     return raw
             except (KeyError, ValueError, OSError):
                 pass
         frames = []
         activities = []
-        transcript_segments = []
+        transcript_segments: list[_TranscriptSegment] = []
         transcript_errors = []
         statuses = []
         for index, (start, end) in enumerate(intervals):
@@ -191,7 +199,7 @@ def analyze_priority_windows(source: dict, work_dir: Path, context: dict) -> dic
         scopes = [{"start": start, "end": end} for start, end in intervals]
         # Local scene envelopes may straddle disjoint markers. Omit them rather
         # than extrapolating a frame score across unanalyzed time.
-        scenes = []
+        scenes: list[dict] = []
         raw = {
             "analysis_scope": "priority_windows", "analyzed_windows": scopes,
             "source_sha256": source["sha256"], "scope_key": key,

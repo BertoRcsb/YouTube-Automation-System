@@ -9,8 +9,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import tempfile
 import shutil
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -148,18 +148,22 @@ def _validated(path: Path, probe: Callable[[Path], object]) -> dict | None:
         meta = probe(path)
     except Exception:
         return None
+    height = getattr(meta, "height", None)
+    width = getattr(meta, "width", None)
+    duration = getattr(meta, "duration_seconds", None)
     if (
-        getattr(meta, "height", 0) < MIN_HEIGHT
-        or getattr(meta, "width", 0) < 1920
+        type(height) is not int or height < MIN_HEIGHT
+        or type(width) is not int or width < 1920
         or not getattr(meta, "has_audio", False)
-        or getattr(meta, "duration_seconds", 0) <= 0
+        or not isinstance(duration, (int, float)) or isinstance(duration, bool)
+        or not 0 < duration < float("inf")
     ):
         return None
     return {
         "path": str(path),
         "size_bytes": path.stat().st_size,
-        "width": meta.width,
-        "height": meta.height,
-        "duration_seconds": meta.duration_seconds,
+        "width": width,
+        "height": height,
+        "duration_seconds": duration,
         "origin": "own_channel_vod",
     }

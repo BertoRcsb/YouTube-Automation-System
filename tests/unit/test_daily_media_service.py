@@ -1455,11 +1455,8 @@ def _narrative_fixture(source, start=10, *, complete=True, score=2, source_id="v
         "sources": [{"source_id": source_id, "sha256": source["sha256"]}],
         "segments": [{**identity, "start": start, "end": start+16}],
         "beats": beats if complete else beats[:-1],
-        "reviewer": {key: True for key in (
-            "attested", "reviewed_full_source_intervals", "coherent", "non_truncated",
-            "truthful", "meaningful_event", "no_menu_or_empty", "continuity_preserved"
-        )} | {"reviewer_id": "synthetic-reviewer"},
-        "scores": {key: 2 for key in ("context", "payoff", "legibility", "factuality")} | {"pace": score},
+        "reviewer": dict.fromkeys(("attested", "reviewed_full_source_intervals", "coherent", "non_truncated", "truthful", "meaningful_event", "no_menu_or_empty", "continuity_preserved"), True) | {"reviewer_id": "synthetic-reviewer"},
+        "scores": dict.fromkeys(("context", "payoff", "legibility", "factuality"), 2) | {"pace": score},
         "score_evidence": {key: ["fixture:setup", "fixture:event"] for key in
                            ("context", "payoff", "legibility", "factuality", "pace")},
     }
@@ -1541,7 +1538,7 @@ def test_narrative_verified_montage_never_renders_first_segment_only(tmp_path, m
     review["segments"] = [
         {**identity, "start": a, "end": b} for a, b in ((10, 30), (45, 60), (90, 107))
     ]
-    for beat, (a, b) in zip(review["beats"], ((10, 30), (45, 60), (90, 107))):
+    for beat, (a, b) in zip(review["beats"], ((10, 30), (45, 60), (90, 107)), strict=False):
         beat.update(start=a, end=b)
     (directory / "narrative-reviewed.json").write_text(json.dumps({
         "source_sha256": source["sha256"], "candidates": [review]}))
@@ -1571,6 +1568,7 @@ def test_narrative_verified_montage_never_renders_first_segment_only(tmp_path, m
 @pytest.mark.parametrize("marked_valid", [True, False])
 def test_marked_narrative_discovery_order_never_bypasses_gate(tmp_path, marked_valid):
     from types import SimpleNamespace
+
     from src.application.services.daily_media import _narrative_short_moments
 
     source = {"sha256": "a" * 64}
@@ -1599,6 +1597,7 @@ def test_marked_narrative_discovery_order_never_bypasses_gate(tmp_path, marked_v
 @pytest.mark.parametrize("veto_key", ["payoff", "legibility", "context", "factuality"])
 def test_critical_zero_vetoes_even_eight_points(tmp_path, veto_key):
     from types import SimpleNamespace
+
     from src.application.services.daily_media import _narrative_short_moments
     source = {"sha256": "a" * 64}
     directory = tmp_path / "analysis" / source["sha256"]

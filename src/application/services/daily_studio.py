@@ -74,9 +74,9 @@ def studio_capability_checklist(
     access = capabilities or {}
     data = artifacts or {}
     duration = observed.get("duration_seconds")
-    duration_ok = (
+    end_screen_duration_ok = (
         isinstance(duration, (float, int)) and not isinstance(duration, bool)
-        and 0 < duration < float("inf")
+        and 25 <= duration < float("inf")
     )
     processed = observed.get("processing_status") == "succeeded"
     privacy = observed.get("privacy")
@@ -102,7 +102,7 @@ def studio_capability_checklist(
         ),
         "end_screen": (
             normalized in {"long", "live_replay"} and processed and not_for_kids
-            and duration_ok and duration >= 25,
+            and end_screen_duration_ok,
             "Vídeo elegível >=25s; tela final nos últimos 5–20s.",
         ),
         "related_video": (
@@ -123,9 +123,7 @@ def studio_capability_checklist(
         if name == "cover" and normalized == "short" and receipt.get("route") == "STUDIO_ASSISTED":
             route = "STUDIO_ASSISTED"
         applicable, condition = eligible[name]
-        if name == "trim":
-            status, reason = "NOT_APPLICABLE", condition
-        elif (
+        if name == "trim" or (
             (name in {"chapters", "card", "end_screen"} and normalized not in {"long", "live_replay"})
             or (name == "captions" and normalized == "live")
             or (name == "related_video" and normalized != "short")

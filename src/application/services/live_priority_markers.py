@@ -12,6 +12,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from src.application.services.daily_session_store import SESSION_ID, VIDEO_ID, file_lock, read_json
 from src.application.services.learning.ledger_store import write_json_atomic
@@ -115,9 +116,9 @@ class LivePriorityMarkers:
                     return  # Safe retry of preparation for the already-confirmed live.
                 raise ValueError("Sessao ja vinculada; prepare uma nova sessao para outra live.")
             active = state["active_live"]
-            if active and not state["lives"][active].get("actual_end_utc"):
-                if state["lives"][active]["session_id"] != session_id:
-                    raise ValueError("Live anterior ainda nao encerrada com evidencia.")
+            if (active and not state["lives"][active].get("actual_end_utc")
+                    and state["lives"][active]["session_id"] != session_id):
+                raise ValueError("Live anterior ainda nao encerrada com evidencia.")
             state["armed_session"] = session_id
             self._save(state)
 
@@ -133,8 +134,8 @@ class LivePriorityMarkers:
         with file_lock(self.lock_path):
             state = self._load()
             prior = state["lives"].get(live_id)
-            if prior:
-                if prior["session_id"] != session_id or prior["actual_start_utc"] != _stamp(start):
+            if prior is not None:
+                if not isinstance(prior, dict) or prior.get("session_id") != session_id or prior["actual_start_utc"] != _stamp(start):
                     raise ValueError("Identidade ou inicio da live diverge da evidencia anterior.")
                 return prior
             if any(row["session_id"] == session_id for row in state["lives"].values()):
@@ -146,7 +147,7 @@ class LivePriorityMarkers:
                 end = state["lives"][active].get("actual_end_utc")
                 if not end or start < _instant(end):
                     raise ValueError("Nova live cruza live anterior nao reconciliada.")
-            row = {"live_id": live_id, "session_id": session_id,
+            row: dict[str, Any] = {"live_id": live_id, "session_id": session_id,
                    "actual_start_utc": _stamp(start), "actual_end_utc": None,
                    "markers": {}}
             state["lives"][live_id] = row
@@ -159,7 +160,8 @@ class LivePriorityMarkers:
         _validate_id(SESSION_ID, session_id)
         _validate_id(VIDEO_ID, live_id)
         row = state["lives"].get(live_id)
-        if not row or row["session_id"] != session_id or row["live_id"] != live_id:
+        if (not isinstance(row, dict) or row.get("session_id") != session_id
+                or row.get("live_id") != live_id):
             raise ValueError("Live/sessao exata nao confirmada.")
         return row
 
@@ -212,7 +214,10 @@ class LivePriorityMarkers:
             if prior is not None:
                 if prior != marker:
                     raise ValueError("Evento repetido com conteudo divergente.")
-                return self._window(row, prior)
+                window = self._window(row, prior)
+                if window is None:
+                    raise ValueError("Comando sem intersecao com live confirmada.")
+                return window
             if state["active_live"] != live_id:
                 raise ValueError("Comando para live anterior; nao reatribuir.")
             window = self._window(row, marker)
@@ -253,7 +258,7 @@ class LivePriorityMarkers:
             return {"live_elapsed_seconds": (instant - start).total_seconds(),
                     "since_last_marker_seconds": (instant - latest).total_seconds()}
 
-    def windows(self, session_id: str, live_id: str, format: str | None = None) -> list[dict]:
+    def windows(self, session_id: str, live_id: str, format: str | None = None) -> list[dict]:  # noqa: A002 - preserve public keyword
         """Ordered owner hints; consumers still must verify narrative and technical gates."""
         if format is not None and format not in FORMATS:
             raise ValueError("Formato invalido.")
@@ -280,7 +285,7 @@ class LivePriorityMarkers:
             return {"session_id": session_id, "armed": state["armed_session"] == session_id}
 
 
-def windows_for_source(root: Path, state: dict, source: dict, format: str) -> list[dict]:
+def windows_for_source(root: Path, state: dict, source: dict, format: str) -> list[dict]:  # noqa: A002 - preserve public keyword
     """Use offsets only for a verified, untrimmed own-channel VOD timeline."""
     try:
         live_id = state["live_id"]
@@ -311,7 +316,7 @@ def windows_for_source(root: Path, state: dict, source: dict, format: str) -> li
             return []
         duration = float(source["duration_seconds"])
         elapsed = (_instant(binding["actual_end_utc"]) - _instant(binding["actual_start_utc"])).total_seconds()
-        if not 0 < duration or abs(duration - elapsed) > 2.0:
+        if not duration > 0 or abs(duration - elapsed) > 2.0:
             return []
         target = "cortes" if format == "cuts" else format
         return [row for row in ledger.windows(state["session_id"], live_id, target)

@@ -4,15 +4,18 @@ import hashlib
 import json
 import math
 import subprocess
-from uuid import uuid4
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 from src.application.services.daily_session_store import SAO_PAULO, file_lock, read_json, write_json
-from src.application.services.learning.ledger_store import record_observation
 from src.application.services.instagram_cadence import (
-    BERTO_CHANNEL, plan_instagram_slots, reconcile_instagram_inventory, verify_instagram_send,
+    BERTO_CHANNEL,
+    plan_instagram_slots,
+    reconcile_instagram_inventory,
+    verify_instagram_send,
 )
+from src.application.services.learning.ledger_store import record_observation
 from src.application.services.shorts_visual_evidence import sha256_file
 from src.application.services.social_inventory import instant
 from src.infrastructure.social.direct import SocialPublishError, TikTokAuditRequiredError

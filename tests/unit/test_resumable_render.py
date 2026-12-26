@@ -1,6 +1,8 @@
 """Real short renders and deliberate failures for the delivery contract."""
 
 import json
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -13,8 +15,7 @@ from src.infrastructure.video.render_process import RenderStalledError, run_ffmp
 
 
 @pytest.fixture
-def source(tmp_path, monkeypatch):
-    monkeypatch.setenv("RENDER_LOCK_PATH", str(tmp_path / "global.lock"))
+def source(tmp_path):
     path = tmp_path / "source.mp4"
     graph = (
         "color=c=red:s=160x90:r=60:d=1[r];"
@@ -48,7 +49,16 @@ def source(tmp_path, monkeypatch):
         capture_output=True,
         timeout=30,
     )
-    return path
+    # A real environment variable directs the renderer to an isolated disk lock.
+    previous = os.environ.get("RENDER_LOCK_PATH")
+    os.environ["RENDER_LOCK_PATH"] = str(tmp_path / "global.lock")
+    try:
+        yield path
+    finally:
+        if previous is None:
+            os.environ.pop("RENDER_LOCK_PATH", None)
+        else:
+            os.environ["RENDER_LOCK_PATH"] = previous
 
 
 def do_render(source, tmp_path, **kwargs):
@@ -109,30 +119,58 @@ def test_order_short_range_audio_and_real_delivery(source, tmp_path):
     assert max(ends) - min(ends) < 0.025
 
 
-def test_interruption_preserves_destination_and_resumes_blocks(source, tmp_path, monkeypatch):
-    real_runner = render.run_ffmpeg
-    calls = 0
-
-    def interrupt(command, log, **kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 2:
-            raise KeyboardInterrupt("deliberate interruption")
-        return real_runner(command, log, **kwargs)
-
+def test_interruption_preserves_destination_and_resumes_blocks(source, tmp_path):
     destination = tmp_path / "final.mp4"
-    destination.write_bytes(b"previous delivery must survive failure")
-    monkeypatch.setattr(render, "run_ffmpeg", interrupt)
-    with pytest.raises(KeyboardInterrupt):
-        do_render(source, tmp_path)
-    assert destination.read_bytes() == b"previous delivery must survive failure"
-    assert render.render_status(str(tmp_path / "work"))["status"] == "INTERRUPTED"
-    first = next((tmp_path / "work" / "blocks").glob("*/block-0000.mkv"))
-    modified = first.stat().st_mtime_ns
-    monkeypatch.setattr(render, "run_ffmpeg", real_runner)
-    do_render(source, tmp_path)
-    assert first.stat().st_mtime_ns == modified
-    assert render.render_status(str(tmp_path / "work"))["status"] == "DONE"
+    previous_delivery = source.read_bytes()
+    destination.write_bytes(previous_delivery)
+    work = tmp_path / "work"
+    # Many ordered blocks keep the real FFmpeg worker active long enough to
+    # interrupt it after the first checksum-verified block has been committed.
+    segments = [(2, 3), (0, 1), (2, 2.5)] * 4
+    script = """
+import json
+import sys
+from src.infrastructure.video import render
+
+render.render_edit_plan(
+    sys.argv[1], sys.argv[2], [tuple(item) for item in json.loads(sys.argv[4])],
+    sys.argv[3], options=render.RenderOptions(threads=1, block_seconds=1),
+)
+"""
+    worker = subprocess.Popen(
+        [sys.executable, "-c", script, str(source), str(destination),
+         str(work), json.dumps(segments)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 45
+        first = None
+        while worker.poll() is None and time.monotonic() < deadline:
+            first = next((work / "blocks").glob("*/block-0000.json"), None)
+            if first is not None:
+                break
+            time.sleep(.01)
+        assert first is not None and worker.poll() is None, "worker did not commit its first block"
+        worker.send_signal(signal.SIGINT)
+        assert worker.wait(timeout=15) != 0
+    finally:
+        if worker.poll() is None:
+            worker.kill()
+            worker.wait(timeout=5)
+    assert destination.read_bytes() == previous_delivery
+    assert render.render_status(str(work))["status"] == "INTERRUPTED"
+    block = first.with_suffix(".mkv")
+    modified = block.stat().st_mtime_ns
+    digest = render.file_sha256(block)
+    assert json.loads(first.read_text())["sha256"] == digest
+
+    render.render_edit_plan(
+        str(source), str(destination), segments, str(work),
+        options=render.RenderOptions(threads=1, block_seconds=1),
+    )
+    assert block.stat().st_mtime_ns == modified
+    assert render.file_sha256(block) == digest
+    assert render.render_status(str(work))["status"] == "DONE"
 
 
 def test_corrupt_block_is_not_reused(source, tmp_path):
@@ -158,10 +196,25 @@ def test_cache_identity_includes_order(source, tmp_path):
     assert render.render_status(str(tmp_path / "work"))["fingerprint"] != previous
 
 
-def test_missing_binary_is_immediate_clear_failure(source, tmp_path, monkeypatch):
-    monkeypatch.setenv("FFMPEG_BINARY", "/does-not-exist/ffmpeg")
-    with pytest.raises(render.RenderError, match="ffmpeg unavailable"):
-        do_render(source, tmp_path)
+def test_missing_binary_is_immediate_clear_failure(source, tmp_path):
+    script = """
+import sys
+from src.infrastructure.video import render
+
+try:
+    render.render_edit_plan(sys.argv[1], sys.argv[2], [(0, 1)], sys.argv[3])
+except render.RenderError as exc:
+    print(exc)
+    sys.exit(1)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(source), str(tmp_path / "final.mp4"),
+         str(tmp_path / "work")],
+        env={**os.environ, "FFMPEG_BINARY": str(tmp_path / "missing" / "ffmpeg")},
+        capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode == 1
+    assert "ffmpeg unavailable" in result.stdout
     assert render.render_status(str(tmp_path / "work"))["status"] == "FAILED"
     assert not (tmp_path / "final.mp4").exists()
 
@@ -252,9 +305,8 @@ with _lock(Path(sys.argv[1])) as fd:
         assert ready.exists()
         worker.kill()
         worker.wait(timeout=5)
-        with pytest.raises(render.RenderError, match="already running"):
-            with render._lock(lock):
-                pass
+        with pytest.raises(render.RenderError, match="already running"), render._lock(lock):
+            pass
         stop.touch()
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:

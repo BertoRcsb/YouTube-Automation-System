@@ -1006,9 +1006,7 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
             reason = "UNCONFIRMED_MODE"
         elif (tokens & {"pc", "xbox"} or "xbox" in compact) and not confirmed_crossplay and not (
             tokens & set(confirmed_platform.split())
-        ):
-            reason = "UNCONFIRMED_PLATFORM"
-        elif ("ps5" in compact or "playstation" in compact) and confirmed_platform not in {"ps5", "playstation 5"}:
+        ) or ("ps5" in compact or "playstation" in compact) and confirmed_platform not in {"ps5", "playstation 5"}:
             reason = "UNCONFIRMED_PLATFORM"
         else:
             return True

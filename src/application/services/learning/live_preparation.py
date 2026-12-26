@@ -3,8 +3,8 @@ import hashlib
 import json
 import re
 from datetime import date, datetime
-from zoneinfo import ZoneInfo
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from src.application.services.daily_session_store import file_lock, read_json, write_json
 from src.application.services.learning.ledger_store import record_observation
@@ -25,8 +25,8 @@ def _sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _source(name):
-    path = EVIDENCE_ROOT / name
+def _source(name, *, evidence_root: Path = EVIDENCE_ROOT):
+    path = evidence_root / name
     if not path.is_file() or path.is_symlink() or path.stat().st_size > 2_000_000:
         return {"source": name, "status": "UNAVAILABLE"}
     return {"source": name, "sha256": _sha(path.read_bytes()), "status": "AVAILABLE",
@@ -42,7 +42,20 @@ def _references(rows):
     ]
 
 
-def reuse_audit_terms(*, context: dict, research: dict, channel_id: str) -> dict:
+def _allowed_audit_terms(context: dict) -> set[str]:
+    allowed = {"arma reforger", "arma reforger brasil", "arma reforger gameplay",
+               "jogo de guerra realista"}
+    if str(context.get("platform", "")).casefold() == "ps5":
+        allowed.update(("arma reforger ps5", "arma reforger ps5 gameplay", "jogos de guerra ps5"))
+    if re.search(r"\bpve\b", str(context.get("mode", "")), re.IGNORECASE):
+        allowed.add("arma reforger pve")
+    if re.search(r"\b(?:br|brasil|brasileiro)\b", str(context.get("server", "")), re.IGNORECASE):
+        allowed.add("arma reforger servidor br")
+    return allowed
+
+
+def reuse_audit_terms(*, context: dict, research: dict, channel_id: str,
+                      evidence_root: Path = EVIDENCE_ROOT) -> dict:
     """Offer verified historical search terms to the existing contextual SEO ranker.
 
     Audit views are visits via search, not market volume or mention frequency.
@@ -51,10 +64,10 @@ def reuse_audit_terms(*, context: dict, research: dict, channel_id: str) -> dict
     if channel_id != BERTO_CHANNEL or str(context.get("game", "")).casefold() != "arma reforger":
         return research
     source = "audit30d.md"
-    evidence = _source(source)
+    evidence = _source(source, evidence_root=evidence_root)
     if evidence["status"] != "AVAILABLE":
         return research
-    audit = (EVIDENCE_ROOT / source).read_text(encoding="utf-8")
+    audit = (evidence_root / source).read_text(encoding="utf-8")
     if "UC6nfEaEIdeBvJzt_jTfE0Dw" not in audit:
         return research
     section = audit.partition("## Termos encontrados nas buscas reais")[2].partition("##")[0]
@@ -64,14 +77,7 @@ def reuse_audit_terms(*, context: dict, research: dict, channel_id: str) -> dict
         match = re.match(r"\s*([a-z0-9 ]+) (\d+)(?: views)?(?:\.|$)", part)
         if match:
             measured[match.group(1).strip()] = int(match.group(2))
-    allowed = {"arma reforger", "arma reforger brasil", "arma reforger gameplay",
-               "jogo de guerra realista"}
-    if str(context.get("platform", "")).casefold() == "ps5":
-        allowed.update(("arma reforger ps5", "arma reforger ps5 gameplay", "jogos de guerra ps5"))
-    if re.search(r"\bpve\b", str(context.get("mode", "")), re.IGNORECASE):
-        allowed.add("arma reforger pve")
-    if re.search(r"\b(?:br|brasil|brasileiro)\b", str(context.get("server", "")), re.IGNORECASE):
-        allowed.add("arma reforger servidor br")
+    allowed = _allowed_audit_terms(context)
     rows = [{"keyword": term, "source": "OWN_SEARCH_AUDIT_HISTORICAL",
              "historical_search_views": views, "analytics_window": "2026-11-26/2026-12-22",
              "evidence_sha256": evidence["sha256"], "priority": 1}
@@ -212,7 +218,7 @@ def persist_live_learning(*, package_path: Path, base_dir: Path) -> Path | None:
                       "limitations": "D+14 is not currently collected by legacy age measurement; no automatic scheduling."},
     }
     local_date = package["local_date"]
-    if date.fromisoformat(local_date).isoformat() != local_date:
+    if not isinstance(local_date, str) or date.fromisoformat(local_date).isoformat() != local_date:
         raise ValueError("Invalid canonical local date")
     path = base_dir / "live_preparation" / local_date / f"{digest}.json"
     with file_lock(base_dir / ".daily-learning.lock"):

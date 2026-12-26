@@ -1,6 +1,6 @@
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
-import hashlib
 
 import pytest
 
@@ -252,6 +252,7 @@ def test_rollback_after_later_observation_is_blocked(tmp_path):
 
 def test_clock_sampled_after_lock_is_acquired(tmp_path, monkeypatch):
     from contextlib import contextmanager
+
     from src.application.services import daily_short_capacity as capacity
 
     wf = Workflow(tmp_path)
