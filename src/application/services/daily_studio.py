@@ -23,18 +23,30 @@ _SUPPORTED = {"related_video", "card", "end_screen", "pinned_comment", "cover", 
 _VIDEO_KINDS = {"video", "long", "live", "cuts", "gameplay"}
 
 
-
 # Spec 033 / RF15: documentation establishes a possible route, not channel access.
 _CAPABILITY_ROUTES = {
-    "metadata": "API", "chapters": "API", "playlist": "API",
-    "captions": "API", "cover": "API", "card": "STUDIO_ASSISTED",
-    "end_screen": "STUDIO_ASSISTED", "related_video": "STUDIO_ASSISTED",
-    "ab_test": "STUDIO_ASSISTED", "trim": "PROHIBITED",
+    "metadata": "API",
+    "chapters": "API",
+    "playlist": "API",
+    "captions": "API",
+    "cover": "API",
+    "card": "STUDIO_ASSISTED",
+    "end_screen": "STUDIO_ASSISTED",
+    "related_video": "STUDIO_ASSISTED",
+    "ab_test": "STUDIO_ASSISTED",
+    "trim": "PROHIBITED",
 }
 _CAPABILITY_KINDS = {
-    "short": "short", "shorts": "short", "live": "live", "live_active": "live",
-    "live_replay": "live_replay", "vod": "live_replay",
-    "video": "long", "long": "long", "gameplay": "long", "cuts": "long",
+    "short": "short",
+    "shorts": "short",
+    "live": "live",
+    "live_active": "live",
+    "live_replay": "live_replay",
+    "vod": "live_replay",
+    "video": "long",
+    "long": "long",
+    "gameplay": "long",
+    "cuts": "long",
 }
 
 
@@ -75,7 +87,8 @@ def studio_capability_checklist(
     data = artifacts or {}
     duration = observed.get("duration_seconds")
     end_screen_duration_ok = (
-        isinstance(duration, (float, int)) and not isinstance(duration, bool)
+        isinstance(duration, (float, int))
+        and not isinstance(duration, bool)
         and 25 <= duration < float("inf")
     )
     processed = observed.get("processing_status") == "succeeded"
@@ -101,13 +114,14 @@ def studio_capability_checklist(
             "Card contextual em vídeo elegível, com tempo e destino verificados.",
         ),
         "end_screen": (
-            normalized in {"long", "live_replay"} and processed and not_for_kids
+            normalized in {"long", "live_replay"}
+            and processed
+            and not_for_kids
             and end_screen_duration_ok,
             "Vídeo elegível >=25s; tela final nos últimos 5–20s.",
         ),
         "related_video": (
-            normalized == "short" and processed
-            and observed.get("advanced_features") is True,
+            normalized == "short" and processed and observed.get("advanced_features") is True,
             "Short processado com recursos avançados; destino próprio público/não listado.",
         ),
         "ab_test": (
@@ -124,7 +138,10 @@ def studio_capability_checklist(
             route = "STUDIO_ASSISTED"
         applicable, condition = eligible[name]
         if name == "trim" or (
-            (name in {"chapters", "card", "end_screen"} and normalized not in {"long", "live_replay"})
+            (
+                name in {"chapters", "card", "end_screen"}
+                and normalized not in {"long", "live_replay"}
+            )
             or (name == "captions" and normalized == "live")
             or (name == "related_video" and normalized != "short")
             or (name == "ab_test" and normalized != "long")
@@ -135,7 +152,8 @@ def studio_capability_checklist(
         elif not applicable:
             status, reason = "NOT_AVAILABLE", condition
         elif not (
-            receipt.get("route") == route and receipt.get("verified") is True
+            receipt.get("route") == route
+            and receipt.get("verified") is True
             and all(receipt.get(key) == value for key, value in target.items())
             and bool(receipt.get("evidence"))
         ):
@@ -143,14 +161,22 @@ def studio_capability_checklist(
         else:
             status = "PENDING"
             reason = "Capacidade confirmada; falta autorização e validação do payload exato."
-        tasks.append({
-            "operation": name, "route": route, "mode": "CAPABILITY_CHECKLIST_ONLY",
-            "required": False, "status": status, "target": target.copy(),
-            "kind": normalized, "payload": deepcopy(data.get(name, {})), "reason": reason,
-            "preconditions": [condition, "Autorização exata, snapshot e readback por campo."],
-            "studio_url": f"https://studio.youtube.com/video/{video_id}/"
-                          + ("editor" if name in {"card", "end_screen", "trim"} else "edit"),
-        })
+        tasks.append(
+            {
+                "operation": name,
+                "route": route,
+                "mode": "CAPABILITY_CHECKLIST_ONLY",
+                "required": False,
+                "status": status,
+                "target": target.copy(),
+                "kind": normalized,
+                "payload": deepcopy(data.get(name, {})),
+                "reason": reason,
+                "preconditions": [condition, "Autorização exata, snapshot e readback por campo."],
+                "studio_url": f"https://studio.youtube.com/video/{video_id}/"
+                + ("editor" if name in {"card", "end_screen", "trim"} else "edit"),
+            }
+        )
     return tasks
 
 
@@ -387,7 +413,9 @@ def run_daily_studio(
             bound_target.get(key) is not None and bound_target[key] != value
             for key, value in (("channel_id", channel_id), ("video_id", video_id))
         ):
-            item.update(status="BLOCKED", reason="Studio plan target does not match the requested target.")
+            item.update(
+                status="BLOCKED", reason="Studio plan target does not match the requested target."
+            )
             continue
         if item.get("mode") == "CAPABILITY_CHECKLIST_ONLY":
             # No capability receipt is an authorization to call an adapter.
@@ -406,7 +434,10 @@ def run_daily_studio(
         if channel_id == BERTO_EDITORIAL_CHANNEL_ID:
             # Spec 033 allows assisted Studio only; a legacy configured adapter
             # cannot imply permission to automate the reference channel.
-            item.update(status="PENDING", reason="Studio assistido: exige autorização e readback específicos.")
+            item.update(
+                status="PENDING",
+                reason="Studio assistido: exige autorização e readback específicos.",
+            )
             continue
         if adapter is None:
             item.update(status="PENDING", reason="No Studio adapter supplied.")
@@ -433,7 +464,7 @@ def run_daily_studio(
         check_target = getattr(adapter, "check_target", None)
         execute = getattr(adapter, "execute", None)
         readback = getattr(adapter, "readback", None)
-        if not all(callable(method) for method in (check_target, execute, readback)):
+        if not (callable(check_target) and callable(execute) and callable(readback)):
             item.update(
                 status="PENDING", reason="Adapter lacks target check, execution, or readback."
             )
@@ -647,7 +678,11 @@ def related_video_tasks(
     for short in shorts:
         video_id = str(short.get("video_id") or "")
         target = weekly[1] if weekly else str(short.get("live_id") or "")
-        if video_id == target or not _VIDEO_ID.fullmatch(video_id) or not _VIDEO_ID.fullmatch(target):
+        if (
+            video_id == target
+            or not _VIDEO_ID.fullmatch(video_id)
+            or not _VIDEO_ID.fullmatch(target)
+        ):
             continue
         edit_url = f"https://studio.youtube.com/video/{video_id}/edit"
         related_url = f"https://youtu.be/{target}"
@@ -669,4 +704,9 @@ def related_video_tasks(
     return tasks
 
 
-__all__ = ["plan_daily_studio", "related_video_tasks", "run_daily_studio", "studio_capability_checklist"]
+__all__ = [
+    "plan_daily_studio",
+    "related_video_tasks",
+    "run_daily_studio",
+    "studio_capability_checklist",
+]

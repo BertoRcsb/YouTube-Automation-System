@@ -1,5 +1,7 @@
 """Test suite for editor-renderer workstream (render.py, ffmpeg_processor.py, edit_plan.py)."""
 
+import hashlib
+import os
 import tempfile
 from pathlib import Path
 from uuid import uuid4
@@ -13,6 +15,26 @@ from src.infrastructure.video.render import RenderError, render_edit_plan, verif
 from src.infrastructure.video.synthetic_video_generator import (
     generate_test_video,
 )
+
+
+def _assert_windows_render_refuses(
+    input_video: Path, output_video: Path, keep_segments: list[tuple[float, float]], work_dir: str
+) -> None:
+    """Native Windows must not bypass resumable renderer's POSIX safety guard."""
+    original_sha256 = hashlib.sha256(input_video.read_bytes()).hexdigest()
+    with pytest.raises(
+        RenderError,
+        match=r"^resumable rendering requires Linux/WSL; native Windows is unsupported$",
+    ):
+        render_edit_plan(
+            input_file=str(input_video),
+            output_file=str(output_video),
+            keep_segments=keep_segments,
+            work_dir=work_dir,
+        )
+    assert hashlib.sha256(input_video.read_bytes()).hexdigest() == original_sha256
+    assert not output_video.exists()
+    assert not list(Path(work_dir).iterdir())
 
 
 class TestEditSegmentValidation:
@@ -266,6 +288,11 @@ class TestFFMpegRenderingRealFile:
         output_video = Path(temp_dirs["tmpdir"]) / "output.mp4"
         keep_segments = [(1.0, 3.0), (3.5, 4.5)]
 
+        if os.name == "nt":
+            _assert_windows_render_refuses(
+                input_video, output_video, keep_segments, temp_dirs["work"]
+            )
+            return
         result = render_edit_plan(
             input_file=str(input_video),
             output_file=str(output_video),
@@ -369,6 +396,11 @@ class TestRenderingPreserves4K:
         output_video = Path(temp_dirs["tmpdir"]) / "output_4k.mp4"
         keep_segments = [(1.0, 3.0), (3.5, 4.5)]
 
+        if os.name == "nt":
+            _assert_windows_render_refuses(
+                input_video, output_video, keep_segments, temp_dirs["work"]
+            )
+            return
         render_edit_plan(
             input_file=str(input_video),
             output_file=str(output_video),
@@ -392,6 +424,11 @@ class TestRenderingPreserves4K:
         )
 
         output_video = Path(temp_dirs["tmpdir"]) / "output_4k.mp4"
+        if os.name == "nt":
+            _assert_windows_render_refuses(
+                input_video, output_video, [(0.5, 2.5)], temp_dirs["work"]
+            )
+            return
         render_edit_plan(
             input_file=str(input_video),
             output_file=str(output_video),
@@ -463,6 +500,11 @@ class TestEndToEndRenderingPipeline:
         # 3. Render keep segments
         output_video = Path(temp_dirs["tmpdir"]) / "e2e_output.mp4"
         keep_segments = [(0.0, 2.0), (2.5, 4.0)]
+        if os.name == "nt":
+            _assert_windows_render_refuses(
+                input_video, output_video, keep_segments, temp_dirs["work"]
+            )
+            return
         render_edit_plan(
             input_file=str(input_video),
             output_file=str(output_video),

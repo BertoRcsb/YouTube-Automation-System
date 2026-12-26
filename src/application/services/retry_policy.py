@@ -30,6 +30,5 @@ class RetryPolicy:
         if attempt >= self.max_attempts:
             return RetryDecision(False, category=category)
         if category == RetryCategory.RATE_LIMIT:
-            return RetryDecision(True, backoff_seconds=min(60, 2 ** attempt), category=category)
+            return RetryDecision(True, backoff_seconds=min(60, 2**attempt), category=category)
         return RetryDecision(True, backoff_seconds=min(10, attempt * 2), category=category)
-

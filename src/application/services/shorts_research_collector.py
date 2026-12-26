@@ -71,9 +71,7 @@ def collect_research_snapshot(
 
     unique: dict[str, dict[str, Any]] = {}
     for query in queries:
-        for row in _run_flat_search(
-            query, limit=results_per_query, timeout=timeout_seconds
-        ):
+        for row in _run_flat_search(query, limit=results_per_query, timeout=timeout_seconds):
             video_id = str(row.get("id") or "").strip()
             if video_id:
                 unique[video_id] = row
@@ -159,9 +157,7 @@ def collect_research_snapshot(
         if source.get("kind") == "search_observation"
     ]
     channels = {
-        source["channel_id"]
-        for source in sources
-        if source.get("kind") == "search_observation"
+        source["channel_id"] for source in sources if source.get("kind") == "search_observation"
     }
 
     pattern_claims: list[dict[str, Any]] = []
@@ -202,11 +198,7 @@ def collect_research_snapshot(
             "unique_videos_returned": len(unique),
             "short_form_videos": len(short_form),
             "distinct_channels_with_short_form": len(
-                {
-                    str(row.get("channel_id") or "")
-                    for row in short_form
-                    if row.get("channel_id")
-                }
+                {str(row.get("channel_id") or "") for row in short_form if row.get("channel_id")}
             ),
         },
         "sources": sources,

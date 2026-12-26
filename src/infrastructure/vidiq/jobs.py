@@ -82,10 +82,10 @@ def extract_job_id(data: Any) -> str | None:
 
 
 async def poll_job(
-    client: "VidIQMcpClient",
-    record: "VidIQJobRecord",
+    client: VidIQMcpClient,
+    record: VidIQJobRecord,
     *,
-    job_store: "VidIQJobStore | None" = None,
+    job_store: VidIQJobStore | None = None,
     poll_tool: str = "vidiq_job_poll",
     poll_interval: float = 3.0,
     poll_timeout: float = 180.0,
@@ -144,7 +144,9 @@ async def poll_job(
             record.status = "RUNNING"
             if job_store is not None:
                 job_store.save(record)
-            raise JobPollTimeoutError(f"vidIQ job {record.provider_job_id} still running after {poll_timeout}s")
+            raise JobPollTimeoutError(
+                f"vidIQ job {record.provider_job_id} still running after {poll_timeout}s"
+            )
 
         record.status = "RUNNING"
         if job_store is not None:

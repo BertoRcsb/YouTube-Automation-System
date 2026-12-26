@@ -18,7 +18,6 @@ from src.application.services.publication.publication_gateway import (
 )
 from src.application.services.write_barrier import MasterAuthorization, WriteBarrierViolation
 from src.domain.value_objects.publication_intent import PublicationIntent
-
 from tests.fakes.fake_youtube_api import FakeYouTubeApi
 
 CHANNEL = "UC_test_channel"
@@ -29,15 +28,15 @@ def _auth() -> MasterAuthorization:
 
 
 def _upload_intent(**overrides) -> PublicationIntent:
-    base = dict(
-        owner_order_hash="deadbeef",
-        channel_id=CHANNEL,
-        source_id="live-001",
-        candidate_id="short-1",
-        operation="upload_private",
-        source_hashes=("a" * 64,),
-        metadata_payload={"title": "Sniper na laje"},
-    )
+    base = {
+        "owner_order_hash": "deadbeef",
+        "channel_id": CHANNEL,
+        "source_id": "live-001",
+        "candidate_id": "short-1",
+        "operation": "upload_private",
+        "source_hashes": ("a" * 64,),
+        "metadata_payload": {"title": "Sniper na laje"},
+    }
     base.update(overrides)
     return PublicationIntent(**base)
 
@@ -135,7 +134,8 @@ def test_set_thumbnail_readback_confirms_exact_hash(tmp_path) -> None:
 
     receipt = gateway.apply(
         _upload_intent(
-            operation="set_thumbnail", thumbnail_sha256=thumbnail_sha256,
+            operation="set_thumbnail",
+            thumbnail_sha256=thumbnail_sha256,
             thumbnail_path=str(thumbnail),
         ),
         authorization=_auth(),

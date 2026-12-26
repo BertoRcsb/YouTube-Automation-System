@@ -60,7 +60,9 @@ class MarketResearchBundle:
 class PackagingDecision:
     """Result of packaging optimization."""
 
-    title_candidates: list[dict[str, Any]]  # Each: {title, score, content_truth, search_relevance, ctr_hypothesis, competition_fit, channel_fit, clarity, curiosity, confidence}
+    title_candidates: list[
+        dict[str, Any]
+    ]  # Each: {title, score, content_truth, search_relevance, ctr_hypothesis, competition_fit, channel_fit, clarity, curiosity, confidence}
     selected_title: str  # Highest-scored candidate
     selected_title_confidence: float  # 0-100, from TitleScorer
     description: str
@@ -94,8 +96,10 @@ class PackagingOptimizer:
 
         base_dir = Path(os.getenv("STORAGE_PATH", "./storage")) / "learning"
         source_times = {
-            str(source.get("source", source.get("name", "youtube_research"))):
-                source.get("fetched_at") or source.get("collected_at")
+            str(source.get("source", source.get("name", "youtube_research"))): source.get(
+                "fetched_at"
+            )
+            or source.get("collected_at")
             for source in bundle.sources
             if isinstance(source, dict)
         }
@@ -105,7 +109,9 @@ class PackagingOptimizer:
                 continue
             video_id = str(item["video_id"])
             source = str(item.get("source") or "public_youtube_research")
-            observed_at = item.get("fetched_at") or item.get("collected_at") or source_times.get(source)
+            observed_at = (
+                item.get("fetched_at") or item.get("collected_at") or source_times.get(source)
+            )
             for metric in ("views", "likes", "comments"):
                 value = item.get(metric)
                 if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -114,10 +120,17 @@ class PackagingOptimizer:
                     f"market:{source}:{video_id}:{metric}:{observed_at or ''}".encode()
                 ).hexdigest()
                 record_observation(
-                    "market_benchmarks", f"{video_id}:{metric}", value=value,
-                    source=source, evidence_id=evidence_id, observed_at=observed_at,
-                    dimensions={"video_id": video_id, "format": item.get("format"),
-                                "published_at": item.get("publishedAt")},
+                    "market_benchmarks",
+                    f"{video_id}:{metric}",
+                    value=value,
+                    source=source,
+                    evidence_id=evidence_id,
+                    observed_at=observed_at,
+                    dimensions={
+                        "video_id": video_id,
+                        "format": item.get("format"),
+                        "published_at": item.get("publishedAt"),
+                    },
                     base_dir=base_dir,
                 )
 
@@ -204,9 +217,7 @@ class PackagingOptimizer:
 
         # Extract keywords for metadata
         keywords_for_metadata = [
-            kw["keyword"]
-            for kw in market_research.keywords[:10]
-            if kw.get("keyword")
+            kw["keyword"] for kw in market_research.keywords[:10] if kw.get("keyword")
         ]
 
         # Build chapters from timeline
@@ -256,7 +267,9 @@ class PackagingOptimizer:
                 or ""
             )
             return str(narrative) if narrative else ""
-        narrative = getattr(video_understanding, "narrative", None) or getattr(video_understanding, "summary", None)
+        narrative = getattr(video_understanding, "narrative", None) or getattr(
+            video_understanding, "summary", None
+        )
         if narrative:
             return str(narrative)
         return ""
@@ -272,7 +285,11 @@ class PackagingOptimizer:
                 or []
             )
             return timeline if isinstance(timeline, list) else []
-        timeline = getattr(video_understanding, "timeline", None) or getattr(video_understanding, "scenes", None) or getattr(video_understanding, "segments", None)
+        timeline = (
+            getattr(video_understanding, "timeline", None)
+            or getattr(video_understanding, "scenes", None)
+            or getattr(video_understanding, "segments", None)
+        )
         if isinstance(timeline, list):
             return timeline
         return []
@@ -339,18 +356,20 @@ class PackagingOptimizer:
             score = ranked.get("score", 0)
             details = ranked.get("details", {})
 
-            candidates_output.append({
-                "title": title,
-                "score": score,
-                "content_truth": details.get("NARRATIVE_ALIGNMENT", 0),
-                "search_relevance": details.get("SEARCH_SCORE", 0),
-                "ctr_hypothesis": details.get("RETENTION_QUALITY", 0),
-                "competition_fit": self._score_competition_fit(title, keywords),
-                "channel_fit": details.get("STRUCTURE_QUALITY", 0),
-                "clarity": self._score_clarity(title),
-                "curiosity": details.get("TREND_ALIGNMENT", 0),
-                "confidence": score,
-            })
+            candidates_output.append(
+                {
+                    "title": title,
+                    "score": score,
+                    "content_truth": details.get("NARRATIVE_ALIGNMENT", 0),
+                    "search_relevance": details.get("SEARCH_SCORE", 0),
+                    "ctr_hypothesis": details.get("RETENTION_QUALITY", 0),
+                    "competition_fit": self._score_competition_fit(title, keywords),
+                    "channel_fit": details.get("STRUCTURE_QUALITY", 0),
+                    "clarity": self._score_clarity(title),
+                    "curiosity": details.get("TREND_ALIGNMENT", 0),
+                    "confidence": score,
+                }
+            )
         return candidates_output
 
     def _score_competition_fit(self, title: str, keywords: list[dict[str, Any]]) -> float:
@@ -439,9 +458,7 @@ class PackagingOptimizer:
 
         return ensure_links_block("\n".join(lines))
 
-    def _build_tags(
-        self, keywords: list[dict[str, Any]], existing_tags: list[str]
-    ) -> list[str]:
+    def _build_tags(self, keywords: list[dict[str, Any]], existing_tags: list[str]) -> list[str]:
         """Build tags from keywords."""
         tags = set(existing_tags) if existing_tags else set()
 
@@ -453,9 +470,7 @@ class PackagingOptimizer:
 
         return sorted(tags)[:TAGS_MAX]
 
-    def _build_hashtags(
-        self, keywords: list[dict[str, Any]], title: str
-    ) -> list[str]:
+    def _build_hashtags(self, keywords: list[dict[str, Any]], title: str) -> list[str]:
         """Build hashtags from keywords and title.
 
         Judgment call: this function's signature is public/called elsewhere, so
@@ -519,9 +534,7 @@ class PackagingOptimizer:
             "recommended_videos": [],
         }
 
-    def _build_thumbnail_strategy(
-        self, video_understanding: dict[str, Any]
-    ) -> dict[str, Any]:
+    def _build_thumbnail_strategy(self, video_understanding: dict[str, Any]) -> dict[str, Any]:
         """Build thumbnail strategy from video understanding."""
         # Extract key moments if available
         key_moments = video_understanding.get("key_moments", [])
@@ -529,10 +542,12 @@ class PackagingOptimizer:
         # Recommend high-engagement moments for thumbnail
         thumbnail_candidates = []
         for moment in key_moments[:3]:
-            thumbnail_candidates.append({
-                "timestamp": moment.get("timestamp", 0),
-                "reason": moment.get("description", "Key moment"),
-            })
+            thumbnail_candidates.append(
+                {
+                    "timestamp": moment.get("timestamp", 0),
+                    "reason": moment.get("description", "Key moment"),
+                }
+            )
 
         return {
             "concept": "High-energy moments that capture viewer attention",
@@ -587,10 +602,19 @@ def build_chapters_from_evidence(
 
     def source_seconds(item: Any, *, marker: bool) -> float | None:
         """Read timestamps from named units; legacy ``timestamp``/``start`` mean seconds."""
-        keys = (("timestamp_seconds", 1.0), ("seconds", 1.0), ("timestamp", 1.0),
-                ("start_seconds", 1.0), ("start", 1.0), ("timestamp_ms", 1000.0),
-                ("start_ms", 1000.0)) if marker else (
-                ("start_seconds", 1.0), ("start", 1.0), ("start_ms", 1000.0))
+        keys = (
+            (
+                ("timestamp_seconds", 1.0),
+                ("seconds", 1.0),
+                ("timestamp", 1.0),
+                ("start_seconds", 1.0),
+                ("start", 1.0),
+                ("timestamp_ms", 1000.0),
+                ("start_ms", 1000.0),
+            )
+            if marker
+            else (("start_seconds", 1.0), ("start", 1.0), ("start_ms", 1000.0))
+        )
         for key, scale in keys:
             if isinstance(item, dict) and key in item:
                 return float(item[key]) / scale
@@ -621,7 +645,13 @@ def build_chapters_from_evidence(
 
     candidates.sort(key=lambda c: c[0])
 
-    chapters: list[dict[str, Any]] = [{"start_time": 0.0, "title": candidates[0][1] if candidates and candidates[0][0] == 0.0 else "Início", "description": ""}]
+    chapters: list[dict[str, Any]] = [
+        {
+            "start_time": 0.0,
+            "title": candidates[0][1] if candidates and candidates[0][0] == 0.0 else "Início",
+            "description": "",
+        }
+    ]
     last_start = 0.0
     part_index = 1
 
@@ -631,11 +661,13 @@ def build_chapters_from_evidence(
         if start - last_start < min_gap_seconds:
             continue
         part_index += 1
-        chapters.append({
-            "start_time": start,
-            "title": title.strip() or f"Parte {part_index}",
-            "description": "",
-        })
+        chapters.append(
+            {
+                "start_time": start,
+                "title": title.strip() or f"Parte {part_index}",
+                "description": "",
+            }
+        )
         last_start = start
 
     if len(chapters) < min_chapters:

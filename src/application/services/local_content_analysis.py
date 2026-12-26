@@ -196,8 +196,8 @@ async def run_local_content_analysis(
 
     # Enrich transcript with metadata for better context
     language_info = f"[Language: {detected_language}]" if detected_language else ""
-    enriched_transcript = f"""[Video: {metadata.get('title', 'Untitled')}]
-[Game: {metadata.get('game', 'Unknown')}]
+    enriched_transcript = f"""[Video: {metadata.get("title", "Untitled")}]
+[Game: {metadata.get("game", "Unknown")}]
 [Duration: {probe_result.duration_seconds:.0f}s]
 [Frames analyzed: {len(frame_samples)}]
 {language_info}
@@ -214,7 +214,9 @@ Transcript:
         heuristic = derive_heuristic_identity(metadata, video_path)
         if heuristic is not None:
             ai_analysis.identity = heuristic
-            logger.info("identity_heuristic_applied", game=heuristic.game, confidence=heuristic.confidence)
+            logger.info(
+                "identity_heuristic_applied", game=heuristic.game, confidence=heuristic.confidence
+            )
 
     logger.info(
         "video_analyzed",

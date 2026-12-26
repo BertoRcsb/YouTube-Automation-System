@@ -499,6 +499,7 @@ async def collect_daily_research(
     br, international, unverified = select()
     references = [*br, *international]
     reference_ids = list(dict.fromkeys(str(ref["video_id"]) for ref in references))
+    enrichment_error: dict[str, str] | None
     try:
         enriched = await yt.enrich_video_metadata(reference_ids) if reference_ids else {}
     except Exception as exc:
@@ -745,12 +746,13 @@ def _format_comparisons(references: list[dict[str, Any]]) -> dict[str, Any]:
     for kind, rows in grouped.items():
         metric_summary = {}
         for field in ("views", "likes", "comments", "duration_seconds"):
-            values = [
-                float((row.get("metrics") if isinstance(row.get("metrics"), dict) else row)[field])
-                for row in rows
-                if (row.get("metrics") if isinstance(row.get("metrics"), dict) else row).get(field)
-                is not None
-            ]
+            values: list[float] = []
+            for row in rows:
+                raw_metrics = row.get("metrics")
+                metrics = raw_metrics if isinstance(raw_metrics, dict) else row
+                value = metrics.get(field)
+                if value is not None:
+                    values.append(float(value))
             metric_summary[field] = {
                 "sample_count": len(values),
                 "mean": round(sum(values) / len(values), 2) if values else None,
@@ -967,9 +969,7 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     if mode:
         confirmed_context_parts.append(f"Modo confirmado: {mode}")
     if reset and map_name:
-        confirmed_context_parts.append(
-            f"O mapa foi resetado durante a sessão em {map_name}"
-        )
+        confirmed_context_parts.append(f"O mapa foi resetado durante a sessão em {map_name}")
     elif reset:
         confirmed_context_parts.append(
             "O mapa foi resetado durante a sessão; a transmissão acompanha a retomada a partir do estado atual"
@@ -986,9 +986,8 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     # Spec 033: neighboring-game market affinity is not content relevance.
     # Match whole terms, not substrings (e.g. "squad" as an unrelated title).
     strict_live = (
-        (context.get("channel_id") or research.get("channel_id")) == "UC6nfEaEIdeBvJzt_jTfE0Dw"
-        and game.casefold() == "arma reforger"
-    )
+        context.get("channel_id") or research.get("channel_id")
+    ) == "UC6nfEaEIdeBvJzt_jTfE0Dw" and game.casefold() == "arma reforger"
     confirmed_mode = set(re.findall(r"[a-z0-9]+", mode.casefold()))
     confirmed_platform = platform.casefold()
     confirmed_crossplay = bool(re.search(r"\bcrossplay\b", server.casefold()))
@@ -1002,11 +1001,19 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         compact = re.sub(r"[^\w]", "", folded)
         if re.search(r"\barma\s*[34]\b", folded) or compact in {"arma3", "arma4", "squad"}:
             reason = "UNRELATED_GAME"
-        elif ("pvp" in tokens or "pvp" in compact) and "pvp" not in confirmed_mode and "pvpve" not in confirmed_mode:
+        elif (
+            ("pvp" in tokens or "pvp" in compact)
+            and "pvp" not in confirmed_mode
+            and "pvpve" not in confirmed_mode
+        ):
             reason = "UNCONFIRMED_MODE"
-        elif (tokens & {"pc", "xbox"} or "xbox" in compact) and not confirmed_crossplay and not (
-            tokens & set(confirmed_platform.split())
-        ) or ("ps5" in compact or "playstation" in compact) and confirmed_platform not in {"ps5", "playstation 5"}:
+        elif (
+            (tokens & {"pc", "xbox"} or "xbox" in compact)
+            and not confirmed_crossplay
+            and not (tokens & set(confirmed_platform.split()))
+            or ("ps5" in compact or "playstation" in compact)
+            and confirmed_platform not in {"ps5", "playstation 5"}
+        ):
             reason = "UNCONFIRMED_PLATFORM"
         else:
             return True
@@ -1082,9 +1089,7 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
                 break
             search_terms.append(term)
             seen_terms.add(key)
-        seo_paragraph = (
-            f"Procurando por: {', '.join(search_terms)}." if search_terms else ""
-        )
+        seo_paragraph = f"Procurando por: {', '.join(search_terms)}." if search_terms else ""
 
         context_slot = "\n\n".join(
             filter(None, [context_block, *dict.fromkeys(_clean_text(d) for d in details if d)])
@@ -1098,11 +1103,13 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
             "live_server_clause": f"no servidor {server}" if server else "em uma sessão online",
             "crossplay_heading": (
                 "PS5, CROSSPLAY E COMUNIDADE BRASILEIRA"
-                if confirmed_crossplay else "PS5 E COMUNIDADE BRASILEIRA"
+                if confirmed_crossplay
+                else "PS5 E COMUNIDADE BRASILEIRA"
             ),
             "crossplay_detail": (
                 "O servidor tem crossplay ativo entre PlayStation, Xbox e PC. "
-                if confirmed_crossplay else ""
+                if confirmed_crossplay
+                else ""
             ),
             "crossplay_faq_suffix": ", e o servidor tem crossplay" if confirmed_crossplay else "",
         }
@@ -1130,7 +1137,11 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         for raw in ([f"{display_game} {map_name}".strip()] if map_name else []) + [
             _clean_text(t) for t in profile.get("tags_core", []) or []
         ]:
-            if raw and acceptable(raw) and raw.casefold() not in {t.casefold() for t in editorial_terms}:
+            if (
+                raw
+                and acceptable(raw)
+                and raw.casefold() not in {t.casefold() for t in editorial_terms}
+            ):
                 if len(", ".join([*editorial_terms, raw])) > 300:
                     break
                 editorial_terms.append(raw)
@@ -1240,7 +1251,9 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
 
     def configured_tags(field: str) -> list[str]:
         return [
-            _clean_text(tag) for tag in profile.get(field, []) if not blocked.intersection(words(tag))
+            _clean_text(tag)
+            for tag in profile.get(field, [])
+            if not blocked.intersection(words(tag))
         ]
 
     core = configured_tags("tags_core")
@@ -1256,10 +1269,14 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     }
     strong = [term for *_, term in ranked if term.casefold() not in weak_terms]
     weak = [term for *_, term in ranked if term.casefold() in weak_terms]
-    map_aliases = [
-        _clean_text(alias)
-        for alias in (profile.get("map_tag_aliases") or {}).get(map_name.casefold(), [])
-    ] if map_name else []
+    map_aliases = (
+        [
+            _clean_text(alias)
+            for alias in (profile.get("map_tag_aliases") or {}).get(map_name.casefold(), [])
+        ]
+        if map_name
+        else []
+    )
     # Spec 006: fixed niche tags measured on the market, right after the day's ranked terms.
     market = configured_tags("tags_market")
     candidates = [
@@ -1272,7 +1289,9 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         # The title's differentiator is also searched for (RF-02 coherence),
         # unless the owner typed the whole title (then it is not a vetted term).
         # A question hook is copy, not a search term: keep it out of the tag field.
-        "" if explicit_title or "?" in _title_hook(title, display_game) else _title_hook(title, display_game),
+        ""
+        if explicit_title or "?" in _title_hook(title, display_game)
+        else _title_hook(title, display_game),
         *strong,
         *market,
         *base,
@@ -1328,7 +1347,8 @@ async def enrich_daily_research(research: dict, *, game: str, platform: str) -> 
     receipt and leave the baseline evidence usable.
     """
     result = dict(research)
-    previous_receipt = research.get("vidiq") if isinstance(research.get("vidiq"), dict) else {}
+    raw_receipt = research.get("vidiq")
+    previous_receipt = raw_receipt if isinstance(raw_receipt, dict) else {}
     receipt: dict[str, Any] = {
         **previous_receipt,
         "status": "UNAVAILABLE",

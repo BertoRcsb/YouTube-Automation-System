@@ -24,8 +24,12 @@ class VideoRepositoryImpl:
             game=video.game,
             duration_seconds=video.duration_seconds,
             status=video.status.value,
-            created_at=video.created_at.replace(tzinfo=None) if video.created_at.tzinfo else video.created_at,
-            updated_at=video.updated_at.replace(tzinfo=None) if video.updated_at.tzinfo else video.updated_at,
+            created_at=video.created_at.replace(tzinfo=None)
+            if video.created_at.tzinfo
+            else video.created_at,
+            updated_at=video.updated_at.replace(tzinfo=None)
+            if video.updated_at.tzinfo
+            else video.updated_at,
         )
         stmt = stmt.on_conflict_do_update(
             index_elements=[VideoModel.youtube_video_id],
@@ -57,8 +61,12 @@ class VideoRepositoryImpl:
                 "game": video.game,
                 "duration_seconds": video.duration_seconds,
                 "status": video.status.value,
-                "created_at": video.created_at.replace(tzinfo=None) if video.created_at.tzinfo else video.created_at,
-                "updated_at": video.updated_at.replace(tzinfo=None) if video.updated_at.tzinfo else video.updated_at,
+                "created_at": video.created_at.replace(tzinfo=None)
+                if video.created_at.tzinfo
+                else video.created_at,
+                "updated_at": video.updated_at.replace(tzinfo=None)
+                if video.updated_at.tzinfo
+                else video.updated_at,
             }
             for video in videos
         ]

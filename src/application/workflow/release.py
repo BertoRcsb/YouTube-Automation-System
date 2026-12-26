@@ -76,22 +76,29 @@ class ReleaseBuilder:
     def verify(self, release: ReleaseManifest, artifacts: dict[str, Any]) -> bool:
         if not release.immutable or release.spec_hash != self.spec_hash:
             return False
-        return self.build(
-            release.release_id,
-            artifacts,
-            run_id=release.run_id,
-            category_id=release.category_id,
-            language=release.language,
-            audio_language=release.audio_language,
-            privacy_status=release.privacy_status,
-            publish_at=release.publish_at,
-            source_video_id=release.source_video_id,
-            content_type=release.content_type,
-        ) == release
+        return (
+            self.build(
+                release.release_id,
+                artifacts,
+                run_id=release.run_id,
+                category_id=release.category_id,
+                language=release.language,
+                audio_language=release.audio_language,
+                privacy_status=release.privacy_status,
+                publish_at=release.publish_at,
+                source_video_id=release.source_video_id,
+                content_type=release.content_type,
+            )
+            == release
+        )
 
 
-class DryRunViolation(RuntimeError):
+class DryRunViolationError(RuntimeError):
     pass
+
+
+# Backwards-compatible public exception alias.
+DryRunViolation = DryRunViolationError
 
 
 @dataclass(frozen=True)

@@ -64,9 +64,13 @@ class ShortsVisualEvidence:
                 try:
                     timestamp = float(beat["timestamp"])
                 except (KeyError, TypeError, ValueError) as exc:
-                    raise VisualEvidenceError("Every visual beat requires a numeric timestamp") from exc
+                    raise VisualEvidenceError(
+                        "Every visual beat requires a numeric timestamp"
+                    ) from exc
                 if not beat_type or not description:
-                    raise VisualEvidenceError("Every visual beat requires type and observed_description")
+                    raise VisualEvidenceError(
+                        "Every visual beat requires type and observed_description"
+                    )
                 frame = marker_dir / f"{beat_type}-{timestamp:.3f}.jpg"
                 self._extract_frame(source, timestamp, frame)
                 normalized = {
@@ -83,7 +87,7 @@ class ShortsVisualEvidence:
 
         storyboard = workspace / "storyboard.v2.jpg"
         self._storyboard(storyboard_rows, storyboard)
-        document = {
+        return {
             **dict(markers_document),
             "schema_version": 2,
             "markers": evidenced,
@@ -91,7 +95,6 @@ class ShortsVisualEvidence:
             "storyboard_sha256": sha256_file(storyboard),
             "remote_writes": 0,
         }
-        return document
 
     def compare_candidate(
         self,
@@ -135,18 +138,31 @@ class ShortsVisualEvidence:
                 }
             )
         if {item["type"] for item in comparisons} != {"hook", "climax", "payoff"}:
-            raise VisualEvidenceError("Candidate requires hook, climax and payoff comparison frames")
+            raise VisualEvidenceError(
+                "Candidate requires hook, climax and payoff comparison frames"
+            )
         return comparisons
 
     def _extract_frame(self, media: Path, timestamp: float, output: Path) -> None:
         output.parent.mkdir(parents=True, exist_ok=True)
         command = [
-            "ffmpeg", "-y", "-ss", f"{timestamp:.3f}", "-i", str(media),
-            "-frames:v", "1", "-q:v", "2", str(output),
+            "ffmpeg",
+            "-y",
+            "-ss",
+            f"{timestamp:.3f}",
+            "-i",
+            str(media),
+            "-frames:v",
+            "1",
+            "-q:v",
+            "2",
+            str(output),
         ]
         result = self.runner(command, capture_output=True, text=True, timeout=120)
         if result.returncode != 0 or not output.is_file():
-            raise VisualEvidenceError(f"Could not extract frame at {timestamp:.3f}s: {result.stderr[-500:]}")
+            raise VisualEvidenceError(
+                f"Could not extract frame at {timestamp:.3f}s: {result.stderr[-500:]}"
+            )
 
     @staticmethod
     def _storyboard(rows: list[tuple[str, Path]], output: Path) -> None:
@@ -178,7 +194,9 @@ class ShortsVisualEvidence:
                 image = raw.convert("RGB")
                 width = round(target_height * image.width / image.height)
                 panels.append(image.resize((width, target_height)))
-        canvas = Image.new("RGB", (sum(panel.width for panel in panels), target_height + 44), "black")
+        canvas = Image.new(
+            "RGB", (sum(panel.width for panel in panels), target_height + 44), "black"
+        )
         x = 0
         for panel in panels:
             canvas.paste(panel, (x, 44))

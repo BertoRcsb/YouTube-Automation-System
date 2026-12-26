@@ -146,7 +146,9 @@ class TestSyncChannelPostgres:
             1,
         )
         youtube.enrich_video_metadata.return_value = {
-            "update_vid001": StubVideoData("update_vid001", "Updated Title", "Updated description", 3600.0)
+            "update_vid001": StubVideoData(
+                "update_vid001", "Updated Title", "Updated description", 3600.0
+            )
         }
 
         result = await SyncChannelUseCase(youtube, channel_repo, video_repo).execute()

@@ -161,6 +161,8 @@ def normalize_state(value: str | WorkflowState) -> WorkflowState:
 
 def transition_map_snapshot() -> dict[str, list[str]]:
     return {
-        state.value: [candidate.value for candidate in sorted(candidates, key=lambda item: item.value)]
+        state.value: [
+            candidate.value for candidate in sorted(candidates, key=lambda item: item.value)
+        ]
         for state, candidates in ALLOWED_TRANSITIONS.items()
     }

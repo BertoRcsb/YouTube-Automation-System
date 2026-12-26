@@ -56,8 +56,13 @@ def _has_direct_remote_write(tree: ast.AST) -> bool:
     }
     collection_mutators = {"insert", "update", "delete", "set"}
     youtube_collections = {
-        "videos", "thumbnails", "playlistItems", "playlists", "channels",
-        "commentThreads", "comments",
+        "videos",
+        "thumbnails",
+        "playlistItems",
+        "playlists",
+        "channels",
+        "commentThreads",
+        "comments",
     }
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
@@ -67,7 +72,10 @@ def _has_direct_remote_write(tree: ast.AST) -> bool:
         if node.func.attr not in collection_mutators or not isinstance(node.func.value, ast.Call):
             continue
         collection_call = node.func.value.func
-        if isinstance(collection_call, ast.Attribute) and collection_call.attr in youtube_collections:
+        if (
+            isinstance(collection_call, ast.Attribute)
+            and collection_call.attr in youtube_collections
+        ):
             return True
     return False
 
@@ -104,9 +112,8 @@ def test_scripts_with_direct_youtube_clients_fail_closed_before_execution() -> N
         if rel_path in READ_ONLY_REMOTE_SCRIPTS:
             continue
         if (
-            (_imports_remote_client(tree) or _has_direct_remote_write(tree))
-            and not _has_fail_closed_entrypoint(tree)
-        ):
+            _imports_remote_client(tree) or _has_direct_remote_write(tree)
+        ) and not _has_fail_closed_entrypoint(tree):
             offenders.append(rel_path)
 
     assert not offenders, (
@@ -125,16 +132,13 @@ def test_gateway_write_cli_is_the_only_production_gateway_caller() -> None:
             for node in ast.walk(tree):
                 if (
                     isinstance(node, ast.ImportFrom)
-                    and node.module
-                    == "src.application.services.publication.publication_gateway"
+                    and node.module == "src.application.services.publication.publication_gateway"
                     and any(alias.name == "PublicationGateway" for alias in node.names)
                 ):
                     callers.add(path.relative_to(ROOT).as_posix())
 
     unexpected = sorted(callers - ALLOWED_PUBLICATION_GATEWAY_CALLERS)
-    assert not unexpected, (
-        f"Unexpected production PublicationGateway callers: {unexpected}"
-    )
+    assert not unexpected, f"Unexpected production PublicationGateway callers: {unexpected}"
 
 
 def test_legacy_script_entrypoints_do_not_invoke_their_write_body() -> None:
@@ -171,4 +175,3 @@ def _is_main_guard(test: ast.expr) -> bool:
         and isinstance(test.comparators[0], ast.Constant)
         and test.comparators[0].value == "__main__"
     )
-

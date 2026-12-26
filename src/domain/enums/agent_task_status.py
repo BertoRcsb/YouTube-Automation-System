@@ -6,4 +6,3 @@ class AgentTaskStatus(StrEnum):
     FAIL = "FAIL"
     RETRY = "RETRY"
     BLOCKED = "BLOCKED"
-

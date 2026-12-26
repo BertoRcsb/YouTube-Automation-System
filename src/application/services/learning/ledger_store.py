@@ -1,4 +1,6 @@
 """Persistent JSON storage for learning ledgers with promotion decision recording."""
+
+import contextlib
 import json
 import math
 import os
@@ -33,8 +35,7 @@ def ledger_path(name: str, *, base_dir: Path | str | None = None) -> Path:
     if base_dir is None:
         storage_path = os.getenv("STORAGE_PATH", "./storage")
         return Path(storage_path) / "learning" / f"{name}.json"
-    else:
-        return Path(base_dir) / f"{name}.json"
+    return Path(base_dir) / f"{name}.json"
 
 
 def load_ledger(name: str, *, base_dir: Path | str | None = None) -> dict:
@@ -52,8 +53,11 @@ def load_ledger(name: str, *, base_dir: Path | str | None = None) -> dict:
     if not path.exists():
         return {}
 
-    with open(path, 'r', encoding='utf-8') as f:
-        return json.load(f)
+    with open(path, encoding="utf-8") as f:
+        document = json.load(f)
+    if not isinstance(document, dict):
+        raise ValueError(f"learning ledger must contain a JSON object: {name}")
+    return document
 
 
 def save_ledger(name: str, data: dict, *, base_dir: Path | str | None = None) -> Path:
@@ -77,7 +81,7 @@ def write_json_atomic(path: Path, data: dict) -> Path:
 
     fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False, sort_keys=True)
             f.flush()
             os.fsync(f.fileno())
@@ -94,10 +98,8 @@ def write_json_atomic(path: Path, data: dict) -> Path:
             finally:
                 os.close(directory_fd)
     except BaseException:
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.unlink(temporary)
-        except FileNotFoundError:
-            pass
         raise
 
     return path
@@ -131,8 +133,8 @@ def record_candidate_result(
     candidate_metric: float | None,
     *,
     base_dir: Path | str | None = None,
-    min_improvement: float = .10,
-    max_regression: float = .05
+    min_improvement: float = 0.10,
+    max_regression: float = 0.05,
 ) -> PromotionDecision:
     """
     Record a candidate metric and make a promotion decision.
@@ -158,10 +160,7 @@ def record_candidate_result(
 
     # Evaluate promotion decision
     decision = evaluate_promotion(
-        baseline,
-        candidate_metric,
-        min_improvement=min_improvement,
-        max_regression=max_regression
+        baseline, candidate_metric, min_improvement=min_improvement, max_regression=max_regression
     )
 
     # If promoted, update the ledger
@@ -202,9 +201,14 @@ def record_observation(
         if timestamp.tzinfo is None:
             raise ValueError("observed_at must be timezone-aware")
         timestamp = timestamp.isoformat()
-    observations.append({
-        "value": value, "source": source, "evidence_id": evidence_id,
-        "observed_at": timestamp, "dimensions": dimensions or {},
-    })
+    observations.append(
+        {
+            "value": value,
+            "source": source,
+            "evidence_id": evidence_id,
+            "observed_at": timestamp,
+            "dimensions": dimensions or {},
+        }
+    )
     save_ledger(name, ledger, base_dir=base_dir)
     return True

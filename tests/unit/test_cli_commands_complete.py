@@ -39,8 +39,9 @@ class TestCliGetSecretProvider:
 
     def test_get_secret_provider_invalid(self):
         """Test get_secret_provider with invalid type."""
-        with patch.dict(os.environ, {"SECRET_PROVIDER": "invalid"}, clear=False), pytest.raises(
-            ValueError, match="Unknown secret provider"
+        with (
+            patch.dict(os.environ, {"SECRET_PROVIDER": "invalid"}, clear=False),
+            pytest.raises(ValueError, match="Unknown secret provider"),
         ):
             get_secret_provider()
 
@@ -178,17 +179,23 @@ class TestCliCommands:
     # TEST: APPROVE AND PUBLISH COMMANDS (PLACEHOLDERS)
     # ========================================================================
 
-    @pytest.mark.skip(reason="Commands require full database setup and authorization; deferred to E2E")
+    @pytest.mark.skip(
+        reason="Commands require full database setup and authorization; deferred to E2E"
+    )
     def test_approve_command_exists(self, runner):
         """Test approve command exists and requires proper authorization."""
         pass
 
-    @pytest.mark.skip(reason="Commands require full database setup and authorization; deferred to E2E")
+    @pytest.mark.skip(
+        reason="Commands require full database setup and authorization; deferred to E2E"
+    )
     def test_publish_command_exists(self, runner):
         """Test publish command exists and requires proper authorization."""
         pass
 
-    @pytest.mark.skip(reason="Sync requires YouTube OAuth; deferred to E2E with fake YouTube client")
+    @pytest.mark.skip(
+        reason="Sync requires YouTube OAuth; deferred to E2E with fake YouTube client"
+    )
     def test_sync_command_exists(self, runner):
         """Test sync command exists and fetches channel data."""
         pass
@@ -246,6 +253,7 @@ class TestCliHealthChecks:
 
     def test_check_postgres_connected(self):
         """Test PostgreSQL check when connected."""
+
         async def mock_connect(*args, **kwargs):
             return AsyncMock()
 
@@ -254,6 +262,7 @@ class TestCliHealthChecks:
 
     def test_check_postgres_not_connected(self):
         """Test PostgreSQL check when connection fails."""
+
         async def mock_fail(*args, **kwargs):
             raise Exception("Connection failed")
 
@@ -327,9 +336,7 @@ class TestCliHealthChecks:
 
     def test_check_storage_exists(self):
         """Test storage check when directory exists."""
-        with patch("os.path.exists", return_value=True), patch(
-            "os.path.isdir", return_value=True
-        ):
+        with patch("os.path.exists", return_value=True), patch("os.path.isdir", return_value=True):
             assert check_storage() is True
 
     def test_check_storage_not_found(self):
@@ -339,9 +346,7 @@ class TestCliHealthChecks:
 
     def test_check_storage_not_directory(self):
         """Test storage check when path is not a directory."""
-        with patch("os.path.exists", return_value=True), patch(
-            "os.path.isdir", return_value=False
-        ):
+        with patch("os.path.exists", return_value=True), patch("os.path.isdir", return_value=False):
             assert check_storage() is False
 
     # ========================================================================

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -36,6 +37,14 @@ class TransientYouTubeError(YouTubeApiError):
     pass
 
 
+def _required_comment_thread_id(response: object) -> str:
+    """Reject malformed successful responses rather than pretending a comment was created."""
+    value = response.get("id") if isinstance(response, dict) else None
+    if not isinstance(value, str) or not value.strip():
+        raise YouTubeApiError("Failed to insert comment: response lacks a valid thread id")
+    return value
+
+
 class YouTubeClient(YouTubeGatewayPort):
     """YouTube Data API v3 client."""
 
@@ -44,7 +53,8 @@ class YouTubeClient(YouTubeGatewayPort):
         self.service = build("youtube", "v3", credentials=credentials)
         self.retry_policy = RetryPolicy(max_attempts=3)
 
-    def _classify_http_error(self, error: HttpError) -> tuple[YouTubeApiError, RetryCategory]:
+    @staticmethod
+    def _classify_http_error(error: HttpError) -> tuple[YouTubeApiError, RetryCategory]:
         """
         Classify an HttpError and return the appropriate exception type and retry category.
 
@@ -52,9 +62,25 @@ class YouTubeClient(YouTubeGatewayPort):
             Tuple of (exception_instance, retry_category)
         """
         status = error.resp.status
-        error_content = error.resp.get_json() if hasattr(error.resp, "get_json") else {}
-        reason = error_content.get("error", {}).get("errors", [{}])[0].get("reason", "")
+        # Google HttpError provides its actual JSON body in content. Older
+        # wrappers may expose get_json(); retain that fallback for compatibility.
+        try:
+            error_content = json.loads(error.content)
+        except (ValueError, TypeError):
+            error_content = error.resp.get_json() if hasattr(error.resp, "get_json") else {}
+        reason = ""
+        if isinstance(error_content, dict):
+            detail = error_content.get("error")
+            if isinstance(detail, dict):
+                reasons = detail.get("errors")
+                if isinstance(reasons, list):
+                    for entry in reasons:
+                        if isinstance(entry, dict) and isinstance(entry.get("reason"), str):
+                            reason = entry["reason"]
+                            if "quotaExceeded" in reason:
+                                break
 
+        exc: YouTubeApiError
         # 403 with quotaExceeded
         if status == 403 and "quotaExceeded" in reason:
             exc = QuotaExceededError(f"YouTube API quota exceeded: {reason}")
@@ -89,23 +115,25 @@ class YouTubeClient(YouTubeGatewayPort):
             channel = response["items"][0]
             stats = channel.get("statistics", {})
             uploads_playlist_id = (
-                channel.get("contentDetails", {})
-                .get("relatedPlaylists", {})
-                .get("uploads")
+                channel.get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads")
             )
 
             return YouTubeChannelData(
                 youtube_channel_id=channel["id"],
                 name=channel["snippet"]["title"],
                 description=channel["snippet"].get("description"),
-                subscriber_count=int(stats.get("subscriberCount", 0)) if stats.get("subscriberCount") else None,
+                subscriber_count=int(stats.get("subscriberCount", 0))
+                if stats.get("subscriberCount")
+                else None,
                 video_count=int(stats.get("videoCount", 0)) if stats.get("videoCount") else None,
                 view_count=int(stats.get("viewCount", 0)) if stats.get("viewCount") else None,
                 uploads_playlist_id=uploads_playlist_id,
             )
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -134,7 +162,9 @@ class YouTubeClient(YouTubeGatewayPort):
             }
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -142,7 +172,9 @@ class YouTubeClient(YouTubeGatewayPort):
             logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to get channel branding: {e}") from e
 
-    async def update_channel_branding(self, channel_id: str, branding_settings: dict[str, Any]) -> dict[str, Any]:
+    async def update_channel_branding(
+        self, channel_id: str, branding_settings: dict[str, Any]
+    ) -> dict[str, Any]:
         """Send the complete brandingSettings part (channels.update replaces the part)."""
         try:
             request = self.service.channels().update(
@@ -152,7 +184,9 @@ class YouTubeClient(YouTubeGatewayPort):
             return dict(await asyncio.to_thread(request.execute))
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -160,7 +194,9 @@ class YouTubeClient(YouTubeGatewayPort):
             logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to update channel branding: {e}") from e
 
-    async def list_channel_videos(self, uploads_playlist_id: str) -> tuple[list[YouTubeVideoData], int]:
+    async def list_channel_videos(
+        self, uploads_playlist_id: str
+    ) -> tuple[list[YouTubeVideoData], int]:
         """
         List all videos from uploads playlist using playlistItems.
 
@@ -183,7 +219,9 @@ class YouTubeClient(YouTubeGatewayPort):
                 pages_fetched += 1
 
                 for item in response.get("items", []):
-                    video_id = item.get("contentDetails", {}).get("videoId") or item.get("snippet", {}).get("resourceId", {}).get("videoId")
+                    video_id = item.get("contentDetails", {}).get("videoId") or item.get(
+                        "snippet", {}
+                    ).get("resourceId", {}).get("videoId")
                     if video_id:
                         videos.append(
                             YouTubeVideoData(
@@ -202,7 +240,9 @@ class YouTubeClient(YouTubeGatewayPort):
             return videos, pages_fetched
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -210,9 +250,7 @@ class YouTubeClient(YouTubeGatewayPort):
             logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to list videos from playlist: {e}") from e
 
-    async def enrich_video_metadata(
-        self, video_ids: list[str]
-    ) -> dict[str, YouTubeVideoData]:
+    async def enrich_video_metadata(self, video_ids: list[str]) -> dict[str, YouTubeVideoData]:
         """
         Enrich video metadata using videos.list with batches.
 
@@ -254,9 +292,15 @@ class YouTubeClient(YouTubeGatewayPort):
                         category_id=snippet.get("categoryId"),
                         default_language=snippet.get("defaultLanguage"),
                         default_audio_language=snippet.get("defaultAudioLanguage"),
-                        view_count=int(stats.get("viewCount", 0)) if stats.get("viewCount") else None,
-                        like_count=int(stats.get("likeCount", 0)) if stats.get("likeCount") else None,
-                        comment_count=int(stats.get("commentCount", 0)) if stats.get("commentCount") else None,
+                        view_count=int(stats.get("viewCount", 0))
+                        if stats.get("viewCount")
+                        else None,
+                        like_count=int(stats.get("likeCount", 0))
+                        if stats.get("likeCount")
+                        else None,
+                        comment_count=int(stats.get("commentCount", 0))
+                        if stats.get("commentCount")
+                        else None,
                         tags=snippet.get("tags"),
                         thumbnails=snippet.get("thumbnails"),
                         live_broadcast_content=snippet.get("liveBroadcastContent"),
@@ -266,7 +310,9 @@ class YouTubeClient(YouTubeGatewayPort):
             return enriched
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -308,12 +354,16 @@ class YouTubeClient(YouTubeGatewayPort):
                 "duration_seconds": self._parse_duration(content.get("duration", "")),
                 "view_count": int(stats.get("viewCount", 0)) if stats.get("viewCount") else None,
                 "like_count": int(stats.get("likeCount", 0)) if stats.get("likeCount") else None,
-                "comment_count": int(stats.get("commentCount", 0)) if stats.get("commentCount") else None,
+                "comment_count": int(stats.get("commentCount", 0))
+                if stats.get("commentCount")
+                else None,
                 "thumbnails": thumbnails,
             }
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -335,7 +385,9 @@ class YouTubeClient(YouTubeGatewayPort):
             return dict(items[0])
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -368,8 +420,8 @@ class YouTubeClient(YouTubeGatewayPort):
                 "categoryId": category_id or current_snippet.get("categoryId") or "20",
             }
             preserved_language = default_language or current_snippet.get("defaultLanguage")
-            preserved_audio_language = (
-                default_audio_language or current_snippet.get("defaultAudioLanguage")
+            preserved_audio_language = default_audio_language or current_snippet.get(
+                "defaultAudioLanguage"
             )
             if preserved_language:
                 snippet["defaultLanguage"] = preserved_language
@@ -387,7 +439,9 @@ class YouTubeClient(YouTubeGatewayPort):
             return dict(response)
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -435,7 +489,9 @@ class YouTubeClient(YouTubeGatewayPort):
             return videos
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -456,24 +512,27 @@ class YouTubeClient(YouTubeGatewayPort):
     ) -> str:
         """Upload a local video file via resumable upload. Returns the new video_id."""
         try:
+            snippet: dict[str, str | list[str]] = {
+                "title": title,
+                "description": description,
+                "tags": tags,
+                "categoryId": category_id,
+            }
+            if default_language:
+                snippet["defaultLanguage"] = default_language
+            if default_audio_language:
+                snippet["defaultAudioLanguage"] = default_audio_language
             body = {
-                "snippet": {
-                    "title": title,
-                    "description": description,
-                    "tags": tags,
-                    "categoryId": category_id,
-                },
+                "snippet": snippet,
                 "status": {
                     "privacyStatus": privacy_status,
                     "selfDeclaredMadeForKids": False,
                 },
             }
-            if default_language:
-                body["snippet"]["defaultLanguage"] = default_language
-            if default_audio_language:
-                body["snippet"]["defaultAudioLanguage"] = default_audio_language
             media = MediaFileUpload(file_path, chunksize=8 * 1024 * 1024, resumable=True)
-            request = self.service.videos().insert(part="snippet,status", body=body, media_body=media)
+            request = self.service.videos().insert(
+                part="snippet,status", body=body, media_body=media
+            )
 
             response = None
             while response is None:
@@ -490,7 +549,9 @@ class YouTubeClient(YouTubeGatewayPort):
             return video_id
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -507,7 +568,9 @@ class YouTubeClient(YouTubeGatewayPort):
             return dict(response)
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -520,7 +583,9 @@ class YouTubeClient(YouTubeGatewayPort):
         if privacy_status not in {"private", "unlisted", "public"}:
             raise YouTubeApiError(f"Invalid privacy status: {privacy_status}")
         try:
-            current = await asyncio.to_thread(self.service.videos().list(part="status", id=video_id).execute)
+            current = await asyncio.to_thread(
+                self.service.videos().list(part="status", id=video_id).execute
+            )
             items = current.get("items", [])
             if not items:
                 raise YouTubeApiError("Video not found")
@@ -535,7 +600,9 @@ class YouTubeClient(YouTubeGatewayPort):
             return dict(response)
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -554,7 +621,9 @@ class YouTubeClient(YouTubeGatewayPort):
         if scheduled.astimezone(UTC) <= datetime.now(UTC):
             raise YouTubeApiError("publish_at must be in the future")
         try:
-            current = await asyncio.to_thread(self.service.videos().list(part="status,snippet", id=video_id).execute)
+            current = await asyncio.to_thread(
+                self.service.videos().list(part="status,snippet", id=video_id).execute
+            )
             items = current.get("items", [])
             if not items:
                 raise YouTubeApiError("Video not found")
@@ -570,15 +639,20 @@ class YouTubeClient(YouTubeGatewayPort):
             status["privacyStatus"] = "private"
             status["publishAt"] = scheduled.astimezone(UTC).isoformat().replace("+00:00", "Z")
             response = await asyncio.to_thread(
-                self.service.videos().update(
-                    part="status", body={"id": video_id, "status": status}
-                ).execute
+                self.service.videos()
+                .update(part="status", body={"id": video_id, "status": status})
+                .execute
             )
             return dict(response)
         except HttpError as e:
-            exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
-            raise exc from e
+            classified, category = self._classify_http_error(e)
+            logger.error(
+                "youtube_http_error",
+                error_type=type(classified).__name__,
+                category=category,
+                exc_info=e,
+            )
+            raise classified from e
         except YouTubeApiError:
             raise
         except Exception as e:
@@ -604,7 +678,9 @@ class YouTubeClient(YouTubeGatewayPort):
             }
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -627,7 +703,9 @@ class YouTubeClient(YouTubeGatewayPort):
             return self._parse_duration(content.get("duration", ""))
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -636,12 +714,17 @@ class YouTubeClient(YouTubeGatewayPort):
             raise YouTubeApiError(f"Failed to get video duration: {e}") from e
 
     async def list_live_broadcasts(
-        self, *, broadcast_status: str = "active", max_results: int = 10,
+        self,
+        *,
+        broadcast_status: str = "active",
+        max_results: int = 10,
         broadcast_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """List the authenticated user's live broadcasts matching a status."""
         try:
-            target_filter = {"id": broadcast_id} if broadcast_id else {"broadcastStatus": broadcast_status}
+            target_filter = (
+                {"id": broadcast_id} if broadcast_id else {"broadcastStatus": broadcast_status}
+            )
             request = self.service.liveBroadcasts().list(
                 part="id,snippet,status,contentDetails",
                 maxResults=max_results,
@@ -661,14 +744,22 @@ class YouTubeClient(YouTubeGatewayPort):
                         "privacy_status": status.get("privacyStatus"),
                         "scheduled_start": snippet.get("scheduledStartTime"),
                         "actual_start": snippet.get("actualStartTime"),
-                        **({"channel_id": snippet["channelId"]} if snippet.get("channelId") else {}),
-                        **({"actual_end": snippet["actualEndTime"]} if snippet.get("actualEndTime") else {}),
+                        **(
+                            {"channel_id": snippet["channelId"]} if snippet.get("channelId") else {}
+                        ),
+                        **(
+                            {"actual_end": snippet["actualEndTime"]}
+                            if snippet.get("actualEndTime")
+                            else {}
+                        ),
                     }
                 )
             return broadcasts
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -677,7 +768,11 @@ class YouTubeClient(YouTubeGatewayPort):
             raise YouTubeApiError(f"Failed to list live broadcasts: {e}") from e
 
     async def update_live_broadcast_snippet(
-        self, broadcast_id: str, *, title: str, description: str,
+        self,
+        broadcast_id: str,
+        *,
+        title: str,
+        description: str,
     ) -> dict[str, Any]:
         """Update title/description on the liveBroadcasts resource.
 
@@ -705,7 +800,9 @@ class YouTubeClient(YouTubeGatewayPort):
             return dict(response)
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -741,7 +838,9 @@ class YouTubeClient(YouTubeGatewayPort):
             return playlists
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -797,7 +896,9 @@ class YouTubeClient(YouTubeGatewayPort):
             }
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -810,10 +911,14 @@ class YouTubeClient(YouTubeGatewayPort):
         next_page_token = None
         while True:
             response = await asyncio.to_thread(
-                self.service.playlistItems().list(
-                    part="contentDetails", playlistId=playlist_id, maxResults=50,
+                self.service.playlistItems()
+                .list(
+                    part="contentDetails",
+                    playlistId=playlist_id,
+                    maxResults=50,
                     pageToken=next_page_token,
-                ).execute
+                )
+                .execute
             )
             if any(
                 item.get("contentDetails", {}).get("videoId") == video_id
@@ -837,10 +942,12 @@ class YouTubeClient(YouTubeGatewayPort):
                 },
             )
             result = await asyncio.to_thread(request.execute)
-            return result["id"]
+            return _required_comment_thread_id(result)
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise
@@ -877,7 +984,9 @@ class YouTubeClient(YouTubeGatewayPort):
             return {"status": "INSERTED", "caption_id": result["id"]}
         except HttpError as e:
             exc, category = self._classify_http_error(e)
-            logger.error("youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e)
+            logger.error(
+                "youtube_http_error", error_type=type(exc).__name__, category=category, exc_info=e
+            )
             raise exc from e
         except YouTubeApiError:
             raise

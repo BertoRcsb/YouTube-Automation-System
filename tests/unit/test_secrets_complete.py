@@ -1,7 +1,7 @@
 """Complete secrets provider tests — ETAPA 5: SECRETS >= 95%."""
 
 import contextlib
-from unittest.mock import patch, Mock
+from unittest.mock import Mock, patch
 
 import pytest
 

@@ -1,6 +1,5 @@
 """Tests verifying FIX 09: SEO MAX path uses PackagingOptimizer (NOT MetadataRecovery)."""
 
-
 from src.application.services.packaging_optimizer import (
     MarketResearchBundle,
     PackagingOptimizer,
@@ -240,9 +239,7 @@ class TestMaxRecoverySeparation:
                 {"keyword": "Premium", "volume": "MEDIUM"},
                 {"keyword": "Content", "volume": "HIGH"},
             ],
-            trending_videos=[
-                {"video_id": "v1", "title": "Premium Content", "channel": "Channel"}
-            ],
+            trending_videos=[{"video_id": "v1", "title": "Premium Content", "channel": "Channel"}],
             outlier_videos=[],
             similar_patterns=["Premium: Quality"],
             competition_info={},

@@ -14,11 +14,13 @@ def test_independent_agents_run_and_dependents_wait():
         return value
 
     runner = ParallelSubagentRunner({"probe": producer, "analysis": producer}, max_workers=2)
-    results = runner.run([
-        AgentTask("a", "probe", payload="a"),
-        AgentTask("b", "probe", payload="b"),
-        AgentTask("c", "analysis", dependencies=("a", "b"), payload="c"),
-    ])
+    results = runner.run(
+        [
+            AgentTask("a", "probe", payload="a"),
+            AgentTask("b", "probe", payload="b"),
+            AgentTask("c", "analysis", dependencies=("a", "b"), payload="c"),
+        ]
+    )
     assert [result.status for result in results] == ["PASSED", "PASSED", "PASSED"]
     assert events[-1] == "c"
 

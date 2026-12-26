@@ -119,7 +119,9 @@ def _thumbnail_urls_match(set_urls: set, current_urls: set) -> bool:
     return bool(set_urls) and all(strip_query(url) in stripped_current for url in set_urls)
 
 
-def _verify_thumbnail_content(api: object, video_id: str, image_path: str, *, attempts: int) -> bool:
+def _verify_thumbnail_content(
+    api: object, video_id: str, image_path: str, *, attempts: int
+) -> bool:
     verifier = getattr(api, "verify_thumbnail", None)
     if not callable(verifier):
         return False
@@ -135,7 +137,7 @@ def _verify_thumbnail_content(api: object, video_id: str, image_path: str, *, at
 
 
 def _metadata_readback_matches(
-    api: object, video_id: str, expected: dict, *, attempts: int
+    api: RemoteWriteApi, video_id: str, expected: dict, *, attempts: int
 ) -> bool:
     """Poll the metadata readback until every expected field matches."""
     total = max(1, attempts)
@@ -181,7 +183,9 @@ class PublicationGateway:
     # (tests/unit/test_order_ledger_authority.py).
     order_ledger: OrderLedger | None = None
     receipt_root: Path = field(
-        default_factory=lambda: Path(os.getenv("STORAGE_PATH", "storage")) / "publication" / "receipts"
+        default_factory=lambda: (
+            Path(os.getenv("STORAGE_PATH", "storage")) / "publication" / "receipts"
+        )
     )
     thumbnail_verify_attempts: int = 3
     # A live broadcast serves title/description readback from a cache that
@@ -233,7 +237,9 @@ class PublicationGateway:
                 target=intent.candidate_id,
             )
             if intent.owner_order_hash != record["owner_order_hash"]:
-                raise PublicationGatewayError("intent owner_order_hash does not match the persisted order")
+                raise PublicationGatewayError(
+                    "intent owner_order_hash does not match the persisted order"
+                )
             if intent.order_id is not None and intent.order_id != record["order_id"]:
                 raise PublicationGatewayError("intent order_id does not match the persisted order")
             # Confirm the exact reviewed package remains present and unchanged
@@ -253,7 +259,11 @@ class PublicationGateway:
         existing = self._receipts.get(key)
         if existing is None and self.order_ledger is not None:
             existing = self._load_receipt(key)
-        if existing is not None and existing.processing_status == "succeeded" and existing.readback_matches:
+        if (
+            existing is not None
+            and existing.processing_status == "succeeded"
+            and existing.readback_matches
+        ):
             if intent.operation == "upload_private":
                 self._video_id_by_candidate[self._candidate_key(intent)] = existing.remote_video_id
             return existing
@@ -262,9 +272,14 @@ class PublicationGateway:
             if self.order_ledger is None:
                 receipt = self._apply_upload(intent, key)
             else:
-                stable_key = hashlib.sha256(json.dumps(self._candidate_key(intent)).encode()).hexdigest()
+                stable_key = hashlib.sha256(
+                    json.dumps(self._candidate_key(intent)).encode()
+                ).hexdigest()
                 self.receipt_root.mkdir(parents=True, exist_ok=True)
-                with (self.receipt_root / f"{stable_key}.lock").open("a") as lock, file_locks.locked(lock):
+                with (
+                    (self.receipt_root / f"{stable_key}.lock").open("a") as lock,
+                    file_locks.locked(lock),
+                ):
                     receipt = self._apply_upload(intent, stable_key)
         elif intent.operation == "update_metadata":
             receipt = self._apply_update_metadata(intent, key)
@@ -274,7 +289,9 @@ class PublicationGateway:
                 raise PublicationGatewayError("set_thumbnail thumbnail_path is not a file")
             actual_hash = hashlib.sha256(thumbnail_path.read_bytes()).hexdigest()
             if actual_hash != intent.thumbnail_sha256:
-                raise PublicationGatewayError("thumbnail file changed after the approved intent was built")
+                raise PublicationGatewayError(
+                    "thumbnail file changed after the approved intent was built"
+                )
             receipt = self._apply_set_thumbnail(intent, key)
         elif intent.operation == "schedule_publish":
             receipt = self._apply_schedule_publish(intent, key)
@@ -333,17 +350,23 @@ class PublicationGateway:
             data["target_kind"] = receipt.target_kind
         temp_path: Path | None = None
         try:
-            with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+            with tempfile.NamedTemporaryFile(
+                "w", encoding="utf-8", dir=path.parent, delete=False
+            ) as handle:
                 json.dump(data, handle, sort_keys=True)
                 handle.flush()
                 os.fsync(handle.fileno())
                 temp_path = Path(handle.name)
             temp_path.replace(path)
-            dir_fd = os.open(path.parent, os.O_DIRECTORY)
-            try:
-                os.fsync(dir_fd)
-            finally:
-                os.close(dir_fd)
+            # Windows cannot open/fdatasync a directory through os.open.
+            # File fsync and atomic replace above are required on every platform.
+            # Do not swallow failures of the POSIX directory durability step.
+            if os.name == "posix":
+                dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
         finally:
             if temp_path and temp_path.exists():
                 temp_path.unlink()
@@ -357,7 +380,7 @@ class PublicationGateway:
             return None
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            if data.get("idempotency_key") != key:
+            if not isinstance(data, dict) or data.get("idempotency_key") != key:
                 raise ValueError("attempt key mismatch")
             return data
         except (OSError, ValueError, TypeError) as exc:
@@ -368,7 +391,9 @@ class PublicationGateway:
         path.parent.mkdir(parents=True, exist_ok=True)
         temp: Path | None = None
         try:
-            with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+            with tempfile.NamedTemporaryFile(
+                "w", encoding="utf-8", dir=path.parent, delete=False
+            ) as handle:
                 json.dump(data, handle, sort_keys=True)
                 handle.flush()
                 os.fsync(handle.fileno())
@@ -408,19 +433,24 @@ class PublicationGateway:
                 ):
                     historical.append(record)
             if len(historical) > 1:
-                raise PublicationGatewayError("multiple historical uploads; reconcile remote IDs before retrying")
+                raise PublicationGatewayError(
+                    "multiple historical uploads; reconcile remote IDs before retrying"
+                )
             if historical:
                 attempt = historical[0]
         if attempt:
-            if (
-                attempt.get("channel_id") != intent.channel_id
-                or attempt.get("source_hashes") != list(intent.source_hashes)
-            ):
-                raise PublicationGatewayError("stored upload attempt does not match the approved intent")
+            if attempt.get("channel_id") != intent.channel_id or attempt.get(
+                "source_hashes"
+            ) != list(intent.source_hashes):
+                raise PublicationGatewayError(
+                    "stored upload attempt does not match the approved intent"
+                )
             if attempt.get("state") == "started" and not attempt.get("remote_video_id"):
                 reconcile = getattr(self.api, "find_private_upload", None)
                 marker = attempt.get("staging_tag")
-                recovered = reconcile(marker, intent.source_hashes[0]) if marker and reconcile else None
+                recovered = (
+                    reconcile(marker, intent.source_hashes[0]) if marker and reconcile else None
+                )
                 if not recovered:
                     raise PublicationGatewayError(
                         "upload attempt outcome is ambiguous and has no remote ID; reconcile before retrying"
@@ -442,30 +472,36 @@ class PublicationGateway:
                 marker = "stage-" + uuid4().hex
                 if hasattr(self.api, "find_private_upload"):
                     upload_metadata["staging_tag"] = marker
-                self._persist_attempt(key, {
-                    "staging_tag": marker,
-                    "idempotency_key": key,
-                    "order_id": intent.order_id,
-                    "channel_id": intent.channel_id,
-                    "source_hashes": list(intent.source_hashes),
-                    "state": "started",
-                    "started_at_utc": datetime.now(UTC).isoformat(),
-                })
+                self._persist_attempt(
+                    key,
+                    {
+                        "staging_tag": marker,
+                        "idempotency_key": key,
+                        "order_id": intent.order_id,
+                        "channel_id": intent.channel_id,
+                        "source_hashes": list(intent.source_hashes),
+                        "state": "started",
+                        "started_at_utc": datetime.now(UTC).isoformat(),
+                    },
+                )
             video_id = self.api.insert_private_video(
                 metadata=upload_metadata, source_sha256=intent.source_hashes[0]
             )
             self._video_id_by_candidate[self._candidate_key(intent)] = video_id
             if self.order_ledger is not None:
-                self._persist_attempt(key, {
-                    "idempotency_key": key,
-                    "order_id": intent.order_id,
-                    "channel_id": intent.channel_id,
-                    "source_hashes": list(intent.source_hashes),
-                    "state": "uploaded",
-                    "remote_video_id": video_id,
-                    "started_at_utc": (attempt or {}).get("started_at_utc"),
-                    "uploaded_at_utc": datetime.now(UTC).isoformat(),
-                })
+                self._persist_attempt(
+                    key,
+                    {
+                        "idempotency_key": key,
+                        "order_id": intent.order_id,
+                        "channel_id": intent.channel_id,
+                        "source_hashes": list(intent.source_hashes),
+                        "state": "uploaded",
+                        "remote_video_id": video_id,
+                        "started_at_utc": (attempt or {}).get("started_at_utc"),
+                        "uploaded_at_utc": datetime.now(UTC).isoformat(),
+                    },
+                )
 
         status = self._wait_for_processing(video_id)
         if status == "failed":
@@ -559,7 +595,7 @@ class PublicationGateway:
         return verdict
 
     def _rollback_channel_branding(
-        self, channel_id: str, snapshot: dict, raw_keywords: str, cause: Exception | None = None
+        self, channel_id: str, snapshot: dict, raw_keywords: str, cause: BaseException | None = None
     ) -> None:
         """Restore the raw pre-write values (no keyword formatting, no limit checks)."""
         message = f"channel rollback could not be verified for {channel_id}"
@@ -580,7 +616,9 @@ class PublicationGateway:
                 else f"{message}: {cause}"
             ) from cause
 
-    def _apply_update_channel_branding(self, intent: PublicationIntent, key: str) -> PublicationReceipt:
+    def _apply_update_channel_branding(
+        self, intent: PublicationIntent, key: str
+    ) -> PublicationReceipt:
         """Write keywords, description and default language of the channel.
 
         The adapter reads the whole brandingSettings and swaps only these three
@@ -601,7 +639,9 @@ class PublicationGateway:
         except ValueError as exc:
             raise PublicationGatewayError(f"palavras-chave do canal inválidas: {exc}") from exc
         if len(expected["description"]) > DESCRIPTION_LIMIT:
-            raise PublicationGatewayError(f"a descrição do canal passa de {DESCRIPTION_LIMIT} caracteres")
+            raise PublicationGatewayError(
+                f"a descrição do canal passa de {DESCRIPTION_LIMIT} caracteres"
+            )
         before = self.api.get_channel_branding()
         if before.get("channel_id") != channel_id:
             raise PublicationGatewayError("o canal lido não é o canal autorizado")
@@ -629,7 +669,9 @@ class PublicationGateway:
             remote_video_id=channel_id,
             applied_at_utc=datetime.now(UTC),
             sent_hashes=intent.source_hashes,
-            processing_status="succeeded" if matches else ("pending" if verdict == "unchanged" else "failed"),
+            processing_status="succeeded"
+            if matches
+            else ("pending" if verdict == "unchanged" else "failed"),
             readback_matches=matches,
             target_kind="channel",
         )
@@ -644,9 +686,11 @@ class PublicationGateway:
         if (
             before.get("thumbnail_sha256") == intent.thumbnail_sha256
             and _thumbnail_urls_match(prior_set_urls, current_urls)
-            and (not self.require_thumbnail_content or _verify_thumbnail_content(
-                self.api, video_id, intent.thumbnail_path or "", attempts=1
-            )
+            and (
+                not self.require_thumbnail_content
+                or _verify_thumbnail_content(
+                    self.api, video_id, intent.thumbnail_path or "", attempts=1
+                )
             )
         ):
             return PublicationReceipt(
@@ -731,7 +775,9 @@ class PublicationGateway:
 
     def _apply_schedule_publish(self, intent: PublicationIntent, key: str) -> PublicationReceipt:
         if not intent.scheduled_publish_at_utc:
-            raise PublicationGatewayError("schedule_publish intent requires scheduled_publish_at_utc")
+            raise PublicationGatewayError(
+                "schedule_publish intent requires scheduled_publish_at_utc"
+            )
         video_id = self._resolve_video_id(intent)
 
         before = self.api.get_video(video_id)
@@ -742,12 +788,9 @@ class PublicationGateway:
         prior_schedule = before.get("scheduled_publish_at_utc")
         if prior_schedule:
             try:
-                already_matches = (
-                    datetime.fromisoformat(prior_schedule.replace("Z", "+00:00"))
-                    == datetime.fromisoformat(
-                        intent.scheduled_publish_at_utc.replace("Z", "+00:00")
-                    )
-                )
+                already_matches = datetime.fromisoformat(
+                    prior_schedule.replace("Z", "+00:00")
+                ) == datetime.fromisoformat(intent.scheduled_publish_at_utc.replace("Z", "+00:00"))
             except (AttributeError, TypeError, ValueError):
                 already_matches = False
             if already_matches:
@@ -773,7 +816,7 @@ class PublicationGateway:
         after = self.api.get_video(video_id)
         actual = after.get("scheduled_publish_at_utc")
         try:
-            readback_matches = (
+            readback_matches = isinstance(actual, str) and (
                 datetime.fromisoformat(actual.replace("Z", "+00:00"))
                 == datetime.fromisoformat(intent.scheduled_publish_at_utc.replace("Z", "+00:00"))
             )

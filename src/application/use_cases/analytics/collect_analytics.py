@@ -147,15 +147,22 @@ class CollectMetricsUseCase:
         for snapshot in all_snapshots:
             collected_at = snapshot["collected_at"]
             entity = entity_by_id.get(snapshot["video_id"])
-            explicit_format = getattr(entity, "content_format", None) or getattr(entity, "format", None)
+            explicit_format = getattr(entity, "content_format", None) or getattr(
+                entity, "format", None
+            )
             format_ledger = {
                 "live": "live_performance",
                 "short": "shorts_performance",
                 "shorts": "shorts_performance",
             }.get(str(explicit_format).lower())
             for metric in (
-                "views", "impressions", "ctr", "avg_view_duration_s",
-                "avg_view_pct", "watch_time_min", "subs_gained",
+                "views",
+                "impressions",
+                "ctr",
+                "avg_view_duration_s",
+                "avg_view_pct",
+                "watch_time_min",
+                "subs_gained",
             ):
                 evidence_id = hashlib.sha256(
                     f"youtube-analytics:{snapshot['video_id']}:{snapshot['period_start']}:{snapshot['period_end']}:{metric}".encode()
@@ -166,15 +173,22 @@ class CollectMetricsUseCase:
                     "period_end": snapshot["period_end"].isoformat(),
                     "format": str(explicit_format).lower() if explicit_format else None,
                 }
-                evidence = dict(
-                    value=snapshot.get(metric), source="youtube_analytics",
-                    evidence_id=evidence_id, observed_at=collected_at,
-                    dimensions=dimensions, base_dir=learning_dir,
+                evidence = {
+                    "value": snapshot.get(metric),
+                    "source": "youtube_analytics",
+                    "evidence_id": evidence_id,
+                    "observed_at": collected_at,
+                    "dimensions": dimensions,
+                    "base_dir": learning_dir,
+                }
+                record_observation(
+                    "video_performance", f"{snapshot['video_id']}:{metric}", **evidence
                 )
-                record_observation("video_performance", f"{snapshot['video_id']}:{metric}", **evidence)
                 record_observation("channel_performance", f"{channel_id}:{metric}", **evidence)
                 if format_ledger:
-                    record_observation(format_ledger, f"{snapshot['video_id']}:{metric}", **evidence)
+                    record_observation(
+                        format_ledger, f"{snapshot['video_id']}:{metric}", **evidence
+                    )
 
         # Write snapshots to JSONL files
         for snapshot in all_snapshots:

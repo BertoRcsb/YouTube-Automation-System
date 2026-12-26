@@ -117,9 +117,11 @@ def _brief_render_options(brief) -> dict:
     elif "bottom" in placement:
         options["position"] = "bottom"
     try:
-        max_words = int(text_style.get("max_words"))
-        if max_words > 0:
-            options["max_words"] = max_words
+        raw_max_words = text_style.get("max_words")
+        if raw_max_words is not None:
+            max_words = int(raw_max_words)
+            if max_words > 0:
+                options["max_words"] = max_words
     except (TypeError, ValueError):
         pass
     return options
@@ -182,13 +184,17 @@ def generate_three(
         ("B", "text_bottom", text),
         ("C", "zoom_text_top", text),
     ]
-    for (concept_id, style, overlay), (_score, ts, frame_path) in zip(concepts, picked[:3], strict=True):
+    for (concept_id, style, overlay), (_score, ts, frame_path) in zip(
+        concepts, picked[:3], strict=True
+    ):
         img = Image.open(frame_path).convert("RGB")
         img = ImageOps.autocontrast(img, cutoff=1)
         img = ImageEnhance.Color(img).enhance(1.25)
         if style == "zoom_text_top":
             w, h = img.size
-            img = img.crop((int(w * 0.08), int(h * 0.08), int(w * 0.92), int(h * 0.92))).resize((1280, 720))
+            img = img.crop((int(w * 0.08), int(h * 0.08), int(w * 0.92), int(h * 0.92))).resize(
+                (1280, 720)
+            )
         if overlay:
             position = render_options.get(
                 "position", "top" if style == "zoom_text_top" else "bottom"

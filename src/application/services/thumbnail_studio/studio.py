@@ -2,29 +2,36 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Literal
 
 import structlog
 from PIL import Image
 
-from src.application.services.thumbnail_pipeline import ThumbnailQualityGate, ThumbnailTitlePairService
+from src.application.services.thumbnail_pipeline import (
+    ThumbnailQualityGate,
+    ThumbnailTitlePairService,
+)
 from src.application.services.thumbnail_studio.brief_builder import BriefBuilder
 from src.application.services.thumbnail_studio.compositor import Compositor
 from src.application.services.thumbnail_studio.evaluation import Tournament
 from src.application.services.thumbnail_studio.fidelity import FidelityGuard
 from src.application.services.thumbnail_studio.hero_sources import (
     FrameHeroSource,
-    GenerationBudget,
     GeneratedHeroSource,
+    GenerationBudget,
     VidIQHeroSource,
 )
-from src.application.services.thumbnail_studio.models import StudioCandidate, StudioRequest, StudioResult
+from src.application.services.thumbnail_studio.models import (
+    StudioCandidate,
+    StudioRequest,
+    StudioResult,
+)
 from src.application.services.thumbnail_studio.prompt_writer import PromptWriter
 from src.application.services.thumbnail_studio.receipt import build_receipt, write_receipt
 from src.infrastructure.imaging.io import save_jpeg_under_2mb
 from src.infrastructure.imaging.metrics import mobile_legibility
-from PIL import Image as _PILImage
 
 logger = structlog.get_logger(__name__)
 
@@ -66,15 +73,23 @@ class ThumbnailStudio:
 
     @classmethod
     def from_env(
-        cls, secret_provider: Any, youtube_client: Any | None = None, env: Mapping[str, str] | None = None
-    ) -> "ThumbnailStudio":
+        cls,
+        secret_provider: Any,
+        youtube_client: Any | None = None,
+        env: Mapping[str, str] | None = None,
+    ) -> ThumbnailStudio:
         from src.infrastructure.ai.registry import ProviderRegistry
 
         registry = ProviderRegistry(secret_provider, env)
         # vidiq_tools is built lazily inside run() on first need (requires an
         # async MCP connect(), which from_env() as a sync classmethod cannot
         # perform); any auth/config failure there degrades to no-vidiq.
-        return cls(registry=registry, vidiq_tools=None, secret_provider=secret_provider, youtube_client=youtube_client)
+        return cls(
+            registry=registry,
+            vidiq_tools=None,
+            secret_provider=secret_provider,
+            youtube_client=youtube_client,
+        )
 
     async def _maybe_build_vidiq_tools(self, request: StudioRequest) -> Any | None:
         if self.vidiq_tools is not None or self._vidiq_attempted:
@@ -150,7 +165,8 @@ class ThumbnailStudio:
         generated_source = GeneratedHeroSource(image_providers, prompt_writer)
         vidiq_source = VidIQHeroSource(vidiq_tools)
         budget = GenerationBudget(
-            max_images=request.options.max_generated_images, max_cost_usd=request.options.max_cost_usd
+            max_images=request.options.max_generated_images,
+            max_cost_usd=request.options.max_cost_usd,
         )
         fidelity_guard = FidelityGuard(judge, min_score=request.options.fidelity_min)
 
@@ -182,7 +198,9 @@ class ThumbnailStudio:
                         provider_errors.append(f"vidiq[{spec.concept_id}]: {exc}")
 
             if not heroes:
-                raise RuntimeError(f"THUMBNAIL_STUDIO_NO_HERO: concept {spec.concept_id} produced no hero image")
+                raise RuntimeError(
+                    f"THUMBNAIL_STUDIO_NO_HERO: concept {spec.concept_id} produced no hero image"
+                )
 
             # Fidelity: keep the frame-sourced hero always; filter AI ones.
             surviving = []
@@ -208,16 +226,30 @@ class ThumbnailStudio:
             for hero in surviving:
                 try:
                     image, meta = compositor.render(hero, spec)
-                    rendered.append((spec, image, {**meta, "hero_source": hero.source, "source_timestamp": hero.source_timestamp}))
+                    rendered.append(
+                        (
+                            spec,
+                            image,
+                            {
+                                **meta,
+                                "hero_source": hero.source,
+                                "source_timestamp": hero.source_timestamp,
+                            },
+                        )
+                    )
                 except Exception as exc:
                     provider_errors.append(f"compositor[{spec.concept_id}]: {exc}")
 
         if not rendered:
             raise RuntimeError("THUMBNAIL_STUDIO_NO_HERO: nothing could be rendered")
 
-        vidiq_scores_remaining = request.options.vidiq_scores_per_run if vidiq_tools is not None else 0
+        vidiq_scores_remaining = (
+            request.options.vidiq_scores_per_run if vidiq_tools is not None else 0
+        )
         tournament = Tournament(judge, vidiq_tools)
-        ranking = await tournament.rank(rendered, request.title, references, vidiq_budget_remaining=vidiq_scores_remaining)
+        ranking = await tournament.rank(
+            rendered, request.title, references, vidiq_budget_remaining=vidiq_scores_remaining
+        )
 
         # Optional refine round for the overall winner.
         winner = ranking["overall_winner"]
@@ -230,7 +262,9 @@ class ThumbnailStudio:
         ):
             winner = await self._maybe_refine(winner, request, tournament, vidiq_tools)
 
-        generation_mode = "AI_ASSISTED" if used_ai_hero else "CORE_FRAME_ONLY"
+        generation_mode: Literal["CORE_FRAME_ONLY", "AI_ASSISTED"] = (
+            "AI_ASSISTED" if used_ai_hero else "CORE_FRAME_ONLY"
+        )
 
         version_dir = _next_version_dir(request.output_dir)
         saved_paths: dict[str, Path] = {}
@@ -287,7 +321,11 @@ class ThumbnailStudio:
             selected_target.write_bytes(Path(selected_path).read_bytes())
             selected_path = str(selected_target)
 
-        winner_concept_dict = {"concept_id": selected_concept, "intent": "", "score": overall_winner.studio_score if overall_winner else 0}
+        winner_concept_dict = {
+            "concept_id": selected_concept,
+            "intent": "",
+            "score": overall_winner.studio_score if overall_winner else 0,
+        }
         title_pair = ThumbnailTitlePairService().score(
             title=request.title,
             thumbnail_text=overall_winner.text_overlay if overall_winner else "",
@@ -295,13 +333,17 @@ class ThumbnailStudio:
         )
         winner_variant = ranking["overall_winner"] or {}
         mobile_mask = Image.new("L", (1280, 720), 0)
-        mobile_box = winner_variant.get("render_meta", {}).get("text_box") if winner_variant else None
+        mobile_box = (
+            winner_variant.get("render_meta", {}).get("text_box") if winner_variant else None
+        )
         if mobile_box:
             from PIL import ImageDraw
 
             ImageDraw.Draw(mobile_mask).rectangle(mobile_box, fill=255)
         try:
-            legibility = mobile_legibility(winner_variant["image"], mobile_mask) if winner_variant else {}
+            legibility = (
+                mobile_legibility(winner_variant["image"], mobile_mask) if winner_variant else {}
+            )
         except Exception:
             legibility = {}
         mobile_check = bool(legibility.get("legible", True))
@@ -327,7 +369,9 @@ class ThumbnailStudio:
         }
 
         judge_score = winner_variant.get("judge_score") if winner_variant else None
-        pair_composite = sum(v for v in title_pair.values() if isinstance(v, (int, float))) / max(len(title_pair), 1)
+        pair_composite = sum(v for v in title_pair.values() if isinstance(v, (int, float))) / max(
+            len(title_pair), 1
+        )
         if judge_score is not None:
             title_match_10 = judge_score / 10.0
             pair_score = 0.5 * title_match_10 * 10 + 0.5 * pair_composite * 100
@@ -346,7 +390,9 @@ class ThumbnailStudio:
         receipt.fidelity_check = fidelity_check
         receipt.mobile_check = mobile_check
         if vidiq_tools is not None:
-            receipt.vidiq_status = "USED" if vidiq_used_this_run or vidiq_scores_remaining > 0 else "AVAILABLE_UNUSED"
+            receipt.vidiq_status = (
+                "USED" if vidiq_used_this_run or vidiq_scores_remaining > 0 else "AVAILABLE_UNUSED"
+            )
         elif ai_allowed:
             receipt.vidiq_status = "UNAVAILABLE"
 
@@ -357,7 +403,11 @@ class ThumbnailStudio:
         report = {
             "candidates": [c.to_state_dict() for c in candidates],
             "provider_errors": provider_errors,
-            "costs": {"usd": usd_spent, "vidiq_credits": vidiq_credits_spent, "images_generated": images_generated},
+            "costs": {
+                "usd": usd_spent,
+                "vidiq_credits": vidiq_credits_spent,
+                "images_generated": images_generated,
+            },
             "generation_mode": generation_mode,
             "evaluation_payload": evaluation_payload,
             "pair_audit": pair_audit,
@@ -373,7 +423,11 @@ class ThumbnailStudio:
             receipt_path=str(receipt_path),
             report_path=str(report_path),
             generation_mode=generation_mode,
-            costs={"usd": usd_spent, "vidiq_credits": vidiq_credits_spent, "images_generated": images_generated},
+            costs={
+                "usd": usd_spent,
+                "vidiq_credits": vidiq_credits_spent,
+                "images_generated": images_generated,
+            },
         )
 
     async def _maybe_refine(
@@ -406,13 +460,26 @@ class ThumbnailStudio:
             # Re-render text overlay onto the refined hero for a fair comparison.
             from src.application.services.thumbnail_studio.hero_sources import HeroImage
 
-            hero = HeroImage(image=refined_image, source="vidiq_refine", source_timestamp=None, cost_usd=0.0, vidiq_credits=0.0)
+            hero = HeroImage(
+                image=refined_image,
+                source="vidiq_refine",
+                source_timestamp=None,
+                cost_usd=0.0,
+                vidiq_credits=0.0,
+            )
             rendered_image, meta = compositor.render(hero, winner["spec"])
             refined_rank = await tournament.rank(
-                [(winner["spec"], rendered_image, meta)], request.title, [], vidiq_budget_remaining=1
+                [(winner["spec"], rendered_image, meta)],
+                request.title,
+                [],
+                vidiq_budget_remaining=1,
             )
             refined_variant = refined_rank["overall_winner"]
-            if refined_variant and refined_variant["total_score"] >= winner["total_score"]:
+            if (
+                isinstance(refined_variant, dict)
+                and refined_variant
+                and refined_variant["total_score"] >= winner["total_score"]
+            ):
                 return refined_variant
             return winner
         except Exception as exc:

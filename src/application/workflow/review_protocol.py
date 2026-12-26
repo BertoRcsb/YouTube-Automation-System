@@ -34,13 +34,17 @@ class DeterministicReviewer:
     def review(self, task_id: str, artifact: Any, evidence: Any) -> ValidationResult:
         if artifact is None:
             return ValidationResult(
-                decision="REJECT", reasons=("ARTIFACT_MISSING",),
-                revision_instructions=("produce a valid artifact",), validator=self.validator_name,
+                decision="REJECT",
+                reasons=("ARTIFACT_MISSING",),
+                revision_instructions=("produce a valid artifact",),
+                validator=self.validator_name,
             )
         if evidence is None:
             return ValidationResult(
-                decision="REVISE", reasons=("EVIDENCE_MISSING",),
-                revision_instructions=("attach traceable evidence",), validator=self.validator_name,
+                decision="REVISE",
+                reasons=("EVIDENCE_MISSING",),
+                revision_instructions=("attach traceable evidence",),
+                validator=self.validator_name,
             )
         return ValidationResult(decision="PASS", validator=self.validator_name)
 
@@ -58,6 +62,9 @@ def build_attempt(
     encoded = json.dumps(artifact, default=str, sort_keys=True, separators=(",", ":")).encode()
     plan = retry_plan or RetryPlan()
     return TaskAttempt(
-        task_id=task_id, attempt=attempt, kind=plan.kind_for(attempt),
-        output_hash=hashlib.sha256(encoded).hexdigest(), validation=result,
+        task_id=task_id,
+        attempt=attempt,
+        kind=plan.kind_for(attempt),
+        output_hash=hashlib.sha256(encoded).hexdigest(),
+        validation=result,
     )

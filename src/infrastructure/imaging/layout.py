@@ -21,7 +21,7 @@ class Box:
     def area(self) -> int:
         return max(0, self.right - self.left) * max(0, self.bottom - self.top)
 
-    def overlaps(self, other: "Box") -> bool:
+    def overlaps(self, other: Box) -> bool:
         left = max(self.left, other.left)
         top = max(self.top, other.top)
         right = min(self.right, other.right)

@@ -3,10 +3,10 @@
 Implements T03 requirement: "Ligar toda afirmação de metadata à evidência e timestamp"
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal, Sequence
-
+from typing import Literal
 
 EvidenceKind = Literal["video_frame", "transcript", "analytics", "external_research"]
 
@@ -23,6 +23,7 @@ class EvidenceRef:
     Raises:
         ValueError: If ref_id is empty or observed_at is not timezone-aware
     """
+
     kind: EvidenceKind
     ref_id: str
     observed_at: datetime
@@ -31,9 +32,7 @@ class EvidenceRef:
         if not self.ref_id:
             raise ValueError("EvidenceRef.ref_id must not be empty")
         if self.observed_at.tzinfo is None:
-            raise ValueError(
-                "EvidenceRef.observed_at must be timezone-aware; got naive datetime"
-            )
+            raise ValueError("EvidenceRef.observed_at must be timezone-aware; got naive datetime")
 
 
 @dataclass(frozen=True)
@@ -48,6 +47,7 @@ class MetadataClaim:
     Raises:
         ValueError: If claim_text is empty
     """
+
     field_name: str
     claim_text: str
     evidence_refs: tuple["EvidenceRef", ...]
@@ -59,6 +59,7 @@ class MetadataClaim:
 
 class UnsupportedClaimError(ValueError):
     """Raised when a metadata claim lacks required evidence."""
+
     pass
 
 

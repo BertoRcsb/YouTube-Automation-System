@@ -52,16 +52,8 @@ class TestYouTubeSearchProvider:
         mock_client = MagicMock()
         execute = mock_client.service.search.return_value.list.return_value.execute
         execute.side_effect = [
-            {
-                "items": [
-                    {"id": {"videoId": "br1"}, "snippet": {"title": "Título BR"}}
-                ]
-            },
-            {
-                "items": [
-                    {"id": {"videoId": "us1"}, "snippet": {"title": "US title"}}
-                ]
-            },
+            {"items": [{"id": {"videoId": "br1"}, "snippet": {"title": "Título BR"}}]},
+            {"items": [{"id": {"videoId": "us1"}, "snippet": {"title": "US title"}}]},
         ]
 
         record = await YouTubeSearchProvider(mock_client, query="Arma Reforger").collect(
@@ -107,8 +99,8 @@ class TestYouTubeSearchProvider:
     async def test_collect_returns_error_record_on_exception(self):
         """Should return ERROR EvidenceRecord when API call raises exception."""
         mock_client = MagicMock()
-        mock_client.service.search.return_value.list.return_value.execute.side_effect = (
-            Exception("API Error")
+        mock_client.service.search.return_value.list.return_value.execute.side_effect = Exception(
+            "API Error"
         )
 
         provider = YouTubeSearchProvider(mock_client)

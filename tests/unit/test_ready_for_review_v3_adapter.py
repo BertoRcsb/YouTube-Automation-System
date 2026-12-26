@@ -6,6 +6,7 @@ without modifying the producer (v3 graph) or consumer (v2 upload script).
 """
 
 import json
+
 import pytest
 
 from src.application.services.ready_for_review_schema import normalize_v3_to_v2

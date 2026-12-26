@@ -427,9 +427,7 @@ class TestPublishVideoWithVerification:
         mock_verifier.execute.return_value = {
             "video_id": "youtube_vid_123",
             "status": "VERIFICATION_BLOCKED_MISMATCH",
-            "metadata_mismatches": [
-                {"field": "title", "expected": "Expected", "actual": "Actual"}
-            ],
+            "metadata_mismatches": [{"field": "title", "expected": "Expected", "actual": "Actual"}],
             "thumbnail_mismatch": None,
             "processing_status": {"is_complete": True, "status": "succeeded"},
             "privacy_verified": False,

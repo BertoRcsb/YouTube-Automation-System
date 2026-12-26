@@ -3,6 +3,7 @@ Analytics feedback module for tracking post-publication metrics across fixed tim
 
 Collects metrics in 24h, 7d, and 28d windows as per T04 master plan.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

@@ -133,7 +133,8 @@ def _references(research: dict, game: str) -> list[dict]:
             if own_channel and str(item.get("channel_id") or "") == own_channel:
                 continue
             seen.add(video_id)
-            metrics = item.get("metrics") if isinstance(item.get("metrics"), dict) else {}
+            raw_metrics = item.get("metrics")
+            metrics = raw_metrics if isinstance(raw_metrics, dict) else {}
             duration = _number(metrics.get("duration_seconds"))
             tags_raw = item.get("tags")
             tags = (
@@ -162,12 +163,13 @@ def _references(research: dict, game: str) -> list[dict]:
 
 def _vph(ref: dict, reference_time: datetime) -> float | None:
     published = _parse_dt(ref["published_at"])
-    if ref["views"] is None or published is None:
+    views = _number(ref.get("views"))
+    if views is None or published is None:
         return None
     hours = (reference_time - published).total_seconds() / 3600
     if hours < MIN_HOURS:  # few hours old: views/hour is noise, never an outlier
         return None
-    return ref["views"] / hours
+    return views / hours
 
 
 # ----- perfis e candidatos --------------------------------------------------
@@ -296,7 +298,10 @@ def _resultado(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raw = {"resultado": raw}
     try:
-        return json.loads(json.dumps(raw, ensure_ascii=False, default=str))
+        result = json.loads(json.dumps(raw, ensure_ascii=False, default=str))
+        if not isinstance(result, dict):
+            raise ValueError("resultado precisa ser um objeto")
+        return result
     except (TypeError, ValueError):
         return {"status": "ERRO", "motivo": "resultado_nao_serializavel"}
 

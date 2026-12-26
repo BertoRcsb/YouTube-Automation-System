@@ -19,11 +19,10 @@ import click
 from src.application.services.storage_cleanup import (
     CleanupPolicy,
     StorageCleanup,
-    load_run_state,
-    verify_remote_publication,
-    reconcile_live_capture_publication,
-    resume_deferred_cleanups,
     expire_archive_entries,
+    load_run_state,
+    resume_deferred_cleanups,
+    verify_remote_publication,
 )
 
 
@@ -70,17 +69,34 @@ def _plan_for_run(cleanup: StorageCleanup, view: Any) -> tuple[bool, list[str], 
 @storage_group.command(name="cleanup")
 @click.option("--run-id", default=None)
 @click.option("--live-capture", default=None, help="Cleanup a live capture directory by its ID")
-@click.option("--all-published", is_flag=True, default=False, help="Cleanup all live capture directories with PUBLICATION.json")
+@click.option(
+    "--all-published",
+    is_flag=True,
+    default=False,
+    help="Cleanup all live capture directories with PUBLICATION.json",
+)
 @click.option("--all-completed", is_flag=True, default=False)
 @click.option("--sweep-abandoned", is_flag=True, default=False)
 @click.option("--older-than-days", default=None, type=int)
 @click.option("--tmp", is_flag=True, default=False)
-@click.option("--resume-deferred", is_flag=True, default=False, help="Resume cleanups deferred by grace period")
-@click.option("--expire-archive", is_flag=True, default=False, help="Expire archived files exceeding TTL")
+@click.option(
+    "--resume-deferred",
+    is_flag=True,
+    default=False,
+    help="Resume cleanups deferred by grace period",
+)
+@click.option(
+    "--expire-archive", is_flag=True, default=False, help="Expire archived files exceeding TTL"
+)
 @click.option("--dry-run", is_flag=True, default=None)
 @click.option("--archive", is_flag=True, default=False)
 @click.option("--force", is_flag=True, default=False)
-@click.option("--execute", is_flag=True, default=False, help="Execute deletion for live-capture targets (safety flag)")
+@click.option(
+    "--execute",
+    is_flag=True,
+    default=False,
+    help="Execute deletion for live-capture targets (safety flag)",
+)
 @click.option("--json", "as_json", is_flag=True, default=False)
 def storage_cleanup_cmd(
     run_id: str | None,
@@ -143,7 +159,9 @@ def storage_cleanup_cmd(
             click.echo(json.dumps(report.to_dict(), indent=2))
         else:
             _print_items(report.items)
-            click.echo(f"freed_bytes={report.freed_bytes} dry_run={live_capture_dry_run} errors={report.errors}")
+            click.echo(
+                f"freed_bytes={report.freed_bytes} dry_run={live_capture_dry_run} errors={report.errors}"
+            )
 
     if all_published:
         did_something = True
@@ -195,7 +213,9 @@ def storage_cleanup_cmd(
             click.echo(json.dumps(report.to_dict(), indent=2))
         else:
             _print_items(report.items)
-            click.echo(f"freed_bytes={report.freed_bytes} dry_run={dry_run_effective} errors={report.errors}")
+            click.echo(
+                f"freed_bytes={report.freed_bytes} dry_run={dry_run_effective} errors={report.errors}"
+            )
         if not eligible and not items:
             raise SystemExit(1)
 

@@ -32,8 +32,9 @@ def test_composition_root_selects_windows_dpapi(monkeypatch):
 
 @pytest.mark.unit
 def test_constructor_fails_closed_without_powershell():
-    with patch("shutil.which", return_value=None), pytest.raises(
-        WindowsDpapiBackendError, match="no secure fallback"
+    with (
+        patch("shutil.which", return_value=None),
+        pytest.raises(WindowsDpapiBackendError, match="no secure fallback"),
     ):
         WindowsDpapiSecretProvider()
 
@@ -98,9 +99,10 @@ async def test_backend_failure_does_not_include_stderr_or_secret():
     completed = CompletedProcess(
         args=[], returncode=2, stdout="", stderr=f"backend accidentally said {secret}"
     )
-    with patch("subprocess.run", return_value=completed), pytest.raises(
-        WindowsDpapiBackendError
-    ) as excinfo:
+    with (
+        patch("subprocess.run", return_value=completed),
+        pytest.raises(WindowsDpapiBackendError) as excinfo,
+    ):
         provider = WindowsDpapiSecretProvider(executable="powershell.exe")
         await provider.set("YT_REFRESH_TOKEN", secret)
 

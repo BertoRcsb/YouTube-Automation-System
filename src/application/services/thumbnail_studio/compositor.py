@@ -9,7 +9,7 @@ from src.infrastructure.imaging import branding, markers
 from src.infrastructure.imaging.background import cover_resize
 from src.infrastructure.imaging.fonts import FontRegistry
 from src.infrastructure.imaging.grading import GRADE_PRESETS, enhance_pipeline, split_tone
-from src.infrastructure.imaging.layout import Box, assert_rules, place_text
+from src.infrastructure.imaging.layout import Box, assert_rules
 from src.infrastructure.imaging.subject import estimate_subject_box
 from src.infrastructure.imaging.typography import GOLD, WHITE, WordSpec, fit_size, layered_title
 
@@ -25,13 +25,13 @@ class Compositor:
     def __init__(
         self,
         font_registry: FontRegistry | None = None,
-        background_remover: "BackgroundRemover | None" = None,
+        background_remover: BackgroundRemover | None = None,
     ):
         self.font_registry = font_registry or FontRegistry()
         self.background_remover = background_remover
 
     def render(
-        self, hero: "HeroImage", spec: "CandidateSpec", *, size: tuple[int, int] = (1280, 720)
+        self, hero: HeroImage, spec: CandidateSpec, *, size: tuple[int, int] = (1280, 720)
     ) -> tuple[Image.Image, dict]:
         canvas = hero.image.convert("RGB")
         if canvas.size != size:
@@ -43,7 +43,14 @@ class Compositor:
                 canvas = enhance_pipeline(canvas)
                 grade = GRADE_PRESETS.get(spec.hero.grading, GRADE_PRESETS["teal_orange"])
                 arr = np.asarray(canvas).astype("float32")
-                arr = split_tone(arr / 255.0, shadows_rgb=grade.shadows_rgb, highlights_rgb=grade.highlights_rgb) * 255.0
+                arr = (
+                    split_tone(
+                        arr / 255.0,
+                        shadows_rgb=grade.shadows_rgb,
+                        highlights_rgb=grade.highlights_rgb,
+                    )
+                    * 255.0
+                )
                 canvas = Image.fromarray(arr.clip(0, 255).astype("uint8")).convert("RGB")
             except Exception as exc:
                 logger.warning("thumbnail_studio_compositor_grade_failed", error=str(exc)[:200])
@@ -105,13 +112,15 @@ class Compositor:
         badge_box = None
         if spec.badge:
             try:
-                badge_img = branding.load_badge(spec.badge)
+                branding.load_badge(spec.badge)
                 avoid = [
                     (text_box.left, text_box.top, text_box.right, text_box.bottom),
                     (subject_box.left, subject_box.top, subject_box.right, subject_box.bottom),
                 ]
                 if header_rect is not None:
-                    avoid.append((header_rect.left, header_rect.top, header_rect.right, header_rect.bottom))
+                    avoid.append(
+                        (header_rect.left, header_rect.top, header_rect.right, header_rect.bottom)
+                    )
                 canvas = branding.paste_badge(canvas, spec.badge, avoid=avoid).convert("RGB")
             except Exception as exc:
                 logger.warning("thumbnail_studio_compositor_badge_failed", error=str(exc)[:200])
@@ -141,7 +150,12 @@ class Compositor:
 
         return canvas, {
             "text_box": (text_box.left, text_box.top, text_box.right, text_box.bottom),
-            "subject_box": (subject_box.left, subject_box.top, subject_box.right, subject_box.bottom),
+            "subject_box": (
+                subject_box.left,
+                subject_box.top,
+                subject_box.right,
+                subject_box.bottom,
+            ),
             "violations": violations,
             "overlay_text": overlay_text,
         }

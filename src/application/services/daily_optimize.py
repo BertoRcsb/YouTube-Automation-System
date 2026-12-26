@@ -60,7 +60,9 @@ def _best_moment(analysis: dict) -> dict:
             summary = ""
     rows = analysis.get("transcript_segments") or []
     speech = [
-        {"text": str(row.get("text", "")).strip()} for row in rows if str(row.get("text", "")).strip()
+        {"text": str(row.get("text", "")).strip()}
+        for row in rows
+        if str(row.get("text", "")).strip()
     ][:6]
     return {"factual_summary": summary, "transcript_evidence": speech}
 
@@ -109,10 +111,11 @@ def prepare_optimization(
     if not path.is_file():
         raise OptimizeError("O arquivo de mídia informado não existe.")
     digest = _sha256(path)
+    duration_seconds = float(details.get("duration_seconds") or 0)
     media = {
         "path": str(path),
         "sha256": digest,
-        "duration_seconds": float(details.get("duration_seconds") or 0),
+        "duration_seconds": duration_seconds,
     }
     context = {"game": game, "enable_whisper": True}
     analysis = analyze(media, workdir, context)
@@ -133,7 +136,7 @@ def prepare_optimization(
             workdir / "chapters.txt",
             source_sha256=digest,
             media_sha256=digest,
-            media_duration=media["duration_seconds"],
+            media_duration=duration_seconds,
             analysis=analysis,
             semantic_events=analysis.get("semantic_events") or [],
         )
@@ -169,7 +172,10 @@ def prepare_optimization(
             "before": {k: details.get(k) for k in ("title", "description", "tags")},
         },
     }
-    package_path = workdir / f"package-{hashlib.sha256(json.dumps(package, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]}.json"
+    package_path = (
+        workdir
+        / f"package-{hashlib.sha256(json.dumps(package, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]}.json"
+    )
     package_path.write_text(json.dumps(package, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"package_path": str(package_path), "package": package}
 
@@ -335,7 +341,11 @@ def prepare_own_text(
     tags = text.get("tags")
     if not title or not description:
         raise OptimizeError("O texto próprio precisa de title e description.")
-    if not isinstance(tags, list) or not tags or not all(isinstance(tag, str) and tag.strip() for tag in tags):
+    if (
+        not isinstance(tags, list)
+        or not tags
+        or not all(isinstance(tag, str) and tag.strip() for tag in tags)
+    ):
         raise OptimizeError("O texto próprio precisa de tags: uma lista de textos.")
     tags = [tag.strip() for tag in tags]
     if len({tag.casefold() for tag in tags}) != len(tags):

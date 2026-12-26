@@ -9,11 +9,8 @@ Tests verify:
 5. Exponential backoff calculation
 """
 
-import json
 import os
 import subprocess
-import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -24,9 +21,9 @@ def run_bash_function(script_path, function_name, *args, tmp_dir=None, env=None)
     """Source bash script and run a function within it, capturing stdout."""
     cmd = f"""
         set -euo pipefail
-        export HOME={os.environ.get('HOME', '/tmp')}
+        export HOME={os.environ.get("HOME", "/tmp")}
         source {script_path}
-        {function_name} {' '.join(str(a) for a in args)}
+        {function_name} {" ".join(str(a) for a in args)}
     """
 
     cwd = tmp_dir or os.getcwd()
@@ -35,11 +32,7 @@ def run_bash_function(script_path, function_name, *args, tmp_dir=None, env=None)
         env_copy.update(env)
 
     result = subprocess.run(
-        ["bash", "-c", cmd],
-        capture_output=True,
-        text=True,
-        cwd=cwd,
-        env=env_copy
+        ["bash", "-c", cmd], capture_output=True, text=True, cwd=cwd, env=env_copy
     )
 
     return result.returncode, result.stdout, result.stderr
@@ -63,7 +56,9 @@ def test_orphaned_fragments_removed(tmp_path):
     assert orphan2.exists()
 
     # Setup supervisor script in tmp directory
-    supervisor_script = Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
+    supervisor_script = (
+        Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
+    )
     if not supervisor_script.exists():
         pytest.skip(f"Supervisor script not found at {supervisor_script}")
 
@@ -72,7 +67,7 @@ def test_orphaned_fragments_removed(tmp_path):
         str(supervisor_script),
         "cleanup_artifacts",
         tmp_dir=str(tmp_path),
-        env={"CAPTURE_ROOT": str(capture_root)}
+        env={"CAPTURE_ROOT": str(capture_root)},
     )
 
     # Verify cleanup succeeded and fragments removed
@@ -117,7 +112,9 @@ def test_old_failed_attempts_removed(tmp_path):
     assert recent_failed.exists()
     assert old_broken.exists()
 
-    supervisor_script = Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
+    supervisor_script = (
+        Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
+    )
     if not supervisor_script.exists():
         pytest.skip(f"Supervisor script not found at {supervisor_script}")
 
@@ -126,7 +123,7 @@ def test_old_failed_attempts_removed(tmp_path):
         str(supervisor_script),
         "cleanup_artifacts",
         tmp_dir=str(tmp_path),
-        env={"CAPTURE_ROOT": str(capture_root), "CLEANUP_FAILED_AFTER_DAYS": "2"}
+        env={"CAPTURE_ROOT": str(capture_root), "CLEANUP_FAILED_AFTER_DAYS": "2"},
     )
 
     # Verify old attempts removed, recent preserved
@@ -202,7 +199,9 @@ def test_protected_files_survive_cleanup(tmp_path):
     assert unprotected_orphan.exists()
     assert old_failed.exists()
 
-    supervisor_script = Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
+    supervisor_script = (
+        Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
+    )
     if not supervisor_script.exists():
         pytest.skip(f"Supervisor script not found at {supervisor_script}")
 
@@ -211,13 +210,15 @@ def test_protected_files_survive_cleanup(tmp_path):
         str(supervisor_script),
         "cleanup_artifacts",
         tmp_dir=str(tmp_path),
-        env={"CAPTURE_ROOT": str(capture_root), "CLEANUP_FAILED_AFTER_DAYS": "2"}
+        env={"CAPTURE_ROOT": str(capture_root), "CLEANUP_FAILED_AFTER_DAYS": "2"},
     )
 
     # CRITICAL ASSERTIONS: Protected files must survive
     assert code == 0, f"Cleanup failed: {stderr}"
     for protected_file in protected_files:
-        assert protected_file.exists(), f"CRITICAL: Protected file {protected_file.name} was removed!"
+        assert protected_file.exists(), (
+            f"CRITICAL: Protected file {protected_file.name} was removed!"
+        )
 
     # Verify unprotected files were indeed removed
     assert not unprotected_orphan.exists(), "Unprotected orphan should be removed"
@@ -244,7 +245,7 @@ def test_flock_prevents_concurrent_instances(tmp_path):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        cwd=str(tmp_path)
+        cwd=str(tmp_path),
     )
 
     # Give process 1 time to acquire lock
@@ -259,16 +260,13 @@ def test_flock_prevents_concurrent_instances(tmp_path):
 
     try:
         result2 = subprocess.run(
-            ["bash", "-c", script2],
-            capture_output=True,
-            text=True,
-            cwd=str(tmp_path),
-            timeout=2
+            ["bash", "-c", script2], capture_output=True, text=True, cwd=str(tmp_path), timeout=2
         )
 
         # Process 2 should be blocked
-        assert "BLOCKED" in result2.stdout, \
+        assert "BLOCKED" in result2.stdout, (
             f"Second instance should be blocked by lock. Got: {result2.stdout}"
+        )
     finally:
         # Clean up background process
         proc1.terminate()
@@ -282,39 +280,39 @@ def test_flock_prevents_concurrent_instances(tmp_path):
 def test_backoff_calculation(tmp_path):
     """Test that exponential backoff calculation is correct."""
 
-    supervisor_script = Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
+    supervisor_script = (
+        Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
+    )
     if not supervisor_script.exists():
         pytest.skip(f"Supervisor script not found at {supervisor_script}")
 
     # Test backoff progression
     expected_backoffs = {
-        1: 30,      # Initial: 30s
-        2: 60,      # 2x: 60s
-        3: 120,     # 4x: 120s
-        4: 240,     # 8x: 240s
-        5: 480,     # 16x: 480s
+        1: 30,  # Initial: 30s
+        2: 60,  # 2x: 60s
+        3: 120,  # 4x: 120s
+        4: 240,  # 8x: 240s
+        5: 480,  # 16x: 480s
         # 15min ceiling kicks in around attempt 30
     }
 
     for attempt, expected_backoff in expected_backoffs.items():
         code, stdout, stderr = run_bash_function(
-            str(supervisor_script),
-            "calculate_backoff",
-            attempt,
-            tmp_dir=str(tmp_path)
+            str(supervisor_script), "calculate_backoff", attempt, tmp_dir=str(tmp_path)
         )
 
         assert code == 0, f"Backoff calculation failed: {stderr}"
         actual_backoff = int(stdout.strip())
-        assert actual_backoff == expected_backoff, \
+        assert actual_backoff == expected_backoff, (
             f"Attempt {attempt}: expected {expected_backoff}s, got {actual_backoff}s"
+        )
 
     # Test backoff ceiling at 15 minutes (900s)
     code, stdout, stderr = run_bash_function(
         str(supervisor_script),
         "calculate_backoff",
         50,  # High attempt number
-        tmp_dir=str(tmp_path)
+        tmp_dir=str(tmp_path),
     )
 
     assert code == 0
@@ -325,7 +323,9 @@ def test_backoff_calculation(tmp_path):
 def test_is_protected_function(tmp_path):
     """Test the is_protected() function correctly identifies protected paths."""
 
-    supervisor_script = Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
+    supervisor_script = (
+        Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
+    )
     if not supervisor_script.exists():
         pytest.skip(f"Supervisor script not found at {supervisor_script}")
 
@@ -353,19 +353,15 @@ def test_is_protected_function(tmp_path):
 
     for path in protected_paths:
         code, _, stderr = run_bash_function(
-            str(supervisor_script),
-            "is_protected",
-            path,
-            tmp_dir=str(tmp_path)
+            str(supervisor_script), "is_protected", path, tmp_dir=str(tmp_path)
         )
-        assert code == 0, f"Path '{path}' should be protected but is_protected returned {code}: {stderr}"
+        assert code == 0, (
+            f"Path '{path}' should be protected but is_protected returned {code}: {stderr}"
+        )
 
     for path in unprotected_paths:
         code, _, stderr = run_bash_function(
-            str(supervisor_script),
-            "is_protected",
-            path,
-            tmp_dir=str(tmp_path)
+            str(supervisor_script), "is_protected", path, tmp_dir=str(tmp_path)
         )
         assert code == 1, f"Path '{path}' should NOT be protected but is_protected returned {code}"
 
@@ -373,16 +369,14 @@ def test_is_protected_function(tmp_path):
 def test_script_syntax():
     """Test that supervisor script has valid bash syntax."""
 
-    supervisor_script = Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
+    supervisor_script = (
+        Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
+    )
     if not supervisor_script.exists():
         pytest.skip(f"Supervisor script not found at {supervisor_script}")
 
     # Run bash syntax check
-    result = subprocess.run(
-        ["bash", "-n", str(supervisor_script)],
-        capture_output=True,
-        text=True
-    )
+    result = subprocess.run(["bash", "-n", str(supervisor_script)], capture_output=True, text=True)
 
     assert result.returncode == 0, f"Script has syntax errors: {result.stderr}"
 
@@ -395,11 +389,7 @@ def test_monitor_channel_live_script_syntax():
         pytest.skip(f"Monitor script not found at {monitor_script}")
 
     # Run bash syntax check
-    result = subprocess.run(
-        ["bash", "-n", str(monitor_script)],
-        capture_output=True,
-        text=True
-    )
+    result = subprocess.run(["bash", "-n", str(monitor_script)], capture_output=True, text=True)
 
     assert result.returncode == 0, f"Script has syntax errors: {result.stderr}"
 
@@ -439,7 +429,9 @@ def test_nested_failed_attempt_removed(tmp_path):
     keeper = video_dir / "source.info.json"
     keeper.write_text("{}")
 
-    supervisor_script = Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
+    supervisor_script = (
+        Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
+    )
     if not supervisor_script.exists():
         pytest.skip(f"Supervisor script not found at {supervisor_script}")
 

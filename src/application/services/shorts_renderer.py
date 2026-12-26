@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -61,8 +61,7 @@ class ShortsRenderer:
         source_short_edge = min(source_probe.width, source_probe.height)
         if source_short_edge < min_source_height:
             raise ShortsRenderError(
-                f"source short edge {source_short_edge}px is below required "
-                f"{min_source_height}px"
+                f"source short edge {source_short_edge}px is below required {min_source_height}px"
             )
         if layout_mode not in {"honest_graphic", "center_crop", "vertical_crop"}:
             raise ShortsRenderError(f"unsupported layout_mode: {layout_mode}")
@@ -101,10 +100,16 @@ class ShortsRenderer:
             gameplay_rect = {"x": 0, "y": 0, "width": output_width, "height": output_height}
 
         command = self._command(
-            source_path, output_path, start_seconds, duration,
-            layout_mode=layout_mode, subtitles_path=subtitle_file,
-            hook_text=hook_text, cta_text=cta_text,
-            output_width=output_width, output_height=output_height,
+            source_path,
+            output_path,
+            start_seconds,
+            duration,
+            layout_mode=layout_mode,
+            subtitles_path=subtitle_file,
+            hook_text=hook_text,
+            cta_text=cta_text,
+            output_width=output_width,
+            output_height=output_height,
             output_fps=output_fps,
         )
         manifest_path = output_path.with_suffix(output_path.suffix + ".manifest.json")
@@ -191,7 +196,10 @@ class ShortsRenderer:
         duration = sum(float(item["source_end"]) - float(item["source_start"]) for item in segments)
         if duration <= 0 or duration > 180:
             raise ShortsRenderError("composition duration must be within (0, 180] seconds")
-        if any(item.get("narrative_role") not in {"hook", "context", "escalation", "climax", "payoff"} for item in segments):
+        if any(
+            item.get("narrative_role") not in {"hook", "context", "escalation", "climax", "payoff"}
+            for item in segments
+        ):
             raise ShortsRenderError("every segment requires a valid narrative role")
         sources: list[Path] = []
         probes: list[VideoProbeResult] = []
@@ -213,55 +221,100 @@ class ShortsRenderer:
         output_path = Path(output).resolve()
         output_path.parent.mkdir(parents=True, exist_ok=True)
         command = self._composition_command(
-            sources, segments, output_path, output_width, output_height, output_fps,
-            overlays, audio_censorship,
+            sources,
+            segments,
+            output_path,
+            output_width,
+            output_height,
+            output_fps,
+            overlays,
+            audio_censorship,
         )
         manifest_path = output_path.with_suffix(output_path.suffix + ".manifest.json")
         manifest: dict[str, Any] = {
-            "schema_version": 3, "composition_id": composition.get("composition_id"),
+            "schema_version": 3,
+            "composition_id": composition.get("composition_id"),
             "composition_type": composition.get("composition_type"),
-            "segments": segments, "output_path": str(output_path),
+            "segments": segments,
+            "output_path": str(output_path),
             "duration_seconds": round(duration, 3),
-            "format": {"width": output_width, "height": output_height, "fps": output_fps, "aspect_ratio": "9:16", "upscaled": False},
-            "layout_mode": "honest_graphic", "retained_fov_percent": 100.0,
-            "overlays": list(overlays), "audio_censorship": list(audio_censorship),
-            "transition_policy": "hard_cuts", "native_audio": True,
-            "command": command, "dry_run": dry_run, "published": False,
-            "status": "DRY_RUN" if dry_run else "PLANNED", "probe": None,
+            "format": {
+                "width": output_width,
+                "height": output_height,
+                "fps": output_fps,
+                "aspect_ratio": "9:16",
+                "upscaled": False,
+            },
+            "layout_mode": "honest_graphic",
+            "retained_fov_percent": 100.0,
+            "overlays": list(overlays),
+            "audio_censorship": list(audio_censorship),
+            "transition_policy": "hard_cuts",
+            "native_audio": True,
+            "command": command,
+            "dry_run": dry_run,
+            "published": False,
+            "status": "DRY_RUN" if dry_run else "PLANNED",
+            "probe": None,
         }
-        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        manifest_path.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
         if not dry_run:
-            result = self.runner(command, capture_output=True, text=True, timeout=max(300, int(duration * 30)))
+            result = self.runner(
+                command, capture_output=True, text=True, timeout=max(300, int(duration * 30))
+            )
             if result.returncode != 0:
                 manifest["status"] = "FAILED"
                 manifest["error"] = result.stderr[-800:]
-                manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+                manifest_path.write_text(
+                    json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
                 raise ShortsRenderError(f"FFmpeg failed: {result.stderr[-800:]}")
             verified = self.probe(str(output_path))
-            if (verified.width, verified.height) != (output_width, output_height) or not verified.has_audio:
+            if (verified.width, verified.height) != (
+                output_width,
+                output_height,
+            ) or not verified.has_audio:
                 raise ShortsRenderError("rendered composition failed dimensions/audio verification")
             manifest["probe"] = asdict(verified)
             manifest["render_sha256"] = self._sha256(output_path)
             manifest["status"] = "VERIFIED_LOCAL"
-            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-        return ShortsRenderResult(str(output_path), str(manifest_path), dry_run, tuple(command), manifest["probe"])
+            manifest_path.write_text(
+                json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        return ShortsRenderResult(
+            str(output_path), str(manifest_path), dry_run, tuple(command), manifest["probe"]
+        )
 
     @classmethod
     def _composition_command(
-        cls, sources: Sequence[Path], segments: Sequence[Mapping[str, Any]], output: Path,
-        width: int, height: int, fps: float, overlays: Sequence[Mapping[str, Any]],
+        cls,
+        sources: Sequence[Path],
+        segments: Sequence[Mapping[str, Any]],
+        output: Path,
+        width: int,
+        height: int,
+        fps: float,
+        overlays: Sequence[Mapping[str, Any]],
         censorship: Sequence[Mapping[str, Any]],
     ) -> list[str]:
         command = ["ffmpeg", "-y"]
         for source, item in zip(sources, segments, strict=True):
             segment_duration = float(item["source_end"]) - float(item["source_start"])
-            command.extend([
-                "-ss", f"{float(item['source_start']):.3f}",
-                "-t", f"{segment_duration:.3f}", "-i", str(source),
-            ])
+            command.extend(
+                [
+                    "-ss",
+                    f"{float(item['source_start']):.3f}",
+                    "-t",
+                    f"{segment_duration:.3f}",
+                    "-i",
+                    str(source),
+                ]
+            )
         filters: list[str] = []
         concat_inputs = []
-        for index, item in enumerate(segments):
+        for index, _item in enumerate(segments):
             layout = (
                 f"scale={width}:-2:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,"
                 f"setsar=1,fps={fps:.3f}"
@@ -277,9 +330,15 @@ class ShortsRenderer:
                 continue
             start, end = float(overlay.get("start", 0)), float(overlay.get("end", 0))
             zone = str(overlay.get("zone", "top_safe"))
-            y = "h*0.18" if zone == "top_safe" else ("h*0.58" if zone == "caption_safe" else "h*0.72")
+            y = (
+                "h*0.18"
+                if zone == "top_safe"
+                else ("h*0.58" if zone == "caption_safe" else "h*0.72")
+            )
             next_label = f"vo{index}"
-            filters.append(f"[{video_label}]drawtext=text='{text}':fontcolor=white:fontsize={max(24, round(width * 0.05))}:borderw=3:box=1:boxcolor=black@0.45:x=(w-text_w)/2:y={y}:enable='between(t,{start:.3f},{end:.3f})'[{next_label}]")
+            filters.append(
+                f"[{video_label}]drawtext=text='{text}':fontcolor=white:fontsize={max(24, round(width * 0.05))}:borderw=3:box=1:boxcolor=black@0.45:x=(w-text_w)/2:y={y}:enable='between(t,{start:.3f},{end:.3f})'[{next_label}]"
+            )
             video_label = next_label
         audio_label = "acat"
         for index, item in enumerate(censorship):
@@ -287,9 +346,37 @@ class ShortsRenderer:
             next_label = f"ao{index}"
             # A short mute is the deterministic local censor fallback. The manifest
             # retains mode=bleep so a licensed tone can replace it later.
-            filters.append(f"[{audio_label}]volume=enable='between(t,{start:.3f},{end:.3f})':volume=0[{next_label}]")
+            filters.append(
+                f"[{audio_label}]volume=enable='between(t,{start:.3f},{end:.3f})':volume=0[{next_label}]"
+            )
             audio_label = next_label
-        command.extend(["-filter_complex", ";".join(filters), "-map", f"[{video_label}]", "-map", f"[{audio_label}]", "-c:v", "libx264", "-preset", "slow", "-crf", "14", "-pix_fmt", "yuv420p", "-r", f"{fps:.3f}", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output)])
+        command.extend(
+            [
+                "-filter_complex",
+                ";".join(filters),
+                "-map",
+                f"[{video_label}]",
+                "-map",
+                f"[{audio_label}]",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "slow",
+                "-crf",
+                "14",
+                "-pix_fmt",
+                "yuv420p",
+                "-r",
+                f"{fps:.3f}",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
+                str(output),
+            ]
+        )
         return command
 
     @staticmethod
@@ -298,25 +385,34 @@ class ShortsRenderer:
 
     @classmethod
     def _command(
-        cls, source: Path, output: Path, start: float, duration: float, *,
-        layout_mode: str, subtitles_path: Path | None, hook_text: str | None,
-        cta_text: str | None, output_width: int, output_height: int,
+        cls,
+        source: Path,
+        output: Path,
+        start: float,
+        duration: float,
+        *,
+        layout_mode: str,
+        subtitles_path: Path | None,
+        hook_text: str | None,
+        cta_text: str | None,
+        output_width: int,
+        output_height: int,
         output_fps: float,
     ) -> list[str]:
-        if layout_mode == "center_crop":
+        if layout_mode == "center_crop" or layout_mode == "vertical_crop":
             video_filter = (
                 f"scale={output_width}:{output_height}:force_original_aspect_ratio=increase,"
                 f"crop={output_width}:{output_height},setsar=1"
             )
-        elif layout_mode == "vertical_crop":
-            video_filter = f"scale={output_width}:{output_height}:force_original_aspect_ratio=increase,crop={output_width}:{output_height},setsar=1"
         else:
             video_filter = (
                 f"scale={output_width}:-2:force_original_aspect_ratio=decrease,"
                 f"pad={output_width}:{output_height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
             )
         if subtitles_path:
-            escaped_path = str(subtitles_path).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+            escaped_path = (
+                str(subtitles_path).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+            )
             video_filter += f",subtitles='{escaped_path}'"
         if hook_text:
             hook = cls._escape_filter_text(hook_text)
@@ -350,12 +446,37 @@ class ShortsRenderer:
                 f"x=(w-text_w)/2:y=h-{cta_y_offset}:enable='gte(t,{start_cta:.3f})'"
             )
         return [
-            "ffmpeg", "-y", "-ss", f"{start:.3f}", "-i", str(source),
-            "-t", f"{duration:.3f}", "-vf", video_filter,
-            "-c:v", "libx264", "-preset", "slow", "-crf", "14",
-            "-profile:v", "high", "-pix_fmt", "yuv420p", "-r", f"{output_fps:.3f}",
-            "-af", "loudnorm=I=-14:TP=-1.5:LRA=11,volume=0.5,alimiter=limit=0.89:level_in=1:level_out=1",
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output),
+            "ffmpeg",
+            "-y",
+            "-ss",
+            f"{start:.3f}",
+            "-i",
+            str(source),
+            "-t",
+            f"{duration:.3f}",
+            "-vf",
+            video_filter,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "slow",
+            "-crf",
+            "14",
+            "-profile:v",
+            "high",
+            "-pix_fmt",
+            "yuv420p",
+            "-r",
+            f"{output_fps:.3f}",
+            "-af",
+            "loudnorm=I=-14:TP=-1.5:LRA=11,volume=0.5,alimiter=limit=0.89:level_in=1:level_out=1",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+            str(output),
         ]
 
     @staticmethod

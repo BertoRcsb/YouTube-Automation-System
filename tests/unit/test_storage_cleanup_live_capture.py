@@ -11,10 +11,10 @@ import pytest
 from src.application.services.storage_cleanup import (
     CleanupPolicy,
     StorageCleanup,
-    write_publication_json,
+    expire_archive_entries,
     reconcile_live_capture_publication,
     resume_deferred_cleanups,
-    expire_archive_entries,
+    write_publication_json,
 )
 
 pytestmark = pytest.mark.unit
@@ -267,6 +267,7 @@ def test_blacklist_cookies_never_deleted(tmp_path: Path):
 
     # Manually create a malicious cleanup item
     from src.application.services.storage_cleanup import CleanupItem
+
     items = [
         CleanupItem(
             path=cookies,
@@ -285,7 +286,9 @@ def test_blacklist_cookies_never_deleted(tmp_path: Path):
     # Report should include the error
     assert any("BLACKLIST_VIOLATION" in err for err in report.errors)
     # Item action should be converted to skip
-    assert any(item.action == "skip" and "BLACKLIST_VIOLATION" in item.reason for item in report.items)
+    assert any(
+        item.action == "skip" and "BLACKLIST_VIOLATION" in item.reason for item in report.items
+    )
 
 
 def test_blacklist_changesets_never_deleted(tmp_path: Path):
@@ -300,6 +303,7 @@ def test_blacklist_changesets_never_deleted(tmp_path: Path):
     cleanup = StorageCleanup(root, CleanupPolicy())
 
     from src.application.services.storage_cleanup import CleanupItem
+
     items = [
         CleanupItem(
             path=changeset_file,
@@ -327,6 +331,7 @@ def test_blacklist_private_upload_state_never_deleted(tmp_path: Path):
     cleanup = StorageCleanup(root, CleanupPolicy())
 
     from src.application.services.storage_cleanup import CleanupItem
+
     items = [
         CleanupItem(
             path=upload_state,
@@ -354,6 +359,7 @@ def test_blacklist_publication_json_never_deleted(tmp_path: Path):
     cleanup = StorageCleanup(root, CleanupPolicy())
 
     from src.application.services.storage_cleanup import CleanupItem
+
     items = [
         CleanupItem(
             path=pub_file,
@@ -381,6 +387,7 @@ def test_blacklist_markdown_files_never_deleted(tmp_path: Path):
     cleanup = StorageCleanup(root, CleanupPolicy())
 
     from src.application.services.storage_cleanup import CleanupItem
+
     items = [
         CleanupItem(
             path=readme,
@@ -508,8 +515,10 @@ def test_expire_archive_entries_removes_expired(tmp_path: Path):
 
     # Set old_dir to be 31 days old (exceeds 30-day TTL)
     import time
+
     old_time = time.time() - (31 * 86400)
     import os
+
     os.utime(old_dir, (old_time, old_time))
 
     policy = CleanupPolicy(archive_ttl_days=30)
@@ -550,8 +559,9 @@ def test_expire_archive_zero_ttl_disabled(tmp_path: Path):
     old_dir.mkdir()
     (old_dir / "file.mp4").write_bytes(b"data")
 
-    import time
     import os
+    import time
+
     old_time = time.time() - (100 * 86400)  # Very old
     os.utime(old_dir, (old_time, old_time))
 
@@ -568,7 +578,6 @@ def test_expire_archive_zero_ttl_disabled(tmp_path: Path):
 
 def test_resume_deferred_cleanups_grace_period_elapsed(tmp_path: Path):
     """Cleanups with elapsed grace period are executed."""
-    from src.application.services.storage_cleanup import _RunStateView
 
     root = tmp_path / "storage"
     runs_root = root / "pipeline_runs" / "run-1"

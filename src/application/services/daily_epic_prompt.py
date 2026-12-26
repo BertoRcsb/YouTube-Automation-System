@@ -338,8 +338,12 @@ def _title_scene_entry(title: str | None, game: str | None = None) -> dict | Non
     else:
         block = (data.get("universos") or {}).get(name)
         entries = block.get("cenas_titulo") if isinstance(block, dict) else None
+    if entries is not None and not isinstance(entries, list):
+        raise EpicCopyError("thumbnail universe: cenas_titulo must be a list")
     folded = _fold(str(title))
     for entry in entries or []:
+        if not isinstance(entry, dict):
+            raise EpicCopyError("thumbnail universe: cenas_titulo entries must be mappings")
         if any(
             _has_word(folded, _fold(str(word)), plural=True) for word in entry.get("palavras") or []
         ):
@@ -378,9 +382,11 @@ def _game_name(context: dict | None) -> str:
 def _climas_of(game: str | None) -> dict[str, Any]:
     """Mood names of the game's universe (Arma's are the top-level ones)."""
     name = resolve_universe(game)
-    if name == ARMA_UNIVERSE:
-        return load_universe()["climas"]
-    return load_gameplay_universe(name)["climas"]
+    universe = load_universe() if name == ARMA_UNIVERSE else load_gameplay_universe(name)
+    moods = universe["climas"]
+    if not isinstance(moods, dict):
+        raise EpicCopyError("thumbnail universe: climas must be a mapping")
+    return moods
 
 
 def _gameplay_bank(universe_name: str, key: str) -> list[Any]:
@@ -545,8 +551,8 @@ def pick_style(seed_key: str, avoid: Sequence[dict] = ()) -> dict[str, str]:
 
 
 def _cap(text: Any) -> str:
-    text = str(text).strip()
-    return text[:1].upper() + text[1:]
+    cleaned = str(text).strip()
+    return cleaned[:1].upper() + cleaned[1:]
 
 
 def _landmark(context: dict | None, universe: dict, seed: int) -> str:

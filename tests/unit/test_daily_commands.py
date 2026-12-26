@@ -13,7 +13,13 @@ VID = "dQw4w9WgXcQ"
 
 @pytest.mark.parametrize(
     "phrase",
-    ["live finalizada", "Live finalizada.", "a live finalizada", "live finalizou", "finalizei a live"],
+    [
+        "live finalizada",
+        "Live finalizada.",
+        "a live finalizada",
+        "live finalizou",
+        "finalizei a live",
+    ],
 )
 def test_finish_synonyms(phrase):
     assert parse_order(phrase)[0] == "finish"
@@ -38,7 +44,11 @@ def test_optimize_extracts_video_id(phrase):
 
 @pytest.mark.parametrize(
     "phrase",
-    ["otimizar o vídeo", "otimizar o vídeo curto", "otimizar o vídeo https://example.com/watch?v=" + VID],
+    [
+        "otimizar o vídeo",
+        "otimizar o vídeo curto",
+        "otimizar o vídeo https://example.com/watch?v=" + VID,
+    ],
 )
 def test_optimize_rejects_invalid_target(phrase):
     with pytest.raises(DailySessionError):
@@ -96,9 +106,14 @@ def test_owner_gameplay_montage_needs_twenty_to_thirty_five_minutes():
     from src.interfaces.cli.daily_commands import parse_cuts
 
     ok = "10:00-20:00,30:00-42:00"  # 22 minutes
-    assert len(parse_cuts((ok,), minimum=GAMEPLAY_MIN, maximum=GAMEPLAY_MAX, label="gameplay")[0]) == 2
+    assert (
+        len(parse_cuts((ok,), minimum=GAMEPLAY_MIN, maximum=GAMEPLAY_MAX, label="gameplay")[0]) == 2
+    )
     thirty = "10:00-25:00,30:00-45:00"  # 30 minutes
-    assert len(parse_cuts((thirty,), minimum=GAMEPLAY_MIN, maximum=GAMEPLAY_MAX, label="gameplay")[0]) == 2
+    assert (
+        len(parse_cuts((thirty,), minimum=GAMEPLAY_MIN, maximum=GAMEPLAY_MAX, label="gameplay")[0])
+        == 2
+    )
     for bad in ("10:00-20:00", "10:00-46:00"):  # 10 and 36 minutes
         with pytest.raises(DailySessionError):
             parse_cuts((bad,), minimum=GAMEPLAY_MIN, maximum=GAMEPLAY_MAX, label="gameplay")
@@ -177,7 +192,9 @@ def _recording_daily(monkeypatch, tmp_path) -> list:
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
     monkeypatch.setattr(daily_commands, "DailySessionStore", Store)
     monkeypatch.setattr(daily_commands, "DailyWorkflow", Workflow)
-    monkeypatch.setattr(live_priority_commands, "snapshot", lambda *_args: {"status": "NOT_TRACKED"})
+    monkeypatch.setattr(
+        live_priority_commands, "snapshot", lambda *_args: {"status": "NOT_TRACKED"}
+    )
     return calls
 
 
@@ -476,7 +493,7 @@ def test_measurement_is_wired_only_to_its_own_order():
         )
 
     users = sorted(
-        str(path.relative_to(source))
+        path.relative_to(source).as_posix()
         for path in source.rglob("*.py")
         if path.name != "age_metrics.py" and references_age_metrics(path)
     )
@@ -486,14 +503,18 @@ def test_measurement_is_wired_only_to_its_own_order():
     # preparar a live or another daily action would violate the isolation.
     module = ast.parse((source / users[0]).read_text(encoding="utf-8"))
     calls = [
-        node for node in ast.walk(module)
+        node
+        for node in ast.walk(module)
         if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name) and node.func.id == "_measure"
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_measure"
     ]
     assert len(calls) == 1
     guarded = [
-        node for node in ast.walk(module)
-        if isinstance(node, ast.If) and ast.unparse(node.test) == "action == 'measure'"
+        node
+        for node in ast.walk(module)
+        if isinstance(node, ast.If)
+        and ast.unparse(node.test) == "action == 'measure'"
         and any(calls[0] is child for statement in node.body for child in ast.walk(statement))
     ]
     assert len(guarded) == 1
@@ -562,14 +583,22 @@ def test_cli_ajustar_texto_do_short_chega_ao_workflow(monkeypatch, tmp_path):
     calls = _short_text_daily(monkeypatch, tmp_path)
     result = _daily(
         f"ajustar texto do short {SHORT_ID}",
-        "--titulo-short", "Essa explosão estourou do meu lado!",
-        "--descricao", "Nesta cena o squad segurou a ponte.",
-        "--session-id", "sessao-2",
+        "--titulo-short",
+        "Essa explosão estourou do meu lado!",
+        "--descricao",
+        "Nesta cena o squad segurou a ponte.",
+        "--session-id",
+        "sessao-2",
     )
     assert result.exit_code == 0, result.output
     assert calls == [
         ("select", "short_text"),
-        ("sessao-2", SHORT_ID, "Essa explosão estourou do meu lado!", "Nesta cena o squad segurou a ponte."),
+        (
+            "sessao-2",
+            SHORT_ID,
+            "Essa explosão estourou do meu lado!",
+            "Nesta cena o squad segurou a ponte.",
+        ),
     ]
     assert '"text_source": "dono"' in result.output
 
@@ -665,6 +694,7 @@ def _iniciar_fakes(monkeypatch, tmp_path, *, state, preflight=None, publication=
         "_publication",
         lambda *_: calls.append(("publication",)) or publication or "PUB",
     )
+
     async def verified_clock(*_args):
         return {"status": "CLOCK_CONFIRMED", "clock_confirmed": True}
 
@@ -697,14 +727,18 @@ def _ok_preflight(state, *, today, storage, **_kwargs):
 
 
 def test_iniciar_uses_the_activate_purpose_when_choosing_the_session(monkeypatch, tmp_path):
-    calls = _iniciar_fakes(monkeypatch, tmp_path, state=_state_ready_for_live(), preflight=_ok_preflight)
+    calls = _iniciar_fakes(
+        monkeypatch, tmp_path, state=_state_ready_for_live(), preflight=_ok_preflight
+    )
     result = _daily("iniciar")
     assert result.exit_code == 0, result.output
     assert ("select", "activate") in calls
 
 
 def test_iniciar_so_checar_never_activates_nor_builds_the_publication(monkeypatch, tmp_path):
-    calls = _iniciar_fakes(monkeypatch, tmp_path, state=_state_ready_for_live(), preflight=_ok_preflight)
+    calls = _iniciar_fakes(
+        monkeypatch, tmp_path, state=_state_ready_for_live(), preflight=_ok_preflight
+    )
     result = _daily("iniciar", "--so-checar")
     assert result.exit_code == 0, result.output
     assert not [call for call in calls if call[0] in {"activate", "publication"}]
@@ -725,7 +759,9 @@ def test_iniciar_blocked_preflight_does_not_activate(monkeypatch, tmp_path):
 
 
 def test_iniciar_ok_preflight_activates_and_reports_the_preflight(monkeypatch, tmp_path):
-    calls = _iniciar_fakes(monkeypatch, tmp_path, state=_state_ready_for_live(), preflight=_ok_preflight)
+    calls = _iniciar_fakes(
+        monkeypatch, tmp_path, state=_state_ready_for_live(), preflight=_ok_preflight
+    )
     result = _daily("iniciar")
     assert result.exit_code == 0, result.output
     assert ("activate", "sessao-1") in calls
@@ -797,6 +833,7 @@ def _finalizar_fakes(monkeypatch, tmp_path, *, summary_error=None):
     monkeypatch.setattr(daily_commands, "_reader_available", lambda: True)
     monkeypatch.setattr(daily_graph, "run_post_live", run_post_live)
     if summary_error is not None:
+
         def broken(*_args, **_kwargs):
             raise summary_error
 

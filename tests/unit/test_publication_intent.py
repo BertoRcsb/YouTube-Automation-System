@@ -10,21 +10,22 @@ Covers:
 - YouTube video ID format validation for receipts
 """
 
+from datetime import UTC, datetime
+
 import pytest
-from datetime import datetime, timezone
 
 from src.domain.value_objects.publication_intent import (
-    PublicationIntent,
-    PublicationReceipt,
     InvalidPublicationIntentError,
     InvalidPublicationReceiptError,
+    PublicationIntent,
+    PublicationReceipt,
     idempotency_key,
 )
-
 
 # ============================================================================
 # FIXTURES AND HELPERS
 # ============================================================================
+
 
 @pytest.fixture
 def valid_publication_intent_kwargs():
@@ -36,7 +37,7 @@ def valid_publication_intent_kwargs():
         "candidate_id": "candidate_short_001",
         "operation": "upload_private",
         "source_hashes": ("hash1", "hash2"),
-        "created_at": datetime(2026, 11, 10, 12, 0, 0, tzinfo=timezone.utc),
+        "created_at": datetime(2026, 11, 10, 12, 0, 0, tzinfo=UTC),
     }
 
 
@@ -46,13 +47,14 @@ def valid_publication_receipt_kwargs():
     return {
         "idempotency_key": "abc123def456" * 5 + "abc123d",  # 64 chars
         "remote_video_id": "dQw4w9WgXcQ",  # Real YouTube video ID format
-        "applied_at_utc": datetime(2026, 11, 10, 12, 0, 1, tzinfo=timezone.utc),
+        "applied_at_utc": datetime(2026, 11, 10, 12, 0, 1, tzinfo=UTC),
     }
 
 
 # ============================================================================
 # PublicationIntent CREATION AND VALIDATION
 # ============================================================================
+
 
 def test_publication_intent_valid_creation(valid_publication_intent_kwargs):
     """Test successful creation of PublicationIntent with valid inputs."""
@@ -70,13 +72,15 @@ def test_publication_intent_valid_creation(valid_publication_intent_kwargs):
 
 def test_publication_intent_valid_with_optional_fields(valid_publication_intent_kwargs):
     """Test creation with optional fields populated."""
-    valid_publication_intent_kwargs.update({
-        "render_sha256": "render_hash_001",
-        "thumbnail_sha256": "thumb_hash_001",
-        "metadata_payload": {"title": "Test Video", "description": "Test"},
-        "scheduled_publish_at_utc": "2026-11-10T15:00:00+00:00",
-        "privacy_status": "unlisted",
-    })
+    valid_publication_intent_kwargs.update(
+        {
+            "render_sha256": "render_hash_001",
+            "thumbnail_sha256": "thumb_hash_001",
+            "metadata_payload": {"title": "Test Video", "description": "Test"},
+            "scheduled_publish_at_utc": "2026-11-10T15:00:00+00:00",
+            "privacy_status": "unlisted",
+        }
+    )
 
     intent = PublicationIntent(**valid_publication_intent_kwargs)
     assert intent.render_sha256 == "render_hash_001"
@@ -86,15 +90,21 @@ def test_publication_intent_valid_with_optional_fields(valid_publication_intent_
     assert intent.privacy_status == "unlisted"
 
 
-def test_publication_intent_rejects_related_video_policy_not_disabled(valid_publication_intent_kwargs):
+def test_publication_intent_rejects_related_video_policy_not_disabled(
+    valid_publication_intent_kwargs,
+):
     """Test that related_video_policy must ALWAYS be 'disabled'."""
     valid_publication_intent_kwargs["related_video_policy"] = "enabled"
 
-    with pytest.raises(InvalidPublicationIntentError, match="related_video_policy must always be 'disabled'"):
+    with pytest.raises(
+        InvalidPublicationIntentError, match="related_video_policy must always be 'disabled'"
+    ):
         PublicationIntent(**valid_publication_intent_kwargs)
 
 
-def test_publication_intent_rejects_related_video_policy_other_values(valid_publication_intent_kwargs):
+def test_publication_intent_rejects_related_video_policy_other_values(
+    valid_publication_intent_kwargs,
+):
     """Test that related_video_policy rejects other literal values."""
     for invalid_value in ["suggested", "auto", ""]:
         valid_publication_intent_kwargs["related_video_policy"] = invalid_value
@@ -138,7 +148,9 @@ def test_publication_intent_rejects_empty_source_hashes(valid_publication_intent
     """Test that empty source_hashes tuple is rejected."""
     valid_publication_intent_kwargs["source_hashes"] = ()
 
-    with pytest.raises(InvalidPublicationIntentError, match="source_hashes must be a non-empty tuple"):
+    with pytest.raises(
+        InvalidPublicationIntentError, match="source_hashes must be a non-empty tuple"
+    ):
         PublicationIntent(**valid_publication_intent_kwargs)
 
 
@@ -152,13 +164,19 @@ def test_publication_intent_rejects_naive_created_at(valid_publication_intent_kw
 
 def test_publication_intent_rejects_naive_scheduled_publish_at_utc(valid_publication_intent_kwargs):
     """Test that scheduled_publish_at_utc without timezone is rejected."""
-    valid_publication_intent_kwargs["scheduled_publish_at_utc"] = "2026-11-10T15:00:00"  # No timezone
+    valid_publication_intent_kwargs["scheduled_publish_at_utc"] = (
+        "2026-11-10T15:00:00"  # No timezone
+    )
 
-    with pytest.raises(InvalidPublicationIntentError, match="scheduled_publish_at_utc must include timezone"):
+    with pytest.raises(
+        InvalidPublicationIntentError, match="scheduled_publish_at_utc must include timezone"
+    ):
         PublicationIntent(**valid_publication_intent_kwargs)
 
 
-def test_publication_intent_accepts_scheduled_publish_at_utc_with_z(valid_publication_intent_kwargs):
+def test_publication_intent_accepts_scheduled_publish_at_utc_with_z(
+    valid_publication_intent_kwargs,
+):
     """Test that scheduled_publish_at_utc with Z suffix (UTC) is accepted."""
     valid_publication_intent_kwargs["scheduled_publish_at_utc"] = "2026-11-10T15:00:00Z"
 
@@ -166,7 +184,9 @@ def test_publication_intent_accepts_scheduled_publish_at_utc_with_z(valid_public
     assert intent.scheduled_publish_at_utc == "2026-11-10T15:00:00Z"
 
 
-def test_publication_intent_accepts_scheduled_publish_at_utc_with_offset(valid_publication_intent_kwargs):
+def test_publication_intent_accepts_scheduled_publish_at_utc_with_offset(
+    valid_publication_intent_kwargs,
+):
     """Test that scheduled_publish_at_utc with +00:00 offset is accepted."""
     valid_publication_intent_kwargs["scheduled_publish_at_utc"] = "2026-11-10T15:00:00+00:00"
 
@@ -177,6 +197,7 @@ def test_publication_intent_accepts_scheduled_publish_at_utc_with_offset(valid_p
 # ============================================================================
 # IDEMPOTENCY KEY TESTS
 # ============================================================================
+
 
 def test_idempotency_key_deterministic(valid_publication_intent_kwargs):
     """Test that idempotency_key produces the same result for the same intent."""
@@ -211,10 +232,10 @@ def test_idempotency_key_stable_across_metadata_changes(valid_publication_intent
 def test_idempotency_key_stable_across_created_at_changes(valid_publication_intent_kwargs):
     """Test that idempotency_key is STABLE when created_at changes."""
     intent1_kwargs = valid_publication_intent_kwargs.copy()
-    intent1_kwargs["created_at"] = datetime(2026, 11, 10, 12, 0, 0, tzinfo=timezone.utc)
+    intent1_kwargs["created_at"] = datetime(2026, 11, 10, 12, 0, 0, tzinfo=UTC)
 
     intent2_kwargs = valid_publication_intent_kwargs.copy()
-    intent2_kwargs["created_at"] = datetime(2026, 11, 10, 13, 0, 0, tzinfo=timezone.utc)
+    intent2_kwargs["created_at"] = datetime(2026, 11, 10, 13, 0, 0, tzinfo=UTC)
 
     intent1 = PublicationIntent(**intent1_kwargs)
     intent2 = PublicationIntent(**intent2_kwargs)
@@ -318,6 +339,7 @@ def test_idempotency_key_changes_with_operation(valid_publication_intent_kwargs)
 # PublicationReceipt CREATION AND VALIDATION
 # ============================================================================
 
+
 def test_publication_receipt_valid_creation(valid_publication_receipt_kwargs):
     """Test successful creation of PublicationReceipt with valid inputs."""
     receipt = PublicationReceipt(**valid_publication_receipt_kwargs)
@@ -330,11 +352,13 @@ def test_publication_receipt_valid_creation(valid_publication_receipt_kwargs):
 
 def test_publication_receipt_valid_with_all_fields(valid_publication_receipt_kwargs):
     """Test creation with all fields populated."""
-    valid_publication_receipt_kwargs.update({
-        "sent_hashes": ("hash1", "hash2"),
-        "processing_status": "succeeded",
-        "readback_matches": True,
-    })
+    valid_publication_receipt_kwargs.update(
+        {
+            "sent_hashes": ("hash1", "hash2"),
+            "processing_status": "succeeded",
+            "readback_matches": True,
+        }
+    )
 
     receipt = PublicationReceipt(**valid_publication_receipt_kwargs)
     assert receipt.sent_hashes == ("hash1", "hash2")
@@ -400,9 +424,13 @@ def test_publication_receipt_accepts_various_valid_video_ids(valid_publication_r
 
 def test_publication_receipt_rejects_naive_applied_at_utc(valid_publication_receipt_kwargs):
     """Test that timezone-naive applied_at_utc is rejected."""
-    valid_publication_receipt_kwargs["applied_at_utc"] = datetime(2026, 11, 10, 12, 0, 0)  # No timezone
+    valid_publication_receipt_kwargs["applied_at_utc"] = datetime(
+        2026, 11, 10, 12, 0, 0
+    )  # No timezone
 
-    with pytest.raises(InvalidPublicationReceiptError, match="applied_at_utc must be timezone-aware"):
+    with pytest.raises(
+        InvalidPublicationReceiptError, match="applied_at_utc must be timezone-aware"
+    ):
         PublicationReceipt(**valid_publication_receipt_kwargs)
 
 
@@ -426,6 +454,7 @@ def test_publication_receipt_accepts_all_processing_statuses(valid_publication_r
 # FROZEN DATACLASS TESTS (IMMUTABILITY)
 # ============================================================================
 
+
 def test_publication_intent_is_frozen(valid_publication_intent_kwargs):
     """Test that PublicationIntent is immutable."""
     intent = PublicationIntent(**valid_publication_intent_kwargs)
@@ -446,7 +475,10 @@ def test_publication_receipt_is_frozen(valid_publication_receipt_kwargs):
 # INTEGRATION: INTENT -> KEY -> RECEIPT WORKFLOW
 # ============================================================================
 
-def test_intent_key_receipt_workflow(valid_publication_intent_kwargs, valid_publication_receipt_kwargs):
+
+def test_intent_key_receipt_workflow(
+    valid_publication_intent_kwargs, valid_publication_receipt_kwargs
+):
     """Test a realistic workflow: create intent, derive key, create receipt with key."""
     # Create an intent
     intent = PublicationIntent(**valid_publication_intent_kwargs)

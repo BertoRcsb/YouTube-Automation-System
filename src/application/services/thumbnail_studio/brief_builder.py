@@ -14,8 +14,24 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 _STOP_WORDS = {
-    "a", "de", "da", "do", "das", "dos", "e", "em", "no", "na", "um", "uma",
-    "the", "of", "and", "to", "for", "ps5",
+    "a",
+    "de",
+    "da",
+    "do",
+    "das",
+    "dos",
+    "e",
+    "em",
+    "no",
+    "na",
+    "um",
+    "uma",
+    "the",
+    "of",
+    "and",
+    "to",
+    "for",
+    "ps5",
 }
 
 _INTENT_BY_CONCEPT = {
@@ -32,8 +48,7 @@ _EMOTION_BY_CONCEPT = {
 
 def _significant_words(title: str) -> list[str]:
     tokens = re.findall(r"[^\s:._\-|]+", title or "")
-    significant = [t for t in tokens if t.lower() not in _STOP_WORDS] or tokens
-    return significant
+    return [t for t in tokens if t.lower() not in _STOP_WORDS] or tokens
 
 
 def _candidate_word_slices(words: list[str]) -> list[list[str]]:
@@ -64,7 +79,7 @@ class BriefBuilder:
     def __init__(self, title_pair_service: ThumbnailTitlePairService | None = None):
         self._pair = title_pair_service or ThumbnailTitlePairService()
 
-    def build(self, request: "StudioRequest") -> list[CandidateSpec]:
+    def build(self, request: StudioRequest) -> list[CandidateSpec]:
         concepts = list(request.concepts or [])
         by_id = {str(c.get("concept_id", "")).upper(): c for c in concepts}
         series = request.series_template or {}
@@ -78,7 +93,12 @@ class BriefBuilder:
             accent_index = 1 if len(words) >= 2 else None
 
             hero_subject = thumb_series.get("hero_seed") or self._default_subject(request)
-            negative = thumb_series.get("hero_negative") or HeroSpec.__dataclass_fields__["negative"].default
+            configured_negative = thumb_series.get("hero_negative")
+            negative = (
+                configured_negative
+                if isinstance(configured_negative, str) and configured_negative
+                else HeroSpec(subject=hero_subject).negative
+            )
             grading = thumb_series.get("grading") or "teal_orange"
             hero = HeroSpec(
                 subject=hero_subject,
@@ -100,7 +120,7 @@ class BriefBuilder:
 
             specs.append(
                 CandidateSpec(
-                    concept_id=concept_id,  # type: ignore[arg-type]
+                    concept_id=concept_id,
                     intent=_INTENT_BY_CONCEPT[concept_id],
                     emotion=str(concept.get("primary_emotion") or _EMOTION_BY_CONCEPT[concept_id]),
                     overlay_words=words,
@@ -114,7 +134,7 @@ class BriefBuilder:
             )
         return specs
 
-    def _default_subject(self, request: "StudioRequest") -> str:
+    def _default_subject(self, request: StudioRequest) -> str:
         game = request.game or ""
         return f"military operator, helmet, goggles, face mask, {game}".strip(", ")
 
@@ -134,8 +154,11 @@ class BriefBuilder:
                 score = sum(v for v in result.values() if isinstance(v, (int, float)))
             except Exception:
                 score = 0.0
-            if best is None or score > best_score + 5:
-                best, best_score = candidate, score
-            elif abs(score - best_score) <= 5 and len(" ".join(candidate)) < len(" ".join(best)):
+            if (
+                best is None
+                or score > best_score + 5
+                or abs(score - best_score) <= 5
+                and len(" ".join(candidate)) < len(" ".join(best))
+            ):
                 best, best_score = candidate, score
         return [w.upper() for w in (best or candidates[0])][:3]

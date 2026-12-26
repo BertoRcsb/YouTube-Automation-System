@@ -4,32 +4,22 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from importlib import import_module
+from types import ModuleType
 
 from src.application.services.retry_policy import RetryCategory
 
-if TYPE_CHECKING:
-    pass
 
-# Tolerant SDK imports
-_anthropic_module = None
-_openai_module = None
-_google_api_core_module = None
+def _optional_module(name: str) -> ModuleType | None:
+    try:
+        return import_module(name)
+    except ImportError:
+        return None
 
-try:
-    import anthropic as _anthropic_module
-except ImportError:
-    _anthropic_module = None
 
-try:
-    import openai as _openai_module
-except ImportError:
-    _openai_module = None
-
-try:
-    import google.api_core.exceptions as _google_api_core_module
-except ImportError:
-    _google_api_core_module = None
+_anthropic_module = _optional_module("anthropic")
+_openai_module = _optional_module("openai")
+_google_api_core_module = _optional_module("google.api_core.exceptions")
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,31 +126,25 @@ def _extract_retry_after(exc: BaseException) -> float | None:
 
 def _is_rate_limit_error(exc: BaseException) -> bool:
     """Check if exception is a rate limit error."""
-    exc_type_name = type(exc).__name__
-    exc_module = type(exc).__module__
 
     # Anthropic rate limit
-    if _anthropic_module is not None:
-        if isinstance(exc, _anthropic_module.RateLimitError):
-            return True
+    if _anthropic_module is not None and isinstance(exc, _anthropic_module.RateLimitError):
+        return True
 
     # OpenAI rate limit
-    if _openai_module is not None:
-        if isinstance(exc, _openai_module.RateLimitError):
-            return True
+    if _openai_module is not None and isinstance(exc, _openai_module.RateLimitError):
+        return True
 
     # Google rate limit
-    if _google_api_core_module is not None:
-        if isinstance(exc, _google_api_core_module.ResourceExhausted):
-            return True
+    if (_google_api_core_module is not None) and (
+        isinstance(exc, _google_api_core_module.ResourceExhausted)
+    ):
+        return True
 
     # HTTP 429 by status code
     if hasattr(exc, "status_code") and exc.status_code == 429:
         return True
-    if hasattr(exc, "resp") and hasattr(exc.resp, "status") and exc.resp.status == 429:
-        return True
-
-    return False
+    return bool(hasattr(exc, "resp") and hasattr(exc.resp, "status") and exc.resp.status == 429)
 
 
 def _is_transient_error(exc: BaseException) -> bool:
@@ -177,6 +161,7 @@ def _is_transient_error(exc: BaseException) -> bool:
 
     try:
         import asyncio
+
         if isinstance(exc, asyncio.TimeoutError):
             return True
     except (ImportError, AttributeError):
@@ -184,18 +169,20 @@ def _is_transient_error(exc: BaseException) -> bool:
 
     # Anthropic transient errors
     if _anthropic_module is not None:
-        if isinstance(exc, _anthropic_module.APIStatusError):
-            if hasattr(exc, "status_code") and exc.status_code >= 500:
-                return True
+        if (isinstance(exc, _anthropic_module.APIStatusError)) and (
+            hasattr(exc, "status_code") and exc.status_code >= 500
+        ):
+            return True
         # APIConnectionError is typically transient
         if isinstance(exc, _anthropic_module.APIConnectionError):
             return True
 
     # OpenAI transient errors
     if _openai_module is not None:
-        if isinstance(exc, _openai_module.APIStatusError):
-            if hasattr(exc, "status_code") and exc.status_code >= 500:
-                return True
+        if (isinstance(exc, _openai_module.APIStatusError)) and (
+            hasattr(exc, "status_code") and exc.status_code >= 500
+        ):
+            return True
         if isinstance(exc, _openai_module.APIConnectionError):
             return True
 
@@ -207,42 +194,35 @@ def _is_transient_error(exc: BaseException) -> bool:
             return True
 
     # HTTP 5xx by status code
-    if hasattr(exc, "status_code"):
-        if 500 <= exc.status_code < 600:
-            return True
-    if hasattr(exc, "resp") and hasattr(exc.resp, "status"):
-        if 500 <= exc.resp.status < 600:
-            return True
-
-    return False
+    if hasattr(exc, "status_code") and 500 <= exc.status_code < 600:
+        return True
+    return bool(
+        hasattr(exc, "resp") and hasattr(exc.resp, "status") and 500 <= exc.resp.status < 600
+    )
 
 
 def _is_permanent_error(exc: BaseException) -> bool:
     """Check if exception is a permanent/auth error."""
     # Anthropic auth errors
-    if _anthropic_module is not None:
-        if isinstance(exc, _anthropic_module.AuthenticationError):
-            return True
+    if _anthropic_module is not None and isinstance(exc, _anthropic_module.AuthenticationError):
+        return True
 
     # OpenAI auth errors
-    if _openai_module is not None:
-        if isinstance(exc, _openai_module.AuthenticationError):
-            return True
+    if _openai_module is not None and isinstance(exc, _openai_module.AuthenticationError):
+        return True
 
     # Google auth errors
-    if _google_api_core_module is not None:
-        if isinstance(exc, _google_api_core_module.PermissionDenied):
-            return True
+    if (_google_api_core_module is not None) and (
+        isinstance(exc, _google_api_core_module.PermissionDenied)
+    ):
+        return True
 
     # HTTP 401/403 by status code
-    if hasattr(exc, "status_code"):
-        if exc.status_code in (401, 403):
-            return True
-    if hasattr(exc, "resp") and hasattr(exc.resp, "status"):
-        if exc.resp.status in (401, 403):
-            return True
-
-    return False
+    if hasattr(exc, "status_code") and exc.status_code in (401, 403):
+        return True
+    return bool(
+        hasattr(exc, "resp") and hasattr(exc.resp, "status") and exc.resp.status in (401, 403)
+    )
 
 
 def _is_invalid_output_error(exc: BaseException) -> bool:
@@ -254,6 +234,7 @@ def _is_invalid_output_error(exc: BaseException) -> bool:
     # Pydantic validation error
     try:
         import pydantic
+
         if isinstance(exc, pydantic.ValidationError):
             return True
     except ImportError:
@@ -265,8 +246,7 @@ def _is_invalid_output_error(exc: BaseException) -> bool:
         # suggests schema/parsing problems
         msg = str(exc).lower()
         if any(
-            keyword in msg
-            for keyword in ["schema", "parse", "invalid", "decode", "json", "format"]
+            keyword in msg for keyword in ["schema", "parse", "invalid", "decode", "json", "format"]
         ):
             return True
 

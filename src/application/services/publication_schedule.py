@@ -15,7 +15,10 @@ DERIVATIVE_FORMATS = ("shorts", "cuts", "gameplay")
 
 
 def load_schedule(path: Path = DEFAULT_PATH) -> dict:
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    schedule = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(schedule, dict):
+        raise ValueError(f"publication schedule must contain a YAML mapping: {path}")
+    return schedule
 
 
 def _positive_int(value: object, name: str) -> int:
@@ -106,7 +109,9 @@ def social_backfill_policy(schedule: dict | None = None) -> dict:
         "instagram_max_seconds": _positive_int(
             policy.get("instagram_max_seconds"), "social_backfill.instagram_max_seconds"
         ),
-        "lookback_days": _positive_int(policy.get("lookback_days"), "social_backfill.lookback_days"),
+        "lookback_days": _positive_int(
+            policy.get("lookback_days"), "social_backfill.lookback_days"
+        ),
     }
 
 
@@ -167,6 +172,7 @@ def assign_slots(
         result.append((index, kind, when))
     return result
 
+
 async def channel_schedule(client, channel_id: str) -> dict[str, datetime]:
     channel = await client.get_authenticated_channel()
     if channel.youtube_channel_id != channel_id or not channel.uploads_playlist_id:
@@ -175,5 +181,6 @@ async def channel_schedule(client, channel_id: str) -> dict[str, datetime]:
     details = await client.enrich_video_metadata([video.youtube_video_id for video in videos])
     return {
         video_id: datetime.fromisoformat(video.scheduled_publish_at)
-        for video_id, video in details.items() if video.scheduled_publish_at
+        for video_id, video in details.items()
+        if video.scheduled_publish_at
     }

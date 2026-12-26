@@ -75,7 +75,9 @@ WEIGHTS = {
 
 
 def score_candidate(
-    editorial: Mapping[str, int], *, hook_delay: float | None,
+    editorial: Mapping[str, int],
+    *,
+    hook_delay: float | None,
 ) -> dict:
     """Translate the existing visual rubric into weighted editorial estimates.
 
@@ -102,7 +104,10 @@ def score_candidate(
 
 
 def experiment_slots(
-    *, now: datetime, occupied: Iterable[datetime], start_day: date = FIRST_DAY,
+    *,
+    now: datetime,
+    occupied: Iterable[datetime],
+    start_day: date = FIRST_DAY,
 ) -> list[datetime]:
     """Return future, unoccupied slots inside the experiment, in Brasília time."""
     if now.utcoffset() is None:
@@ -118,8 +123,10 @@ def experiment_slots(
         free = max(0, len(SLOTS) - len(same_day))
         for slot in SLOTS:
             moment = datetime.combine(day, slot, tzinfo=BRASILIA)
-            if free and moment > now and all(
-                abs(moment - existing) >= timedelta(hours=8) for existing in same_day
+            if (
+                free
+                and moment > now
+                and all(abs(moment - existing) >= timedelta(hours=8) for existing in same_day)
             ):
                 slots.append(moment)
                 free -= 1

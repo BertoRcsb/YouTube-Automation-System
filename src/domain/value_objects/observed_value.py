@@ -2,18 +2,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Generic, Literal, TypeVar
+from typing import Literal, TypedDict, TypeVar, Unpack
 
 T = TypeVar("T")
 
 
 class InvalidObservedValueError(ValueError):
     """Raised when an ObservedValue validation fails."""
+
     pass
 
 
 @dataclass(frozen=True)
-class ObservedValue(Generic[T]):
+class ObservedValue[T]:
     """
     Immutable value object representing an observed, measured, derived, or hypothetical value
     with complete provenance tracking.
@@ -55,7 +56,13 @@ class ObservedValue(Generic[T]):
     def _validate(self) -> None:
         """Perform all validations. Raises InvalidObservedValueError on failure."""
         # Validate status
-        valid_statuses = {"MEASURED", "DERIVED", "OBSERVED_CORRELATION", "HYPOTHESIS", "UNAVAILABLE"}
+        valid_statuses = {
+            "MEASURED",
+            "DERIVED",
+            "OBSERVED_CORRELATION",
+            "HYPOTHESIS",
+            "UNAVAILABLE",
+        }
         if self.status not in valid_statuses:
             raise InvalidObservedValueError(
                 f"status must be one of {valid_statuses}, got '{self.status}'"
@@ -64,9 +71,7 @@ class ObservedValue(Generic[T]):
         # Validate value and status relationship
         if self.status == "UNAVAILABLE":
             if self.value is not None:
-                raise InvalidObservedValueError(
-                    "value must be None when status is UNAVAILABLE"
-                )
+                raise InvalidObservedValueError("value must be None when status is UNAVAILABLE")
         else:
             if self.value is None:
                 raise InvalidObservedValueError(
@@ -88,6 +93,10 @@ class ObservedValue(Generic[T]):
                 raise InvalidObservedValueError("sample_size must be >= 0")
 
 
+class _LegacyFormat(TypedDict, total=False):
+    format: str | None
+
+
 def unavailable(
     unit: str | None = None,
     source: str | None = None,
@@ -96,11 +105,12 @@ def unavailable(
     language: str | None = None,
     game: str | None = None,
     mode: str | None = None,
-    format: str | None = None,
+    video_format: str | None = None,
     window: str | None = None,
     sample_size: int | None = None,
     evidence_ids: tuple[str, ...] | None = None,
     limitations: tuple[str, ...] | None = None,
+    **legacy: Unpack[_LegacyFormat],
 ) -> ObservedValue:
     """
     Convenience function to create an ObservedValue with status UNAVAILABLE.
@@ -109,6 +119,12 @@ def unavailable(
     provenance fields. Fields that represent provenance can still be useful to
     record even when the value itself is unavailable.
     """
+    if set(legacy) - {"format"}:
+        raise TypeError("unexpected keyword argument")
+    if "format" in legacy:
+        if video_format is not None:
+            raise TypeError("format and video_format cannot both be supplied")
+        video_format = legacy["format"]
     return ObservedValue(
         status="UNAVAILABLE",
         value=None,
@@ -119,7 +135,7 @@ def unavailable(
         language=language,
         game=game,
         mode=mode,
-        format=format,
+        format=video_format,
         window=window,
         sample_size=sample_size,
         evidence_ids=evidence_ids or (),

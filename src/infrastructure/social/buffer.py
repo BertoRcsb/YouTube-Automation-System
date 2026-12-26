@@ -13,9 +13,9 @@ class SocialMediaStorage:
     """Put approved media in a private bucket and issue short-lived signed URLs."""
 
     def __init__(self, bucket):
-        from google.cloud import storage
+        from google.cloud.storage.client import Client
 
-        self.bucket = storage.Client().bucket(bucket)
+        self.bucket = Client().bucket(bucket)
 
     def put(self, item):
         name = item["object"]

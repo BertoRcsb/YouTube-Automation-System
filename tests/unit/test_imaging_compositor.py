@@ -9,10 +9,28 @@ from src.infrastructure.imaging.branding import draw_header, load_badge, paste_b
 from src.infrastructure.imaging.fonts import FontRegistry
 from src.infrastructure.imaging.grading import TEAL_ORANGE
 from src.infrastructure.imaging.io import save_jpeg_under_2mb
-from src.infrastructure.imaging.layout import CANVAS, DURATION_BADGE_ZONE, Box, assert_rules, text_area_ratio
-from src.infrastructure.imaging.metrics import dhash, hash_distance, image_metrics, mobile_legibility
+from src.infrastructure.imaging.layout import (
+    CANVAS,
+    DURATION_BADGE_ZONE,
+    Box,
+    assert_rules,
+    text_area_ratio,
+)
+from src.infrastructure.imaging.metrics import (
+    dhash,
+    hash_distance,
+    image_metrics,
+    mobile_legibility,
+)
 from src.infrastructure.imaging.subject import estimate_subject_box
-from src.infrastructure.imaging.typography import GOLD, WHITE, TextBox, WordSpec, fit_size, layered_title
+from src.infrastructure.imaging.typography import (
+    GOLD,
+    WHITE,
+    TextBox,
+    WordSpec,
+    fit_size,
+    layered_title,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -81,8 +99,17 @@ def test_layered_title_deterministic_and_box():
 
 def test_fit_size_bounds():
     registry = FontRegistry()
-    words = [WordSpec(w, WHITE) for w in "THIS IS A VERY LONG TITLE FOR TESTING".split()]
-    size = fit_size(words, lambda s: registry.load_font("display", s), max_width=300, max_height=200, start=168, floor=96)
+    words = [
+        WordSpec(w, WHITE) for w in ["THIS", "IS", "A", "VERY", "LONG", "TITLE", "FOR", "TESTING"]
+    ]
+    size = fit_size(
+        words,
+        lambda s: registry.load_font("display", s),
+        max_width=300,
+        max_height=200,
+        start=168,
+        floor=96,
+    )
     assert 96 <= size <= 168
 
 
@@ -97,7 +124,14 @@ def test_font_registry_fallback_works_without_asset_fonts():
 def test_image_metrics_keys_and_colorfulness():
     gray_img = Image.new("RGB", (200, 200), (128, 128, 128))
     metrics_gray = image_metrics(gray_img)
-    expected_keys = {"sharpness", "contrast", "entropy", "brightness", "colorfulness", "saturation_mean"}
+    expected_keys = {
+        "sharpness",
+        "contrast",
+        "entropy",
+        "brightness",
+        "colorfulness",
+        "saturation_mean",
+    }
     assert expected_keys == set(metrics_gray.keys())
     for v in metrics_gray.values():
         assert isinstance(v, float)
@@ -211,7 +245,9 @@ def test_assert_rules_violations_and_clean():
     big_text_box = Box(0, 0, 1280, 300)  # > 40% of 720 height
     big_mask = Image.new("L", CANVAS, 0)
     ImageDraw.Draw(big_mask).rectangle([0, 0, 1280, 320], fill=255)
-    violations = assert_rules(text_box=big_text_box, text_mask=big_mask, subject_box=None, face_box=None, badge_box=None)
+    violations = assert_rules(
+        text_box=big_text_box, text_mask=big_mask, subject_box=None, face_box=None, badge_box=None
+    )
     assert "TEXT_OVER_40PCT" in violations
 
     badge_in_zone = Box(*DURATION_BADGE_ZONE)

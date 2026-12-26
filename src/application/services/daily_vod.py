@@ -6,6 +6,7 @@ prove ownership (``verify_owner``) before anything is downloaded.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -14,6 +15,13 @@ import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Protocol
+
+
+class DiskUsage(Protocol):
+    @property
+    def free(self) -> int: ...
+
 
 MIN_HEIGHT = 1080
 MIN_FREE_BYTES = int(float(os.getenv("DAILY_VOD_MIN_FREE_GB", "15")) * 1024**3)
@@ -26,8 +34,12 @@ NOT_READY_MARKERS = (
 )
 
 
-class VodUnavailable(RuntimeError):
+class VodUnavailableError(RuntimeError):
     """The VOD could not be obtained (not ready yet, wrong owner, too small...)."""
+
+
+# Backwards-compatible public exception alias.
+VodUnavailable = VodUnavailableError
 
 
 def _probe(path: Path):
@@ -45,7 +57,7 @@ def fetch_own_vod(
     probe: Callable[[Path], object] = _probe,
     wait_seconds: int = 0,
     poll_seconds: float = 30.0,
-    disk_usage: Callable[[Path], object] = shutil.disk_usage,
+    disk_usage: Callable[[Path], DiskUsage] = shutil.disk_usage,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
     """Download ``live_id`` into ``<session>/source/live-<id>.mp4`` and validate it."""
@@ -90,11 +102,9 @@ def fetch_own_vod(
     if not info:
         raise VodUnavailable(f"O VOD baixado não atende {MIN_HEIGHT}p com áudio.")
     if channel_id:
-        try:
-            _write_receipt(target, live_id, channel_id)
-        except OSError:
+        with contextlib.suppress(OSError):
             # A usable VOD is not necessarily authenticated for marker alignment.
-            pass
+            _write_receipt(target, live_id, channel_id)
     return _with_receipt(info, target, live_id, channel_id)
 
 
@@ -116,8 +126,9 @@ def _write_receipt(path: Path, live_id: str, channel_id: str) -> None:
     # Atomic publication; failed or partial writes must never authorize markers.
     staging = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent,
-                                        prefix=".vod-receipt-", delete=False) as stream:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=target.parent, prefix=".vod-receipt-", delete=False
+        ) as stream:
             staging = Path(stream.name)
             json.dump(receipt, stream)
             stream.flush()
@@ -133,7 +144,12 @@ def read_vod_receipt(path: Path, live_id: str, channel_id: str | None) -> dict |
         return None
     try:
         receipt = json.loads(_receipt_path(path).read_text(encoding="utf-8"))
-        expected = {"schema": 1, "live_id": live_id, "channel_id": channel_id, "sha256": _sha256(path)}
+        expected = {
+            "schema": 1,
+            "live_id": live_id,
+            "channel_id": channel_id,
+            "sha256": _sha256(path),
+        }
         return expected if receipt == expected else None
     except (OSError, ValueError):
         return None
@@ -152,10 +168,13 @@ def _validated(path: Path, probe: Callable[[Path], object]) -> dict | None:
     width = getattr(meta, "width", None)
     duration = getattr(meta, "duration_seconds", None)
     if (
-        type(height) is not int or height < MIN_HEIGHT
-        or type(width) is not int or width < 1920
+        type(height) is not int
+        or height < MIN_HEIGHT
+        or type(width) is not int
+        or width < 1920
         or not getattr(meta, "has_audio", False)
-        or not isinstance(duration, (int, float)) or isinstance(duration, bool)
+        or not isinstance(duration, (int, float))
+        or isinstance(duration, bool)
         or not 0 < duration < float("inf")
     ):
         return None

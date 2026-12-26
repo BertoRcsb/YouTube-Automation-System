@@ -89,7 +89,9 @@ class WorkflowRepositoryImpl:
         )
         return [self._run_model_to_entity(model) for model in result.scalars().all()]
 
-    async def append_evidence(self, evidence: EvidenceRecord, run_id: str, video_id: str) -> EvidenceRecord:
+    async def append_evidence(
+        self, evidence: EvidenceRecord, run_id: str, video_id: str
+    ) -> EvidenceRecord:
         model = WorkflowEvidenceModel(
             evidence_id=evidence.evidence_id,
             run_id=run_id,
@@ -200,7 +202,9 @@ class WorkflowRepositoryImpl:
         result = await self.session.execute(
             select(WorkflowApprovalModel)
             .where(WorkflowApprovalModel.run_id == run_id)
-            .order_by(WorkflowApprovalModel.approved_at.desc(), WorkflowApprovalModel.created_at.desc())
+            .order_by(
+                WorkflowApprovalModel.approved_at.desc(), WorkflowApprovalModel.created_at.desc()
+            )
         )
         model = result.scalar_one_or_none()
         if model is None:
@@ -320,7 +324,9 @@ class WorkflowRepositoryImpl:
         )
         return result.scalar_one_or_none() is not None
 
-    async def acquire_lock(self, name: str, run_id: str, token: str, ttl_seconds: int = 300) -> bool:
+    async def acquire_lock(
+        self, name: str, run_id: str, token: str, ttl_seconds: int = 300
+    ) -> bool:
         existing = await self.session.get(WorkflowLockModel, name)
         now = datetime.now(UTC)
         expires_at = now + timedelta(seconds=ttl_seconds)
@@ -340,7 +346,9 @@ class WorkflowRepositoryImpl:
 
     async def release_lock(self, name: str, token: str) -> None:
         await self.session.execute(
-            delete(WorkflowLockModel).where(WorkflowLockModel.name == name, WorkflowLockModel.token == token)
+            delete(WorkflowLockModel).where(
+                WorkflowLockModel.name == name, WorkflowLockModel.token == token
+            )
         )
         await self.session.flush()
 

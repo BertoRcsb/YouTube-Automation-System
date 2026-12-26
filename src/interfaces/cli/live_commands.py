@@ -165,7 +165,7 @@ async def _collect_live_research(yt, *, video: dict, game: str) -> dict:
 
     # Native Analytics is optional. Search/history research remains usable if
     # this OAuth scope or endpoint is unavailable; unavailable values stay null.
-    analytics_payload = {
+    analytics_payload: dict[str, object] = {
         "status": "UNAVAILABLE",
         "provider": "YOUTUBE_ANALYTICS",
         "reason": "not_collected",
@@ -391,7 +391,14 @@ def _persist_live_research_ledgers(
                 base_dir=base,
             )
     for metric in ("views", "likes"):
-        values = [item.get(metric) for item in own_history if item.get(metric) is not None]
+        values: list[int | float] = []
+        for item in own_history:
+            metric_value = item.get(metric)
+            if metric_value is None:
+                continue
+            if isinstance(metric_value, bool) or not isinstance(metric_value, (int, float)):
+                raise ValueError(f"Invalid live history metric: {metric}")
+            values.append(metric_value)
         value = sum(values) / len(values) if values else None
         record_observation(
             "channel_performance",
@@ -541,6 +548,8 @@ def live_prepare_cmd(
                 raise click.ClickException("No active broadcasts found")
             target_id = broadcasts[0]["broadcast_id"]
 
+        if not isinstance(target_id, str) or not target_id.strip():
+            raise click.ClickException("Missing valid broadcast ID")
         video = await yt.get_video_details(target_id)
         snapshot = optimization_flow.write_snapshot(target_id, video)
         research_payload, research_evidence = _load_live_research(
@@ -724,6 +733,10 @@ def _load_live_research(
     if blockers:
         raise click.ClickException("LIVE_RESEARCH_INSUFFICIENT: " + "; ".join(blockers))
 
+    # Each list was validated above; preserve that invariant for typed consumers.
+    assert isinstance(own_metrics, list)
+    assert isinstance(brazilian, list)
+    assert isinstance(international, list)
     evidence = {
         "research_path": str(path),
         "research_sha256": hashlib.sha256(raw).hexdigest(),

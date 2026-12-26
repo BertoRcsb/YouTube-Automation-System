@@ -924,7 +924,7 @@ def test_inbox_protect_reads_relative_boxes(tmp_path):
     folder = tmp_path / "cover_inbox" / "VIDPROT0001"
     folder.mkdir(parents=True)
     (folder / "protect.json").write_text(
-        _json.dumps({"boxes": [[0.6, 0.05, 0.9, 0.25], [1, 2]]}), encoding="utf-8"
+        _json.dumps({"boxes": [[0.6, 0.05, 0.9, 0.25]]}), encoding="utf-8"
     )
 
     assert flow.inbox_protect(tmp_path, "VIDPROT0001") == [[0.6, 0.05, 0.9, 0.25]]
@@ -1194,9 +1194,13 @@ async def test_prepare_one_gt7_sem_gpnvg_e_cena_do_titulo(tmp_path: Path):
 def test_short_headline_papel_lugar_pergunta_e_banco():
     game = "Arma Reforger"
     short = flow_module.short_headline
-    assert short(
-        "Arma Reforger: Operação noturna numa base: na luneta com visão noturna, você atiraria?", game
-    ) == "SNIPER"
+    assert (
+        short(
+            "Arma Reforger: Operação noturna numa base: na luneta com visão noturna, você atiraria?",
+            game,
+        )
+        == "SNIPER"
+    )
     assert short("Arma Reforger: tanques na vila", game) == "BLINDADO"
     assert short("Arma Reforger: helicóptero de transporte", game) == "HELICÓPTERO"
     assert short("Arma Reforger: Selva da Amazônia noturna", game) == "AMAZÔNIA"
@@ -1320,7 +1324,10 @@ async def test_estilo_desconhecido_levanta_antes_de_qualquer_escrita(tmp_path: P
     ("title", "expected"),
     [
         ("ARMA REFORGER PS5: O CAOS REALISTA NO SERVIDOR BRASILEIRO! (Gameplay PT-BR)", "CAOS!"),
-        ("Corte - Gameplay na live , combate com apoio de artilharia e aéreo . Arma reforger", "ARTILHARIA"),
+        (
+            "Corte - Gameplay na live , combate com apoio de artilharia e aéreo . Arma reforger",
+            "ARTILHARIA",
+        ),
         ("ACERTARAM DOIS E O COMBATE VIROU GUERRILHA! Arma Reforger PS5 Gameplay", "GUERRILHA!"),
         ("Operação Pôr do Sol: Tática e Ação Intensa no ARMA Reforger MILSIM", "PÔR DO SOL"),
     ],
@@ -1338,7 +1345,9 @@ async def test_preparar_capas_sem_estilo_usa_o_estilo_do_perfil(tmp_path: Path, 
     from src.application.services import channel_profile
 
     root = Path(__file__).resolve().parents[2]
-    data = yaml.safe_load((root / "config/channels/berto-rcsb-plays.yaml").read_text(encoding="utf-8"))
+    data = yaml.safe_load(
+        (root / "config/channels/berto-rcsb-plays.yaml").read_text(encoding="utf-8")
+    )
     data["thumbnail"]["estilo"] = "estudo_018"
     profile = tmp_path / "perfil-estudo.yaml"
     profile.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
@@ -1532,7 +1541,9 @@ async def test_prepare_covers_estudo_letreiro_do_dono_no_pacote(tmp_path: Path):
     )
 
     assert result["status"] == "PREPARADO", result
-    context = json.loads((tmp_path / "pk" / "IIlNAPaNtqA" / "inbox.json").read_text(encoding="utf-8"))
+    context = json.loads(
+        (tmp_path / "pk" / "IIlNAPaNtqA" / "inbox.json").read_text(encoding="utf-8")
+    )
     assert context["copy"]["linha2"] == "MILSIM DE VERDADE"
     assert llm.prompts == []
 

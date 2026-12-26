@@ -324,7 +324,9 @@ def test_live_description_uses_confirmed_details_up_to_utf8_limit():
     assert "Operação Aurora" in result["description"]
     assert "PvE" in result["description"]
     assert "Berto RCSB Plays | J4CKASS" in result["community_call"]
-    assert result["description"].endswith(result["community_call"] + "\n\n" + " ".join(result["hashtags"]))
+    assert result["description"].endswith(
+        result["community_call"] + "\n\n" + " ".join(result["hashtags"])
+    )
     assert "#aovivo" in result["hashtags"]
     assert all(tag == tag.lower() for tag in result["hashtags"])
 
@@ -383,8 +385,14 @@ def test_live_metadata_sparse_fallback_has_no_competitor_title_or_padding():
     assert metadata["tags"][0] == "Gran Turismo 7"
     # Spec 002 RF-02: genre-neutral niche terms (config niche_layers) are allowed.
     assert set(metadata["tags"]) == {
-        "Gran Turismo 7", "gt7", "ps5 racing", "gran turismo gameplay",
-        "gameplay brasil", "games", "geek", "nerd",
+        "Gran Turismo 7",
+        "gt7",
+        "ps5 racing",
+        "gran turismo gameplay",
+        "gameplay brasil",
+        "games",
+        "geek",
+        "nerd",
     }
     assert "Other Game" not in metadata["tags"]
     assert "Other Game" not in metadata["description"]
@@ -589,8 +597,12 @@ def test_live_tags_use_community_names_of_the_map_and_stay_in_budget():
 
 def test_question_hook_is_not_a_tag_and_has_no_double_punctuation():
     result = service.build_live_metadata(
-        context={"game": "Arma Reforger", "platform": "PS5", "map": "Texas",
-                 "hook": "O que nos espera na fronteira do Texas?"},
+        context={
+            "game": "Arma Reforger",
+            "platform": "PS5",
+            "map": "Texas",
+            "hook": "O que nos espera na fronteira do Texas?",
+        },
         research={},
     )
     assert result["title"].startswith("O que nos espera na fronteira do Texas? |")

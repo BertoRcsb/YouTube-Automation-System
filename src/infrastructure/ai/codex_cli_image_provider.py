@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 from zoneinfo import ZoneInfo
 
 import structlog
@@ -319,7 +319,7 @@ def _usage_path() -> Path:
     return Path(os.getenv("STORAGE_PATH", "storage")) / USAGE_DIR / USAGE_NAME
 
 
-def _valid_usage(data: Any) -> bool:
+def _valid_usage(data: Any) -> TypeGuard[dict[str, int]]:
     return isinstance(data, dict) and all(
         isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0
         for k, v in data.items()

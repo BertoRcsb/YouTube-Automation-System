@@ -4,6 +4,8 @@ import asyncio
 from typing import Any
 
 from src.application.orchestrators.master_orchestrator import YouTubeMasterOrchestrator
+from src.application.workflow.local_store import LocalRunStore
+from src.application.workflow.simulation import MaxDryRunSimulation
 from src.infrastructure.persistence.database import get_db_context
 from src.infrastructure.persistence.repositories.publication_repository_impl import (
     PublicationRepositoryImpl,
@@ -12,8 +14,6 @@ from src.infrastructure.persistence.repositories.video_repository_impl import Vi
 from src.infrastructure.persistence.repositories.workflow_repository_impl import (
     WorkflowRepositoryImpl,
 )
-from src.application.workflow.simulation import MaxDryRunSimulation
-from src.application.workflow.local_store import LocalRunStore
 
 
 async def analyze_wait(video_id: str) -> dict[str, Any]:
@@ -116,11 +116,17 @@ def run_sync(coro):
     return asyncio.run(coro)
 
 
-def simulate_max(duration_ms: int, run_id: str | None = None, store_root: str | None = None) -> dict[str, Any]:
+def simulate_max(
+    duration_ms: int, run_id: str | None = None, store_root: str | None = None
+) -> dict[str, Any]:
     bundle = MaxDryRunSimulation().run(duration_ms)
-    result = {"status": bundle.status, "stages": list(bundle.stages),
-            "tasks": list(bundle.task_results), "release_id": bundle.release_id,
-            "remote_writes": bundle.remote_writes}
+    result = {
+        "status": bundle.status,
+        "stages": list(bundle.stages),
+        "tasks": list(bundle.task_results),
+        "release_id": bundle.release_id,
+        "remote_writes": bundle.remote_writes,
+    }
     if run_id:
         path = LocalRunStore(store_root or ".youtube-automation/runs").save(run_id, result)
         result["local_run_file"] = str(path)

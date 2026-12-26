@@ -20,11 +20,7 @@ class TestLiveTemplateDescription:
 
         # VOD description should have "Gameplay no PS5, servidor"
         vod_desc = templates.render_description(
-            entry,
-            payoff="Test payoff",
-            server="BR-01",
-            cta="Test CTA",
-            chapters=""
+            entry, payoff="Test payoff", server="BR-01", cta="Test CTA", chapters=""
         )
         assert "Gameplay no PS5, servidor" in vod_desc
         assert "BR-01" in vod_desc
@@ -33,10 +29,7 @@ class TestLiveTemplateDescription:
         live_entry = dict(entry)
         live_entry["description_template"] = entry["live_description_template"]
         live_desc = templates.render_description(
-            live_entry,
-            payoff="Test payoff",
-            context="Servidor: BR-01",
-            cta="Test CTA"
+            live_entry, payoff="Test payoff", context="Servidor: BR-01", cta="Test CTA"
         )
         assert "Lives todo dia às 21h no J4CKASS" in live_desc
         assert "BR-01" in live_desc
@@ -47,20 +40,13 @@ class TestLiveTemplateDescription:
         entry = templates.match("arma reforger")
 
         vod_desc = templates.render_description(
-            entry,
-            payoff="Test",
-            server="BR-01",
-            cta="Like",
-            chapters=""
+            entry, payoff="Test", server="BR-01", cta="Like", chapters=""
         )
 
         live_entry = dict(entry)
         live_entry["description_template"] = entry["live_description_template"]
         live_desc = templates.render_description(
-            live_entry,
-            payoff="Test",
-            context="Servidor: BR-01",
-            cta="Like"
+            live_entry, payoff="Test", context="Servidor: BR-01", cta="Like"
         )
 
         assert vod_desc != live_desc
@@ -84,7 +70,7 @@ class TestLiveTemplateDescription:
                 cta="Like",
                 chapters="",
                 hashtags="",
-                hook="Unused"  # This slot is not in the VOD template
+                hook="Unused",  # This slot is not in the VOD template
             )
         assert "hook" in str(exc_info.value)
         assert "does not consume" in str(exc_info.value)
@@ -106,7 +92,7 @@ class TestLiveTemplateDescription:
                 context="Servidor: BR-01",
                 cta="Like",
                 hashtags="",
-                chapters="Ch1\nCh2"  # This slot is not in the live template
+                chapters="Ch1\nCh2",  # This slot is not in the live template
             )
         assert "chapters" in str(exc_info.value)
 
@@ -123,7 +109,7 @@ class TestLiveTemplateDescription:
             context="Base attacked",
             cta="Leave a like",
             chapters="0:00 Start\n1:30 Action",
-            hashtags="#ArmaReforger #PS5"
+            hashtags="#ArmaReforger #PS5",
         )
         assert "Big win" in vod_desc
         assert "Base attacked" in vod_desc

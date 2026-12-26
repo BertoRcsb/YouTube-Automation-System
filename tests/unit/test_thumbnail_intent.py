@@ -1,11 +1,12 @@
 """Tests for ThumbnailIntent contract and redaction logic."""
 
+from datetime import UTC, datetime
+
 import pytest
-from datetime import datetime, timezone
 
 from src.application.services.thumbnail_studio.intent import (
-    ThumbnailIntent,
     InvalidThumbnailIntentError,
+    ThumbnailIntent,
     redact_for_retention,
 )
 
@@ -15,7 +16,7 @@ class TestThumbnailIntentCreation:
 
     def test_valid_intent_minimal(self) -> None:
         """Create a valid intent with minimal required fields."""
-        created_at = datetime.now(tz=timezone.utc)
+        created_at = datetime.now(tz=UTC)
         intent = ThumbnailIntent(
             prompt="A fiery Arma Reforger soldier",
             frame_refs=("00:12:34",),
@@ -37,7 +38,7 @@ class TestThumbnailIntentCreation:
 
     def test_valid_intent_full(self) -> None:
         """Create a valid intent with all fields specified."""
-        created_at = datetime.now(tz=timezone.utc)
+        created_at = datetime.now(tz=UTC)
         intent = ThumbnailIntent(
             prompt="A fiery Arma Reforger soldier",
             negative_prompt="cartoon, low detail, blurry",
@@ -62,7 +63,7 @@ class TestThumbnailIntentCreation:
 
     def test_intent_is_frozen(self) -> None:
         """Verify that ThumbnailIntent is frozen (immutable)."""
-        created_at = datetime.now(tz=timezone.utc)
+        created_at = datetime.now(tz=UTC)
         intent = ThumbnailIntent(
             prompt="A fiery Arma Reforger soldier",
             frame_refs=("00:12:34",),
@@ -79,7 +80,7 @@ class TestThumbnailIntentValidation:
 
     def test_empty_prompt_raises(self) -> None:
         """Empty prompt should raise InvalidThumbnailIntentError."""
-        created_at = datetime.now(tz=timezone.utc)
+        created_at = datetime.now(tz=UTC)
         with pytest.raises(InvalidThumbnailIntentError, match="prompt must be non-empty"):
             ThumbnailIntent(
                 prompt="",
@@ -91,7 +92,7 @@ class TestThumbnailIntentValidation:
 
     def test_whitespace_only_prompt_raises(self) -> None:
         """Whitespace-only prompt should raise InvalidThumbnailIntentError."""
-        created_at = datetime.now(tz=timezone.utc)
+        created_at = datetime.now(tz=UTC)
         with pytest.raises(InvalidThumbnailIntentError, match="prompt must be non-empty"):
             ThumbnailIntent(
                 prompt="   ",
@@ -103,7 +104,7 @@ class TestThumbnailIntentValidation:
 
     def test_empty_frame_refs_raises(self) -> None:
         """Empty frame_refs should raise InvalidThumbnailIntentError."""
-        created_at = datetime.now(tz=timezone.utc)
+        created_at = datetime.now(tz=UTC)
         with pytest.raises(
             InvalidThumbnailIntentError,
             match="frame_refs must be non-empty.*at least one real frame is required",
@@ -118,7 +119,7 @@ class TestThumbnailIntentValidation:
 
     def test_empty_provider_raises(self) -> None:
         """Empty provider should raise InvalidThumbnailIntentError."""
-        created_at = datetime.now(tz=timezone.utc)
+        created_at = datetime.now(tz=UTC)
         with pytest.raises(InvalidThumbnailIntentError, match="provider must be non-empty"):
             ThumbnailIntent(
                 prompt="A fiery Arma Reforger soldier",
@@ -130,7 +131,7 @@ class TestThumbnailIntentValidation:
 
     def test_whitespace_only_provider_raises(self) -> None:
         """Whitespace-only provider should raise InvalidThumbnailIntentError."""
-        created_at = datetime.now(tz=timezone.utc)
+        created_at = datetime.now(tz=UTC)
         with pytest.raises(InvalidThumbnailIntentError, match="provider must be non-empty"):
             ThumbnailIntent(
                 prompt="A fiery Arma Reforger soldier",
@@ -142,7 +143,7 @@ class TestThumbnailIntentValidation:
 
     def test_empty_model_raises(self) -> None:
         """Empty model should raise InvalidThumbnailIntentError."""
-        created_at = datetime.now(tz=timezone.utc)
+        created_at = datetime.now(tz=UTC)
         with pytest.raises(InvalidThumbnailIntentError, match="model must be non-empty"):
             ThumbnailIntent(
                 prompt="A fiery Arma Reforger soldier",
@@ -154,7 +155,7 @@ class TestThumbnailIntentValidation:
 
     def test_whitespace_only_model_raises(self) -> None:
         """Whitespace-only model should raise InvalidThumbnailIntentError."""
-        created_at = datetime.now(tz=timezone.utc)
+        created_at = datetime.now(tz=UTC)
         with pytest.raises(InvalidThumbnailIntentError, match="model must be non-empty"):
             ThumbnailIntent(
                 prompt="A fiery Arma Reforger soldier",
@@ -167,9 +168,7 @@ class TestThumbnailIntentValidation:
     def test_naive_created_at_raises(self) -> None:
         """Naive (non-timezone-aware) created_at should raise InvalidThumbnailIntentError."""
         naive_dt = datetime.now()  # No timezone
-        with pytest.raises(
-            InvalidThumbnailIntentError, match="created_at must be timezone-aware"
-        ):
+        with pytest.raises(InvalidThumbnailIntentError, match="created_at must be timezone-aware"):
             ThumbnailIntent(
                 prompt="A fiery Arma Reforger soldier",
                 frame_refs=("00:12:34",),
@@ -195,7 +194,7 @@ class TestRedactForRetention:
 
     def test_redact_removes_transient_fields(self) -> None:
         """redact_for_retention should remove prompt, negative_prompt, and frame_refs."""
-        created_at = datetime.now(tz=timezone.utc)
+        created_at = datetime.now(tz=UTC)
         intent = ThumbnailIntent(
             prompt="A fiery Arma Reforger soldier",
             negative_prompt="cartoon, low detail, blurry",
@@ -218,7 +217,7 @@ class TestRedactForRetention:
 
     def test_redact_retains_essential_fields(self) -> None:
         """redact_for_retention should retain essential fields."""
-        created_at = datetime.now(tz=timezone.utc)
+        created_at = datetime.now(tz=UTC)
         intent = ThumbnailIntent(
             prompt="A fiery Arma Reforger soldier",
             negative_prompt="cartoon, low detail, blurry",
@@ -252,7 +251,7 @@ class TestRedactForRetention:
 
     def test_redact_preserves_created_at_as_isoformat(self) -> None:
         """redact_for_retention should convert created_at to ISO format string."""
-        created_at = datetime(2026, 11, 10, 15, 30, 45, tzinfo=timezone.utc)
+        created_at = datetime(2026, 11, 10, 15, 30, 45, tzinfo=UTC)
         intent = ThumbnailIntent(
             prompt="A fiery Arma Reforger soldier",
             frame_refs=("00:12:34",),
@@ -268,7 +267,7 @@ class TestRedactForRetention:
 
     def test_redact_with_minimal_intent(self) -> None:
         """redact_for_retention should work with minimal intent."""
-        created_at = datetime.now(tz=timezone.utc)
+        created_at = datetime.now(tz=UTC)
         intent = ThumbnailIntent(
             prompt="A fiery Arma Reforger soldier",
             frame_refs=("00:12:34",),

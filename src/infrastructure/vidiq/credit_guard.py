@@ -98,7 +98,10 @@ class CreditBudgetGuard:
                 f"{self.policy.max_credits_per_video} (spent {self.spent})"
             )
 
-        if self.balance is not None and self.balance - self.spent - cost < self.policy.min_credit_reserve:
+        if (
+            self.balance is not None
+            and self.balance - self.spent - cost < self.policy.min_credit_reserve
+        ):
             raise InsufficientCreditsError(
                 f"Tool '{tool}' cost {cost} would break VIDIQ_MIN_CREDIT_RESERVE="
                 f"{self.policy.min_credit_reserve} (balance {self.balance}, spent {self.spent})"
@@ -115,7 +118,9 @@ class CreditBudgetGuard:
         self.ledger.append({"tool": tool, "cost": cost, "charged": charged})
         self.spent += charged
         if self.persistent_ledger is not None:
-            self.persistent_ledger.record(tool, charged, source="server" if cost is not None else "observed")
+            self.persistent_ledger.record(
+                tool, charged, source="server" if cost is not None else "observed"
+            )
         logger.info("vidiq_credit_recorded", tool=tool, cost=cost, spent=self.spent)
 
     def restore(self, tool: str, cost: float | None) -> None:

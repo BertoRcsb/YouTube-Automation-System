@@ -6,6 +6,7 @@ import math
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from src.application.services.daily_session_store import SAO_PAULO, file_lock, read_json, write_json
@@ -168,7 +169,7 @@ def _slots(now, remote, count, preferred=None, network="instagram"):
     scheduled = sum(post["status"] == "scheduled" for post in remote)
     limit = max(0, min(count, 7 - len(week), 10 - scheduled))
     dates = {slot.date() for slot in week}
-    result = []
+    result: list[str] = []
     for offset in range(7):
         day = local + timedelta(days=offset)
         hour, minute = preferred or WINDOWS[network]
@@ -194,7 +195,7 @@ def _backfill_slots(now, queue, count, times, immediate=False):
         for post in queue
         if post.get("dueAt")
     }
-    result = []
+    result: list[str] = []
     for offset in range(BACKFILL_HORIZON_DAYS):
         day = local + timedelta(days=offset)
         for value in times:
@@ -242,8 +243,18 @@ def cancel_backfill(storage, now=None):
 
 
 class SocialPublication:
-    def __init__(self, storage, publisher, delivery, accounts, *, destination=None, now=None,
-                 channel_id=None, clock=None):
+    def __init__(
+        self,
+        storage,
+        publisher,
+        delivery,
+        accounts,
+        *,
+        destination=None,
+        now=None,
+        channel_id=None,
+        clock=None,
+    ):
         self.root = storage / "social_shorts"
         self.learning = storage / "learning"
         self.publisher = publisher
@@ -278,7 +289,10 @@ class SocialPublication:
 
     def _instagram_reservations(self, state, *, send_item=None):
         account = self.accounts["instagram"]
-        if not account.get("id") or account.get("handle", "").lstrip("@").casefold() != "gameplay_do_berto":
+        if (
+            not account.get("id")
+            or account.get("handle", "").lstrip("@").casefold() != "gameplay_do_berto"
+        ):
             raise ValueError("Conta do Instagram diferente do perfil autorizado.")
         provider = getattr(self.publisher, "instagram_inventory", None)
         if provider is None:
@@ -287,8 +301,9 @@ class SocialPublication:
         # Evaluate freshness against the clock AFTER retrieval, not the
         # request start time. Use that same instant to check the BRT send day.
         checked_at = self.now
-        reservations = reconcile_instagram_inventory(snapshot, account_id=account["id"],
-                                                     now=checked_at, state=state)
+        reservations = reconcile_instagram_inventory(
+            snapshot, account_id=account["id"], now=checked_at, state=state
+        )
         if send_item is not None:
             verify_instagram_send(send_item, now=checked_at, reservations=reservations)
         return reservations
@@ -359,7 +374,8 @@ class SocialPublication:
             item["status"] = "BLOCKED_TIKTOK_AUDIT"
         except SocialPublishError as exc:
             item["status"] = (
-                "UNCERTAIN" if self._guarded_instagram() and item["network"] == "instagram"
+                "UNCERTAIN"
+                if self._guarded_instagram() and item["network"] == "instagram"
                 else "REJECTED"
             )
             item["last_error"] = _publish_error_detail(exc)
@@ -381,7 +397,8 @@ class SocialPublication:
         if item["account"] != self.accounts[item["network"]]["id"]:
             return
         guarded_container = (
-            self._guarded_instagram() and item["network"] == "instagram"
+            self._guarded_instagram()
+            and item["network"] == "instagram"
             and str(item["remote_id"]).startswith("container:")
         )
         if guarded_container:
@@ -397,7 +414,8 @@ class SocialPublication:
                     ready.get("instagram_cadence_version") != 1
                     or ready["owner_order"] not in ORDERS
                     or ready.get("destination") != self.destination
-                    or ready["items"][item["key"]] != {k: item[k] for k in ready["items"][item["key"]]}
+                    or ready["items"][item["key"]]
+                    != {k: item[k] for k in ready["items"][item["key"]]}
                     or sha256_file(Path(item["asset"])) != item["asset_sha256"]
                 ):
                     raise ValueError("O item difere da autorizacao registrada.")
@@ -406,6 +424,7 @@ class SocialPublication:
             reader = getattr(self.publisher, "read_guarded_instagram", None)
             if reader is None:
                 raise ValueError("Adaptador sem controle de promocao idempotente.")
+
             def claim():
                 # A container-status read may be slow. Re-fetch and validate
                 # the inventory immediately before the media_publish claim.
@@ -413,6 +432,7 @@ class SocialPublication:
                 item["promotion_attempted"] = True
                 item["status"] = "UNCERTAIN"
                 self._save(state)
+
             post = reader(item, claim)
         else:
             post = self.publisher.read(item)
@@ -422,8 +442,10 @@ class SocialPublication:
                 item["status"] = "SUBMITTED"
                 self._save(state)
         if post.get("status") == "published":
-            if self._guarded_instagram() and item["network"] == "instagram" and (
-                not post.get("externalLink") or not post.get("sentAt")
+            if (
+                self._guarded_instagram()
+                and item["network"] == "instagram"
+                and (not post.get("externalLink") or not post.get("sentAt"))
             ):
                 raise ValueError("Readback do Instagram sem link ou horario confirmado.")
             item.update(
@@ -443,7 +465,7 @@ class SocialPublication:
 
     def _metrics(self, item, post, native):
         published = instant(item["published_at"])
-        metrics = {
+        metrics: dict[str, tuple[int | float, str | None]] = {
             key: (value, None)
             for key, value in (post.get("metrics") or {}).items()
             if isinstance(value, (int, float)) and not isinstance(value, bool)
@@ -458,7 +480,7 @@ class SocialPublication:
         for row in native:
             if row["url"] != item["url_public"]:
                 continue
-            values = {
+            values: dict[str, tuple[int | float, str | None]] = {
                 key: (value, None)
                 for key, value in row["metrics"].items()
                 if key in NATIVE_METRICS
@@ -509,7 +531,7 @@ class SocialPublication:
         with file_lock(self.root / ".lock"):
             self._preflight()
             state = self._state()
-            remote = {network: [] for network in self.accounts}
+            remote: dict[str, list[dict[str, Any]]] = {network: [] for network in self.accounts}
             errors = {}
             # Shorts this order names. The scheduler names none, so for it a stopped or
             # refused send follows only the limits of ``recoverable``.
@@ -536,8 +558,7 @@ class SocialPublication:
                     except (RuntimeError, OSError, ValueError, KeyError) as exc:
                         errors[item["key"]] = str(exc)
             has_blocked = any(
-                item["status"]
-                in {"REJECTED", "FAILED", "UNCERTAIN", "BLOCKED_TIKTOK_AUDIT"}
+                item["status"] in {"REJECTED", "FAILED", "UNCERTAIN", "BLOCKED_TIKTOK_AUDIT"}
                 for item in state["items"].values()
             )
             return {
@@ -603,7 +624,7 @@ class SocialPublication:
             raise ValueError("Cadencia RF14 nao permite republicacao ou envio imediato.")
         if backfill and backfill.get("republish"):
             self._supersede(state, {row["video_id"] for row in review["items"]}, targets)
-        verified = {}
+        verified: dict[str, set[str]] = {}
         for item in state["items"].values():
             if item["status"] == "PUBLISHED":
                 verified.setdefault(item["video_id"], set()).add(item["network"])
@@ -642,11 +663,16 @@ class SocialPublication:
         for network in targets:
             if guarded and network == "instagram":
                 selected = plan_instagram_slots(
-                    channel_id=self.channel_id, account_id=self.accounts[network]["id"],
-                    now=self.now, reviewed_ids=[row["video_id"] for row, _ in candidates][:limit],
-                    reservations=reservations, inventory_complete=True,
+                    channel_id=self.channel_id,
+                    account_id=self.accounts[network]["id"],
+                    now=self.now,
+                    reviewed_ids=[row["video_id"] for row, _ in candidates][:limit],
+                    reservations=reservations,
+                    inventory_complete=True,
                 )
-                if [row["video_id"] for row, _ in candidates[:len(selected)]] != [video_id for video_id, _ in selected]:
+                if [row["video_id"] for row, _ in candidates[: len(selected)]] != [
+                    video_id for video_id, _ in selected
+                ]:
                     raise ValueError("Revisao de Reels duplicada ou nao conciliada.")
                 slots[network] = [due.isoformat() for _, due in selected]
                 continue
@@ -670,13 +696,17 @@ class SocialPublication:
             if timing:
                 if not timing["evidence"].strip():
                     raise ValueError("Informe a fonte dos horários de atividade da conta.")
-                preferred = datetime.strptime(timing["hour"], "%H:%M").time()
-                preferred = (preferred.hour, preferred.minute)
+                parsed_time = datetime.strptime(timing["hour"], "%H:%M").time()
+                preferred = (parsed_time.hour, parsed_time.minute)
             slots[network] = _slots(self.now, queue, limit, preferred, network)
         count = min(len(candidates), *(len(times) for times in slots.values()))
         if not count:
             return
-        batch = uuid4().hex[:20] if guarded else hashlib.sha256(self.now.isoformat().encode()).hexdigest()[:20]
+        batch = (
+            uuid4().hex[:20]
+            if guarded
+            else hashlib.sha256(self.now.isoformat().encode()).hexdigest()[:20]
+        )
         directory = self.root / batch
         directory.mkdir(parents=True, exist_ok=True)
         prepared = {}

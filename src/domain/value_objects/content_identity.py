@@ -55,7 +55,7 @@ class ContentIdentity:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "ContentIdentity":
+    def from_dict(cls, data: dict[str, Any]) -> ContentIdentity:
         if not isinstance(data, dict):
             raise TypeError("ContentIdentity.from_dict expects a dict")
         return cls(

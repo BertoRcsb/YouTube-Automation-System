@@ -29,10 +29,19 @@ class FakeProvider:
 
     async def generate(self, prompt, **kw):
         self.prompts.append(prompt)
-        return [GeneratedImage(
-            image_bytes=_image_bytes(), mime="image/png", provider="fake", model="m", prompt=prompt,
-            negative_prompt=None, width=1600, height=900, cost_usd_estimate=None,
-        )]
+        return [
+            GeneratedImage(
+                image_bytes=_image_bytes(),
+                mime="image/png",
+                provider="fake",
+                model="m",
+                prompt=prompt,
+                negative_prompt=None,
+                width=1600,
+                height=900,
+                cost_usd_estimate=None,
+            )
+        ]
 
 
 class FakeStore:
@@ -85,7 +94,10 @@ def test_auto_art_generates_and_records(monkeypatch, tmp_path):
     assert Image.open(session_dir / "thumbnail-auto.jpg").size == (1280, 720)
     prompt_file = (session_dir / "thumbnail-prompt.md").read_text(encoding="utf-8")
     assert result["copy"]["linha2"] in prompt_file
-    assert workflow.attached and workflow.attached[0][1]["attestation"]["official_logos_verified"] is False
+    assert (
+        workflow.attached
+        and workflow.attached[0][1]["attestation"]["official_logos_verified"] is False
+    )
     entries = load_entries(storage)
     assert [e["key"] for e in entries] == ["generated:s1"]
     assert entries[0]["provider"] == "fake" and "dhash" in entries[0]
@@ -109,7 +121,9 @@ def _estudo_profile(tmp_path, monkeypatch):
     from src.application.services import channel_profile
 
     root = Path(__file__).resolve().parents[2]
-    data = yaml.safe_load((root / "config/channels/berto-rcsb-plays.yaml").read_text(encoding="utf-8"))
+    data = yaml.safe_load(
+        (root / "config/channels/berto-rcsb-plays.yaml").read_text(encoding="utf-8")
+    )
     data["thumbnail"]["estilo"] = "estudo_018"
     path = tmp_path / "perfil-estudo.yaml"
     path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
@@ -140,7 +154,11 @@ def test_auto_art_estudo_ignora_jogo_que_nao_e_arma(monkeypatch, tmp_path):
     _, session_dir = _setup(monkeypatch, tmp_path, FakeProvider(available=False))
     store = ContextStore(
         session_dir,
-        {"game": "Gran Turismo 7", "title": "Gran Turismo 7: chuva na Nordschleife", "map": "Nordschleife"},
+        {
+            "game": "Gran Turismo 7",
+            "title": "Gran Turismo 7: chuva na Nordschleife",
+            "map": "Nordschleife",
+        },
     )
     result = daily_commands._auto_art(FakeWorkflow(), store, "s4")
     assert "style_version" not in result

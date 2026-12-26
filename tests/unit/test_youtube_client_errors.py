@@ -29,11 +29,7 @@ class TestYouTubeClientErrorHandling:
         """Helper to create a mock HttpError with status and reason."""
         mock_resp = MagicMock()
         mock_resp.status = status_code
-        mock_resp.get_json.return_value = {
-            "error": {
-                "errors": [{"reason": reason}]
-            }
-        }
+        mock_resp.get_json.return_value = {"error": {"errors": [{"reason": reason}]}}
         return HttpError(mock_resp, b"error body")
 
     @pytest.mark.asyncio
@@ -166,6 +162,8 @@ class TestYouTubeClientErrorHandling:
         error = self._make_http_error(403, "quotaExceeded")
         client.service.thumbnails.return_value.set.return_value.execute.side_effect = error
 
-        with patch("src.infrastructure.youtube.youtube_client.MediaFileUpload"):
-            with pytest.raises(QuotaExceededError):
-                await client.set_thumbnail("vid1", "/tmp/img.jpg")
+        with (
+            patch("src.infrastructure.youtube.youtube_client.MediaFileUpload"),
+            pytest.raises(QuotaExceededError),
+        ):
+            await client.set_thumbnail("vid1", "/tmp/img.jpg")

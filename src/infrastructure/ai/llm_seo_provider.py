@@ -127,10 +127,14 @@ class LLMSeoProvider:
     @staticmethod
     def _extract_json(result: Any) -> dict[str, Any] | None:
         if isinstance(result, dict) and result.get("json") is not None:
-            return result["json"]
+            data = result["json"]
+            return data if isinstance(data, dict) else None
         text = result.get("text", "") if isinstance(result, dict) else str(result)
+        if not isinstance(text, str):
+            return None
         start = text.find("{")
         end = text.rfind("}")
         if start == -1 or end == -1 or end < start:
             return None
-        return json.loads(text[start : end + 1])
+        data = json.loads(text[start : end + 1])
+        return data if isinstance(data, dict) else None

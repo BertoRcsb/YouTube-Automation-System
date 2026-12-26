@@ -46,13 +46,21 @@ def cohort_review(target: dict, peers: list[dict], today: date) -> dict:
     No caller may derive history or coverage from an aggregate metric row.
     Missing flags default to blocked; never produces an instruction to edit.
     """
+
     def eligible(item: dict) -> bool:
         if not isinstance(item.get("video_id"), str) or not item["video_id"]:
             return False
-        if not all(item.get(key) is True for key in (
-            "own_public_short", "coverage_complete", "public_history_verified",
-            "edit_history_verified", "unchanged_window", "rest_28d_verified",
-        )):
+        if not all(
+            item.get(key) is True
+            for key in (
+                "own_public_short",
+                "coverage_complete",
+                "public_history_verified",
+                "edit_history_verified",
+                "unchanged_window",
+                "rest_28d_verified",
+            )
+        ):
             return False
         if item.get("hold") is not False or item.get("active_experiment") is not False:
             return False
@@ -67,22 +75,36 @@ def cohort_review(target: dict, peers: list[dict], today: date) -> dict:
             and all(value is not None for value in metrics_from(item.get("metrics", {})).values())
         )
 
-    result: dict[str, Any] = {"status": "BLOCKED", "target": target.get("video_id"), "median": None,
-              "peer_ids": [], "target_metrics": metrics_from(target.get("metrics", {}))}
+    result: dict[str, Any] = {
+        "status": "BLOCKED",
+        "target": target.get("video_id"),
+        "median": None,
+        "peer_ids": [],
+        "target_metrics": metrics_from(target.get("metrics", {})),
+    }
     if not eligible(target):
         return {**result, "reason": "evidência do alvo incompleta ou bloqueio ativo"}
     unique: dict[str, dict] = {}
     for peer in peers:
         peer_id = peer.get("video_id")
-        if isinstance(peer_id, str) and peer_id and peer_id != target.get("video_id") and eligible(peer):
+        if (
+            isinstance(peer_id, str)
+            and peer_id
+            and peer_id != target.get("video_id")
+            and eligible(peer)
+        ):
             unique.setdefault(peer_id, peer)
     if len(unique) >= MAX_IDS:
         return {**result, "reason": "limite de 12 candidatos excedido"}
     if len(unique) < 3:
         return {**result, "reason": "menos de três pares elegíveis"}
     return {
-        **result, "status": "REVISAR", "peer_ids": list(unique),
-        "median": {key: median(peer["metrics"][key] for peer in unique.values()) for key in METRICS},
+        **result,
+        "status": "REVISAR",
+        "peer_ids": list(unique),
+        "median": {
+            key: median(peer["metrics"][key] for peer in unique.values()) for key in METRICS
+        },
         "reason": "comparação descritiva; não autoriza edição nem estabelece causa",
     }
 
@@ -94,16 +116,30 @@ def validate_ids(video_ids: list[str]) -> list[str]:
     return ids
 
 
-async def inspect_ids(youtube, analytics, *, channel_id: str, video_ids: list[str], today: date) -> dict:
+async def inspect_ids(
+    youtube, analytics, *, channel_id: str, video_ids: list[str], today: date
+) -> dict:
     """Collect explicit-ID diagnostics. Current APIs cannot prove window coverage/history."""
     ids = validate_ids(video_ids)
-    if not channel_id or (await youtube.get_authenticated_channel()).youtube_channel_id != channel_id:
-        return {"status": "BLOCKED", "reason": "canal autenticado não corresponde ao configurado",
-                "items": []}
+    if (
+        not channel_id
+        or (await youtube.get_authenticated_channel()).youtube_channel_id != channel_id
+    ):
+        return {
+            "status": "BLOCKED",
+            "reason": "canal autenticado não corresponde ao configurado",
+            "items": [],
+        }
     items = []
     for video_id in ids:
-        row = {"video_id": video_id, "status": "BLOCKED", "classification": "UNKNOWN",
-               "metrics": metrics_from({}), "coverage": "UNKNOWN", "history": "UNKNOWN"}
+        row = {
+            "video_id": video_id,
+            "status": "BLOCKED",
+            "classification": "UNKNOWN",
+            "metrics": metrics_from({}),
+            "coverage": "UNKNOWN",
+            "history": "UNKNOWN",
+        }
         items.append(row)
         try:
             details = await youtube.get_video_details(video_id)
@@ -121,7 +157,9 @@ async def inspect_ids(youtube, analytics, *, channel_id: str, video_ids: list[st
         except (KeyError, TypeError, ValueError, AttributeError):
             row["reason"] = "data de publicação não confirmada"
             continue
-        row.update(start=start.isoformat(), end=end.isoformat(), published_at=details["published_at"])
+        row.update(
+            start=start.isoformat(), end=end.isoformat(), published_at=details["published_at"]
+        )
         if end + timedelta(days=ANALYTICS_LAG_DAYS) > today:
             row["reason"] = "janela D0–D7 ainda não consolidada"
             continue
@@ -134,8 +172,12 @@ async def inspect_ids(youtube, analytics, *, channel_id: str, video_ids: list[st
             row["reason"] = "classificação oficial não confirmada por ID"
             continue
         row.update(classification="shorts", metrics=metrics_from(data))
-        row["reason"] = "cobertura diária, privacidade contínua e histórico de edição/hold/experimento não comprovados"
+        row["reason"] = (
+            "cobertura diária, privacidade contínua e histórico de edição/hold/experimento não comprovados"
+        )
     return {
-        "status": "BLOCKED", "mode": "explicit_ids_read_only", "items": items,
+        "status": "BLOCKED",
+        "mode": "explicit_ids_read_only",
+        "items": items,
         "reason": "diagnóstico de prontidão; coorte representativa e histórico ainda não comprovados",
     }

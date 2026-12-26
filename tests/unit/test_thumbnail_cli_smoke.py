@@ -27,7 +27,9 @@ def test_apply_dry_run_without_yes_never_touches_network(tmp_path):
     image.write_bytes(b"not-a-real-image-but-exists")
 
     runner = CliRunner()
-    result = runner.invoke(thumbnail_group, ["apply", "--video-id", "abc123", "--image", str(image)])
+    result = runner.invoke(
+        thumbnail_group, ["apply", "--video-id", "abc123", "--image", str(image)]
+    )
 
     assert result.exit_code == 0
     assert "DRY RUN" in result.output

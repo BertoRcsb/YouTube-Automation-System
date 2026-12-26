@@ -46,9 +46,7 @@ def generate_test_video(
 
     # Create procedurally generated video with testsrc pattern
     # testsrc generates a test pattern with color and timing information
-    video_filter = (
-        f"testsrc=s={width}x{height}:d={duration_seconds}:r={fps}"
-    )
+    video_filter = f"testsrc=s={width}x{height}:d={duration_seconds}:r={fps}"
 
     # Create procedurally generated audio (sine wave 440 Hz)
     audio_filter = f"sine=f=440:d={duration_seconds}"
@@ -56,19 +54,31 @@ def generate_test_video(
     cmd = [
         "ffmpeg",
         "-y",
-        "-f", "lavfi",
-        "-i", video_filter,
-        "-f", "lavfi",
-        "-i", audio_filter,
-        "-c:v", "libx264",
-        "-crf", "18",
-        "-preset", "veryfast",
-        "-pix_fmt", "yuv420p",
-        "-c:a", "aac",
-        "-b:a", "128k",
-        "-ar", "48000",
+        "-f",
+        "lavfi",
+        "-i",
+        video_filter,
+        "-f",
+        "lavfi",
+        "-i",
+        audio_filter,
+        "-c:v",
+        "libx264",
+        "-crf",
+        "18",
+        "-preset",
+        "veryfast",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-ar",
+        "48000",
         "-shortest",
-        "-movflags", "+faststart",
+        "-movflags",
+        "+faststart",
         str(output),
     ]
 
@@ -82,14 +92,10 @@ def generate_test_video(
 
         if result.returncode != 0:
             logger.error("synthetic_video_generation_failed", error=result.stderr)
-            raise SyntheticVideoError(
-                f"Failed to generate synthetic video: {result.stderr[-500:]}"
-            )
+            raise SyntheticVideoError(f"Failed to generate synthetic video: {result.stderr[-500:]}")
 
         if not output.exists() or output.stat().st_size == 0:
-            raise SyntheticVideoError(
-                f"Generated video file is missing or empty: {output_path}"
-            )
+            raise SyntheticVideoError(f"Generated video file is missing or empty: {output_path}")
 
         logger.info(
             "synthetic_video_generated",

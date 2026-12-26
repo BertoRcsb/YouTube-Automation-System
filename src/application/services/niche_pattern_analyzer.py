@@ -14,12 +14,12 @@ deterministic tests without datetime mocking.
 
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import statistics
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 
 def analyze(snapshots: list[dict], videos: list[dict]) -> dict:
@@ -60,7 +60,7 @@ def analyze(snapshots: list[dict], videos: list[dict]) -> dict:
     ctr_by_title_length: dict[str, float | None] = {}
     title_length_buckets: dict[str, list[float]] = {"short": [], "medium": [], "long": []}
 
-    def observed_number(value: Any) -> bool:
+    def observed_number(value: Any) -> TypeGuard[int | float]:
         return isinstance(value, (int, float)) and not isinstance(value, bool)
 
     for snap, video in pairs:
@@ -145,12 +145,15 @@ def analyze(snapshots: list[dict], videos: list[dict]) -> dict:
         "status": "OK",
         "sample_size": sample_size,
         "generated_at": None,
-        "evidence_ids": sorted({
-            hashlib.sha256(
-                f"youtube-analytics:{snap.get('video_id')}:{snap.get('period_start')}:{snap.get('period_end')}".encode()
-            ).hexdigest()
-            for snap in snapshots if snap.get("video_id")
-        }),
+        "evidence_ids": sorted(
+            {
+                hashlib.sha256(
+                    f"youtube-analytics:{snap.get('video_id')}:{snap.get('period_start')}:{snap.get('period_end')}".encode()
+                ).hexdigest()
+                for snap in snapshots
+                if snap.get("video_id")
+            }
+        ),
         "ctr_by_title_length": ctr_by_title_length,
         "ctr_by_title_has_number": ctr_by_title_has_number,
         "avg_view_pct_by_duration": avg_view_pct_by_duration,
@@ -170,7 +173,7 @@ def save_learned_patterns(result: dict, storage_path: str = "./storage") -> None
     """
     # Fill in generated_at timestamp NOW
     result_with_timestamp = result.copy()
-    result_with_timestamp["generated_at"] = datetime.now(timezone.utc).isoformat()
+    result_with_timestamp["generated_at"] = datetime.now(UTC).isoformat()
 
     # Create knowledge directory if it doesn't exist
     storage = Path(storage_path)
@@ -184,7 +187,11 @@ def save_learned_patterns(result: dict, storage_path: str = "./storage") -> None
     with open(output_file, "w", encoding="utf-8") as f:
         json.dump(result_with_timestamp, f, indent=2, ensure_ascii=False)
 
-    from src.application.services.learning.ledger_store import load_ledger, save_ledger, record_observation
+    from src.application.services.learning.ledger_store import (
+        load_ledger,
+        record_observation,
+        save_ledger,
+    )
 
     learning_dir = storage / "learning"
     prior = load_ledger("seo_packaging", base_dir=learning_dir)
@@ -201,10 +208,16 @@ def save_learned_patterns(result: dict, storage_path: str = "./storage") -> None
             values = result_with_timestamp.get(group, {})
             for bucket, value in values.items():
                 record_observation(
-                    "seo_packaging", f"{group}:{bucket}", value=value,
-                    source="youtube_analytics_aggregate", evidence_id=f"{aggregate_id}:{group}:{bucket}",
+                    "seo_packaging",
+                    f"{group}:{bucket}",
+                    value=value,
+                    source="youtube_analytics_aggregate",
+                    evidence_id=f"{aggregate_id}:{group}:{bucket}",
                     observed_at=result_with_timestamp["generated_at"],
-                    dimensions={"bucket": bucket, "sample_size": result_with_timestamp.get("sample_size"),
-                                "source_evidence_ids": evidence_ids},
+                    dimensions={
+                        "bucket": bucket,
+                        "sample_size": result_with_timestamp.get("sample_size"),
+                        "source_evidence_ids": evidence_ids,
+                    },
                     base_dir=learning_dir,
                 )

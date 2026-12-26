@@ -18,14 +18,20 @@ def short_batch_group() -> None:
 @click.argument("manifest", type=click.Path(exists=True, dir_okay=False))
 def review(manifest: str) -> None:
     batch = load_and_validate_manifest(manifest)
-    click.echo(json.dumps({
-        "batch_id": batch.batch_id,
-        "status": "READY_FOR_REVIEW",
-        "items": len(batch.items),
-        "reserves": len(batch.reserves),
-        "remote_writes": 0,
-        "schedule": [item.publish_at for item in batch.items],
-    }, ensure_ascii=False, indent=2))
+    click.echo(
+        json.dumps(
+            {
+                "batch_id": batch.batch_id,
+                "status": "READY_FOR_REVIEW",
+                "items": len(batch.items),
+                "reserves": len(batch.reserves),
+                "remote_writes": 0,
+                "schedule": [item.publish_at for item in batch.items],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
 
 
 @short_batch_group.command(name="approve")

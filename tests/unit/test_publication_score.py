@@ -93,7 +93,7 @@ def _remote_gate_run(tmp_path, monkeypatch, run_id: str, publication_score: floa
     from src.interfaces.cli import main as cli_main
     from src.interfaces.cli import pipeline_commands
     from src.interfaces.cli.pipeline_commands import PipelineRunStore
-    from tests.e2e import FakeYouTubeClient, make_synthetic_video
+    from tests.fakes.legacy_youtube import FakeYouTubeClient, make_synthetic_video
 
     fake_client = FakeYouTubeClient(credentials=SimpleNamespace(token="fake-token"))
 

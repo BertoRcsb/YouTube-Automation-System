@@ -6,16 +6,16 @@ Covers creation, validation, immutability, and hash determinism.
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
+from datetime import UTC, datetime, timezone
+
 import pytest
-from datetime import datetime, timezone
 
 from src.domain.value_objects.owner_order import (
-    OwnerOrder,
-    InvalidOwnerOrderError,
-    normalize_and_hash,
     VALID_OPERATIONS,
-    VALID_SELECTION_POLICIES,
-    VALID_COST_POLICIES,
+    InvalidOwnerOrderError,
+    OwnerOrder,
+    normalize_and_hash,
 )
 
 
@@ -30,7 +30,7 @@ def valid_order_params() -> dict:
         "schedule_slots": ("12:00", "17:00", "19:30"),
         "cost_policy": "standard",
         "algorithm_versions": {"short_candidate": "v1", "thumbnail": "v1"},
-        "issued_at": datetime.now(timezone.utc),
+        "issued_at": datetime.now(UTC),
         "related_video_policy": "disabled",
         "include_vod": False,
     }
@@ -196,6 +196,7 @@ class TestOwnerOrderValidation:
     def test_invalid_non_utc_issued_at(self, valid_order_params):
         """Test that non-UTC timezone raises error."""
         from datetime import timedelta
+
         # Create a datetime with UTC+2 offset (not UTC)
         tz_plus_2 = timezone(timedelta(hours=2))
         valid_order_params["issued_at"] = datetime.now(tz_plus_2)
@@ -210,7 +211,7 @@ class TestOwnerOrderImmutability:
     def test_order_is_immutable(self, valid_order_params):
         """Test that OwnerOrder instances cannot be modified."""
         order = OwnerOrder(**valid_order_params)
-        with pytest.raises(Exception):  # FrozenInstanceError for dataclass
+        with pytest.raises(FrozenInstanceError):  # FrozenInstanceError for dataclass
             order.channel_id = "UCdifferent"
 
 
@@ -383,12 +384,7 @@ class TestOwnerOrderEdgeCases:
 
     def test_algorithm_versions_multiple_entries(self, valid_order_params):
         """Test algorithm_versions with multiple entries."""
-        versions = {
-            "short_candidate": "v1",
-            "thumbnail": "v1",
-            "metadata": "v2",
-            "schedule": "v1"
-        }
+        versions = {"short_candidate": "v1", "thumbnail": "v1", "metadata": "v2", "schedule": "v1"}
         valid_order_params["algorithm_versions"] = versions
         order = OwnerOrder(**valid_order_params)
         assert dict(order.algorithm_versions) == versions

@@ -91,7 +91,7 @@ class TestFix01FrameCoverage:
             # Mock frame creation
             frames_dir.mkdir(parents=True, exist_ok=True)
             for i in range(100):
-                (frames_dir / f"frame_{i+1:04d}.jpg").touch()
+                (frames_dir / f"frame_{i + 1:04d}.jpg").touch()
 
             # Execute
             result = FFMpegProcessor.extract_frames(
@@ -142,24 +142,29 @@ class TestFix02GameIdentityAgnostic:
         video_file.parent.mkdir(parents=True, exist_ok=True)
         video_file.write_bytes(b"fake video")
 
-        with patch(
-            "src.application.services.local_content_analysis.run_local_content_analysis",
-            new=AsyncMock(
-                return_value=MagicMock(
-                    probe_result=MagicMock(duration_seconds=1800.0, width=1920, height=1080, fps=60),
-                    ai_analysis=MagicMock(
-                        engagement_score=0.85,
-                        key_moments=[],
-                        pacing_issues=[],
-                        recommendations=[],
-                        scenes=[],
-                    ),
-                    frame_paths=["frame_1.png"],
-                    transcript="",
-                    transcript_segments=[],
-                )
+        with (
+            patch(
+                "src.application.services.local_content_analysis.run_local_content_analysis",
+                new=AsyncMock(
+                    return_value=MagicMock(
+                        probe_result=MagicMock(
+                            duration_seconds=1800.0, width=1920, height=1080, fps=60
+                        ),
+                        ai_analysis=MagicMock(
+                            engagement_score=0.85,
+                            key_moments=[],
+                            pacing_issues=[],
+                            recommendations=[],
+                            scenes=[],
+                        ),
+                        frame_paths=["frame_1.png"],
+                        transcript="",
+                        transcript_segments=[],
+                    )
+                ),
             ),
-        ), patch("src.application.use_cases.video.analyze_video.VideoAnalysisService"):
+            patch("src.application.use_cases.video.analyze_video.VideoAnalysisService"),
+        ):
             use_case = AnalyzeVideoUseCase(
                 mocks["video_repo"],
                 mocks["analysis_repo"],
@@ -196,24 +201,29 @@ class TestFix02GameIdentityAgnostic:
         video_file.parent.mkdir(parents=True, exist_ok=True)
         video_file.write_bytes(b"fake video")
 
-        with patch(
-            "src.application.services.local_content_analysis.run_local_content_analysis",
-            new=AsyncMock(
-                return_value=MagicMock(
-                    probe_result=MagicMock(duration_seconds=1800.0, width=1920, height=1080, fps=60),
-                    ai_analysis=MagicMock(
-                        engagement_score=0.75,
-                        key_moments=[],
-                        pacing_issues=[],
-                        recommendations=[],
-                        scenes=[],
-                    ),
-                    frame_paths=["frame_1.png"],
-                    transcript="",
-                    transcript_segments=[],
-                )
+        with (
+            patch(
+                "src.application.services.local_content_analysis.run_local_content_analysis",
+                new=AsyncMock(
+                    return_value=MagicMock(
+                        probe_result=MagicMock(
+                            duration_seconds=1800.0, width=1920, height=1080, fps=60
+                        ),
+                        ai_analysis=MagicMock(
+                            engagement_score=0.75,
+                            key_moments=[],
+                            pacing_issues=[],
+                            recommendations=[],
+                            scenes=[],
+                        ),
+                        frame_paths=["frame_1.png"],
+                        transcript="",
+                        transcript_segments=[],
+                    )
+                ),
             ),
-        ), patch("src.application.use_cases.video.analyze_video.VideoAnalysisService"):
+            patch("src.application.use_cases.video.analyze_video.VideoAnalysisService"),
+        ):
             use_case = AnalyzeVideoUseCase(
                 mocks["video_repo"],
                 mocks["analysis_repo"],
@@ -292,7 +302,7 @@ class TestFix04ProxyForHighResolution:
 
             # Create dummy frame files
             for i in range(10):
-                (frames_dir / f"frame_{i+1:04d}.jpg").touch()
+                (frames_dir / f"frame_{i + 1:04d}.jpg").touch()
 
             # Call extract_frames with 4K probe result
             result = FFMpegProcessor.extract_frames(
@@ -329,7 +339,7 @@ class TestFix04ProxyForHighResolution:
 
             # Create dummy frame files
             for i in range(10):
-                (frames_dir / f"frame_{i+1:04d}.jpg").touch()
+                (frames_dir / f"frame_{i + 1:04d}.jpg").touch()
 
             # Call extract_frames with 1080p probe result
             result = FFMpegProcessor.extract_frames(

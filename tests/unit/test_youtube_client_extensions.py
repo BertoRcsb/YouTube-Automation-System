@@ -53,7 +53,10 @@ class TestYouTubeClientExtensions:
 
     @pytest.mark.asyncio
     async def test_list_playlists_paginates(self, client, mock_service):
-        page1 = {"items": [{"id": "pl1", "snippet": {"title": "Playlist 1"}}], "nextPageToken": "tok2"}
+        page1 = {
+            "items": [{"id": "pl1", "snippet": {"title": "Playlist 1"}}],
+            "nextPageToken": "tok2",
+        }
         page2 = {"items": [{"id": "pl2", "snippet": {"title": "Playlist 2"}}]}
         mock_service.playlists.return_value.list.return_value.execute.side_effect = [page1, page2]
 
@@ -78,8 +81,12 @@ class TestYouTubeClientExtensions:
 
     @pytest.mark.asyncio
     async def test_add_to_playlist_adds_when_missing(self, client, mock_service):
-        mock_service.playlistItems.return_value.list.return_value.execute.return_value = {"items": []}
-        mock_service.playlistItems.return_value.insert.return_value.execute.return_value = {"id": "item1"}
+        mock_service.playlistItems.return_value.list.return_value.execute.return_value = {
+            "items": []
+        }
+        mock_service.playlistItems.return_value.insert.return_value.execute.return_value = {
+            "id": "item1"
+        }
 
         result = await client.add_to_playlist("pl1", "vid2")
 
@@ -92,7 +99,9 @@ class TestYouTubeClientExtensions:
 
     @pytest.mark.asyncio
     async def test_insert_comment_returns_id(self, client, mock_service):
-        mock_service.commentThreads.return_value.insert.return_value.execute.return_value = {"id": "thread1"}
+        mock_service.commentThreads.return_value.insert.return_value.execute.return_value = {
+            "id": "thread1"
+        }
 
         result = await client.insert_comment("vid1", "Great video!")
 
@@ -140,10 +149,12 @@ class TestYouTubeClientExtensions:
         # for private videos -- it must NOT be treated as "already published".
         # The real signal that this video is already scheduled is status.publishAt.
         mock_service.videos.return_value.list.return_value.execute.return_value = {
-            "items": [{
-                "snippet": {"publishedAt": "2026-01-01T00:00:00Z"},
-                "status": {"privacyStatus": "private", "publishAt": "2026-01-02T00:00:00Z"},
-            }]
+            "items": [
+                {
+                    "snippet": {"publishedAt": "2026-01-01T00:00:00Z"},
+                    "status": {"privacyStatus": "private", "publishAt": "2026-01-02T00:00:00Z"},
+                }
+            ]
         }
         with pytest.raises(YouTubeApiError, match="already been scheduled"):
             await client.schedule_video("vid1", "2099-01-02T12:00:00-03:00")

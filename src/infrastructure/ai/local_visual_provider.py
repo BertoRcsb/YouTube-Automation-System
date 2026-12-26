@@ -141,10 +141,7 @@ class LocalVisualAiProvider:
             return normalized
 
         frame_paths = list((frames_analysis or {}).get("frame_paths") or [])
-        return [
-            FrameSample(path=str(path), timestamp_seconds=0.0)
-            for path in frame_paths
-        ]
+        return [FrameSample(path=str(path), timestamp_seconds=0.0) for path in frame_paths]
 
     @staticmethod
     def _low_activity_ranges(

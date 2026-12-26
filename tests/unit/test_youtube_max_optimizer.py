@@ -11,7 +11,9 @@ from src.application.use_cases.youtube_max_optimizer import (
 )
 
 
-def _write_run(run_dir: Path, run_id: str, status: str, evidence_path: str | None, updated_at: str) -> None:
+def _write_run(
+    run_dir: Path, run_id: str, status: str, evidence_path: str | None, updated_at: str
+) -> None:
     payload = {
         "youtube_video_id": run_dir.name,
         "internal_video_id": "internal-id",
@@ -136,7 +138,9 @@ def test_build_report_loads_evidence_from_storage(tmp_path):
     )
     (run_dir / "latest.json").write_text(json.dumps({"run_id": "run-blocked"}))
 
-    report = YouTubeMaxOptimizer(project_root=tmp_path).build_report(video_id, {"duration_seconds": 120})
+    report = YouTubeMaxOptimizer(project_root=tmp_path).build_report(
+        video_id, {"duration_seconds": 120}
+    )
 
     assert "STATUS:\nREADY_FOR_REVIEW" in report
     assert "Sample Video" in report
@@ -152,7 +156,13 @@ def test_build_report_uses_regression_fixture_when_no_storage_evidence(tmp_path)
     fixture_dir.mkdir(parents=True)
     fixture_path = fixture_dir / "wJGPcNkPT-4-regression.json"
     fixture_path.write_text(
-        (Path.cwd() / ".skills" / "youtube-max-optimizer" / "references" / "wJGPcNkPT-4-regression.json").read_text()
+        (
+            Path.cwd()
+            / ".skills"
+            / "youtube-max-optimizer"
+            / "references"
+            / "wJGPcNkPT-4-regression.json"
+        ).read_text()
     )
 
     report = YouTubeMaxOptimizer(project_root=tmp_path).build_report("wJGPcNkPT-4")
@@ -398,8 +408,16 @@ def test_normalizes_persisted_provider_payloads_and_keeps_evidence_in_final_chan
             "payload": {
                 "query": "Arma Reforger PS5",
                 "items": [
-                    {"video_id": "br-video", "title": "Arma Reforger PS5 Brasil", "region_code": "BR"},
-                    {"video_id": "us-video", "title": "Arma Reforger tactical gameplay", "region_code": "US"},
+                    {
+                        "video_id": "br-video",
+                        "title": "Arma Reforger PS5 Brasil",
+                        "region_code": "BR",
+                    },
+                    {
+                        "video_id": "us-video",
+                        "title": "Arma Reforger tactical gameplay",
+                        "region_code": "US",
+                    },
                 ],
             },
         },
@@ -408,7 +426,9 @@ def test_normalizes_persisted_provider_payloads_and_keeps_evidence_in_final_chan
             "provider": "ChannelHistoryProvider",
             "payload": {
                 "channel": "BertoRCSBPlays",
-                "items": [{"video_id": "own-video", "title": "Arma Reforger PS5 AO VIVO", "views": 321}],
+                "items": [
+                    {"video_id": "own-video", "title": "Arma Reforger PS5 AO VIVO", "views": 321}
+                ],
             },
         },
         "analytics": {
@@ -418,30 +438,59 @@ def test_normalizes_persisted_provider_payloads_and_keeps_evidence_in_final_chan
                 "window_days": 90,
                 "search_terms": [{"insightTrafficSourceDetail": "arma reforger ps5", "views": 12}],
                 "traffic_sources": [{"insightTrafficSourceType": "YT_SEARCH", "views": 12}],
-                "recent_videos": [{"video_id": video_id, "views": 45, "averageViewPercentage": 32.5}],
+                "recent_videos": [
+                    {"video_id": video_id, "views": 45, "averageViewPercentage": 32.5}
+                ],
             },
         },
         "vidiq": {"status": "SKIPPED"},
         "trending_videos": {
             "status": "AVAILABLE",
             "variants": {
-                "PT_BR": {"status": "AVAILABLE", "result": {"data": {"videos": [
-                    {"videoId": "trend-br", "videoTitle": "Arma Reforger Brasil", "viewCount": 900}
-                ]}}},
-                "EN_GLOBAL": {"status": "AVAILABLE", "result": {"data": {"videos": [
-                    {"videoId": "trend-global", "videoTitle": "Arma Reforger tactical", "viewCount": 1200}
-                ]}}},
+                "PT_BR": {
+                    "status": "AVAILABLE",
+                    "result": {
+                        "data": {
+                            "videos": [
+                                {
+                                    "videoId": "trend-br",
+                                    "videoTitle": "Arma Reforger Brasil",
+                                    "viewCount": 900,
+                                }
+                            ]
+                        }
+                    },
+                },
+                "EN_GLOBAL": {
+                    "status": "AVAILABLE",
+                    "result": {
+                        "data": {
+                            "videos": [
+                                {
+                                    "videoId": "trend-global",
+                                    "videoTitle": "Arma Reforger tactical",
+                                    "viewCount": 1200,
+                                }
+                            ]
+                        }
+                    },
+                },
             },
         },
     }
     evidence = _sample_evidence(video_id)
     evidence["research"] = research
     evidence_path = run_dir / "evidence.json"
-    evidence_path.write_text(json.dumps({"evidence": evidence}, ensure_ascii=False), encoding="utf-8")
-    _write_run(run_dir, "run-evidence", "COMPLETED", str(evidence_path), "2026-11-20T00:00:00+00:00")
+    evidence_path.write_text(
+        json.dumps({"evidence": evidence}, ensure_ascii=False), encoding="utf-8"
+    )
+    _write_run(
+        run_dir, "run-evidence", "COMPLETED", str(evidence_path), "2026-11-20T00:00:00+00:00"
+    )
 
     report = YouTubeMaxOptimizer(project_root=tmp_path).build_report(
-        video_id, {"video_id": video_id, "title": "Arma Reforger PS5 firefight", "duration_seconds": 120}
+        video_id,
+        {"video_id": video_id, "title": "Arma Reforger PS5 firefight", "duration_seconds": 120},
     )
     changeset_path = next((tmp_path / "storage" / "changesets").glob("*.json"))
     changeset = json.loads(changeset_path.read_text(encoding="utf-8"))
@@ -453,7 +502,10 @@ def test_normalizes_persisted_provider_payloads_and_keeps_evidence_in_final_chan
     assert changeset["evidence"]["source_provenance"]["YOUTUBE_SEARCH_US"]["item_count"] == 1
     assert changeset["evidence"]["source_provenance"]["CHANNEL_HISTORY"]["item_count"] == 1
     assert changeset["evidence"]["analytics"]["recent_videos"][0]["averageViewPercentage"] == 32.5
-    assert changeset["evidence"]["market_research"]["own_channel_references"][0]["video_id"] == "own-video"
+    assert (
+        changeset["evidence"]["market_research"]["own_channel_references"][0]["video_id"]
+        == "own-video"
+    )
     assert changeset["evidence"]["market_research"]["sources"]["vidiq"] == "AVAILABLE"
     trend_rows = changeset["evidence"]["market_research"]["trending_references"]
     assert [(row["video_id"], row.get("region", row.get("region_code"))) for row in trend_rows] == [
@@ -465,12 +517,16 @@ def test_normalizes_persisted_provider_payloads_and_keeps_evidence_in_final_chan
     assert changeset["remote_write"] == "NOT_EXECUTED"
 
     vidiq_analytics = {"status": "FAILED", "tool": "vidiq_channel_analytics"}
-    assert YouTubeMaxOptimizer._normalize_analytics(None, vidiq_analytics)["status"] == "UNAVAILABLE"
+    assert (
+        YouTubeMaxOptimizer._normalize_analytics(None, vidiq_analytics)["status"] == "UNAVAILABLE"
+    )
     unavailable_analytics = YouTubeMaxOptimizer._normalize_analytics(None, None)
     assert "traffic_sources" not in unavailable_analytics
     uncollected = YouTubeMaxOptimizer._source_provenance({})
     assert uncollected["YOUTUBE_ANALYTICS"] == {"status": "NOT_COLLECTED", "item_count": None}
-    assert "VIDIQ_ANALYTICS" in YouTubeMaxOptimizer._source_provenance({"analytics": vidiq_analytics})
+    assert "VIDIQ_ANALYTICS" in YouTubeMaxOptimizer._source_provenance(
+        {"analytics": vidiq_analytics}
+    )
 
 
 def test_keyword_fallback_without_vidiq_uses_search_titles_without_metrics():

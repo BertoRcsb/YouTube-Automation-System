@@ -3,9 +3,11 @@
 This module is deliberately provider agnostic: collectors supply observations,
 while this layer validates provenance and keeps unavailable values explicit.
 """
-from dataclasses import dataclass, field
+
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Iterable
+from typing import Any
 
 from src.domain.value_objects.observed_value import ObservedValue, unavailable
 
@@ -50,6 +52,7 @@ class ResearchPayload:
 
     The payload does not call remote services. It only accepts collected facts.
     """
+
     channel_id: str
     game: str
     own_metrics: tuple[tuple[str, ObservedValue[Any]], ...] = ()
@@ -70,13 +73,22 @@ class ResearchPayload:
         return self.brazilian_references + self.international_references
 
     def require_reference_counts(self, *, brazilian: int = 10, international: int = 10) -> None:
-        if len(self.brazilian_references) < brazilian or len(self.international_references) < international:
-            raise ValueError("research requires the configured BR and international reference counts")
+        if (
+            len(self.brazilian_references) < brazilian
+            or len(self.international_references) < international
+        ):
+            raise ValueError(
+                "research requires the configured BR and international reference counts"
+            )
 
 
-def unavailable_metric(*, source: str, metric: str, observed_at: datetime | None = None) -> ObservedValue[None]:
+def unavailable_metric(
+    *, source: str, metric: str, observed_at: datetime | None = None
+) -> ObservedValue[None]:
     """Represent absent data without converting it to zero."""
-    return unavailable(source=source, observed_at=observed_at, limitations=(f"{metric}_unavailable",))
+    return unavailable(
+        source=source, observed_at=observed_at, limitations=(f"{metric}_unavailable",)
+    )
 
 
 @dataclass(frozen=True)
@@ -87,8 +99,9 @@ class VidIQPolicy:
         return self.enabled and explicit_order
 
 
-def collect_with_optional_vidiq(collector: Callable[[], ResearchPayload], *, policy: VidIQPolicy,
-                                explicit_order: bool = False) -> ResearchPayload:
+def collect_with_optional_vidiq(
+    collector: Callable[[], ResearchPayload], *, policy: VidIQPolicy, explicit_order: bool = False
+) -> ResearchPayload:
     """Run the normal collector; vidIQ is an optional enrichment, never a gate."""
     # The collector is intentionally the only operation here; integrations may
     # enrich its payload when authorize() is true, but failures must not block it.

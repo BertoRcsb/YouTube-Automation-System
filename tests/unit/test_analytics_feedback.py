@@ -3,15 +3,17 @@ Unit tests for analytics_feedback module.
 
 Tests cover metric snapshot validation, feedback completeness, and window filtering.
 """
+
+from datetime import UTC, datetime
+
 import pytest
-from datetime import datetime, timezone
 
 from src.application.services.learning.analytics_feedback import (
     MetricSnapshot,
     PublicationFeedback,
-    windows_collected,
     is_feedback_complete,
     snapshots_for_window,
+    windows_collected,
 )
 from src.domain.value_objects.observed_value import ObservedValue, unavailable
 
@@ -21,7 +23,7 @@ class TestMetricSnapshot:
 
     def test_metric_snapshot_valid(self):
         """Test creating a valid MetricSnapshot."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         value = ObservedValue(status="MEASURED", value=100)
         snapshot = MetricSnapshot(
             metric_name="views",
@@ -36,7 +38,7 @@ class TestMetricSnapshot:
 
     def test_metric_snapshot_empty_name_raises(self):
         """Test that empty metric_name raises ValueError."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         value = ObservedValue(status="MEASURED", value=100)
         with pytest.raises(ValueError, match="metric_name must not be empty"):
             MetricSnapshot(
@@ -48,7 +50,7 @@ class TestMetricSnapshot:
 
     def test_metric_snapshot_whitespace_name_raises(self):
         """Test that whitespace-only metric_name raises ValueError."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         value = ObservedValue(status="MEASURED", value=100)
         with pytest.raises(ValueError, match="metric_name must not be empty"):
             MetricSnapshot(
@@ -72,7 +74,7 @@ class TestMetricSnapshot:
 
     def test_metric_snapshot_immutable(self):
         """Test that MetricSnapshot is frozen."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         value = ObservedValue(status="MEASURED", value=100)
         snapshot = MetricSnapshot(
             metric_name="views",
@@ -95,7 +97,7 @@ class TestPublicationFeedback:
 
     def test_publication_feedback_with_snapshots(self):
         """Test creating PublicationFeedback with snapshots."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         snapshot1 = MetricSnapshot(
             metric_name="views",
             window="24h",
@@ -138,7 +140,7 @@ class TestWindowsCollected:
 
     def test_windows_collected_all_available(self):
         """Test windows_collected with all windows having available metrics."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         snapshots = (
             MetricSnapshot(
                 metric_name="views",
@@ -165,7 +167,7 @@ class TestWindowsCollected:
 
     def test_windows_collected_ignores_unavailable(self):
         """Test that windows_collected ignores UNAVAILABLE snapshots."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         snapshots = (
             MetricSnapshot(
                 metric_name="views",
@@ -199,7 +201,7 @@ class TestWindowsCollected:
 
     def test_windows_collected_only_unavailable(self):
         """Test windows_collected when all snapshots are UNAVAILABLE."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         snapshots = (
             MetricSnapshot(
                 metric_name="views",
@@ -220,7 +222,7 @@ class TestWindowsCollected:
 
     def test_windows_collected_derived_status(self):
         """Test that windows_collected includes DERIVED values."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         snapshots = (
             MetricSnapshot(
                 metric_name="avg_view_duration",
@@ -239,7 +241,7 @@ class TestIsFeedbackComplete:
 
     def test_is_feedback_complete_all_three_windows(self):
         """Test is_feedback_complete returns True with all three windows."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         snapshots = (
             MetricSnapshot(
                 metric_name="views",
@@ -265,7 +267,7 @@ class TestIsFeedbackComplete:
 
     def test_is_feedback_complete_missing_one_window(self):
         """Test is_feedback_complete returns False when one window is missing."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         snapshots = (
             MetricSnapshot(
                 metric_name="views",
@@ -285,7 +287,7 @@ class TestIsFeedbackComplete:
 
     def test_is_feedback_complete_only_one_window(self):
         """Test is_feedback_complete returns False with only one window."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         snapshots = (
             MetricSnapshot(
                 metric_name="views",
@@ -304,7 +306,7 @@ class TestIsFeedbackComplete:
 
     def test_is_feedback_complete_unavailable_not_counted(self):
         """Test is_feedback_complete doesn't count UNAVAILABLE windows."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         snapshots = (
             MetricSnapshot(
                 metric_name="views",
@@ -335,7 +337,7 @@ class TestSnapshotsForWindow:
 
     def test_snapshots_for_window_24h(self):
         """Test filtering snapshots for 24h window."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         snap_24h_1 = MetricSnapshot(
             metric_name="views",
             window="24h",
@@ -366,7 +368,7 @@ class TestSnapshotsForWindow:
 
     def test_snapshots_for_window_7d(self):
         """Test filtering snapshots for 7d window."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         snap_24h = MetricSnapshot(
             metric_name="views",
             window="24h",
@@ -389,7 +391,7 @@ class TestSnapshotsForWindow:
 
     def test_snapshots_for_window_28d(self):
         """Test filtering snapshots for 28d window."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         snap_28d = MetricSnapshot(
             metric_name="views",
             window="28d",
@@ -406,7 +408,7 @@ class TestSnapshotsForWindow:
 
     def test_snapshots_for_window_no_matches(self):
         """Test filtering when no snapshots match the window."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         snapshots = (
             MetricSnapshot(
                 metric_name="views",

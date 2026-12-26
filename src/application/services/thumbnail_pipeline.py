@@ -10,6 +10,7 @@ from typing import Any
 
 import structlog
 
+from src.application.ports.vision_provider import VisionProvider
 from src.application.workflow.contracts import (
     ThumbnailConceptSet,
     ThumbnailEvaluation,
@@ -47,7 +48,7 @@ class ThumbnailBrief:
     def from_dict(cls, data: dict[str, Any] | None) -> ThumbnailBrief | None:
         if not data:
             return None
-        allowed = {f for f in cls.__dataclass_fields__}
+        allowed = set(cls.__dataclass_fields__)
         return cls(**{k: v for k, v in data.items() if k in allowed})
 
 
@@ -169,7 +170,9 @@ class FrameCandidate:
 
 
 class FrameMiningService:
-    def mine(self, video_path: str, *, output_dir: str, max_frames: int = 10) -> list[FrameCandidate]:
+    def mine(
+        self, video_path: str, *, output_dir: str, max_frames: int = 10
+    ) -> list[FrameCandidate]:
         output = Path(output_dir)
         output.mkdir(parents=True, exist_ok=True)
         self._extract_frames(video_path, output_dir=output_dir, max_frames=max_frames)
@@ -303,7 +306,7 @@ class ThumbnailResearchService:
         secret_provider=None,
         config_path: Path | str = VISUAL_IDENTITY_CONFIG,
         vision_model: str = "claude-sonnet-4-5",
-        vision_provider=None,
+        vision_provider: VisionProvider | None = None,
     ):
         self.youtube_client = youtube_client
         self.secret_provider = secret_provider
@@ -341,27 +344,34 @@ class ThumbnailResearchService:
         for item in response.get("items", []):
             snippet = item.get("snippet", {})
             thumbs = snippet.get("thumbnails", {})
-            thumb_url = (thumbs.get("high") or thumbs.get("medium") or thumbs.get("default") or {}).get("url")
+            thumb_url = (
+                thumbs.get("high") or thumbs.get("medium") or thumbs.get("default") or {}
+            ).get("url")
             video_id = item.get("id", {}).get("videoId")
             if video_id and thumb_url:
-                results.append({
-                    "video_id": video_id,
-                    "title": snippet.get("title"),
-                    "channel": snippet.get("channelTitle"),
-                    "thumbnail_url": thumb_url,
-                })
+                results.append(
+                    {
+                        "video_id": video_id,
+                        "title": snippet.get("title"),
+                        "channel": snippet.get("channelTitle"),
+                        "thumbnail_url": thumb_url,
+                    }
+                )
         return results
 
     @staticmethod
     def _download_thumbnail(url: str, timeout: float = 15.0) -> bytes | None:
         try:
             with urllib.request.urlopen(url, timeout=timeout) as resp:  # noqa: S310 - i.ytimg.com thumbnail fetch
-                return resp.read()
+                payload = resp.read()
+                if not isinstance(payload, bytes):
+                    raise ValueError("thumbnail response is not bytes")
+                return payload
         except Exception as exc:
             logger.warning("thumbnail_download_failed", url=url, error=str(exc)[:200])
             return None
 
-    def _get_vision_provider(self):
+    def _get_vision_provider(self) -> VisionProvider:
         if self.vision_provider is None:
             from src.infrastructure.ai.provider_factory import build_vision_provider
 
@@ -382,7 +392,7 @@ class ThumbnailResearchService:
             '"saturated_patterns": ["..."], "emerging_patterns": ["..."]}'
         )
         patterns = await self._get_vision_provider().analyze_images(labeled, prompt, max_tokens=800)
-        if not patterns:
+        if not isinstance(patterns, dict) or not patterns:
             # Empty verdict (e.g. local no-network provider): treat as failure
             # so build_researched degrades to the SYNTHESIZED_LOCAL brief.
             raise RuntimeError("vision provider returned no patterns")
@@ -407,8 +417,13 @@ class ThumbnailResearchService:
             research_cfg = self.config.get("research", {}) or {}
             max_thumbnails = int(research_cfg.get("max_thumbnails", 8))
 
-            queries = [" ".join(part for part in [game, content_type] if part).strip() or (title or "video")]
-            queries += [f"{channel} {game or ''}".strip() for channel in self._reference_channels_for(game)]
+            queries = [
+                " ".join(part for part in [game, content_type] if part).strip()
+                or (title or "video")
+            ]
+            queries += [
+                f"{channel} {game or ''}".strip() for channel in self._reference_channels_for(game)
+            ]
 
             results: list[dict[str, Any]] = []
             seen: set[str] = set()
@@ -481,7 +496,16 @@ class ThumbnailResearchService:
     # Synthesized fallback (no HTTP) -- honest local heuristics
     # ------------------------------------------------------------------
 
-    def build(self, *, run_id: str, video_id: str, title: str, game: str | None, evidence_ids: list[str], queries_used: list[str]) -> ThumbnailResearch:
+    def build(
+        self,
+        *,
+        run_id: str,
+        video_id: str,
+        title: str,
+        game: str | None,
+        evidence_ids: list[str],
+        queries_used: list[str],
+    ) -> ThumbnailResearch:
         payload = {
             "status": "SYNTHESIZED_LOCAL",
             "data_source": "PATTERN_BASED_NO_WEB",
@@ -533,13 +557,29 @@ class ThumbnailConceptService:
             contexts = ("clean studio context", "contrasting reaction", "conversation context")
         elif any(kind in content_type for kind in ("tutorial", "review", "demonstration")):
             subjects = ("final result", "problem or starting state", "key object or step")
-            contexts = ("clear transformation", "before-and-after contrast", "demonstration context")
+            contexts = (
+                "clear transformation",
+                "before-and-after contrast",
+                "demonstration context",
+            )
         elif any(kind in content_type for kind in ("music", "performance")):
-            subjects = ("performer or visual identity", "expressive performance moment", "signature scene")
+            subjects = (
+                "performer or visual identity",
+                "expressive performance moment",
+                "signature scene",
+            )
             contexts = ("stage or visual world", "lighting and emotion", "clean branded context")
         else:
-            subjects = ("clearest high-value subject", "subject under tension", "visible consequence or result")
-            contexts = ("faithful source context", "contextual threat or obstacle", "clean supporting context")
+            subjects = (
+                "clearest high-value subject",
+                "subject under tension",
+                "visible consequence or result",
+            )
+            contexts = (
+                "faithful source context",
+                "contextual threat or obstacle",
+                "clean supporting context",
+            )
         concepts: list[dict[str, Any]] = [
             {
                 "concept_id": "A",
@@ -600,7 +640,9 @@ class ThumbnailConceptService:
     )
 
     @classmethod
-    def _score_concepts(cls, title: str, concepts: list[dict[str, Any]], research: dict[str, Any]) -> dict[str, int]:
+    def _score_concepts(
+        cls, title: str, concepts: list[dict[str, Any]], research: dict[str, Any]
+    ) -> dict[str, int]:
         """Compute a REAL per-concept score driven by title/content fit.
 
         This is intentionally the DOMINANT, widest-range signal in the
@@ -625,7 +667,9 @@ class ThumbnailConceptService:
 
 
 class ThumbnailTitlePairService:
-    def score(self, *, title: str, thumbnail_text: str | None, concept: dict[str, Any] | None = None) -> dict[str, Any]:
+    def score(
+        self, *, title: str, thumbnail_text: str | None, concept: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         title_tokens = _normalize_tokens(title)
         thumbnail_tokens = _normalize_tokens(thumbnail_text)
         overlap = title_tokens & thumbnail_tokens
@@ -707,7 +751,9 @@ def build_thumbnail_evaluation(
     mobile_check: bool,
     fidelity_check: bool = True,
 ) -> ThumbnailEvaluation:
-    title_pair = ThumbnailTitlePairService().score(title=title, thumbnail_text=thumbnail_text, concept=concept)
+    title_pair = ThumbnailTitlePairService().score(
+        title=title, thumbnail_text=thumbnail_text, concept=concept
+    )
     gate = ThumbnailQualityGate().evaluate(
         concept_score=int(concept.get("score", 85)),
         title_pair_score=title_pair,

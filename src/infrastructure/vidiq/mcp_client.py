@@ -30,6 +30,7 @@ try:
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
     from mcp.shared._httpx_utils import create_mcp_http_client
+
     MCP_IMPORT_ERROR = None
 except Exception as exc:  # pragma: no cover - dependency wiring is validated in runtime/tests
     ClientSession = None
@@ -54,7 +55,9 @@ class VidIQMcpDependencyError(VidIQMcpError):
     pass
 
 
-def _find_nested_exception(exc: BaseException, exc_type: type[BaseException]) -> BaseException | None:
+def _find_nested_exception(
+    exc: BaseException, exc_type: type[BaseException]
+) -> BaseException | None:
     if isinstance(exc, exc_type):
         return exc
     if isinstance(exc, BaseExceptionGroup):
@@ -215,7 +218,9 @@ class VidIQMcpClient:
         )
         http_client = create_mcp_http_client(
             auth=oauth,
-            timeout=httpx.Timeout(self.settings.request_timeout_seconds, read=self.settings.request_timeout_seconds),
+            timeout=httpx.Timeout(
+                self.settings.request_timeout_seconds, read=self.settings.request_timeout_seconds
+            ),
         )
 
         stack = AsyncExitStack()
@@ -244,7 +249,9 @@ class VidIQMcpClient:
             if isinstance(http_exc, httpx.HTTPStatusError):
                 if http_exc.response.status_code in (401, 403):
                     raise VidIQMcpAuthError("VIDIQ_AUTH_REQUIRED") from http_exc
-                raise VidIQMcpError(f"MCP HTTP error: {http_exc.response.status_code}") from http_exc
+                raise VidIQMcpError(
+                    f"MCP HTTP error: {http_exc.response.status_code}"
+                ) from http_exc
 
             if close_exc is not None:
                 raise close_exc from exc
@@ -280,21 +287,28 @@ class VidIQMcpClient:
             VidIQTool(
                 name=tool.name,
                 description=getattr(tool, "description", None),
-                input_schema=getattr(tool, "inputSchema", None) or getattr(tool, "input_schema", None),
+                input_schema=getattr(tool, "inputSchema", None)
+                or getattr(tool, "input_schema", None),
             )
             for tool in response.tools
         ]
         self._capabilities = VidIQCapabilities.from_tools(self._tools)
-        logger.info("vidiq_tools_discovered", count=len(self._tools), tools=[t.name for t in self._tools])
+        logger.info(
+            "vidiq_tools_discovered", count=len(self._tools), tools=[t.name for t in self._tools]
+        )
         return self._tools
 
-    async def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> ParsedToolResult:
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any] | None = None
+    ) -> ParsedToolResult:
         result = await self._with_auth_retry(
             lambda session: session.call_tool(name, arguments=arguments or {})
         )
         return parse_tool_result(name, result)
 
-    async def call_capability(self, capability: str, arguments: dict[str, Any] | None = None) -> ParsedToolResult:
+    async def call_capability(
+        self, capability: str, arguments: dict[str, Any] | None = None
+    ) -> ParsedToolResult:
         tool_name = self.capabilities().resolve(capability)
         if tool_name is None:
             raise VidIQMcpCapabilityError(f"{capability.upper()}_UNAVAILABLE")

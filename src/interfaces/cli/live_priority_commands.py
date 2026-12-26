@@ -1,4 +1,5 @@
 """Read-only YouTube evidence and owner priority ledger for the daily CLI."""
+
 from datetime import UTC, datetime
 
 from src.application.services.daily_session_store import VIDEO_ID, DailySessionError
@@ -10,8 +11,12 @@ def _ledger(store):
 
 
 def _pending(session_id, exc):
-    return {"session_id": session_id, "status": "REVIEW_REQUIRED",
-            "reason": str(exc), "clock_confirmed": False}
+    return {
+        "session_id": session_id,
+        "status": "REVIEW_REQUIRED",
+        "reason": str(exc),
+        "clock_confirmed": False,
+    }
 
 
 async def _readback(store, reader, state, live_id=None, *, ending=False):
@@ -25,13 +30,16 @@ async def _readback(store, reader, state, live_id=None, *, ending=False):
     if channel.youtube_channel_id != store.channel_id:
         raise DailySessionError("Canal autenticado diverge do perfil.")
     rows = await client.list_live_broadcasts(
-        broadcast_id=exact, broadcast_status="completed" if ending else "active")
+        broadcast_id=exact, broadcast_status="completed" if ending else "active"
+    )
     if len(rows) != 1:
         raise DailySessionError("Nao ha uma unica live confirmada; informe --live-id.")
     row = rows[0]
-    if (row.get("channel_id") != store.channel_id or
-            not VIDEO_ID.fullmatch(str(row.get("broadcast_id", ""))) or
-            (exact and row["broadcast_id"] != exact)):
+    if (
+        row.get("channel_id") != store.channel_id
+        or not VIDEO_ID.fullmatch(str(row.get("broadcast_id", "")))
+        or (exact and row["broadcast_id"] != exact)
+    ):
         raise DailySessionError("Identidade da live/canal nao confirmada no YouTube.")
     status = row.get("life_cycle_status")
     if ending:
@@ -77,11 +85,17 @@ async def bind_start(store, session_id, reader, live_id=None):
                 raise DailySessionError("ID da sessao mudou durante a verificacao.")
             state["live_id"] = row["live_id"]
             store.save(state)
-        return {"status": "CLOCK_CONFIRMED", "clock_confirmed": True,
-                "live_id": row["live_id"], "actual_start_utc": row["actual_start_utc"]}
+        return {
+            "status": "CLOCK_CONFIRMED",
+            "clock_confirmed": True,
+            "live_id": row["live_id"],
+            "actual_start_utc": row["actual_start_utc"],
+        }
     except Exception as exc:
-        return _pending(session_id, exc if isinstance(exc, (ValueError, DailySessionError))
-                        else type(exc).__name__)
+        return _pending(
+            session_id,
+            exc if isinstance(exc, (ValueError, DailySessionError)) else type(exc).__name__,
+        )
 
 
 async def close(store, session_id, reader, live_id=None):
@@ -90,8 +104,9 @@ async def close(store, session_id, reader, live_id=None):
         binding = ledger.binding(session_id)
         if not binding.get("live_id"):
             return {"status": "NOT_TRACKED", "clock_confirmed": False}
-        row = await _readback(store, reader, store.load(session_id),
-                              live_id or binding["live_id"], ending=True)
+        row = await _readback(
+            store, reader, store.load(session_id), live_id or binding["live_id"], ending=True
+        )
         if row["broadcast_id"] != binding["live_id"]:
             raise DailySessionError("ID da live finalizada diverge do vinculo.")
         actual = datetime.fromisoformat(row["actual_start"].replace("Z", "+00:00"))
@@ -100,8 +115,10 @@ async def close(store, session_id, reader, live_id=None):
         ledger.confirm_end(session_id, binding["live_id"], row["actual_end"])
         return snapshot(store, session_id)
     except Exception as exc:
-        return _pending(session_id, exc if isinstance(exc, (ValueError, DailySessionError))
-                        else type(exc).__name__)
+        return _pending(
+            session_id,
+            exc if isinstance(exc, (ValueError, DailySessionError)) else type(exc).__name__,
+        )
 
 
 def snapshot(store, session_id, *, at=None):
@@ -110,13 +127,19 @@ def snapshot(store, session_id, *, at=None):
         binding = ledger.binding(session_id)
         live_id = binding.get("live_id")
         if not live_id:
-            return {"status": "ARMED" if binding.get("armed") else "NOT_TRACKED",
-                    "clock_confirmed": False}
-        return {"status": "DISCOVERY_PRIORITY_ONLY", "clock_confirmed": True, **binding,
-                "clock": ledger.clock(session_id, live_id, at or datetime.now(UTC)),
-                "priority_review_manifest": ledger.windows(session_id, live_id),
-                "analysis_scope": "SEE_MEDIA_MANIFEST (Short may use bounded priority windows; long formats use full source)",
-                "automatic_priority_scan": "Only verified full own-channel VOD timelines influence discovery ranking; other sources require manual review."}
+            return {
+                "status": "ARMED" if binding.get("armed") else "NOT_TRACKED",
+                "clock_confirmed": False,
+            }
+        return {
+            "status": "DISCOVERY_PRIORITY_ONLY",
+            "clock_confirmed": True,
+            **binding,
+            "clock": ledger.clock(session_id, live_id, at or datetime.now(UTC)),
+            "priority_review_manifest": ledger.windows(session_id, live_id),
+            "analysis_scope": "SEE_MEDIA_MANIFEST (Short may use bounded priority windows; long formats use full source)",
+            "automatic_priority_scan": "Only verified full own-channel VOD timelines influence discovery ranking; other sources require manual review.",
+        }
     except (ValueError, OSError, RuntimeError) as exc:
         return _pending(session_id, exc)
 
@@ -132,7 +155,11 @@ def mark(store, session_id, text, occurred_at, live_id=None):
         if state.get("ended_at") or binding.get("actual_end_utc"):
             raise DailySessionError("A sessao ja terminou.")
         marker = ledger.mark(session_id, exact, text, occurred_at)
-        return {"session_id": session_id, "status": "MARKED", "marker": marker,
-                "clock": ledger.clock(session_id, exact, occurred_at)}
+        return {
+            "session_id": session_id,
+            "status": "MARKED",
+            "marker": marker,
+            "clock": ledger.clock(session_id, exact, occurred_at),
+        }
     except (ValueError, OSError, RuntimeError) as exc:
         return _pending(session_id, exc)

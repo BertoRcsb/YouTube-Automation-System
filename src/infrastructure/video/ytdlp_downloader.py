@@ -8,9 +8,9 @@ silently degrades/fails, so that flag is always included when js_runtimes is set
 
 from __future__ import annotations
 
-import os
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -25,7 +25,9 @@ class YtDlpError(Exception):
 
 
 class YtDlpDownloader:
-    def __init__(self, binary: str | None = None, js_runtimes: str | None = None, cookies: str | None = None):
+    def __init__(
+        self, binary: str | None = None, js_runtimes: str | None = None, cookies: str | None = None
+    ):
         self.binary = binary or os.getenv("YTDLP_BIN", "yt-dlp")
         self.js_runtimes = js_runtimes or os.getenv("YTDLP_JS_RUNTIMES", "node")
         self.cookies = cookies or os.getenv("YTDLP_COOKIES")
@@ -51,13 +53,23 @@ class YtDlpDownloader:
     def _video_url(self, video_id: str) -> str:
         return f"https://www.youtube.com/watch?v={video_id}"
 
-    def download(self, video_id: str, out_dir: str | Path, *, max_height: int | None = None) -> Path:
+    def download(
+        self, video_id: str, out_dir: str | Path, *, max_height: int | None = None
+    ) -> Path:
         self._check_available()
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         target = out_dir / "source.mp4"
-        format_selector = "bv*+ba/b" if max_height is None else f"bv*[height<={max_height}]+ba/b[height<={max_height}]"
-        cmd = [self.binary, *self._base_args(), "-f", format_selector,
+        format_selector = (
+            "bv*+ba/b"
+            if max_height is None
+            else f"bv*[height<={max_height}]+ba/b[height<={max_height}]"
+        )
+        cmd = [
+            self.binary,
+            *self._base_args(),
+            "-f",
+            format_selector,
             "--merge-output-format",
             "mp4",
             "-o",
@@ -88,7 +100,12 @@ class YtDlpDownloader:
         return target
 
     def download_vod(
-        self, video_id: str, target: str | Path, *, min_height: int = 1080, timeout: float | None = None
+        self,
+        video_id: str,
+        target: str | Path,
+        *,
+        min_height: int = 1080,
+        timeout: float | None = None,
     ) -> Path:
         """Download a (possibly very long) own VOD resumably, never below ``min_height``.
 
@@ -105,7 +122,8 @@ class YtDlpDownloader:
             "--ignore-config",
             *(["--js-runtimes", self.js_runtimes] if self.js_runtimes else []),
             "--format-sort-force",
-            "-S", "res,fps",
+            "-S",
+            "res,fps",
             "--continue",
             "--no-playlist",
             "--keep-video",  # keep the streams until the merged file is proven decodable
@@ -128,8 +146,13 @@ class YtDlpDownloader:
             meta = FFProbeWrapper.probe_video(str(target))
         except Exception as exc:
             raise YtDlpError("Unable to verify the native VOD format") from exc
-        if (min(meta.width, meta.height) < 1080 or max(meta.width, meta.height) < 1920
-                or meta.height < min_height or not meta.has_audio or meta.duration_seconds <= 0):
+        if (
+            min(meta.width, meta.height) < 1080
+            or max(meta.width, meta.height) < 1920
+            or meta.height < min_height
+            or not meta.has_audio
+            or meta.duration_seconds <= 0
+        ):
             raise YtDlpError("Native VOD does not meet the minimum resolution, audio or duration")
         self.verify_decodable(target)
         for leftover in target.parent.glob(f"{target.stem}.f*.*"):
@@ -137,7 +160,9 @@ class YtDlpDownloader:
         return target
 
     @staticmethod
-    def verify_decodable(path: str | Path, fractions: tuple[float, ...] = (0.05, 0.25, 0.5, 0.75, 0.95)) -> None:
+    def verify_decodable(
+        path: str | Path, fractions: tuple[float, ...] = (0.05, 0.25, 0.5, 0.75, 0.95)
+    ) -> None:
         """Fail unless a video frame decodes at several points of the declared duration.
 
         A merged VOD can claim hours of duration while holding minutes of video (the
@@ -156,9 +181,23 @@ class YtDlpDownloader:
             for index, fraction in enumerate(fractions):
                 frame = Path(tmp) / f"{index}.jpg"
                 subprocess.run(
-                    ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{duration * fraction:.2f}",
-                     "-i", str(path), "-frames:v", "1", str(frame)],
-                    capture_output=True, timeout=300, check=False,
+                    [
+                        "ffmpeg",
+                        "-nostdin",
+                        "-v",
+                        "error",
+                        "-y",
+                        "-ss",
+                        f"{duration * fraction:.2f}",
+                        "-i",
+                        str(path),
+                        "-frames:v",
+                        "1",
+                        str(frame),
+                    ],
+                    capture_output=True,
+                    timeout=300,
+                    check=False,
                 )
                 if not frame.exists() or frame.stat().st_size == 0:
                     raise YtDlpError(
@@ -180,7 +219,11 @@ class YtDlpDownloader:
         cmd = [self.binary, *self._base_args()]
         for start, end in sections:
             cmd += ["--download-sections", f"*{start}-{end}"]
-        format_selector = "bv*+ba/b" if max_height is None else f"bv*[height<={max_height}]+ba/b[height<={max_height}]"
+        format_selector = (
+            "bv*+ba/b"
+            if max_height is None
+            else f"bv*[height<={max_height}]+ba/b[height<={max_height}]"
+        )
         cmd += [
             "--force-keyframes-at-cuts",
             "-f",
@@ -193,18 +236,21 @@ class YtDlpDownloader:
         ]
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
         if result.returncode != 0:
-            raise YtDlpError(f"yt-dlp download-sections failed for {video_id}: {result.stderr[-500:]}")
+            raise YtDlpError(
+                f"yt-dlp download-sections failed for {video_id}: {result.stderr[-500:]}"
+            )
 
         files = sorted(out_dir.glob("sec_*.*"), key=lambda p: p.name)
         manifest = []
         for path in files:
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             marker = path.stem.removeprefix("sec_")
+            segment_start: float | None
             try:
-                start = float(marker)
+                segment_start = float(marker)
             except ValueError:
-                start = None
-            manifest.append({"path": str(path), "start_seconds": start, "sha256": digest})
+                segment_start = None
+            manifest.append({"path": str(path), "start_seconds": segment_start, "sha256": digest})
         (out_dir / "segments.manifest.json").write_text(
             json.dumps({"schema_version": 1, "segments": manifest}, indent=2), encoding="utf-8"
         )
@@ -229,4 +275,6 @@ class YtDlpDownloader:
         try:
             return float(output[-1].strip())
         except ValueError as exc:
-            raise YtDlpError(f"Could not parse duration from yt-dlp output: {output[-1]!r}") from exc
+            raise YtDlpError(
+                f"Could not parse duration from yt-dlp output: {output[-1]!r}"
+            ) from exc

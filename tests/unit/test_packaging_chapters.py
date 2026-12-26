@@ -14,21 +14,55 @@ from src.interfaces.cli.pipeline_commands import _remap_intervals, _remap_marker
 @pytest.mark.unit
 class TestBuildChaptersFromEvidence:
     def test_remaps_caption_intervals_and_markers_around_cut(self):
-        timeline = {"mappings": [
-            {"start_ms": 0, "end_ms": 10000, "decision": "KEEP", "final_start_ms": 0, "final_end_ms": 10000},
-            {"start_ms": 10000, "end_ms": 20000, "decision": "CUT", "final_start_ms": None, "final_end_ms": None},
-            {"start_ms": 20000, "end_ms": 40000, "decision": "KEEP", "final_start_ms": 10000, "final_end_ms": 30000},
-        ]}
+        timeline = {
+            "mappings": [
+                {
+                    "start_ms": 0,
+                    "end_ms": 10000,
+                    "decision": "KEEP",
+                    "final_start_ms": 0,
+                    "final_end_ms": 10000,
+                },
+                {
+                    "start_ms": 10000,
+                    "end_ms": 20000,
+                    "decision": "CUT",
+                    "final_start_ms": None,
+                    "final_end_ms": None,
+                },
+                {
+                    "start_ms": 20000,
+                    "end_ms": 40000,
+                    "decision": "KEEP",
+                    "final_start_ms": 10000,
+                    "final_end_ms": 30000,
+                },
+            ]
+        }
         captions = _remap_intervals([{"start": 8.0, "end": 22.0, "text": "caption"}], timeline)
         assert [(item["start"], item["end"]) for item in captions] == [(8.0, 10.0), (10.0, 12.0)]
         markers = _remap_markers([{"seconds": 25.0, "type": "event"}], timeline)
         assert markers == [{"seconds": 15.0, "type": "event", "source_seconds": 25.0}]
 
     def test_remap_uses_explicit_interval_and_marker_units(self):
-        timeline = {"mappings": [
-            {"start_ms": 0, "end_ms": 10000, "decision": "KEEP", "final_start_ms": 0, "final_end_ms": 10000},
-            {"start_ms": 10000, "end_ms": 20000, "decision": "KEEP", "final_start_ms": 10000, "final_end_ms": 20000},
-        ]}
+        timeline = {
+            "mappings": [
+                {
+                    "start_ms": 0,
+                    "end_ms": 10000,
+                    "decision": "KEEP",
+                    "final_start_ms": 0,
+                    "final_end_ms": 10000,
+                },
+                {
+                    "start_ms": 10000,
+                    "end_ms": 20000,
+                    "decision": "KEEP",
+                    "final_start_ms": 10000,
+                    "final_end_ms": 20000,
+                },
+            ]
+        }
         assert _remap_intervals([{"start_ms": 2000, "end_ms": 3000}], timeline) == [
             {"start_ms": 2000, "end_ms": 3000}
         ]
@@ -43,11 +77,31 @@ class TestBuildChaptersFromEvidence:
         assert (tmp_path / "final.srt").read_text() == "1\n00:00:08,250 --> 00:00:10,500\nLegenda\n"
 
     def test_maps_chapters_through_final_timeline_and_drops_cut_moments(self):
-        timeline = {"mappings": [
-            {"start_ms": 0, "end_ms": 30000, "decision": "KEEP", "final_start_ms": 0, "final_end_ms": 30000},
-            {"start_ms": 30000, "end_ms": 60000, "decision": "CUT", "final_start_ms": None, "final_end_ms": None},
-            {"start_ms": 60000, "end_ms": 120000, "decision": "KEEP", "final_start_ms": 30000, "final_end_ms": 90000},
-        ]}
+        timeline = {
+            "mappings": [
+                {
+                    "start_ms": 0,
+                    "end_ms": 30000,
+                    "decision": "KEEP",
+                    "final_start_ms": 0,
+                    "final_end_ms": 30000,
+                },
+                {
+                    "start_ms": 30000,
+                    "end_ms": 60000,
+                    "decision": "CUT",
+                    "final_start_ms": None,
+                    "final_end_ms": None,
+                },
+                {
+                    "start_ms": 60000,
+                    "end_ms": 120000,
+                    "decision": "KEEP",
+                    "final_start_ms": 30000,
+                    "final_end_ms": 90000,
+                },
+            ]
+        }
         moments = [
             {"timestamp": 0, "description": "Intro"},
             {"timestamp_ms": 70000, "description": "Part one"},
@@ -55,19 +109,36 @@ class TestBuildChaptersFromEvidence:
         ]
         chapters = build_chapters_from_evidence(None, moments, timeline, final_duration=90)
         assert [(item["start_time"], item["title"]) for item in chapters] == [
-            (0.0, "Intro"), (40.0, "Part one"), (65.0, "Part two")
+            (0.0, "Intro"),
+            (40.0, "Part one"),
+            (65.0, "Part two"),
         ]
 
     def test_chapter_timestamp_unit_is_explicit_not_inferred_from_magnitude(self):
-        timeline = {"mappings": [
-            {"start_ms": 0, "end_ms": 120000, "decision": "KEEP", "final_start_ms": 0, "final_end_ms": 120000}
-        ]}
-        chapters = build_chapters_from_evidence(None, [
-            {"timestamp_ms": 30000, "description": "Mid"},
-            {"timestamp_ms": 60000, "description": "End"},
-        ], timeline, final_duration=120)
+        timeline = {
+            "mappings": [
+                {
+                    "start_ms": 0,
+                    "end_ms": 120000,
+                    "decision": "KEEP",
+                    "final_start_ms": 0,
+                    "final_end_ms": 120000,
+                }
+            ]
+        }
+        chapters = build_chapters_from_evidence(
+            None,
+            [
+                {"timestamp_ms": 30000, "description": "Mid"},
+                {"timestamp_ms": 60000, "description": "End"},
+            ],
+            timeline,
+            final_duration=120,
+        )
         assert [(item["start_time"], item["title"]) for item in chapters] == [
-            (0.0, "Início"), (30.0, "Mid"), (60.0, "End")
+            (0.0, "Início"),
+            (30.0, "Mid"),
+            (60.0, "End"),
         ]
 
     def test_starts_with_zero_chapter(self):
@@ -90,7 +161,7 @@ class TestBuildChaptersFromEvidence:
         ]
         chapters = build_chapters_from_evidence(None, key_moments, final_duration=150)
         starts = [c["start_time"] for c in chapters]
-        for a, b in zip(starts, starts[1:]):
+        for a, b in zip(starts, starts[1:], strict=False):
             assert b - a >= 10.0
 
     def test_requires_minimum_three_chapters_when_long_enough(self):

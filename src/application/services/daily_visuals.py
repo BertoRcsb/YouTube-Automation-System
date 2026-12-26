@@ -93,6 +93,11 @@ def _image_metrics(image: Image.Image) -> dict[str, Any]:
     palette_image = mobile.quantize(colors=5)
     colors = palette_image.getpalette() or []
     dominant = sorted(palette_image.getcolors() or [], reverse=True)[:3]
+    dominant_rgb: list[list[int]] = []
+    for _, index in dominant:
+        if not isinstance(index, int) or not 0 <= index * 3 <= len(colors) - 3:
+            raise ValueError("Invalid quantized palette index")
+        dominant_rgb.append([colors[index * 3], colors[index * 3 + 1], colors[index * 3 + 2]])
     gray = mobile.convert("L")
     luminance = gray.histogram()
 
@@ -131,10 +136,7 @@ def _image_metrics(image: Image.Image) -> dict[str, Any]:
         prominent_column = max(columns, key=columns.__getitem__)
     return {
         "aspect_ratio": round(width / height, 4),
-        "dominant_palette_rgb": [
-            [colors[index * 3], colors[index * 3 + 1], colors[index * 3 + 2]]
-            for _, index in dominant
-        ],
+        "dominant_palette_rgb": dominant_rgb,
         "luminance_p10": low,
         "luminance_p90": high,
         "luminance_contrast_span": high - low,
@@ -190,7 +192,10 @@ def analyze_visual_references(reference_paths: Sequence[Path]) -> dict:
             item.update(measured_by_hash[digest])
         except (OSError, UnidentifiedImageError, Image.DecompressionBombError, ValueError):
             item["error"] = "image_unreadable"
-        approved = approved_by_hash.get(item.get("sha256")) or _APPROVED_MAPS.get(path.name)
+        measured_digest = item.get("sha256")
+        approved = (
+            approved_by_hash.get(measured_digest) if isinstance(measured_digest, str) else None
+        ) or _APPROVED_MAPS.get(path.name)
         if approved:
             item["approved"] = item.get("sha256") == approved["sha256"]
             item["title"] = approved["title"]

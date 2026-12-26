@@ -14,7 +14,14 @@ NOW = datetime(2026, 12, 20, 10, tzinfo=UTC)  # Sunday in Brasília
 
 
 def plan(*, rows=(), ids=tuple(str(i) for i in range(20)), **kwargs):
-    request = {'channel_id': BERTO_CHANNEL, 'account_id': "ig", 'now': NOW, 'reviewed_ids': ids, 'reservations': rows, 'inventory_complete': True}
+    request = {
+        "channel_id": BERTO_CHANNEL,
+        "account_id": "ig",
+        "now": NOW,
+        "reviewed_ids": ids,
+        "reservations": rows,
+        "inventory_complete": True,
+    }
     return plan_instagram_slots(**{**request, **kwargs})
 
 
@@ -39,8 +46,7 @@ def test_account_scoped_reservations_and_no_duplicate_video_ids():
 
 def test_weekly_capacity_includes_past_ledger_and_new_week_resets():
     now = NOW + timedelta(days=6)
-    rows = [ReelReservation(str(i), "ig", NOW + timedelta(hours=12*i), None)
-            for i in range(14)]
+    rows = [ReelReservation(str(i), "ig", NOW + timedelta(hours=12 * i), None) for i in range(14)]
     result = plan(rows=rows, now=now)
     assert result[0][1].astimezone(BRT).date() == (now + timedelta(days=1)).astimezone(BRT).date()
 
@@ -76,9 +82,17 @@ def test_unknown_remote_source_resolves_by_matching_persisted_identity():
 
     remote = ReelReservation("media:known", "ig", NOW, None)
     snapshot = InstagramInventory("ig", NOW, True, True, True, True, (remote,))
-    item = {"key": "short:instagram:ig", "network": "instagram", "account": "ig",
-            "video_id": "short", "status": "PUBLISHED", "remote_id": "media:known",
-            "published_at": NOW.isoformat(), "due_at": NOW.isoformat()}
-    rows = reconcile_instagram_inventory(snapshot, account_id="ig", now=NOW,
-                                         state={"items": {}, "archived": [item]})
+    item = {
+        "key": "short:instagram:ig",
+        "network": "instagram",
+        "account": "ig",
+        "video_id": "short",
+        "status": "PUBLISHED",
+        "remote_id": "media:known",
+        "published_at": NOW.isoformat(),
+        "due_at": NOW.isoformat(),
+    }
+    rows = reconcile_instagram_inventory(
+        snapshot, account_id="ig", now=NOW, state={"items": {}, "archived": [item]}
+    )
     assert rows == (ReelReservation("media:known", "ig", NOW, "short"),)

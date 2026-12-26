@@ -69,7 +69,9 @@ class ChannelProfile:
 
     def tokens(self) -> dict[str, str]:
         """Values for the ``<<marcador>>`` tokens of the versioned game profiles."""
-        search = {"PS5": "PlayStation 5", "PS4": "PlayStation 4", "Xbox": "Xbox"}.get(self.platform, self.platform)
+        search = {"PS5": "PlayStation 5", "PS4": "PlayStation 4", "Xbox": "Xbox"}.get(
+            self.platform, self.platform
+        )
         return {
             "<<plataforma>>": self.platform,
             "<<plataforma_min>>": self.platform.casefold(),
@@ -122,17 +124,24 @@ def _parse(data: dict, source: str) -> ChannelProfile:
         raise ChannelProfileError(f"{source}: preencha canal.nome.")
     platform = str(live.get("plataforma") or "PC").strip()
     if platform.upper() not in {item.upper() for item in PLATFORMS}:
-        raise ChannelProfileError(f"{source}: live.plataforma deve ser um de {', '.join(PLATFORMS)}.")
+        raise ChannelProfileError(
+            f"{source}: live.plataforma deve ser um de {', '.join(PLATFORMS)}."
+        )
     platform = next(item for item in PLATFORMS if item.upper() == platform.upper())
     mode = str(thumb.get("modo") or "prompt_epico").strip()
     if mode not in THUMBNAIL_MODES:
-        raise ChannelProfileError(f"{source}: thumbnail.modo deve ser um de {', '.join(THUMBNAIL_MODES)}.")
+        raise ChannelProfileError(
+            f"{source}: thumbnail.modo deve ser um de {', '.join(THUMBNAIL_MODES)}."
+        )
     style = thumb.get("estilo")
     style = str(style).strip() if style not in (None, "") else None
     if style is not None and style not in THUMBNAIL_STYLES:
-        raise ChannelProfileError(f"{source}: thumbnail.estilo deve ser um de {', '.join(THUMBNAIL_STYLES)}.")
+        raise ChannelProfileError(
+            f"{source}: thumbnail.estilo deve ser um de {', '.join(THUMBNAIL_STYLES)}."
+        )
     formats = post_live.get("formatos")
     per_live = post_live.get("shorts_por_live")
+    series = data.get("series")
     return ChannelProfile(
         name=name,
         community=str(channel.get("comunidade") or "").strip(),
@@ -149,7 +158,7 @@ def _parse(data: dict, source: str) -> ChannelProfile:
         thumbnail_fixed=str(thumb.get("capa_fixa") or "").strip(),
         thumbnail_style=style,
         instagram=bool(social.get("instagram", False)),
-        series=data.get("series") if isinstance(data.get("series"), dict) else {},
+        series=series if isinstance(series, dict) else {},
         source=source,
     )
 

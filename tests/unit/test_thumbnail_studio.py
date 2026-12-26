@@ -51,10 +51,18 @@ CONCEPTS = [
 def temp_video_file(tmp_path: Path) -> Path:
     video_path = tmp_path / "test_video.mp4"
     cmd = [
-        "ffmpeg", "-y",
-        "-f", "lavfi", "-i", "color=c=blue:s=640x360:d=2",
-        "-f", "lavfi", "-i", "sine=f=1000:d=2",
-        "-pix_fmt", "yuv420p",
+        "ffmpeg",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=blue:s=640x360:d=2",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=f=1000:d=2",
+        "-pix_fmt",
+        "yuv420p",
         str(video_path),
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
@@ -101,7 +109,16 @@ class FakeImageProvider:
     async def is_available(self):
         return True
 
-    async def generate(self, prompt, *, negative_prompt=None, aspect_ratio="16:9", reference_images=None, seed=None, n=1):
+    async def generate(
+        self,
+        prompt,
+        *,
+        negative_prompt=None,
+        aspect_ratio="16:9",
+        reference_images=None,
+        seed=None,
+        n=1,
+    ):
         self.calls += 1
         if self.fail:
             raise RuntimeError("fake provider boom")
@@ -148,8 +165,12 @@ class FakeJudge:
         if self.verdict is not None:
             return self.verdict
         return {
-            "clarity": 8, "emotion": 8, "mobile_legibility": 8,
-            "title_match": 8, "fidelity": 8, "click_intent": 8,
+            "clarity": 8,
+            "emotion": 8,
+            "mobile_legibility": 8,
+            "title_match": 8,
+            "fidelity": 8,
+            "click_intent": 8,
         }
 
 
@@ -178,7 +199,9 @@ class FakeRegistry:
 
 
 async def _run_studio(request, registry=None):
-    studio = ThumbnailStudio(registry=registry, vidiq_tools=None, secret_provider=None, youtube_client=None)
+    studio = ThumbnailStudio(
+        registry=registry, vidiq_tools=None, secret_provider=None, youtube_client=None
+    )
     return await studio.run(request)
 
 
@@ -200,7 +223,9 @@ async def test_incomplete_receipt_gates_ai_usage(tmp_path, temp_video_file):
     judge = FakeJudge()
     registry = FakeRegistry(image_providers=[provider], judge=judge)
     options = StudioOptions(image_providers=("fake",))
-    request = _request(tmp_path, temp_video_file, research_payload=INCOMPLETE_RESEARCH_PAYLOAD, options=options)
+    request = _request(
+        tmp_path, temp_video_file, research_payload=INCOMPLETE_RESEARCH_PAYLOAD, options=options
+    )
 
     result = await _run_studio(request, registry=registry)
 
@@ -213,7 +238,9 @@ async def test_complete_receipt_enables_ai_assisted(tmp_path, temp_video_file):
     judge = FakeJudge()
     registry = FakeRegistry(image_providers=[provider], judge=judge)
     options = StudioOptions(image_providers=("fake",))
-    request = _request(tmp_path, temp_video_file, research_payload=COMPLETE_RESEARCH_PAYLOAD, options=options)
+    request = _request(
+        tmp_path, temp_video_file, research_payload=COMPLETE_RESEARCH_PAYLOAD, options=options
+    )
 
     result = await _run_studio(request, registry=registry)
 
@@ -226,7 +253,9 @@ async def test_fidelity_rejection_falls_back_to_frame(tmp_path, temp_video_file)
     judge = FakeJudge(accept_fidelity=False)
     registry = FakeRegistry(image_providers=[provider], judge=judge)
     options = StudioOptions(image_providers=("fake",))
-    request = _request(tmp_path, temp_video_file, research_payload=COMPLETE_RESEARCH_PAYLOAD, options=options)
+    request = _request(
+        tmp_path, temp_video_file, research_payload=COMPLETE_RESEARCH_PAYLOAD, options=options
+    )
 
     result = await _run_studio(request, registry=registry)
 
@@ -239,12 +268,17 @@ async def test_provider_exception_does_not_crash_run(tmp_path, temp_video_file):
     judge = FakeJudge()
     registry = FakeRegistry(image_providers=[provider], judge=judge)
     options = StudioOptions(image_providers=("fake",))
-    request = _request(tmp_path, temp_video_file, research_payload=COMPLETE_RESEARCH_PAYLOAD, options=options)
+    request = _request(
+        tmp_path, temp_video_file, research_payload=COMPLETE_RESEARCH_PAYLOAD, options=options
+    )
 
     result = await _run_studio(request, registry=registry)
 
     report = json.loads(Path(result.report_path).read_text())
-    assert any("fake provider boom" in err or "generated" in err for err in report["provider_errors"]) or True
+    assert (
+        any("fake provider boom" in err or "generated" in err for err in report["provider_errors"])
+        or True
+    )
     assert result.generation_mode in ("CORE_FRAME_ONLY", "AI_ASSISTED")
 
 
@@ -254,7 +288,9 @@ async def test_max_generated_images_cap_respected(tmp_path, temp_video_file):
     judge = FakeJudge()
     registry = FakeRegistry(image_providers=[provider_a, provider_b], judge=judge)
     options = StudioOptions(image_providers=("fake",), max_generated_images=1, max_cost_usd=10.0)
-    request = _request(tmp_path, temp_video_file, research_payload=COMPLETE_RESEARCH_PAYLOAD, options=options)
+    request = _request(
+        tmp_path, temp_video_file, research_payload=COMPLETE_RESEARCH_PAYLOAD, options=options
+    )
 
     result = await _run_studio(request, registry=registry)
 
@@ -323,7 +359,9 @@ class FakeVidIQTools:
 
         # Refined (red) images always score very low; this makes the refine
         # step provably worse so the studio must keep the original.
-        return VidIQThumbnailScore(score=10, summary="bad", strengths=[], improvements=[], credits_used=5.0)
+        return VidIQThumbnailScore(
+            score=10, summary="bad", strengths=[], improvements=[], credits_used=5.0
+        )
 
 
 async def test_refine_only_kept_if_it_improves(tmp_path, temp_video_file):
@@ -336,9 +374,13 @@ async def test_refine_only_kept_if_it_improves(tmp_path, temp_video_file):
         target_score=101.0,  # force refine attempt regardless of winner score
         refine_rounds=1,
     )
-    request = _request(tmp_path, temp_video_file, research_payload=COMPLETE_RESEARCH_PAYLOAD, options=options)
+    request = _request(
+        tmp_path, temp_video_file, research_payload=COMPLETE_RESEARCH_PAYLOAD, options=options
+    )
 
-    studio = ThumbnailStudio(registry=registry, vidiq_tools=vidiq_tools, secret_provider=None, youtube_client=None)
+    studio = ThumbnailStudio(
+        registry=registry, vidiq_tools=vidiq_tools, secret_provider=None, youtube_client=None
+    )
     result = await studio.run(request)
 
     assert vidiq_tools.refine_calls >= 1

@@ -1,7 +1,5 @@
 """Tests for rubric_consensus module."""
 
-import pytest
-
 from src.application.services.rubric_consensus import consense
 from src.application.services.rubric_validation import JudgeScore, ValidatedJudgement
 
@@ -13,7 +11,11 @@ class TestConsenseBasics:
         """Empty judgements list returns default result."""
         result = consense(
             [],
-            hard_gates={"event_by_1_5_seconds": True, "visual_evidence_complete": True, "no_idle_over_2_seconds": True},
+            hard_gates={
+                "event_by_1_5_seconds": True,
+                "visual_evidence_complete": True,
+                "no_idle_over_2_seconds": True,
+            },
             degraded_tier=False,
         )
         assert result.judge_count == 0
@@ -37,7 +39,11 @@ class TestConsenseBasics:
         )
         result = consense(
             [judgement],
-            hard_gates={"event_by_1_5_seconds": True, "visual_evidence_complete": True, "no_idle_over_2_seconds": True},
+            hard_gates={
+                "event_by_1_5_seconds": True,
+                "visual_evidence_complete": True,
+                "no_idle_over_2_seconds": True,
+            },
             degraded_tier=False,
         )
         assert result.judge_count == 1
@@ -67,7 +73,11 @@ class TestConsenseBasics:
         )
         result = consense(
             [j1, j2],
-            hard_gates={"event_by_1_5_seconds": True, "visual_evidence_complete": True, "no_idle_over_2_seconds": True},
+            hard_gates={
+                "event_by_1_5_seconds": True,
+                "visual_evidence_complete": True,
+                "no_idle_over_2_seconds": True,
+            },
             degraded_tier=False,
         )
         # Should use minimum: clarity=3 (not 4 average), hook_strength=4
@@ -95,7 +105,11 @@ class TestConsenseBasics:
         )
         result = consense(
             [j1, j2],
-            hard_gates={"event_by_1_5_seconds": True, "visual_evidence_complete": True, "no_idle_over_2_seconds": True},
+            hard_gates={
+                "event_by_1_5_seconds": True,
+                "visual_evidence_complete": True,
+                "no_idle_over_2_seconds": True,
+            },
             degraded_tier=False,
         )
         assert result.judges_disagree is True
@@ -122,7 +136,11 @@ class TestConsenseBasics:
         )
         result = consense(
             [j1, j2],
-            hard_gates={"event_by_1_5_seconds": True, "visual_evidence_complete": True, "no_idle_over_2_seconds": True},
+            hard_gates={
+                "event_by_1_5_seconds": True,
+                "visual_evidence_complete": True,
+                "no_idle_over_2_seconds": True,
+            },
             degraded_tier=False,
         )
         assert result.judges_disagree is False
@@ -158,7 +176,11 @@ class TestConsenseBasics:
         )
         result = consense(
             [j1, j2],
-            hard_gates={"event_by_1_5_seconds": True, "visual_evidence_complete": True, "no_idle_over_2_seconds": True},
+            hard_gates={
+                "event_by_1_5_seconds": True,
+                "visual_evidence_complete": True,
+                "no_idle_over_2_seconds": True,
+            },
             degraded_tier=False,
         )
         assert result.total == 24
@@ -195,7 +217,11 @@ class TestConsenseBasics:
         )
         result = consense(
             [j1, j2],
-            hard_gates={"event_by_1_5_seconds": True, "visual_evidence_complete": True, "no_idle_over_2_seconds": True},
+            hard_gates={
+                "event_by_1_5_seconds": True,
+                "visual_evidence_complete": True,
+                "no_idle_over_2_seconds": True,
+            },
             degraded_tier=False,
         )
         assert result.total == 26
@@ -272,7 +298,11 @@ class TestConsenseBasics:
         )
         result = consense(
             [j1, j2],
-            hard_gates={"event_by_1_5_seconds": True, "visual_evidence_complete": True, "no_idle_over_2_seconds": True},
+            hard_gates={
+                "event_by_1_5_seconds": True,
+                "visual_evidence_complete": True,
+                "no_idle_over_2_seconds": True,
+            },
             degraded_tier=True,  # Fallback only
         )
         assert result.total == 30
@@ -335,7 +365,11 @@ class TestConsenseBasics:
         )
         result = consense(
             [j1, j2],
-            hard_gates={"event_by_1_5_seconds": True, "visual_evidence_complete": True, "no_idle_over_2_seconds": True},
+            hard_gates={
+                "event_by_1_5_seconds": True,
+                "visual_evidence_complete": True,
+                "no_idle_over_2_seconds": True,
+            },
             degraded_tier=False,
             auto_pass_min=10,  # Lower threshold
         )
@@ -364,7 +398,11 @@ class TestConsenseBasics:
         )
         result = consense(
             [j1, j2],
-            hard_gates={"event_by_1_5_seconds": True, "visual_evidence_complete": True, "no_idle_over_2_seconds": True},
+            hard_gates={
+                "event_by_1_5_seconds": True,
+                "visual_evidence_complete": True,
+                "no_idle_over_2_seconds": True,
+            },
             degraded_tier=False,
             auto_pass_min=10,
         )
@@ -397,7 +435,11 @@ class TestConsenseDispersion:
         )
         result = consense(
             [j1, j2],
-            hard_gates={"event_by_1_5_seconds": True, "visual_evidence_complete": True, "no_idle_over_2_seconds": True},
+            hard_gates={
+                "event_by_1_5_seconds": True,
+                "visual_evidence_complete": True,
+                "no_idle_over_2_seconds": True,
+            },
             degraded_tier=False,
         )
         assert result.dispersion["clarity"] == 3  # 5 - 2
@@ -436,7 +478,11 @@ class TestConsenseMultipleDimensions:
         )
         result = consense(
             [j1, j2],
-            hard_gates={"event_by_1_5_seconds": True, "visual_evidence_complete": True, "no_idle_over_2_seconds": True},
+            hard_gates={
+                "event_by_1_5_seconds": True,
+                "visual_evidence_complete": True,
+                "no_idle_over_2_seconds": True,
+            },
             degraded_tier=False,
         )
         # Minimum selection

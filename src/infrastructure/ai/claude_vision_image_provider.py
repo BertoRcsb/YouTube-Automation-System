@@ -32,32 +32,39 @@ class ClaudeVisionImageProvider:
         self, images: list[tuple[str, bytes]], prompt: str, *, max_tokens: int = 800
     ) -> dict[str, Any]:
         import anthropic
+        from anthropic.types import ContentBlockParam, UserMessageParam
 
         api_key = await self.secret_provider.get("anthropic_api_key")
         client = anthropic.Anthropic(api_key=api_key)
-        content: list[dict[str, Any]] = []
+        content: list[ContentBlockParam] = []
         for label, data in images:
             content.append({"type": "text", "text": label})
-            content.append({
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": "image/jpeg",
-                    "data": base64.standard_b64encode(data).decode(),
-                },
-            })
+            content.append(
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": "image/jpeg",
+                        "data": base64.standard_b64encode(data).decode(),
+                    },
+                }
+            )
         content.append({"type": "text", "text": prompt})
+        user_message: UserMessageParam = {"role": "user", "content": content}
         message = client.messages.create(
             model=self.model,
             max_tokens=max_tokens,
-            messages=[{"role": "user", "content": content}],
+            messages=[user_message],
         )
         text = "".join(block.text for block in message.content if hasattr(block, "text"))
         start = text.find("{")
         end = text.rfind("}")
         if start == -1 or end == -1:
             raise ValueError("vision response contained no JSON object")
-        return json.loads(text[start : end + 1])
+        result = json.loads(text[start : end + 1])
+        if not isinstance(result, dict):
+            raise ValueError("vision response contained no JSON object")
+        return result
 
 
 class LocalVisionProvider:

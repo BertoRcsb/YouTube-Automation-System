@@ -156,8 +156,13 @@ def test_short_command_has_subtitles_hook_cta_and_loudness(tmp_path: Path) -> No
     subtitles = tmp_path / "captions.srt"
     subtitles.write_text("1\n00:00:00,000 --> 00:00:01,000\nContato!\n")
     result = ShortsRenderer(probe=lambda _: _probe()).render(
-        source, tmp_path / "short.mp4", start_seconds=0, end_seconds=20,
-        subtitles_path=subtitles, hook_text="CONTATO!", cta_text="Inscreva-se",
+        source,
+        tmp_path / "short.mp4",
+        start_seconds=0,
+        end_seconds=20,
+        subtitles_path=subtitles,
+        hook_text="CONTATO!",
+        cta_text="Inscreva-se",
     )
     command = " ".join(result.command)
     assert "subtitles=" in command

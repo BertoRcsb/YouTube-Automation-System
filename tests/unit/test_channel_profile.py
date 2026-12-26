@@ -92,8 +92,13 @@ def test_epic_prompt_uses_platform_biome_and_brand(tmp_path, monkeypatch):
     from src.application.services import daily_epic_prompt as epic
 
     _profile(tmp_path, monkeypatch, canal={"nome": "Esquadrão Alfa"}, live={"plataforma": "PC"})
-    copy = {"cena": "o esquadrão invade a vila", "clima": "noite", "linha1": "A VILA", "linha2": "CAIU",
-            "linha3": "AO VIVO"}
+    copy = {
+        "cena": "o esquadrão invade a vila",
+        "clima": "noite",
+        "linha1": "A VILA",
+        "linha2": "CAIU",
+        "linha3": "AO VIVO",
+    }
     snow = epic.build_epic_prompt(copy, {"scenario": "Neve em Arland", "game": "Arma Reforger"})
     assert "no PC" in snow and "PS5" not in snow and "PlayStation" not in snow
     assert "ESQUADRÃO ALFA" in snow
@@ -126,21 +131,41 @@ def test_configurar_perfil_writes_profile_and_env(tmp_path, monkeypatch):
 
     monkeypatch.chdir(tmp_path)
     (tmp_path / "config").mkdir()
-    (tmp_path / "config" / "channel.example.yaml").write_text(EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
-    (tmp_path / ".env.example").write_text((ROOT / ".env.example").read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / "config" / "channel.example.yaml").write_text(
+        EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    (tmp_path / ".env.example").write_text(
+        (ROOT / ".env.example").read_text(encoding="utf-8"), encoding="utf-8"
+    )
     monkeypatch.delenv("CHANNEL_PROFILE", raising=False)
     art = tmp_path / "desenho.png"
     Image.new("RGB", (800, 800)).save(art)
     result = CliRunner().invoke(
         setup_commands.configurar,
-        ["perfil", "--nome", "Esquadrão Alfa", "--plataforma", "pc", "--comunidade", "Alfa",
-         "--thumbnail", "imagem_propria", "--imagem", str(art), "--pos-live", "shorts,gameplay"],
+        [
+            "perfil",
+            "--nome",
+            "Esquadrão Alfa",
+            "--plataforma",
+            "pc",
+            "--comunidade",
+            "Alfa",
+            "--thumbnail",
+            "imagem_propria",
+            "--imagem",
+            str(art),
+            "--pos-live",
+            "shorts,gameplay",
+        ],
     )
     assert result.exit_code == 0, result.output
     data = yaml.safe_load((tmp_path / "config" / "channel.yaml").read_text(encoding="utf-8"))
     assert data["canal"]["nome"] == "Esquadrão Alfa" and data["live"]["plataforma"] == "PC"
-    assert data["thumbnail"] == {"modo": "imagem_propria", "imagem_propria": "assets/minha_thumbnail/desenho.png",
-                                 "capa_fixa": ""}
+    assert data["thumbnail"] == {
+        "modo": "imagem_propria",
+        "imagem_propria": "assets/minha_thumbnail/desenho.png",
+        "capa_fixa": "",
+    }
     assert data["pos_live"]["formatos"] == ["shorts", "gameplay"]
     assert (tmp_path / "assets" / "minha_thumbnail" / "desenho.png").is_file()
     assert (tmp_path / ".env").is_file()

@@ -601,7 +601,9 @@ def _estudo_copy(**changes):
 
 
 def test_sem_style_o_prompt_e_o_mesmo_de_sempre():
-    copy = validate_copy({**GOOD, "layout": "L2", "tipo": "T3", "selo": "texto branco pequeno", "arma": "A2"})
+    copy = validate_copy(
+        {**GOOD, "layout": "L2", "tipo": "T3", "selo": "texto branco pequeno", "arma": "A2"}
+    )
     context = {"map": "Everon", "scenario": "Everon ao vivo"}
     assert build_epic_prompt(copy, context) == build_epic_prompt(copy, context, style=None)
     assert "AO VIVO" in build_epic_prompt(copy, context)
@@ -632,7 +634,7 @@ def test_estudo_018_video_kind_and_no_linha1_text():
     prompt = build_epic_prompt(_estudo_copy(linha2="PILOTO"), {}, kind="video", style=ESTUDO)
     assert "para um vídeo de Arma Reforger" in prompt
     assert 'letreiro: "PILOTO"' in prompt and "AO VIVO" not in prompt
-    assert 'linha pequena de abertura' not in prompt
+    assert "linha pequena de abertura" not in prompt
 
 
 def test_estudo_018_rejects_short_other_games_and_unknown_styles():

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
-import pytest
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 from scripts.upload_approved_live_short import _verify_local
 
@@ -82,9 +83,7 @@ class TestUploadVerifyLocal:
             mock_sha256.return_value = "render_sha_123"
 
             # Should not raise
-            result_report, candidate, media_path, sha = _verify_local(
-                report_path, approval_path
-            )
+            result_report, candidate, media_path, sha = _verify_local(report_path, approval_path)
 
             assert result_report == report
             assert candidate["candidate_id"] == "test_candidate_1"
@@ -110,9 +109,7 @@ class TestUploadVerifyLocal:
             mock_sha256.return_value = "render_sha_123"
 
             # Should not raise
-            result_report, candidate, media_path, sha = _verify_local(
-                report_path, approval_path
-            )
+            result_report, candidate, media_path, sha = _verify_local(report_path, approval_path)
 
             assert result_report == report
 
@@ -135,9 +132,7 @@ class TestUploadVerifyLocal:
             mock_sha256.return_value = "render_sha_123"
 
             # Should not raise
-            result_report, candidate, media_path, sha = _verify_local(
-                report_path, approval_path
-            )
+            result_report, candidate, media_path, sha = _verify_local(report_path, approval_path)
 
             assert result_report == report
 
@@ -160,9 +155,7 @@ class TestUploadVerifyLocal:
             mock_sha256.return_value = "render_sha_123"
 
             # Should not raise
-            result_report, candidate, media_path, sha = _verify_local(
-                report_path, approval_path
-            )
+            result_report, candidate, media_path, sha = _verify_local(report_path, approval_path)
 
             assert result_report == report
 
@@ -291,7 +284,9 @@ class TestUploadVerifyLocal:
             width=1080, height=1920, fps=60.0, output_path=str(video_path)
         )
         # Make verified hash different from render hash
-        report["approved_candidates"][0]["render_qc"]["verified_render_sha256"] = "different_verified_hash"
+        report["approved_candidates"][0]["render_qc"]["verified_render_sha256"] = (
+            "different_verified_hash"
+        )
 
         report_path = tmp_path / "report.json"
         approval_path = tmp_path / "approval.json"

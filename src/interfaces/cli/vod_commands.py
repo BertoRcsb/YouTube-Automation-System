@@ -27,9 +27,9 @@ logger = structlog.get_logger(__name__)
 
 
 async def _build_youtube_client_async():
+    from src.infrastructure.secrets import get_secret_provider
     from src.infrastructure.youtube.youtube_client import YouTubeClient
     from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
-    from src.infrastructure.secrets import get_secret_provider
 
     credentials = await YouTubeOAuthClient(get_secret_provider()).get_authenticated_service()
     return YouTubeClient(credentials)
@@ -121,7 +121,9 @@ def vod_prepare_cmd(video_id: str, game: str | None, thumbnail: bool) -> None:
 
         selected_path: str | None = None
         if thumbnail:
-            selected_path = await _maybe_build_vod_thumbnail(video_id, source_path, proposal["title_after"], game, entry)
+            selected_path = await _maybe_build_vod_thumbnail(
+                video_id, source_path, proposal["title_after"], game, entry
+            )
 
         distribution = None
         if entry and entry.get("playlist_title"):
@@ -160,7 +162,11 @@ def vod_prepare_cmd(video_id: str, game: str | None, thumbnail: bool) -> None:
 async def _maybe_build_vod_thumbnail(
     video_id: str, source_path: Path, title: str, game: str | None, series_entry: dict | None
 ) -> str | None:
-    from src.application.services.thumbnail_studio import StudioOptions, StudioRequest, ThumbnailStudio
+    from src.application.services.thumbnail_studio import (
+        StudioOptions,
+        StudioRequest,
+        ThumbnailStudio,
+    )
     from src.infrastructure.secrets import get_secret_provider
 
     output_dir = str(_storage_root() / "thumbnails_generated" / f"vod_{video_id}")

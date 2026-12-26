@@ -63,7 +63,7 @@ def _with_v2_evidence(
     beats = []
     duration = marker["end"] - marker["start"]
     offsets = (0.5, min(4.0, duration * 0.25), min(10.0, duration * 0.6), duration - 0.5)
-    for beat_type, offset in zip(("hook", "escalation", "climax", "payoff"), offsets):
+    for beat_type, offset in zip(("hook", "escalation", "climax", "payoff"), offsets, strict=False):
         frame = tmp_path / f"marker-{index}-{beat_type}.jpg"
         frame.write_bytes(f"{index}:{beat_type}".encode())
         beats.append(
@@ -149,9 +149,7 @@ def _markers(tmp_path: Path) -> list[dict[str, Any]]:
             marker,
             index,
             category=(
-                "funny_failure_with_consequence"
-                if marker["humor"]
-                else "ambush_kill_or_near_death"
+                "funny_failure_with_consequence" if marker["humor"] else "ambush_kill_or_near_death"
             ),
             total_score=18 if marker["event_type"] == "enemy_spotted" else 24,
         )
@@ -169,9 +167,7 @@ def _research(
         "kind": "official_documentation",
         "status": "AVAILABLE",
         "url": "https://support.google.com/youtube/answer/11914225",
-        "observations": [
-            "YouTube Search considers metadata relevance and whether viewers watch."
-        ],
+        "observations": ["YouTube Search considers metadata relevance and whether viewers watch."],
     }
     if metrics is not None:
         source["metrics"] = metrics
@@ -370,16 +366,12 @@ def test_analyze_ranks_combat_rejects_slow_and_requires_visual_review(tmp_path: 
     humor = next(item for item in candidates if item["humor"])
     assert humor["eligible"] is True
     assert humor["duration_policy"]["hard_universal_limit_applied"] is False
-    assert "OVER_35_SECONDS_REVIEW_PACING_CAREFULLY" in humor["duration_policy"][
-        "warnings"
-    ]
+    assert "OVER_35_SECONDS_REVIEW_PACING_CAREFULLY" in humor["duration_policy"]["warnings"]
     slow = next(item for item in candidates if item["event_type"] == "slow")
     assert slow["eligible"] is False
     assert slow["score"] == 0
     assert "EXPLICITLY_WEAK_OR_SLOW" in slow["rejection_reasons"]
-    incomplete = next(
-        item for item in candidates if item["event_type"] == "enemy_spotted"
-    )
+    incomplete = next(item for item in candidates if item["event_type"] == "enemy_spotted")
     assert incomplete["eligible"] is False
     assert incomplete["score"] == 0
     assert "NO_CLEAR_PAYOFF" in incomplete["rejection_reasons"]
@@ -397,16 +389,21 @@ def test_cta_suggestions_rotate_one_primary_action_by_rank(tmp_path: Path) -> No
     pipeline = _pipeline(tmp_path)
     source_document = pipeline.capture(_source(tmp_path))
     markers = [
-        _with_v2_evidence(tmp_path, {
-            "start": index * 25,
-            "end": index * 25 + 20,
-            "event_type": "team_humor",
-            "factual_summary": f"Equipe reage à situação inesperada número {index + 1}",
-            "enemy_visible": False,
-            "threat": False,
-            "payoff": True,
-            "humor": True,
-        }, index, category="funny_failure_with_consequence")
+        _with_v2_evidence(
+            tmp_path,
+            {
+                "start": index * 25,
+                "end": index * 25 + 20,
+                "event_type": "team_humor",
+                "factual_summary": f"Equipe reage à situação inesperada número {index + 1}",
+                "enemy_visible": False,
+                "threat": False,
+                "payoff": True,
+                "humor": True,
+            },
+            index,
+            category="funny_failure_with_consequence",
+        )
         for index in range(5)
     ]
 
@@ -423,10 +420,7 @@ def test_cta_suggestions_rotate_one_primary_action_by_rank(tmp_path: Path) -> No
 
     _bank_cfg = _yaml.safe_load(
         (
-            Path(__file__).resolve().parents[2]
-            / "config"
-            / "knowledge"
-            / "shorts_editorial.yaml"
+            Path(__file__).resolve().parents[2] / "config" / "knowledge" / "shorts_editorial.yaml"
         ).read_text(encoding="utf-8")
     )
     _rendered = {
@@ -583,9 +577,7 @@ def test_primary_keyword_must_come_from_marker_or_research(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("related_video_id", ["", "short-id", "invalid id!"])
-def test_metadata_requires_valid_related_video_id(
-    tmp_path: Path, related_video_id: str
-) -> None:
+def test_metadata_requires_valid_related_video_id(tmp_path: Path, related_video_id: str) -> None:
     pipeline = _pipeline(tmp_path)
     source_document = pipeline.capture(_source(tmp_path))
     template = pipeline.analyze(_markers(tmp_path), research_evidence=_research())
@@ -741,10 +733,7 @@ def test_cta_rejects_more_than_one_primary_action(tmp_path: Path) -> None:
     template = pipeline.analyze(_markers(tmp_path), research_evidence=_research())
     reviews, metadata, render_qc = _ready_inputs(pipeline, source_document, template)
     candidate = template["candidates"][0]
-    cta = (
-        f"Em 00:00:10, {candidate['factual_summary'].lower()}: "
-        "Comente e inscreva-se no canal."
-    )
+    cta = f"Em 00:00:10, {candidate['factual_summary'].lower()}: Comente e inscreva-se no canal."
     metadata[0]["cta"] = cta
     metadata[0]["description"] = f"{candidate['factual_summary']}\n\n{cta}"
 
@@ -838,7 +827,9 @@ def test_boolean_only_marker_cannot_pass_without_visual_evidence(tmp_path: Path)
         "humor": False,
     }
 
-    with pytest.raises(PipelineGateError, match="event_rubric.*visual_beats|visual_beats.*event_rubric"):
+    with pytest.raises(
+        PipelineGateError, match="event_rubric.*visual_beats|visual_beats.*event_rubric"
+    ):
         pipeline.analyze([legacy], research_evidence=_research())
 
 

@@ -10,7 +10,7 @@ import pytest
 from src.infrastructure.vidiq.credit_guard import CreditBudgetGuard, CreditPolicy
 from src.infrastructure.vidiq.job_store import VidIQJobStore
 from src.infrastructure.vidiq.jobs import JobFailedError
-from src.infrastructure.vidiq.mcp_client import CAPABILITY_HINTS, VidIQCapabilities
+from src.infrastructure.vidiq.mcp_client import VidIQCapabilities
 from src.infrastructure.vidiq.models import VidIQTool
 from src.infrastructure.vidiq.result_parser import parse_tool_result
 from src.infrastructure.vidiq.settings import VidIQSettings
@@ -19,11 +19,43 @@ from src.infrastructure.vidiq.thumbnail_tools import VidIQThumbnailTools
 pytestmark = pytest.mark.unit
 
 TOOLS = [
-    VidIQTool(name="vidiq_generate_thumbnail", input_schema={"properties": {"prompt": {"type": "string"}, "videoId": {"type": "string"}}}),
-    VidIQTool(name="vidiq_refine_thumbnail", input_schema={"properties": {"instructions": {"type": "string"}, "sourceThumbnail": {"type": "string"}}}),
-    VidIQTool(name="vidiq_score_thumbnail", input_schema={"properties": {"videoId": {"type": "string"}, "title": {"type": "string"}, "image": {"type": "string"}}}),
-    VidIQTool(name="vidiq_score_title", input_schema={"properties": {"title": {"type": "string"}, "videoId": {"type": "string"}, "channelId": {"type": "string"}}}),
-    VidIQTool(name="vidiq_job_poll", input_schema={"properties": {"mcpJobId": {"type": "string"}}, "required": ["mcpJobId"]}),
+    VidIQTool(
+        name="vidiq_generate_thumbnail",
+        input_schema={"properties": {"prompt": {"type": "string"}, "videoId": {"type": "string"}}},
+    ),
+    VidIQTool(
+        name="vidiq_refine_thumbnail",
+        input_schema={
+            "properties": {
+                "instructions": {"type": "string"},
+                "sourceThumbnail": {"type": "string"},
+            }
+        },
+    ),
+    VidIQTool(
+        name="vidiq_score_thumbnail",
+        input_schema={
+            "properties": {
+                "videoId": {"type": "string"},
+                "title": {"type": "string"},
+                "image": {"type": "string"},
+            }
+        },
+    ),
+    VidIQTool(
+        name="vidiq_score_title",
+        input_schema={
+            "properties": {
+                "title": {"type": "string"},
+                "videoId": {"type": "string"},
+                "channelId": {"type": "string"},
+            }
+        },
+    ),
+    VidIQTool(
+        name="vidiq_job_poll",
+        input_schema={"properties": {"mcpJobId": {"type": "string"}}, "required": ["mcpJobId"]},
+    ),
 ]
 
 
@@ -57,7 +89,9 @@ def _result(structured=None, texts=(), is_error=False):
 
 
 def _guard(allow=True, max_credits=100.0):
-    return CreditBudgetGuard(CreditPolicy(allow_credit_usage=allow, max_credits_per_video=max_credits))
+    return CreditBudgetGuard(
+        CreditPolicy(allow_credit_usage=allow, max_credits_per_video=max_credits)
+    )
 
 
 async def test_generate_success(tmp_path):
@@ -65,7 +99,9 @@ async def test_generate_success(tmp_path):
 
     def poll_response(args):
         poll_count["n"] += 1
-        return _result(structured={"status": "completed", "imageUrl": "https://example.com/hero.jpg"})
+        return _result(
+            structured={"status": "completed", "imageUrl": "https://example.com/hero.jpg"}
+        )
 
     client = FakeMcpClient(
         TOOLS,
@@ -76,7 +112,13 @@ async def test_generate_success(tmp_path):
     )
     guard = _guard()
     store = VidIQJobStore(str(tmp_path))
-    tools = VidIQThumbnailTools(client, guard, job_store=store, known_costs={"vidiq_generate_thumbnail": 22.0}, poll_interval=0.001)
+    tools = VidIQThumbnailTools(
+        client,
+        guard,
+        job_store=store,
+        known_costs={"vidiq_generate_thumbnail": 22.0},
+        poll_interval=0.001,
+    )
 
     with patch("src.infrastructure.vidiq.thumbnail_tools._download", return_value=b"fakejpegbytes"):
         image = await tools.generate(job_key="run1#concept_A", prompt="a hero")
@@ -112,13 +154,24 @@ async def test_generate_parses_real_nested_job_poll_shape(tmp_path):
 
     client = FakeMcpClient(
         TOOLS,
-        {"vidiq_generate_thumbnail": _result(structured={"mcpJobId": "job-1"}), "vidiq_job_poll": poll_response},
+        {
+            "vidiq_generate_thumbnail": _result(structured={"mcpJobId": "job-1"}),
+            "vidiq_job_poll": poll_response,
+        },
     )
     guard = _guard()
     store = VidIQJobStore(str(tmp_path))
-    tools = VidIQThumbnailTools(client, guard, job_store=store, known_costs={"vidiq_generate_thumbnail": 22.0}, poll_interval=0.001)
+    tools = VidIQThumbnailTools(
+        client,
+        guard,
+        job_store=store,
+        known_costs={"vidiq_generate_thumbnail": 22.0},
+        poll_interval=0.001,
+    )
 
-    with patch("src.infrastructure.vidiq.thumbnail_tools._download", return_value=b"fakepngbytes") as mock_download:
+    with patch(
+        "src.infrastructure.vidiq.thumbnail_tools._download", return_value=b"fakepngbytes"
+    ) as mock_download:
         image = await tools.generate(job_key="run1#concept_nested", prompt="a hero")
 
     mock_download.assert_called_once_with("https://example.com/real-shape-hero.png")
@@ -127,15 +180,26 @@ async def test_generate_parses_real_nested_job_poll_shape(tmp_path):
 
 async def test_generate_idempotent_single_submit(tmp_path):
     def poll_response(args):
-        return _result(structured={"status": "completed", "imageUrl": "https://example.com/hero.jpg"})
+        return _result(
+            structured={"status": "completed", "imageUrl": "https://example.com/hero.jpg"}
+        )
 
     client = FakeMcpClient(
         TOOLS,
-        {"vidiq_generate_thumbnail": _result(structured={"mcpJobId": "job-1"}), "vidiq_job_poll": poll_response},
+        {
+            "vidiq_generate_thumbnail": _result(structured={"mcpJobId": "job-1"}),
+            "vidiq_job_poll": poll_response,
+        },
     )
     guard = _guard()
     store = VidIQJobStore(str(tmp_path))
-    tools = VidIQThumbnailTools(client, guard, job_store=store, known_costs={"vidiq_generate_thumbnail": 22.0}, poll_interval=0.001)
+    tools = VidIQThumbnailTools(
+        client,
+        guard,
+        job_store=store,
+        known_costs={"vidiq_generate_thumbnail": 22.0},
+        poll_interval=0.001,
+    )
 
     with patch("src.infrastructure.vidiq.thumbnail_tools._download", return_value=b"fakejpegbytes"):
         await tools.generate(job_key="run1#concept_A", prompt="a hero")
@@ -152,11 +216,20 @@ async def test_generate_refund_on_failure(tmp_path):
 
     client = FakeMcpClient(
         TOOLS,
-        {"vidiq_generate_thumbnail": _result(structured={"mcpJobId": "job-2"}), "vidiq_job_poll": poll_response},
+        {
+            "vidiq_generate_thumbnail": _result(structured={"mcpJobId": "job-2"}),
+            "vidiq_job_poll": poll_response,
+        },
     )
     guard = _guard()
     store = VidIQJobStore(str(tmp_path))
-    tools = VidIQThumbnailTools(client, guard, job_store=store, known_costs={"vidiq_generate_thumbnail": 22.0}, poll_interval=0.001)
+    tools = VidIQThumbnailTools(
+        client,
+        guard,
+        job_store=store,
+        known_costs={"vidiq_generate_thumbnail": 22.0},
+        poll_interval=0.001,
+    )
 
     with pytest.raises(JobFailedError):
         await tools.generate(job_key="run1#concept_B", prompt="a hero")
@@ -168,11 +241,17 @@ async def test_score_thumbnail_parses_shape(tmp_path):
     client = FakeMcpClient(
         TOOLS,
         {
-            "vidiq_score_thumbnail": _result(structured={
-                "score": 83,
-                "feedback": {"summary": "good", "strengths": [{"k": "v"}], "improvements": [{"k": "v2"}]},
-                "_credits": {"used": 5},
-            })
+            "vidiq_score_thumbnail": _result(
+                structured={
+                    "score": 83,
+                    "feedback": {
+                        "summary": "good",
+                        "strengths": [{"k": "v"}],
+                        "improvements": [{"k": "v2"}],
+                    },
+                    "_credits": {"used": 5},
+                }
+            )
         },
     )
     guard = _guard()
@@ -187,7 +266,9 @@ async def test_score_thumbnail_parses_shape(tmp_path):
 
 
 async def test_score_title_parses_shape(tmp_path):
-    client = FakeMcpClient(TOOLS, {"vidiq_score_title": _result(structured={"score": 80, "_credits": {"used": 5}})})
+    client = FakeMcpClient(
+        TOOLS, {"vidiq_score_title": _result(structured={"score": 80, "_credits": {"used": 5}})}
+    )
     guard = _guard()
     tools = VidIQThumbnailTools(client, guard, known_costs={"vidiq_score_title": 5.0})
 

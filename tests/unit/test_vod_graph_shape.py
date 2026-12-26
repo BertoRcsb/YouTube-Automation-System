@@ -9,7 +9,6 @@ This module provides structural tests to ensure:
 """
 
 import ast
-import sys
 from pathlib import Path
 
 import pytest
@@ -47,14 +46,15 @@ def _extract_imports_from_file(file_path: Path) -> set[str]:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 imports.add(alias.name)
-        elif isinstance(node, ast.ImportFrom):
-            if node.module:
-                imports.add(node.module)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imports.add(node.module)
 
     return imports
 
 
-def _collect_module_imports(package_path: Path, excluded_modules: set[str] | None = None) -> dict[str, set[str]]:
+def _collect_module_imports(
+    package_path: Path, excluded_modules: set[str] | None = None
+) -> dict[str, set[str]]:
     """Recursively collect all imports from all Python files in a package."""
     excluded = excluded_modules or {"tests", "__pycache__"}
     imports_by_file: dict[str, set[str]] = {}
@@ -80,7 +80,9 @@ def test_prepare_graph_no_youtube_imports():
     in the publish_graph. Prepare operations are local-only.
     """
     nodes_path = Path(__file__).parent.parent.parent / "src" / "application" / "graphs" / "nodes"
-    vod_graph_path = Path(__file__).parent.parent.parent / "src" / "application" / "graphs" / "vod_graph.py"
+    vod_graph_path = (
+        Path(__file__).parent.parent.parent / "src" / "application" / "graphs" / "vod_graph.py"
+    )
 
     # Collect imports from vod_nodes.py and vod_graph.py (prepare part)
     imports_by_file = _collect_module_imports(nodes_path)
@@ -123,7 +125,14 @@ def test_publish_graph_has_youtube_imports():
 
     The remote node is the only place where YouTube operations are allowed.
     """
-    vod_nodes_path = Path(__file__).parent.parent.parent / "src" / "application" / "graphs" / "nodes" / "vod_nodes.py"
+    vod_nodes_path = (
+        Path(__file__).parent.parent.parent
+        / "src"
+        / "application"
+        / "graphs"
+        / "nodes"
+        / "vod_nodes.py"
+    )
 
     if vod_nodes_path.exists():
         with vod_nodes_path.open("r") as f:

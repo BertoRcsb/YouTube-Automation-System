@@ -20,12 +20,18 @@ def extract_frame(video_path: str, timestamp: float, out_path: str) -> bool:
         True if extraction succeeded and file exists, False otherwise
     """
     cmd = [
-        "ffmpeg", "-y",
-        "-ss", f"{timestamp:.2f}",
-        "-i", video_path,
-        "-frames:v", "1",
-        "-vf", "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720",
-        "-q:v", "2",
+        "ffmpeg",
+        "-y",
+        "-ss",
+        f"{timestamp:.2f}",
+        "-i",
+        video_path,
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720",
+        "-q:v",
+        "2",
         out_path,
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=180)

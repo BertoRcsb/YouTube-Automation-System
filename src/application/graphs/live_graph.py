@@ -19,23 +19,22 @@ Upload and publication are external, behind human approval.
 
 from __future__ import annotations
 
-from typing import Any
-
-from langgraph.graph import START, END, StateGraph
 from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
 
-from src.application.graphs.state import RunState
 from src.application.graphs.nodes.live_nodes import (
+    node_analyze,
+    node_audit_render,
     node_capture,
     node_detect_markers,
     node_evidence_markers,
-    node_analyze,
-    node_review,
-    node_render,
-    node_audit_render,
     node_finalize,
     node_recording_brief,
+    node_render,
+    node_review,
 )
+from src.application.graphs.state import RunState
 
 
 def _should_skip_after_detection(state: RunState) -> str:
@@ -64,7 +63,7 @@ def _route_after_review(state: RunState) -> str:
 
 def build_live_graph(
     checkpointer: BaseCheckpointSaver | None = None,
-) -> Any:
+) -> CompiledStateGraph[RunState, None, RunState, RunState]:
     """Build the live→shorts LangGraph workflow.
 
     Args:
@@ -74,7 +73,7 @@ def build_live_graph(
     Returns:
         Compiled StateGraph ready for invocation.
     """
-    builder = StateGraph(RunState)
+    builder: StateGraph[RunState, None, RunState, RunState] = StateGraph(RunState)
 
     # Add nodes
     builder.add_node("capture", node_capture)
@@ -124,11 +123,7 @@ def build_live_graph(
     builder.add_edge("recording_brief", END)
 
     # Compile with optional checkpointer
-    kwargs = {}
-    if checkpointer is not None:
-        kwargs["checkpointer"] = checkpointer
-
-    return builder.compile(**kwargs)
+    return builder.compile(checkpointer=checkpointer)
 
 
 __all__ = ["build_live_graph"]

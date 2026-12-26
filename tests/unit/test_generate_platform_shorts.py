@@ -1,15 +1,14 @@
 """Tests for GeneratePlatformShortsUseCase."""
 
-from unittest.mock import MagicMock, AsyncMock
+from unittest.mock import MagicMock
+
 import pytest
 
+from src.application.services.knowledge_base import KnowledgeBase
+from src.application.services.shorts_renderer import ShortsRenderer
 from src.application.use_cases.shorts.generate_platform_shorts import (
     GeneratePlatformShortsUseCase,
 )
-from src.application.ports.ai_provider import ValueSignal
-from src.application.services.knowledge_base import KnowledgeBase
-from src.application.services.shorts_renderer import ShortsRenderer
-from src.domain.services.value_signal_mapping import SIGNAL_CONFIDENCE_THRESHOLD
 
 
 @pytest.mark.unit
@@ -74,9 +73,9 @@ class TestGeneratePlatformShortsUseCase:
 
         # Check start/end calculation: start = peak - 2, end = start + 15 (min duration)
         assert result["clips"][0]["start"] == 8.0  # 10.0 - 2.0
-        assert result["clips"][0]["end"] == 23.0   # 8.0 + 15
+        assert result["clips"][0]["end"] == 23.0  # 8.0 + 15
         assert result["clips"][1]["start"] == 28.0  # 30.0 - 2.0
-        assert result["clips"][1]["end"] == 43.0   # 28.0 + 15
+        assert result["clips"][1]["end"] == 43.0  # 28.0 + 15
 
         # Check source
         assert result["clips"][0]["source"] == "value_signal"
@@ -140,7 +139,7 @@ class TestGeneratePlatformShortsUseCase:
 
         # Verify start/end calculation
         assert result["clips"][0]["start"] == 13.0  # 15.0 - 2.0
-        assert result["clips"][0]["end"] == 28.0    # 13.0 + 15
+        assert result["clips"][0]["end"] == 28.0  # 13.0 + 15
 
     def test_select_moments_empty_lists_returns_empty_with_reason(self, use_case):
         """Test that empty value_signals and key_moments returns empty clips."""
@@ -237,7 +236,7 @@ class TestGeneratePlatformShortsUseCase:
 
         # Duration should be min of sweet_spot = 7
         assert result["clips"][0]["start"] == 18.0  # 20.0 - 2.0
-        assert result["clips"][0]["end"] == 25.0    # 18.0 + 7
+        assert result["clips"][0]["end"] == 25.0  # 18.0 + 7
 
     def test_strict_editorial_rules_reject_generic_and_weak_signals(self, use_case):
         use_case.knowledge_base.shorts_editorial_rules.return_value = {
@@ -397,12 +396,22 @@ class TestGeneratePlatformShortsUseCase:
     def test_select_moments_with_empty_value_signals_but_valid_key_moments(self, use_case):
         """Test fallback to key moments when value_signals is None or empty."""
         # Test with None
-        result = use_case.select_moments(None, [{"seconds": 15.0, "type": "moment", "confidence": 0.9, "description": "test"}], "tiktok", max_clips=3)
+        result = use_case.select_moments(
+            None,
+            [{"seconds": 15.0, "type": "moment", "confidence": 0.9, "description": "test"}],
+            "tiktok",
+            max_clips=3,
+        )
         assert len(result["clips"]) == 1
         assert result["clips"][0]["source"] == "key_moment"
 
         # Test with empty list
-        result = use_case.select_moments([], [{"seconds": 15.0, "type": "moment", "confidence": 0.9, "description": "test"}], "tiktok", max_clips=3)
+        result = use_case.select_moments(
+            [],
+            [{"seconds": 15.0, "type": "moment", "confidence": 0.9, "description": "test"}],
+            "tiktok",
+            max_clips=3,
+        )
         assert len(result["clips"]) == 1
         assert result["clips"][0]["source"] == "key_moment"
 

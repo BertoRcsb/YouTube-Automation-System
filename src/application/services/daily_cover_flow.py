@@ -16,13 +16,14 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 import re
 import unicodedata
 from collections.abc import Awaitable, Callable, Sequence
 from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -74,7 +75,16 @@ INBOX_STEPS = (
     "4) salve a imagem nesta pasta com o nome gemini.png (ou .jpg/.webp).",
 )
 QUOTA_MARK = "CodexQuotaError"
-RefineFn = Callable[[bytes], Awaitable[Any]]
+if TYPE_CHECKING:
+    from src.application.services.image_refine import RefineResult
+
+
+class RefineFn(Protocol):
+    def __call__(
+        self, image_bytes: bytes, /, *, protect: Sequence[Sequence[float]] | None = None
+    ) -> Awaitable[RefineResult]: ...
+
+
 AGUARDA_GEMINI_MOTIVO = "aguardando a imagem do Gemini na caixa"
 SHORT_MOTIVO = "Short (vertical): capa 16:9 aparece cortada; fica fora das capas"
 OUTRO_JOGO_MOTIVO = "outro jogo: fora do universo de capas do canal"
@@ -398,7 +408,9 @@ def short_headline(title: str, game: str, *, longest_fallback: bool = True) -> s
 
 # Letreiro do estilo estudo_018 (spec 018, T32). Ordem: 1) o dono, no arquivo; 2) short_headline
 # por papel, lugar e fato; 3) IA (natural_text.short_variants); 4) banco de frases neutras.
-LETREIROS_PATH = Path(__file__).resolve().parents[3] / "config" / "knowledge" / "letreiros_por_video.yaml"
+LETREIROS_PATH = (
+    Path(__file__).resolve().parents[3] / "config" / "knowledge" / "letreiros_por_video.yaml"
+)
 ESTUDO_EVENTO = "COMBAT"
 
 
@@ -526,12 +538,45 @@ def inbox_images(storage: Path) -> dict[str, Path]:
 def inbox_protect(storage: Path, video_id: str) -> list[list[float]] | None:
     """Regiões travadas pelo dono (``protect.json`` da caixa, coordenadas relativas 0..1)."""
     path = Path(storage) / INBOX_RELATIVE / video_id / "protect.json"
+    if path.is_symlink():
+        raise ValueError("protect.json inválido: link simbólico")
     try:
-        boxes = json.loads(path.read_text(encoding="utf-8")).get("boxes") or []
-    except (OSError, ValueError, AttributeError):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return None
-    valid = [[float(v) for v in box] for box in boxes if isinstance(box, list) and len(box) == 4]
+    except (OSError, ValueError) as exc:
+        raise ValueError("protect.json inválido: leitura impossível") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("boxes"), list):
+        raise ValueError("protect.json inválido: boxes deve ser uma lista")
+    valid: list[list[float]] = []
+    for box in payload["boxes"]:
+        if (
+            not isinstance(box, list)
+            or len(box) != 4
+            or any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in box)
+        ):
+            raise ValueError("protect.json inválido: coordenadas malformadas")
+        try:
+            coords = [float(value) for value in box]
+        except (OverflowError, ValueError) as exc:
+            raise ValueError("protect.json inválido: coordenadas malformadas") from exc
+        x0, y0, x1, y1 = coords
+        if not all(math.isfinite(value) for value in coords) or not (
+            0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1
+        ):
+            raise ValueError("protect.json inválido: regiões fora dos limites")
+        valid.append(coords)
     return valid or None
+
+
+async def _refine_inbox_bytes(
+    storage: Path, video_id: str, refine: RefineFn | None, data: bytes
+) -> tuple[bytes, bool, str, dict]:
+    try:
+        protect = inbox_protect(storage, video_id)
+    except ValueError as exc:
+        return data, False, str(exc), {}
+    return await _refine_bytes(refine, data, protect)
 
 
 async def _refine_bytes(
@@ -605,11 +650,9 @@ def _finish_package(
         **style_fields,
         **extra,
     }
-    body = json.dumps(package, ensure_ascii=False, indent=2)
-    package_path = (
-        final_path.parent / f"package-{hashlib.sha256(body.encode()).hexdigest()[:16]}.json"
-    )
-    package_path.write_text(body, encoding="utf-8")
+    body = json.dumps(package, ensure_ascii=False, indent=2).encode("utf-8")
+    package_path = final_path.parent / f"package-{hashlib.sha256(body).hexdigest()[:16]}.json"
+    package_path.write_bytes(body)
 
     with contextlib.suppress(Exception):  # memória das capas é best-effort, como em _optimize_art
         with Image.open(final_path) as image:
@@ -661,8 +704,8 @@ async def _package_from_image(
         base = daily_art.crop_to_canvas(opened)
     buffer = io.BytesIO()
     base.save(buffer, "PNG")
-    data, refined, reason, metrics = await _refine_bytes(
-        refine, buffer.getvalue(), inbox_protect(storage, video_id)
+    data, refined, reason, metrics = await _refine_inbox_bytes(
+        storage, video_id, refine, buffer.getvalue()
     )
     final = daily_art.crop_to_canvas(Image.open(io.BytesIO(data))) if refined else base
 
@@ -765,7 +808,9 @@ async def _prepare_one(
             title,
             game,
             text_llm=text_llm,
-            avoid=[str(item.get("linha2") or "") for item in [*avoid, *batch] if item.get("linha2")],
+            avoid=[
+                str(item.get("linha2") or "") for item in [*avoid, *batch] if item.get("linha2")
+            ],
         )
     else:
         headline = title_headline(title, game)
@@ -902,7 +947,10 @@ async def prepare_covers(
     """
     storage = Path(storage)
     root = Path(out_dir) if out_dir is not None else storage / PACKAGES_RELATIVE
-    if style is None and daily_epic_prompt.resolve_universe(game) == daily_epic_prompt.ARMA_UNIVERSE:
+    if (
+        style is None
+        and daily_epic_prompt.resolve_universe(game) == daily_epic_prompt.ARMA_UNIVERSE
+    ):
         style = load_channel_profile().thumbnail_style
     if style is not None and style not in daily_epic_prompt.ESTILOS:
         raise ValueError(f"unknown cover style: {style}")
@@ -1004,9 +1052,14 @@ async def prepare_covers(
         status = "PARCIAL" if pacotes else "COTA_ESGOTADA"
     elif pacotes:
         status = "PREPARADO"
-    elif falhas and all(
-        f.get("motivo") in (AGUARDA_GEMINI_MOTIVO, OUTRO_JOGO_MOTIVO, SHORT_MOTIVO) for f in falhas
-    ) and any(f.get("motivo") == AGUARDA_GEMINI_MOTIVO for f in falhas):
+    elif (
+        falhas
+        and all(
+            f.get("motivo") in (AGUARDA_GEMINI_MOTIVO, OUTRO_JOGO_MOTIVO, SHORT_MOTIVO)
+            for f in falhas
+        )
+        and any(f.get("motivo") == AGUARDA_GEMINI_MOTIVO for f in falhas)
+    ):
         # Waiting for the owner's Gemini image is a normal state, not a failure (Hermes proposal, 2026-12-11).
         status = "AGUARDANDO_GEMINI"
     else:

@@ -137,9 +137,7 @@ class TestPipelineBuildersSignals:
         keeps = build_keep_segments(
             [],
             120.0,
-            value_signals=[
-                {"seconds": 30.0, "type": "DEAD_TIME", "confidence": 0.9}
-            ],
+            value_signals=[{"seconds": 30.0, "type": "DEAD_TIME", "confidence": 0.9}],
         )
         assert keeps == [(0.0, 25.0), (35.0, 120.0)]
 
@@ -158,24 +156,20 @@ class TestPipelineBuildersSignals:
         keeps = build_keep_segments(
             [],
             120.0,
-            value_signals=[
-                {"seconds": 30.0, "type": "DEAD_TIME", "confidence": 0.2}
-            ],
+            value_signals=[{"seconds": 30.0, "type": "DEAD_TIME", "confidence": 0.2}],
         )
         assert keeps == [(0.0, 120.0)]
 
     def test_build_highlight_keep_segments_empty_signals_unchanged(self):
         moments = [{"seconds": 300.0, "confidence": 0.9}]
-        assert build_highlight_keep_segments(
-            moments, 1200.0
-        ) == build_highlight_keep_segments(moments, 1200.0, value_signals=[])
+        assert build_highlight_keep_segments(moments, 1200.0) == build_highlight_keep_segments(
+            moments, 1200.0, value_signals=[]
+        )
 
     def test_build_highlight_keep_segments_positive_signal_adds_window(self):
         keeps = build_highlight_keep_segments(
             [{"seconds": 100.0, "confidence": 0.9}],
             1200.0,
-            value_signals=[
-                {"seconds": 600.0, "type": "TENSION", "confidence": 0.9}
-            ],
+            value_signals=[{"seconds": 600.0, "type": "TENSION", "confidence": 0.9}],
         )
         assert any(start <= 595.0 and end >= 605.0 for start, end in keeps)

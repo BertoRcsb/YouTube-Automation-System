@@ -78,6 +78,7 @@ class FFMpegProcessor:
             # Auto-probe if not provided
             if probe_result is None:
                 from src.infrastructure.video.ffprobe import FFProbeWrapper
+
                 probe_result = FFProbeWrapper.probe_video(input_file)
 
             if video_duration is None:
@@ -104,10 +105,23 @@ class FFMpegProcessor:
                         target="1280x720@2fps",
                     )
                     proxy_cmd = [
-                        "ffmpeg", "-y", "-i", input_file,
-                        "-vf", "fps=2,scale=1280:720:force_original_aspect_ratio=decrease",
-                        "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
-                        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                        "ffmpeg",
+                        "-y",
+                        "-i",
+                        input_file,
+                        "-vf",
+                        "fps=2,scale=1280:720:force_original_aspect_ratio=decrease",
+                        "-an",
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "ultrafast",
+                        "-crf",
+                        "28",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-movflags",
+                        "+faststart",
                         str(temporary_proxy),
                     ]
                     result = subprocess.run(proxy_cmd, capture_output=True, text=True, timeout=3600)
@@ -156,8 +170,16 @@ class FFMpegProcessor:
                 for backoff in (0.0, 0.5, 2.0):
                     timestamp_seconds = max(requested_timestamp - backoff, 0.0)
                     cmd = [
-                        "ffmpeg", "-y", "-ss", f"{timestamp_seconds:.6f}",
-                        "-i", analysis_source, "-frames:v", "1", "-vf", "scale=320:-1",
+                        "ffmpeg",
+                        "-y",
+                        "-ss",
+                        f"{timestamp_seconds:.6f}",
+                        "-i",
+                        analysis_source,
+                        "-frames:v",
+                        "1",
+                        "-vf",
+                        "scale=320:-1",
                         str(frame),
                     ]
                     result = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
@@ -176,7 +198,9 @@ class FFMpegProcessor:
                         "ffmpeg_sample_retry",
                         timestamp_seconds=timestamp_seconds,
                         returncode=result.returncode,
-                        error=result.stderr[-400:] if result.returncode != 0 else "no_frame_written",
+                        error=result.stderr[-400:]
+                        if result.returncode != 0
+                        else "no_frame_written",
                     )
                 if not extracted:
                     logger.error(

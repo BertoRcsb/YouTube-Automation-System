@@ -96,7 +96,9 @@ class _FakeStudioResult:
 
 def test_live_detect_prints_table_and_exits_0(monkeypatch):
     client = _fake_client()
-    monkeypatch.setattr(live_commands, "_build_youtube_client_async", AsyncMock(return_value=client))
+    monkeypatch.setattr(
+        live_commands, "_build_youtube_client_async", AsyncMock(return_value=client)
+    )
 
     runner = CliRunner()
     result = runner.invoke(live_commands.live_detect_cmd, [])
@@ -109,7 +111,9 @@ def test_live_detect_prints_table_and_exits_0(monkeypatch):
 def test_live_prepare_active_writes_live_changeset(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     client = _fake_client()
-    monkeypatch.setattr(live_commands, "_build_youtube_client_async", AsyncMock(return_value=client))
+    monkeypatch.setattr(
+        live_commands, "_build_youtube_client_async", AsyncMock(return_value=client)
+    )
     monkeypatch.setattr(live_commands, "_maybe_build_live_thumbnail", AsyncMock(return_value=None))
     monkeypatch.setattr(live_commands, "_score_title_optionally", AsyncMock(return_value=None))
     research_path = _write_live_research(tmp_path / "research.json")
@@ -155,14 +159,15 @@ def test_live_learning_context_reads_persisted_ledgers(monkeypatch, tmp_path):
 
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
     record_observation(
-        "seo_packaging", "arma:live:title_ctr", value=0.04,
-        source="youtube_analytics", evidence_id="prior-live-1",
+        "seo_packaging",
+        "arma:live:title_ctr",
+        value=0.04,
+        source="youtube_analytics",
+        evidence_id="prior-live-1",
         dimensions={"channel_id": "channel-1", "game": "Arma Reforger", "format": "live"},
     )
 
-    context = live_commands._live_learning_context(
-        game="Arma Reforger", channel_id="channel-1"
-    )
+    context = live_commands._live_learning_context(game="Arma Reforger", channel_id="channel-1")
 
     assert context["seo_packaging"][0]["evidence_id"] == "prior-live-1"
     assert context["seo_packaging"][0]["value"] == 0.04
@@ -172,7 +177,9 @@ def test_live_prepare_accepts_reviewed_thumbnail_path(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     client = _fake_client()
     client.get_video_details = AsyncMock(return_value={**_fake_video(), "channel_id": "channel-1"})
-    monkeypatch.setattr(live_commands, "_build_youtube_client_async", AsyncMock(return_value=client))
+    monkeypatch.setattr(
+        live_commands, "_build_youtube_client_async", AsyncMock(return_value=client)
+    )
     monkeypatch.setattr(live_commands, "_maybe_build_live_thumbnail", AsyncMock())
     monkeypatch.setattr(live_commands, "_score_title_optionally", AsyncMock(return_value=None))
     research_path = _write_live_research(tmp_path / "research.json")
@@ -205,7 +212,9 @@ def test_live_prepare_accepts_reviewed_thumbnail_path(monkeypatch, tmp_path):
 def test_live_prepare_without_research_fails_closed(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     client = _fake_client()
-    monkeypatch.setattr(live_commands, "_build_youtube_client_async", AsyncMock(return_value=client))
+    monkeypatch.setattr(
+        live_commands, "_build_youtube_client_async", AsyncMock(return_value=client)
+    )
 
     result = CliRunner().invoke(
         live_commands.live_prepare_cmd,
@@ -221,7 +230,9 @@ def test_live_prepare_with_insufficient_research_fails_closed(monkeypatch, tmp_p
     monkeypatch.chdir(tmp_path)
     client = _fake_client()
     client.get_video_details = AsyncMock(return_value={**_fake_video(), "channel_id": "channel-1"})
-    monkeypatch.setattr(live_commands, "_build_youtube_client_async", AsyncMock(return_value=client))
+    monkeypatch.setattr(
+        live_commands, "_build_youtube_client_async", AsyncMock(return_value=client)
+    )
     research_path = _write_live_research(tmp_path / "research.json")
     payload = json.loads(research_path.read_text(encoding="utf-8"))
     payload["brazilian_references"] = payload["brazilian_references"][:2]
@@ -297,7 +308,9 @@ def test_vod_prepare_produces_vod_changeset(monkeypatch, tmp_path):
     from src.infrastructure.video.synthetic_video_generator import generate_test_video
 
     try:
-        generate_test_video(str(source_dir / "source.mp4"), duration_seconds=1.0, width=320, height=240)
+        generate_test_video(
+            str(source_dir / "source.mp4"), duration_seconds=1.0, width=320, height=240
+        )
     except Exception:
         (source_dir / "source.mp4").write_bytes(b"fake-video-bytes")
 
@@ -336,7 +349,9 @@ def test_live_prepare_with_session_id_transitions_to_ready_for_review(monkeypatc
     """Test that live prepare --session-id transitions session to READY_FOR_REVIEW."""
     monkeypatch.chdir(tmp_path)
     client = _fake_client()
-    monkeypatch.setattr(live_commands, "_build_youtube_client_async", AsyncMock(return_value=client))
+    monkeypatch.setattr(
+        live_commands, "_build_youtube_client_async", AsyncMock(return_value=client)
+    )
     monkeypatch.setattr(live_commands, "_maybe_build_live_thumbnail", AsyncMock(return_value=None))
     monkeypatch.setattr(live_commands, "_score_title_optionally", AsyncMock(return_value=None))
     research_path = _write_live_research(tmp_path / "research.json")
@@ -344,6 +359,7 @@ def test_live_prepare_with_session_id_transitions_to_ready_for_review(monkeypatc
 
     # Create a session first
     from src.application.services.live_session import LiveSessionStore, SessionState
+
     store = LiveSessionStore()
     store.root = tmp_path / "storage" / "live_sessions"
     manifest = store.create(session_id="test-session", channel_id="channel-1", game="Arma Reforger")
@@ -380,7 +396,9 @@ def test_live_prepare_without_session_id_works_as_before(monkeypatch, tmp_path):
     """Test that live prepare still works without --session-id (backward compatibility)."""
     monkeypatch.chdir(tmp_path)
     client = _fake_client()
-    monkeypatch.setattr(live_commands, "_build_youtube_client_async", AsyncMock(return_value=client))
+    monkeypatch.setattr(
+        live_commands, "_build_youtube_client_async", AsyncMock(return_value=client)
+    )
     monkeypatch.setattr(live_commands, "_maybe_build_live_thumbnail", AsyncMock(return_value=None))
     monkeypatch.setattr(live_commands, "_score_title_optionally", AsyncMock(return_value=None))
     research_path = _write_live_research(tmp_path / "research.json")

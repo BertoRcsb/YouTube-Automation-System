@@ -40,7 +40,10 @@ class DailySessionError(ValueError):
 
 def read_json(path: Path) -> dict:
     with path.open(encoding="utf-8") as stream:
-        return json.load(stream)
+        payload = json.load(stream)
+    if not isinstance(payload, dict):
+        raise DailySessionError(f"Documento JSON inválido: {path.name}.")
+    return payload
 
 
 @contextmanager
@@ -177,11 +180,20 @@ class DailySessionStore:
             write_json(path, available)
             return {"status": "CONTEXTO_DA_PRÓXIMA_LIVE", "context": context}
 
+    def session_id_from_state(self, state: dict) -> str:
+        session_id = state.get("session_id")
+        if not isinstance(session_id, str):
+            raise DailySessionError("ID de sessão inválido.")
+        self.directory(session_id)
+        return session_id
+
     def select(self, session_id: str | None, *, purpose: str) -> str:
         if session_id:
-            return self.load(session_id)["session_id"]
+            self.load(session_id)
+            return session_id
         states = self.all()
         if purpose == "finish":
+
             def created_at(state: dict) -> datetime | None:
                 try:
                     value = datetime.fromisoformat(str(state["created_at"]).replace("Z", "+00:00"))
@@ -200,7 +212,8 @@ class DailySessionStore:
             ]
             if eligible:
                 selected = max(
-                    eligible, key=lambda state: created_at(state) or datetime.min.replace(tzinfo=UTC)
+                    eligible,
+                    key=lambda state: created_at(state) or datetime.min.replace(tzinfo=UTC),
                 )
                 created = created_at(selected)
                 if created is not None:
@@ -211,7 +224,7 @@ class DailySessionStore:
                             f"{int(age_seconds // 86400)} dias atrás ({selected['session_id']}); "
                             "informe --session-id da live que acabou."
                         )
-                return selected["session_id"]
+                return self.session_id_from_state(selected)
         if purpose in {"prepare", "activate", "finish", "context"}:
             eligible = [state for state in states if not state.get("ended_at")]
             current = [
@@ -253,9 +266,13 @@ class DailySessionStore:
             # Pick the most recent session automatically instead of blocking
             selected = max(eligible, key=lambda state: state["created_at"])
             skipped = [s["session_id"] for s in eligible if s != selected]
-            logger.info("Multiple eligible sessions; selected %s, skipped: %s", selected["session_id"], skipped)
-            return selected["session_id"]
-        return eligible[0]["session_id"]
+            logger.info(
+                "Multiple eligible sessions; selected %s, skipped: %s",
+                selected["session_id"],
+                skipped,
+            )
+            return self.session_id_from_state(selected)
+        return self.session_id_from_state(eligible[0])
 
     def prepare_id(self, session_id: str | None, *, game: str | None, platform: str | None) -> str:
         with file_lock(self.root / ".daily-create.lock"):
@@ -276,7 +293,7 @@ class DailySessionStore:
                     raise DailySessionError(
                         "Há mais de uma sessão aberta hoje. Informe --session-id."
                     )
-                return open_states[0]["session_id"]
+                return self.session_id_from_state(open_states[0])
             if not session_id:
                 sequence = 1
                 while self.directory(f"{today}-{sequence}").exists():

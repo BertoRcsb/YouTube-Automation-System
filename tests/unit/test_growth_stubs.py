@@ -1,8 +1,7 @@
 from click.testing import CliRunner
 
-from src.interfaces.cli.main import cli
 from src.interfaces.cli.growth_commands import register as register_growth_commands
-
+from src.interfaces.cli.main import cli
 
 # Register growth commands
 register_growth_commands(cli)

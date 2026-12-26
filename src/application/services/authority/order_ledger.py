@@ -110,6 +110,7 @@ class OrderLedger:
         if not package.is_file():
             raise OrderLedgerError("package_path must identify an existing file")
         import hashlib
+
         if hashlib.sha256(package.read_bytes()).hexdigest() != payload_sha256:
             raise OrderLedgerError("payload_sha256 does not match package_path bytes")
         if self._allowed_operations_for(order) == set():
@@ -171,7 +172,9 @@ class OrderLedger:
         record = self._load(order_id)
         package_path = Path(record["package_path"])
         if not package_path.is_file():
-            raise OrderLedgerError(f"package file for order {order_id} no longer exists: {package_path}")
+            raise OrderLedgerError(
+                f"package file for order {order_id} no longer exists: {package_path}"
+            )
         raw = package_path.read_bytes()
         if hashlib.sha256(raw).hexdigest() != record["payload_sha256"]:
             raise OrderLedgerError(
@@ -224,7 +227,11 @@ class OrderLedger:
             )
 
     def _check_locked(
-        self, authorization: MasterAuthorization, *, channel_id: str, operation: str,
+        self,
+        authorization: MasterAuthorization,
+        *,
+        channel_id: str,
+        operation: str,
         target: str | None = None,
     ) -> dict[str, Any]:
         record = self._find_by_hash(authorization.owner_order_hash)
@@ -234,14 +241,20 @@ class OrderLedger:
                 "must be minted by OrderLedger.register()/authorization_for()"
             )
         if record["finalized_at"] is not None:
-            raise OrderLedgerError(f"order already finalized and cannot be reused: {record['order_id']}")
+            raise OrderLedgerError(
+                f"order already finalized and cannot be reused: {record['order_id']}"
+            )
         if datetime.fromisoformat(record["expires_at"]) <= datetime.now(UTC):
             raise OrderLedgerError(f"order expired: {record['order_id']}")
         if record["channel_id"] != channel_id:
             raise OrderLedgerError(
                 f"order {record['order_id']} authorizes channel {record['channel_id']}, not {channel_id}"
             )
-        if target is not None and record["target"] != "next_live_once" and record["target"] != target:
+        if (
+            target is not None
+            and record["target"] != "next_live_once"
+            and record["target"] != target
+        ):
             raise OrderLedgerError(
                 f"order {record['order_id']} authorizes target {record['target']}, not {target}"
             )
@@ -292,7 +305,10 @@ class OrderLedger:
         path = self._path(order_id)
         if not path.is_file():
             raise OrderLedgerError(f"order not found: {order_id}")
-        return json.loads(path.read_text(encoding="utf-8"))
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(record, dict):
+            raise OrderLedgerError(f"stored order is not an object: {order_id}")
+        return record
 
     def _find_by_hash(self, owner_order_hash: str) -> dict[str, Any] | None:
         if not self.root.is_dir():
@@ -302,6 +318,8 @@ class OrderLedger:
                 record = json.loads(path.read_text(encoding="utf-8"))
             except (json.JSONDecodeError, OSError):
                 continue
+            if not isinstance(record, dict):
+                raise OrderLedgerError(f"stored order is not an object: {path.name}")
             if record.get("owner_order_hash") == owner_order_hash:
                 return record
         return None

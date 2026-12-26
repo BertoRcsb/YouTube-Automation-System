@@ -8,7 +8,9 @@ from pathlib import Path
 from PIL import Image
 
 
-def save_jpeg_under_2mb(img: Image.Image, path: str | Path, *, start_quality: int = 93, floor: int = 60) -> int:
+def save_jpeg_under_2mb(
+    img: Image.Image, path: str | Path, *, start_quality: int = 93, floor: int = 60
+) -> int:
     """Save as JPEG, stepping quality down from start_quality to floor until under 2MB. Returns final size."""
     path = Path(path)
     quality = start_quality

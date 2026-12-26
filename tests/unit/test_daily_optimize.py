@@ -36,10 +36,16 @@ def _clear():
 def _prep(tmp_path, client, **kw):
     media = tmp_path / "video.mp4"
     media.write_bytes(b"fake media")
-    args = dict(
-        channel_id=CHANNEL, client=client, workdir=tmp_path / "work", game="Arma Reforger",
-        source=media, fetch_source=None, analyze=lambda *_: ANALYSIS, research=lambda _c: RESEARCH,
-    )
+    args = {
+        "channel_id": CHANNEL,
+        "client": client,
+        "workdir": tmp_path / "work",
+        "game": "Arma Reforger",
+        "source": media,
+        "fetch_source": None,
+        "analyze": lambda *_: ANALYSIS,
+        "research": lambda _c: RESEARCH,
+    }
     args.update(kw)
     return prepare_optimization(LIVE_ID, **args)
 
@@ -62,12 +68,22 @@ def test_validate_rejects_generic_and_oversized():
 def test_wrong_channel_and_missing_media_and_missing_evidence_block(tmp_path):
     with pytest.raises(OptimizeError, match="não pertence"):
         prepare_optimization(
-            LIVE_ID, channel_id="UC_other", client=FakeYouTubeClient(), workdir=tmp_path / "w", game=None,
-            source=None, fetch_source=None, analyze=lambda *_: ANALYSIS, research=lambda _c: RESEARCH)
+            LIVE_ID,
+            channel_id="UC_other",
+            client=FakeYouTubeClient(),
+            workdir=tmp_path / "w",
+            game=None,
+            source=None,
+            fetch_source=None,
+            analyze=lambda *_: ANALYSIS,
+            research=lambda _c: RESEARCH,
+        )
     with pytest.raises(OptimizeError, match="Sem mídia"):
         _prep(tmp_path, FakeYouTubeClient(), source=None)
     with pytest.raises(OptimizeError, match="evidência"):
-        _prep(tmp_path, FakeYouTubeClient(), analyze=lambda *_: {"ai_analysis": {"key_moments": []}})
+        _prep(
+            tmp_path, FakeYouTubeClient(), analyze=lambda *_: {"ai_analysis": {"key_moments": []}}
+        )
 
 
 def test_prepare_apply_is_idempotent_and_keeps_visibility(tmp_path, monkeypatch):
@@ -94,9 +110,10 @@ def test_prepare_apply_is_idempotent_and_keeps_visibility(tmp_path, monkeypatch)
     assert again["idempotent"] is True
     assert client.videos[LIVE_ID]["title"] == package["title"]
     assert [e for e in client.events if e[0] == "update_video_metadata"] and len(
-        [e for e in client.events if e[0] == "update_video_metadata"]) == 1
+        [e for e in client.events if e[0] == "update_video_metadata"]
+    ) == 1
     assert not any(e[0] in {"update_video_privacy", "schedule_video"} for e in client.events)
-    assert json.loads(open(result["package_path"]).read())["existing_video_id"] == LIVE_ID
+    assert json.loads(Path(result["package_path"]).read_text())["existing_video_id"] == LIVE_ID
 
 
 def test_order_for_another_video_is_rejected(tmp_path, monkeypatch):
@@ -107,7 +124,8 @@ def test_order_for_another_video_is_rejected(tmp_path, monkeypatch):
     )
     service = DailyPublication(
         store=DailySessionStore(tmp_path / "live_sessions", CHANNEL),
-        ledger=OrderLedger(tmp_path / "orders"), client_factory=lambda: client,
+        ledger=OrderLedger(tmp_path / "orders"),
+        client_factory=lambda: client,
     )
     state = synthetic_state(result["package"])
     order_id = service.register_optimization(state=state, package_path=result["package_path"])
@@ -138,17 +156,29 @@ def test_cli_order_prepares_and_applies_end_to_end(tmp_path, monkeypatch):
         "src.application.services.daily_publication.PublicationGateway", RecordingGateway
     )
     monkeypatch.setattr(
-        daily_commands, "_publication",
-        lambda cls, store: cls(store=store, ledger=OrderLedger(tmp_path / "orders"), client_factory=lambda: client),
+        daily_commands,
+        "_publication",
+        lambda cls, store: cls(
+            store=store, ledger=OrderLedger(tmp_path / "orders"), client_factory=lambda: client
+        ),
     )
     out = CliRunner().invoke(
         daily_commands.daily,
-        [f"otimizar o vídeo https://youtu.be/{LIVE_ID}", "--game", "Arma Reforger", "--source", str(media)],
+        [
+            f"otimizar o vídeo https://youtu.be/{LIVE_ID}",
+            "--game",
+            "Arma Reforger",
+            "--source",
+            str(media),
+        ],
     )
     assert out.exit_code == 0, out.output
-    payload = _json.loads(out.output[out.output.index("{"):])
+    payload = _json.loads(out.output[out.output.index("{") :])
     assert payload["status"] == "VERIFIED" and payload["video_id"] == LIVE_ID
-    assert payload["before"]["title"] == "Existing live" and payload["after"]["title"] != "Existing live"
+    assert (
+        payload["before"]["title"] == "Existing live"
+        and payload["after"]["title"] != "Existing live"
+    )
 
 
 def _optimize_with_cover(tmp_path, monkeypatch, *, refuse):
@@ -158,8 +188,11 @@ def _optimize_with_cover(tmp_path, monkeypatch, *, refuse):
     result = _prep(tmp_path, client)
     cover = tmp_path / "cover.jpg"
     cover.write_bytes(b"new cover")
-    package = {**result["package"], "thumbnail_path": str(cover),
-               "thumbnail_sha256": hashlib.sha256(cover.read_bytes()).hexdigest()}
+    package = {
+        **result["package"],
+        "thumbnail_path": str(cover),
+        "thumbnail_sha256": hashlib.sha256(cover.read_bytes()).hexdigest(),
+    }
     path = tmp_path / "work" / "package-with-cover.json"
     path.write_text(json.dumps(package))
     monkeypatch.setattr(
@@ -176,7 +209,8 @@ def _optimize_with_cover(tmp_path, monkeypatch, *, refuse):
         monkeypatch.setattr(RecordingGateway, "apply", refusing)
     service = DailyPublication(
         store=DailySessionStore(tmp_path / "live_sessions", CHANNEL),
-        ledger=OrderLedger(tmp_path / "orders"), client_factory=lambda: client,
+        ledger=OrderLedger(tmp_path / "orders"),
+        client_factory=lambda: client,
     )
     state = synthetic_state(package)
     order_id = service.register_optimization(state=state, package_path=str(path))
@@ -225,8 +259,11 @@ def _cli_setup(tmp_path, monkeypatch, client):
 
 def _use_ledger(tmp_path, monkeypatch, client, daily_commands):
     monkeypatch.setattr(
-        daily_commands, "_publication",
-        lambda cls, store: cls(store=store, ledger=OrderLedger(tmp_path / "orders"), client_factory=lambda: client),
+        daily_commands,
+        "_publication",
+        lambda cls, store: cls(
+            store=store, ledger=OrderLedger(tmp_path / "orders"), client_factory=lambda: client
+        ),
     )
 
 
@@ -234,11 +271,18 @@ def test_parse_optimize_orders_with_and_without_accents():
     from src.interfaces.cli import daily_commands
 
     link = f"https://youtu.be/{LIVE_ID}"
-    for phrase in (f"preparar otimização do vídeo {link}", f"preparar otimizacao do video {LIVE_ID}"):
+    for phrase in (
+        f"preparar otimização do vídeo {link}",
+        f"preparar otimizacao do video {LIVE_ID}",
+    ):
         assert daily_commands.parse_order(phrase) == ("optimize_prepare", (), {"video_id": LIVE_ID})
     for phrase in (f"aplicar otimização do vídeo {link}", f"aplicar otimizacao do video {LIVE_ID}"):
         assert daily_commands.parse_order(phrase) == ("optimize_apply", (), {"video_id": LIVE_ID})
-    assert daily_commands.parse_order(f"otimizar o vídeo {link}") == ("optimize", (), {"video_id": LIVE_ID})
+    assert daily_commands.parse_order(f"otimizar o vídeo {link}") == (
+        "optimize",
+        (),
+        {"video_id": LIVE_ID},
+    )
 
 
 def test_prepare_writes_latest_without_order_or_write(tmp_path, monkeypatch):
@@ -255,21 +299,35 @@ def test_prepare_writes_latest_without_order_or_write(tmp_path, monkeypatch):
     monkeypatch.setattr(daily_commands, "_publication", forbidden)
     out = CliRunner().invoke(
         daily_commands.daily,
-        [f"preparar otimização do vídeo https://youtu.be/{LIVE_ID}", "--game", "Arma Reforger", "--source", str(media)],
+        [
+            f"preparar otimização do vídeo https://youtu.be/{LIVE_ID}",
+            "--game",
+            "Arma Reforger",
+            "--source",
+            str(media),
+        ],
     )
     assert out.exit_code == 0, out.output
-    payload = json.loads(out.output[out.output.index("{"):])
+    payload = json.loads(out.output[out.output.index("{") :])
     assert payload["status"] == "READY_FOR_REVIEW" and payload["video_id"] == LIVE_ID
     assert set(payload) == {"status", "video_id", "package", "before", "after", "art"}
-    assert payload["before"]["title"] == "Existing live" and payload["after"]["title"] != "Existing live"
+    assert (
+        payload["before"]["title"] == "Existing live"
+        and payload["after"]["title"] != "Existing live"
+    )
 
     latest_path = tmp_path / "storage" / "optimizations" / LIVE_ID / "latest.json"
     latest = json.loads(latest_path.read_text(encoding="utf-8"))
     assert latest["package"] == payload["package"]
-    assert latest["package_sha256"] == hashlib.sha256(Path(payload["package"]).read_bytes()).hexdigest()
+    assert (
+        latest["package_sha256"]
+        == hashlib.sha256(Path(payload["package"]).read_bytes()).hexdigest()
+    )
     assert RecordingGateway.instances == []
-    assert not any(e[0] in {"update_video_metadata", "set_thumbnail", "update_video_privacy", "schedule_video"}
-                   for e in client.events)
+    assert not any(
+        e[0] in {"update_video_metadata", "set_thumbnail", "update_video_privacy", "schedule_video"}
+        for e in client.events
+    )
     assert client.videos[LIVE_ID]["title"] == "Existing live"
 
 
@@ -281,18 +339,26 @@ def test_apply_after_prepare_is_verified(tmp_path, monkeypatch):
     runner = CliRunner()
     prep = runner.invoke(
         daily_commands.daily,
-        [f"preparar otimização do vídeo {LIVE_ID}", "--game", "Arma Reforger", "--source", str(media)],
+        [
+            f"preparar otimização do vídeo {LIVE_ID}",
+            "--game",
+            "Arma Reforger",
+            "--source",
+            str(media),
+        ],
     )
     assert prep.exit_code == 0, prep.output
-    prepared = json.loads(prep.output[prep.output.index("{"):])
+    prepared = json.loads(prep.output[prep.output.index("{") :])
 
     _use_ledger(tmp_path, monkeypatch, client, daily_commands)
     out = runner.invoke(daily_commands.daily, [f"aplicar otimização do vídeo {LIVE_ID}"])
     assert out.exit_code == 0, out.output
-    payload = json.loads(out.output[out.output.index("{"):])
+    payload = json.loads(out.output[out.output.index("{") :])
     assert payload["status"] == "VERIFIED" and payload["video_id"] == LIVE_ID
     assert payload["before"]["title"] == "Existing live"
-    assert client.videos[LIVE_ID]["title"] == prepared["after"]["title"] == payload["after"]["title"]
+    assert (
+        client.videos[LIVE_ID]["title"] == prepared["after"]["title"] == payload["after"]["title"]
+    )
     assert [e for e in client.events if e[0] == "update_video_metadata"]
 
 
@@ -316,10 +382,16 @@ def test_apply_refuses_package_changed_after_review(tmp_path, monkeypatch):
     runner = CliRunner()
     prep = runner.invoke(
         daily_commands.daily,
-        [f"preparar otimização do vídeo {LIVE_ID}", "--game", "Arma Reforger", "--source", str(media)],
+        [
+            f"preparar otimização do vídeo {LIVE_ID}",
+            "--game",
+            "Arma Reforger",
+            "--source",
+            str(media),
+        ],
     )
     assert prep.exit_code == 0, prep.output
-    package = json.loads(prep.output[prep.output.index("{"):])["package"]
+    package = json.loads(prep.output[prep.output.index("{") :])["package"]
     Path(package).write_text('{"title": "trocado"}', encoding="utf-8")
 
     _use_ledger(tmp_path, monkeypatch, client, daily_commands)
@@ -383,7 +455,9 @@ def test_optimize_art_segue_o_estilo_do_perfil_so_para_arma(tmp_path, monkeypatc
     from src.interfaces.cli import daily_commands
 
     root = Path(__file__).resolve().parents[2]
-    data = yaml.safe_load((root / "config/channels/berto-rcsb-plays.yaml").read_text(encoding="utf-8"))
+    data = yaml.safe_load(
+        (root / "config/channels/berto-rcsb-plays.yaml").read_text(encoding="utf-8")
+    )
     data["thumbnail"]["estilo"] = "estudo_018"
     profile = tmp_path / "perfil-estudo.yaml"
     profile.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
@@ -412,7 +486,9 @@ def test_optimize_art_segue_o_estilo_do_perfil_so_para_arma(tmp_path, monkeypatc
         return {"package": {"title": title, "existing_video_id": title[:6]}}
 
     arma = daily_commands._optimize_art(
-        prepared("Arma Reforger: Operação noturna na luneta, você atiraria?"), "Arma Reforger", tmp_path
+        prepared("Arma Reforger: Operação noturna na luneta, você atiraria?"),
+        "Arma Reforger",
+        tmp_path,
     )
     assert arma["style_version"] == "estudo_018"
     assert "cena de DIA" in calls[-1]["prompt"] and "BERTO RCSB" not in calls[-1]["prompt"]
@@ -470,7 +546,9 @@ def test_validate_metadata_recusa_texto_do_detector() -> None:
 # --- T30: `--so-titulo` (troca só o título) e limite de tempo na análise -----------
 
 TITLE_NEW = "A travessia da ponte que quase acabou mal"
-LONG_DESCRIPTION = ("Nesta sessão seguimos a equipe pela estrada do norte até a ponte, " * 6).strip()
+LONG_DESCRIPTION = (
+    "Nesta sessão seguimos a equipe pela estrada do norte até a ponte, " * 6
+).strip()
 TAGS_ATUAIS = ["arma reforger", "ps5"]
 
 
@@ -507,7 +585,9 @@ def test_title_only_troca_so_o_titulo(tmp_path):
 
 def test_title_only_recusa_descricao_curta(tmp_path):
     client = _title_client(description="Descrição curta")
-    with pytest.raises(OptimizeError, match="descrição atual curta demais para servir de evidência"):
+    with pytest.raises(
+        OptimizeError, match="descrição atual curta demais para servir de evidência"
+    ):
         _title_only(tmp_path, client)
 
 
@@ -533,7 +613,8 @@ def test_title_only_pacote_passa_pelo_registro_e_so_muda_o_titulo(tmp_path, monk
     )
     service = DailyPublication(
         store=DailySessionStore(tmp_path / "live_sessions", CHANNEL),
-        ledger=OrderLedger(tmp_path / "orders"), client_factory=lambda: client,
+        ledger=OrderLedger(tmp_path / "orders"),
+        client_factory=lambda: client,
     )
     state = synthetic_state(result["package"])
     order_id = service.register_optimization(state=state, package_path=result["package_path"])
@@ -546,7 +627,9 @@ def test_title_only_pacote_passa_pelo_registro_e_so_muda_o_titulo(tmp_path, monk
     assert [e for e in client.events if e[0] == "update_video_metadata"] == [
         ("update_video_metadata", LIVE_ID)
     ]
-    assert not any(e[0] in {"set_thumbnail", "update_video_privacy", "schedule_video"} for e in client.events)
+    assert not any(
+        e[0] in {"set_thumbnail", "update_video_privacy", "schedule_video"} for e in client.events
+    )
 
 
 def test_cli_so_titulo_prepara_e_aplica_sem_analisar(tmp_path, monkeypatch):
@@ -570,19 +653,24 @@ def test_cli_so_titulo_prepara_e_aplica_sem_analisar(tmp_path, monkeypatch):
         [f"preparar otimização do vídeo {LIVE_ID}", "--so-titulo", "--title", TITLE_NEW],
     )
     assert prep.exit_code == 0, prep.output
-    payload = json.loads(prep.output[prep.output.index("{"):])
+    payload = json.loads(prep.output[prep.output.index("{") :])
     assert payload["status"] == "READY_FOR_REVIEW" and payload["video_id"] == LIVE_ID
     assert payload["before"]["title"] == "Existing live" and payload["after"]["title"] == TITLE_NEW
     assert payload["after"]["description"] == payload["before"]["description"] == LONG_DESCRIPTION
     assert payload["art"]["status"] == "SKIPPED"
-    latest = json.loads((tmp_path / "storage" / "optimizations" / LIVE_ID / "latest.json").read_text())
-    assert latest["package_sha256"] == hashlib.sha256(Path(payload["package"]).read_bytes()).hexdigest()
+    latest = json.loads(
+        (tmp_path / "storage" / "optimizations" / LIVE_ID / "latest.json").read_text()
+    )
+    assert (
+        latest["package_sha256"]
+        == hashlib.sha256(Path(payload["package"]).read_bytes()).hexdigest()
+    )
     assert client.videos[LIVE_ID]["title"] == "Existing live"
 
     _use_ledger(tmp_path, monkeypatch, client, daily_commands)
     out = runner.invoke(daily_commands.daily, [f"aplicar otimização do vídeo {LIVE_ID}"])
     assert out.exit_code == 0, out.output
-    applied = json.loads(out.output[out.output.index("{"):])
+    applied = json.loads(out.output[out.output.index("{") :])
     assert applied["status"] == "VERIFIED"
     assert client.videos[LIVE_ID]["title"] == TITLE_NEW
     assert client.videos[LIVE_ID]["description"] == LONG_DESCRIPTION
@@ -595,7 +683,9 @@ def test_cli_so_titulo_exige_title_e_so_vale_na_preparacao(tmp_path, monkeypatch
     client = _title_client()
     daily_commands, _media = _cli_setup(tmp_path, monkeypatch, client)
     runner = CliRunner()
-    sem_title = runner.invoke(daily_commands.daily, [f"preparar otimização do vídeo {LIVE_ID}", "--so-titulo"])
+    sem_title = runner.invoke(
+        daily_commands.daily, [f"preparar otimização do vídeo {LIVE_ID}", "--so-titulo"]
+    )
     assert sem_title.exit_code != 0
     assert 'Use --so-titulo com --title "<título novo>"' in sem_title.output
     outra_ordem = runner.invoke(daily_commands.daily, ["status", "--so-titulo"])
@@ -624,7 +714,13 @@ def test_analise_com_limite_de_tempo_devolve_o_controle(tmp_path, monkeypatch):
     try:
         out = CliRunner().invoke(
             daily_commands.daily,
-            [f"preparar otimização do vídeo {LIVE_ID}", "--game", "Arma Reforger", "--source", str(media)],
+            [
+                f"preparar otimização do vídeo {LIVE_ID}",
+                "--game",
+                "Arma Reforger",
+                "--source",
+                str(media),
+            ],
         )
     finally:
         release.set()
@@ -643,7 +739,13 @@ def test_limite_de_tempo_invalido_e_erro_claro(tmp_path, monkeypatch):
     monkeypatch.setenv("OPTIMIZE_ANALYSIS_TIMEOUT_S", "abc")
     out = CliRunner().invoke(
         daily_commands.daily,
-        [f"preparar otimização do vídeo {LIVE_ID}", "--game", "Arma Reforger", "--source", str(media)],
+        [
+            f"preparar otimização do vídeo {LIVE_ID}",
+            "--game",
+            "Arma Reforger",
+            "--source",
+            str(media),
+        ],
     )
     assert out.exit_code != 0
     assert "OPTIMIZE_ANALYSIS_TIMEOUT_S deve ser um número de segundos maior que zero" in out.output
@@ -662,7 +764,10 @@ def _own_text(tmp_path, client, text=None):
     from src.application.services.daily_optimize import prepare_own_text
 
     return prepare_own_text(
-        LIVE_ID, channel_id=CHANNEL, client=client, workdir=tmp_path / "work",
+        LIVE_ID,
+        channel_id=CHANNEL,
+        client=client,
+        workdir=tmp_path / "work",
         text=TEXTO_PROPRIO if text is None else text,
     )
 
@@ -707,7 +812,8 @@ def test_texto_proprio_passa_pelo_registro_e_muda_so_titulo_descricao_e_tags(tmp
     )
     service = DailyPublication(
         store=DailySessionStore(tmp_path / "live_sessions", CHANNEL),
-        ledger=OrderLedger(tmp_path / "orders"), client_factory=lambda: client,
+        ledger=OrderLedger(tmp_path / "orders"),
+        client_factory=lambda: client,
     )
     state = synthetic_state(result["package"])
     order_id = service.register_optimization(state=state, package_path=result["package_path"])
@@ -716,4 +822,6 @@ def test_texto_proprio_passa_pelo_registro_e_muda_so_titulo_descricao_e_tags(tmp
     assert applied["status"] == "VERIFIED"
     after = client.videos[LIVE_ID]
     assert {k for k in after if after[k] != before.get(k)} == {"title", "description", "tags"}
-    assert not any(e[0] in {"set_thumbnail", "update_video_privacy", "schedule_video"} for e in client.events)
+    assert not any(
+        e[0] in {"set_thumbnail", "update_video_privacy", "schedule_video"} for e in client.events
+    )

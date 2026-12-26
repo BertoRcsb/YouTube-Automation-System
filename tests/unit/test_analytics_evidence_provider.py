@@ -65,7 +65,9 @@ class _FakeAnalyticsClient:
 async def test_happy_path_all_available():
     client = _FakeAnalyticsClient(
         search_terms=[{"insightTrafficSourceDetail": "foo", "views": 10}],
-        traffic_sources=[{"insightTrafficSourceType": "YT_SEARCH", "views": 10, "estimatedMinutesWatched": 5}],
+        traffic_sources=[
+            {"insightTrafficSourceType": "YT_SEARCH", "views": 10, "estimatedMinutesWatched": 5}
+        ],
         device_types=[{"deviceType": "MOBILE", "views": 10}],
         recent_videos=[{"video": "vid1", "views": 100, "estimatedMinutesWatched": 50}],
     )
@@ -93,9 +95,7 @@ async def test_all_empty_returns_empty_status():
 
 @pytest.mark.asyncio
 async def test_scope_error_returns_unavailable():
-    client = _FakeAnalyticsClient(
-        fail_method="get_search_terms", fail_exc=_FakeHttpError(403)
-    )
+    client = _FakeAnalyticsClient(fail_method="get_search_terms", fail_exc=_FakeHttpError(403))
     provider = YouTubeAnalyticsEvidenceProvider(client)
     record = await provider.collect("vid1")
 
@@ -105,9 +105,7 @@ async def test_scope_error_returns_unavailable():
 
 @pytest.mark.asyncio
 async def test_scope_error_401_also_detected():
-    client = _FakeAnalyticsClient(
-        fail_method="get_device_types", fail_exc=_FakeHttpError(401)
-    )
+    client = _FakeAnalyticsClient(fail_method="get_device_types", fail_exc=_FakeHttpError(401))
     provider = YouTubeAnalyticsEvidenceProvider(client)
     record = await provider.collect("vid1")
 

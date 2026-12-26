@@ -10,25 +10,23 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
 import pytest
 
-from src.application.graphs.nodes.live_nodes import node_render, node_finalize
+from src.application.graphs.nodes.live_nodes import node_finalize, node_render
 from src.application.graphs.state import RunState
 from src.application.services.live_shorts_pipeline import LiveShortsPipeline
 
-import sys
-
 sys.path.insert(0, str(Path(__file__).parent))
 from test_live_shorts_pipeline import (  # noqa: E402
-    _pipeline,
-    _source,
     _markers,
+    _pipeline,
     _research,
-    _probe,
+    _source,
 )
 
 pytestmark = pytest.mark.unit
@@ -83,9 +81,7 @@ def test_node_render_blocks_when_review_decisions_missing(tmp_path: Path) -> Non
     assert result.get("blockers"), (
         "node_render must add a blocker when review_decisions.json is missing"
     )
-    assert any(
-        "REVIEW_DECISIONS_MISSING" in blocker for blocker in result["blockers"]
-    )
+    assert any("REVIEW_DECISIONS_MISSING" in blocker for blocker in result["blockers"])
     assert result.get("rendered_candidate_ids", []) == []
 
 
@@ -97,16 +93,12 @@ def test_node_finalize_blocks_when_review_decisions_missing(tmp_path: Path) -> N
     markers = _markers(tmp_path)
     pipeline.analyze(markers, research_evidence=_research())
 
-    result = asyncio.run(
-        node_finalize(_state(pipeline, source_doc, source_path))
-    )
+    result = asyncio.run(node_finalize(_state(pipeline, source_doc, source_path)))
 
     assert result.get("blockers"), (
         "node_finalize must add a blocker when review_decisions.json is missing"
     )
-    assert any(
-        "REVIEW_DECISIONS_MISSING" in blocker for blocker in result["blockers"]
-    )
+    assert any("REVIEW_DECISIONS_MISSING" in blocker for blocker in result["blockers"])
     assert "ready_for_review_path" not in result
 
 
@@ -139,16 +131,29 @@ def test_node_finalize_uses_reviews_from_review_decisions_json(tmp_path: Path) -
         json.dumps(decisions, ensure_ascii=False), encoding="utf-8"
     )
     from src.application.graphs.nodes.live_nodes import _sha256_file
-    (pipeline.workspace / "render_qc.audited.v2.json").write_text(json.dumps({
-        "render_qc": [],
-        "review_decisions_sha256": _sha256_file(pipeline.workspace / "review_decisions.json"),
-    }))
+
+    (pipeline.workspace / "render_qc.audited.v2.json").write_text(
+        json.dumps(
+            {
+                "render_qc": [],
+                "review_decisions_sha256": _sha256_file(
+                    pipeline.workspace / "review_decisions.json"
+                ),
+            }
+        )
+    )
     from src.application.graphs.nodes.live_nodes import _sha256_file
 
-    (pipeline.workspace / "render_qc.audited.v2.json").write_text(json.dumps({
-        "review_decisions_sha256": _sha256_file(pipeline.workspace / "review_decisions.json"),
-        "render_qc": [],
-    }))
+    (pipeline.workspace / "render_qc.audited.v2.json").write_text(
+        json.dumps(
+            {
+                "review_decisions_sha256": _sha256_file(
+                    pipeline.workspace / "review_decisions.json"
+                ),
+                "render_qc": [],
+            }
+        )
+    )
 
     # Capture what build_ready_for_review is called with
     captured: dict[str, Any] = {}

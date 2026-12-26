@@ -60,7 +60,9 @@ def estimate_subject_box(
 
     try:
         grid_w, grid_h = 64, 36
-        gray = np.asarray(img.convert("L").resize((grid_w, grid_h), Image.BILINEAR)).astype(np.float32)
+        gray = np.asarray(
+            img.convert("L").resize((grid_w, grid_h), Image.Resampling.BILINEAR)
+        ).astype(np.float32)
 
         gx = np.zeros_like(gray)
         gy = np.zeros_like(gray)
@@ -112,10 +114,11 @@ class RembgBackgroundRemover(BackgroundRemover):
         if mode == "off":
             return None
         try:
-            import rembg  # type: ignore
+            import rembg
         except Exception:
             return None
         try:
-            return rembg.remove(image_bytes)
+            result = rembg.remove(image_bytes)
+            return result if isinstance(result, bytes) else None
         except Exception:
             return None

@@ -11,12 +11,16 @@ if TYPE_CHECKING:
     from src.application.services.thumbnail_studio.models import StudioRequest
 
 
-def build_receipt(request: "StudioRequest", *, chosen_archetype: str | None = None) -> ResearchReceipt:
+def build_receipt(
+    request: StudioRequest, *, chosen_archetype: str | None = None
+) -> ResearchReceipt:
     payload = request.research_payload or {}
     identity = request.identity or {}
     queries = list(payload.get("queries_used") or [])
     if not queries and request.key_moments:
-        queries = [str(m.get("title") or m.get("description") or "") for m in request.key_moments if m]
+        queries = [
+            str(m.get("title") or m.get("description") or "") for m in request.key_moments if m
+        ]
         queries = [q for q in queries if q]
     if not queries:
         queries = [request.title]

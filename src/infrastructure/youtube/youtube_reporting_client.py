@@ -44,6 +44,19 @@ def _disabled_error(exc: HttpError) -> ReportingApiDisabled | None:
     )
 
 
+def _report_job_id(response: object) -> str:
+    value = response.get("id") if isinstance(response, dict) else None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("Resposta da API Reporting sem identificador válido do job")
+    return value
+
+
+def _decode_report_csv(content: object) -> str:
+    if not isinstance(content, bytes):
+        raise ValueError("Resposta CSV da API Reporting não contém bytes")
+    return content.decode("utf-8-sig")
+
+
 class YouTubeReportingClient:
     """Thin wrapper over youtubereporting v1 plus the authorized CSV download."""
 
@@ -73,11 +86,11 @@ class YouTubeReportingClient:
             jobs = self._service.jobs()
             for job in jobs.list().execute().get("jobs", []):
                 if job.get("reportTypeId") == report_type:
-                    return job["id"]
+                    return _report_job_id(job)
             created = jobs.create(
                 body={"reportTypeId": report_type, "name": f"{report_type} (spec 018)"}
             ).execute()
-            return created["id"]
+            return _report_job_id(created)
         except HttpError as exc:
             disabled = _disabled_error(exc)
             if disabled is None:
@@ -125,4 +138,4 @@ class YouTubeReportingClient:
             raise RuntimeError("download precisa de credentials ou de session")
         response = self._session.get(url, timeout=120)
         response.raise_for_status()
-        return response.content.decode("utf-8-sig")
+        return _decode_report_csv(response.content)

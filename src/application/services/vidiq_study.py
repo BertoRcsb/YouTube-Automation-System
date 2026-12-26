@@ -175,8 +175,9 @@ def _itens(data: Any) -> list[Any]:
         return data
     if isinstance(data, dict):
         for key in _LISTA_KEYS:
-            if isinstance(data.get(key), list):
-                return data[key]
+            value = data.get(key)
+            if isinstance(value, list):
+                return value
         for value in data.values():
             if isinstance(value, list):
                 return value

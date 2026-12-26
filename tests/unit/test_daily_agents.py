@@ -254,7 +254,12 @@ async def test_independent_profiles_curate_only_public_evidence(monkeypatch, tmp
         enrich_market_analysis(research, root=tmp_path),
         enrich_market_analysis(research, root=tmp_path, kinds=("live", "shorts")),
     )
-    assert {row["id"] for row in market["tasks"]} == {"BR", "INTERNATIONAL", "public_history", "seo"}
+    assert {row["id"] for row in market["tasks"]} == {
+        "BR",
+        "INTERNATIONAL",
+        "public_history",
+        "seo",
+    }
     assert {row["status"] for row in packaging["tasks"]} == {"VALIDATED", "NO_PUBLIC_EVIDENCE"}
     payload_text = json.dumps(received)
     assert "Explicitly public from history" in payload_text
@@ -545,7 +550,9 @@ async def test_cache_poisoning_does_not_block_siblings():
                 "attempts": {},
                 "cache": {
                     "poisoned_key": {
-                        "analysis": {"findings": [{"text": "good", "citations": []}]},  # missing citations
+                        "analysis": {
+                            "findings": [{"text": "good", "citations": []}]
+                        },  # missing citations
                         "detail": {},
                     },
                     "valid_key": {

@@ -67,7 +67,11 @@ async def _prepare_backfill(store, youtube, analytics, quantity):
     except YouTubeApiError as exc:
         raise RuntimeError("Falha ao ranquear os Shorts no YouTube.") from exc
     done = await asyncio.to_thread(social_backfill.prepare_batch, ranked, storage)
-    rows = [done["registry"]["items"][row["video_id"]] for row in ranked if row["video_id"] in done["registry"]["items"]]
+    rows = [
+        done["registry"]["items"][row["video_id"]]
+        for row in ranked
+        if row["video_id"] in done["registry"]["items"]
+    ]
     draft = social_backfill.draft_review(rows, policy)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     draft_path = social_backfill.backfill_dir(storage) / f"review-draft-{stamp}.json"
@@ -108,7 +112,9 @@ async def execute_social(
             analytics = None
         if action == "social_backfill_prepare":
             if analytics is None:
-                raise RuntimeError("O YouTube Analytics não está disponível para ranquear os Shorts.")
+                raise RuntimeError(
+                    "O YouTube Analytics não está disponível para ranquear os Shorts."
+                )
             return await _prepare_backfill(store, youtube, analytics, quantity)
         try:
             if action == "social_backfill_publish":

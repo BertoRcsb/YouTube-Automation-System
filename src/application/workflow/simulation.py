@@ -49,18 +49,28 @@ class MaxDryRunSimulation:
             AgentTask("render_qa", "render_qa", dependencies=("edit",), payload={}),
             AgentTask("seo", "seo", dependencies=("render_qa",), payload={}),
             AgentTask("thumbnail", "thumbnail", dependencies=("render_qa",), payload={}),
-            AgentTask("release_audit", "release_audit", dependencies=("seo", "thumbnail"), payload={}),
+            AgentTask(
+                "release_audit", "release_audit", dependencies=("seo", "thumbnail"), payload={}
+            ),
         ]
         results = self.runner.run(tasks)
         result_payloads = tuple(
-            {"task_id": result.task_id, "agent_name": result.agent_name,
-             "status": result.status, "output": result.output, "error": result.error}
+            {
+                "task_id": result.task_id,
+                "agent_name": result.agent_name,
+                "status": result.status,
+                "output": result.output,
+                "error": result.error,
+            }
             for result in results
         )
         if any(result.status != "PASSED" for result in results):
             return SimulationBundle(
-                status="BLOCKED", stages=tuple(task.task_id for task in tasks),
-                task_results=result_payloads, release_id=None, remote_writes=0,
+                status="BLOCKED",
+                stages=tuple(task.task_id for task in tasks),
+                task_results=result_payloads,
+                release_id=None,
+                remote_writes=0,
             )
         artifacts = {
             "video": {"duration_ms": duration_ms},
@@ -71,7 +81,9 @@ class MaxDryRunSimulation:
         }
         release = ReleaseBuilder(spec_hash).build("simulation-release", artifacts)
         return SimulationBundle(
-            status="READY_FOR_REVIEW", stages=tuple(task.task_id for task in tasks),
+            status="READY_FOR_REVIEW",
+            stages=tuple(task.task_id for task in tasks),
             task_results=result_payloads,
-            release_id=release.release_id, remote_writes=0,
+            release_id=release.release_id,
+            remote_writes=0,
         )

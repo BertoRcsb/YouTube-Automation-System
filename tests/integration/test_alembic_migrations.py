@@ -94,7 +94,9 @@ class TestAlembicMigrations:
             not os.getenv("DATABASE_TEST_MIGRATIONS_URL")
             and os.getenv("DATABASE_TEST_URL_EXPLICIT") != "True"
         ):
-            pytest.skip("Set DATABASE_TEST_MIGRATIONS_URL to inspect the isolated PostgreSQL test database")
+            pytest.skip(
+                "Set DATABASE_TEST_MIGRATIONS_URL to inspect the isolated PostgreSQL test database"
+            )
         # Get database URL from config
         db_url = alembic_config.get_main_option("sqlalchemy.url")
 
@@ -142,7 +144,9 @@ class TestAlembicMigrations:
             not os.getenv("DATABASE_TEST_MIGRATIONS_URL")
             and os.getenv("DATABASE_TEST_URL_EXPLICIT") != "True"
         ):
-            pytest.skip("Set DATABASE_TEST_MIGRATIONS_URL to inspect the isolated PostgreSQL test database")
+            pytest.skip(
+                "Set DATABASE_TEST_MIGRATIONS_URL to inspect the isolated PostgreSQL test database"
+            )
         db_url = alembic_config.get_main_option("sqlalchemy.url")
         engine = create_async_engine(db_url, echo=False)
         try:
@@ -170,7 +174,9 @@ class TestAlembicMigrations:
             not os.getenv("DATABASE_TEST_UPGRADE_URL")
             and os.getenv("DATABASE_TEST_URL_EXPLICIT") != "True"
         ):
-            pytest.skip("Set DATABASE_TEST_UPGRADE_URL to the isolated database initialized at revision 003")
+            pytest.skip(
+                "Set DATABASE_TEST_UPGRADE_URL to the isolated database initialized at revision 003"
+            )
 
         from alembic import command
 

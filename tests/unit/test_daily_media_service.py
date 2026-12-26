@@ -605,17 +605,27 @@ def test_cuts_yield_multiple_non_overlapping_moments_spread_across_recording():
     # Cuts should be spread across the recording
     start_positions = [cut["start"] for cut in cuts]
     if len(cuts) >= 2:
-        assert max(start_positions) - min(start_positions) >= 500.0, \
+        assert max(start_positions) - min(start_positions) >= 500.0, (
             "Cuts should be spread across recording"
+        )
 
 
 def test_gameplay_yields_multiple_chronological_segments_in_target_duration():
     """Verify gameplay selects multiple distinct moments (not individual 5s buckets)."""
     # Create separate clusters with large gaps (>60s) so they form distinct moments
     windows = (
-        [{"start": float(50 + i * 20), "end": float(50 + i * 20 + 15), "scene_score": 0.3} for i in range(20)]
-        + [{"start": float(1000 + i * 20), "end": float(1000 + i * 20 + 15), "scene_score": 0.25} for i in range(20)]
-        + [{"start": float(1900 + i * 20), "end": float(1900 + i * 20 + 15), "scene_score": 0.2} for i in range(20)]
+        [
+            {"start": float(50 + i * 20), "end": float(50 + i * 20 + 15), "scene_score": 0.3}
+            for i in range(20)
+        ]
+        + [
+            {"start": float(1000 + i * 20), "end": float(1000 + i * 20 + 15), "scene_score": 0.25}
+            for i in range(20)
+        ]
+        + [
+            {"start": float(1900 + i * 20), "end": float(1900 + i * 20 + 15), "scene_score": 0.2}
+            for i in range(20)
+        ]
     )
     gameplay = daily_media._activity_moments(windows, 3000.0, "gameplay")
 
@@ -640,8 +650,9 @@ def test_gameplay_yields_multiple_chronological_segments_in_target_duration():
 
     # Total duration of all segments should be in target range
     total_duration = sum(seg["end"] - seg["start"] for seg in segments)
-    assert 1200 <= total_duration <= 1500, \
+    assert 1200 <= total_duration <= 1500, (
         f"Total gameplay duration {total_duration} not in [1200, 1500]"
+    )
 
     # Moment start/end are SOURCE-timeline values for evidence correlation
     assert moment["start"] > 0.0, "start should be in source timeline"
@@ -649,8 +660,9 @@ def test_gameplay_yields_multiple_chronological_segments_in_target_duration():
 
     # Must have explicit rendered_duration_seconds for QC
     assert "rendered_duration_seconds" in moment
-    assert moment["rendered_duration_seconds"] == total_duration, \
+    assert moment["rendered_duration_seconds"] == total_duration, (
         f"rendered_duration_seconds {moment['rendered_duration_seconds']} != sum {total_duration}"
+    )
 
 
 def test_gameplay_minimum_segment_length_enforced():
@@ -667,8 +679,9 @@ def test_gameplay_minimum_segment_length_enforced():
         segments = gameplay[0]["segments"]
         # All selected segments must be >= 45s
         for seg in segments:
-            assert seg["end"] - seg["start"] >= 45.0, \
+            assert seg["end"] - seg["start"] >= 45.0, (
                 f"Segment duration {seg['end'] - seg['start']} < 45s minimum"
+            )
 
 
 def test_overlapping_candidates_rejected_in_gameplay():
@@ -687,15 +700,15 @@ def test_overlapping_candidates_rejected_in_gameplay():
         for i, seg1 in enumerate(segments):
             for seg2 in segments[i + 1 :]:
                 overlaps = not (seg1["end"] <= seg2["start"] or seg1["start"] >= seg2["end"])
-                assert not overlaps, \
+                assert not overlaps, (
                     f"Segments overlap: [{seg1['start']},{seg1['end']}] and [{seg2['start']},{seg2['end']}]"
+                )
 
 
 def test_shorts_behavior_unchanged_with_multiple_moments():
     """Verify shorts still return up to 5 non-overlapping moments."""
     windows = [
-        {"start": float(i * 200), "end": float(i * 200 + 50), "scene_score": 0.2}
-        for i in range(30)
+        {"start": float(i * 200), "end": float(i * 200 + 50), "scene_score": 0.2} for i in range(30)
     ]
     shorts = daily_media._activity_moments(windows, 6000.0, "shorts")
 
@@ -753,13 +766,15 @@ def test_gameplay_montage_preserves_evidence_from_late_recording():
         timestamp = event["timestamp"]
         # This is the check that happens in prepare_daily_media around line 1058-1061
         is_inside = moment["start"] <= timestamp < moment["end"]
-        assert is_inside, \
+        assert is_inside, (
             f"Event at {timestamp} should be inside [{moment['start']}, {moment['end']})"
+        )
 
     # Verify rendered_duration_seconds exists and is distinct from moment span
     assert "rendered_duration_seconds" in moment
-    assert moment["rendered_duration_seconds"] != moment["end"] - moment["start"], \
+    assert moment["rendered_duration_seconds"] != moment["end"] - moment["start"], (
         "rendered_duration_seconds should differ from source span (segments are non-contiguous)"
+    )
 
 
 def test_long_render_uses_quality_encode_settings(tmp_path: Path, monkeypatch) -> None:
@@ -815,7 +830,9 @@ def test_short_moments_rank_owner_then_speech_then_activity() -> None:
         owner, speech, activity, duration=3600.0, maximum=175.0, transcript=transcript, limit=5
     )
     assert [(m["start"], m["moment_source"]) for m in out] == [
-        (100.0, "owner"), (500.0, "owner"), (2000.0, "combat"),
+        (100.0, "owner"),
+        (500.0, "owner"),
+        (2000.0, "combat"),
     ]
     assert out[0]["transcript_evidence"] == transcript
 
@@ -827,8 +844,13 @@ def test_owner_segment_beyond_source_is_rejected() -> None:
 
     with pytest.raises(ValueError, match="trecho"):
         _rank_short_moments(
-            [{"start_s": 50.0, "end_s": 90.0}], [], [], duration=60.0, maximum=175.0,
-            transcript=[], limit=5,
+            [{"start_s": 50.0, "end_s": 90.0}],
+            [],
+            [],
+            duration=60.0,
+            maximum=175.0,
+            transcript=[],
+            limit=5,
         )
 
 
@@ -836,7 +858,9 @@ def test_owner_cuts_keep_chosen_intervals_and_use_a_provisional_title(
     tmp_path: Path, monkeypatch
 ) -> None:
     source = _source(tmp_path)
-    monkeypatch.setattr(daily_media.FFProbeWrapper, "probe_video", lambda _: _probe(duration=1800.0))
+    monkeypatch.setattr(
+        daily_media.FFProbeWrapper, "probe_video", lambda _: _probe(duration=1800.0)
+    )
     monkeypatch.setattr(daily_media, "_analysis", lambda *_: _event_analysis([]))
     seen: dict = {}
 
@@ -846,7 +870,13 @@ def test_owner_cuts_keep_chosen_intervals_and_use_a_provisional_title(
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(b"cut")
         return (
-            {"width": 1920, "height": 1080, "fps": 60.0, "duration_seconds": 420.0, "has_audio": True},
+            {
+                "width": 1920,
+                "height": 1080,
+                "fps": 60.0,
+                "duration_seconds": 420.0,
+                "has_audio": True,
+            },
             hashlib.sha256(b"cut").hexdigest(),
         )
 
@@ -855,7 +885,9 @@ def test_owner_cuts_keep_chosen_intervals_and_use_a_provisional_title(
         source=source,
         context={
             "game": "Arma Reforger",
-            "owner_cuts": [[{"start_s": 600.0, "end_s": 780.0}, {"start_s": 100.0, "end_s": 340.0}]],
+            "owner_cuts": [
+                [{"start_s": 600.0, "end_s": 780.0}, {"start_s": 100.0, "end_s": 340.0}]
+            ],
         },
         kind="cuts",
         work_dir=tmp_path / "work",
@@ -865,7 +897,10 @@ def test_owner_cuts_keep_chosen_intervals_and_use_a_provisional_title(
     assert seen["segments"] == [{"start": 100.0, "end": 340.0}, {"start": 600.0, "end": 780.0}]
     assert "aguardando revisão editorial" in results[0]["title"]
     assert results[0]["evidence"]["edit_timeline"][1] == {
-        "source_start": 600.0, "source_end": 780.0, "edited_start": 240.0, "edited_end": 420.0,
+        "source_start": 600.0,
+        "source_end": 780.0,
+        "edited_start": 240.0,
+        "edited_end": 420.0,
     }
 
 
@@ -892,7 +927,9 @@ def test_owner_gameplay_montage_accepts_up_to_2100_seconds() -> None:
         maximum=daily_media_limits.GAMEPLAY_MAX,
     )
     assert moments[0]["duration_seconds"] == 2000.0
-    assert daily_media_limits.AUTO_GAMEPLAY_MAX == 1500.0 < daily_media_limits.GAMEPLAY_MAX == 2100.0
+    assert (
+        daily_media_limits.AUTO_GAMEPLAY_MAX == 1500.0 < daily_media_limits.GAMEPLAY_MAX == 2100.0
+    )
 
 
 def test_owner_gameplay_uses_the_gameplay_bounds() -> None:
@@ -902,10 +939,14 @@ def test_owner_gameplay_uses_the_gameplay_bounds() -> None:
     )
     assert moments[0]["duration_seconds"] == 1400.0
     with pytest.raises(ValueError):
-        daily_media._owner_cut_moments([long_montage[:1]], duration=1800.0, minimum=1200.0, maximum=1500.0)
+        daily_media._owner_cut_moments(
+            [long_montage[:1]], duration=1800.0, minimum=1200.0, maximum=1500.0
+        )
 
 
-def test_analysis_cache_ignores_owner_edits_to_unrelated_context(tmp_path: Path, monkeypatch) -> None:
+def test_analysis_cache_ignores_owner_edits_to_unrelated_context(
+    tmp_path: Path, monkeypatch
+) -> None:
     source = _source(tmp_path)
     monkeypatch.setattr(daily_media, "_analysis_engine", lambda: (object(), "local", "m"))
     calls = []
@@ -913,9 +954,14 @@ def test_analysis_cache_ignores_owner_edits_to_unrelated_context(tmp_path: Path,
     async def analyze(*args, **kwargs):
         calls.append(1)
         return SimpleNamespace(
-            transcript="", transcript_status="AVAILABLE", transcript_segments=[],
-            ai_analysis=SimpleNamespace(key_moments=[], scenes=[], engagement_score=0.5, capability="L"),
-            frame_samples=[], probe_result=_probe(),
+            transcript="",
+            transcript_status="AVAILABLE",
+            transcript_segments=[],
+            ai_analysis=SimpleNamespace(
+                key_moments=[], scenes=[], engagement_score=0.5, capability="L"
+            ),
+            frame_samples=[],
+            probe_result=_probe(),
         )
 
     monkeypatch.setattr(daily_media, "run_local_content_analysis", analyze)
@@ -1204,10 +1250,25 @@ def test_linear_render_puts_an_opening_that_repeats_arc_footage_first(tmp_path: 
     ]
     subprocess.run(
         [
-            "ffmpeg", "-v", "error", *colours,
-            "-f", "lavfi", "-i", "sine=frequency=1000:duration=12",
-            "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
-            "-map", "[v]", "-map", "3:a", "-c:v", "libx264", "-c:a", "aac", "-shortest",
+            "ffmpeg",
+            "-v",
+            "error",
+            *colours,
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=1000:duration=12",
+            "-filter_complex",
+            "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+            "-map",
+            "[v]",
+            "-map",
+            "3:a",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            "-shortest",
             str(source),
         ],
         check=True,
@@ -1227,8 +1288,22 @@ def test_linear_render_puts_an_opening_that_repeats_arc_footage_first(tmp_path: 
     def colour_at(second: float) -> str:
         pixel = subprocess.run(
             [
-                "ffmpeg", "-v", "error", "-ss", str(second), "-i", str(output), "-frames:v", "1",
-                "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+                "ffmpeg",
+                "-v",
+                "error",
+                "-ss",
+                str(second),
+                "-i",
+                str(output),
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=1:1",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "pipe:1",
             ],
             check=True,
             capture_output=True,
@@ -1445,47 +1520,92 @@ def _narrative_fixture(source, start=10, *, complete=True, score=2, source_id="v
     identity = {"source_id": source_id, "sha256": source["sha256"], "episode_id": str(start)}
     beats = []
     for role, a, b in (("setup", 0, 3), ("event", 3, 9), ("reaction", 9, 16)):
-        beats.append({**identity, "start": start+a, "end": start+b,
-                      "kind": role, "modality": "audio",
-                      "description": f"Reviewed source {role}",
-                      "evidence_ref": f"fixture:{role}", "evidence_sha256": "b"*64,
-                      "reviewer_id": "synthetic-reviewer"})
+        beats.append(
+            {
+                **identity,
+                "start": start + a,
+                "end": start + b,
+                "kind": role,
+                "modality": "audio",
+                "description": f"Reviewed source {role}",
+                "evidence_ref": f"fixture:{role}",
+                "evidence_sha256": "b" * 64,
+                "reviewer_id": "synthetic-reviewer",
+            }
+        )
     return {
         "mode": "episode",
         "sources": [{"source_id": source_id, "sha256": source["sha256"]}],
-        "segments": [{**identity, "start": start, "end": start+16}],
+        "segments": [{**identity, "start": start, "end": start + 16}],
         "beats": beats if complete else beats[:-1],
-        "reviewer": dict.fromkeys(("attested", "reviewed_full_source_intervals", "coherent", "non_truncated", "truthful", "meaningful_event", "no_menu_or_empty", "continuity_preserved"), True) | {"reviewer_id": "synthetic-reviewer"},
-        "scores": dict.fromkeys(("context", "payoff", "legibility", "factuality"), 2) | {"pace": score},
-        "score_evidence": {key: ["fixture:setup", "fixture:event"] for key in
-                           ("context", "payoff", "legibility", "factuality", "pace")},
+        "reviewer": dict.fromkeys(
+            (
+                "attested",
+                "reviewed_full_source_intervals",
+                "coherent",
+                "non_truncated",
+                "truthful",
+                "meaningful_event",
+                "no_menu_or_empty",
+                "continuity_preserved",
+            ),
+            True,
+        )
+        | {"reviewer_id": "synthetic-reviewer"},
+        "scores": dict.fromkeys(("context", "payoff", "legibility", "factuality"), 2)
+        | {"pace": score},
+        "score_evidence": {
+            key: ["fixture:setup", "fixture:event"]
+            for key in ("context", "payoff", "legibility", "factuality", "pace")
+        },
     }
 
 
 @pytest.mark.parametrize("variant", ["absent", "incomplete_owner", "wrong_source", "low_quality"])
 def test_narrative_pre_render_block(tmp_path, monkeypatch, variant):
     from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+
     source = _source(tmp_path)
     work = tmp_path / "work"
     directory = work / "analysis" / source["sha256"]
     directory.mkdir(parents=True)
     if variant != "absent":
-        review = _narrative_fixture(source, complete=variant != "incomplete_owner",
-                                    source_id="wrong" if variant == "wrong_source" else "vod-a")
-        (directory / "narrative-reviewed.json").write_text(json.dumps({
-            "source_sha256": source["sha256"], "candidates": [review]}))
-    monkeypatch.setattr(daily_media.FFProbeWrapper, "probe_video",
-                        lambda _: _probe(1920, 1080) if variant == "low_quality" else _probe(3840, 2160))
-    monkeypatch.setattr(daily_media, "_analysis", lambda *_: _event_analysis([(10, "A conversation only")]))
-    monkeypatch.setattr(daily_media, "analyze_game_events",
-                        lambda *_: {"status": "UNAVAILABLE", "windows": []})
+        review = _narrative_fixture(
+            source,
+            complete=variant != "incomplete_owner",
+            source_id="wrong" if variant == "wrong_source" else "vod-a",
+        )
+        (directory / "narrative-reviewed.json").write_text(
+            json.dumps({"source_sha256": source["sha256"], "candidates": [review]})
+        )
+    monkeypatch.setattr(
+        daily_media.FFProbeWrapper,
+        "probe_video",
+        lambda _: _probe(1920, 1080) if variant == "low_quality" else _probe(3840, 2160),
+    )
+    monkeypatch.setattr(
+        daily_media, "_analysis", lambda *_: _event_analysis([(10, "A conversation only")])
+    )
+    monkeypatch.setattr(
+        daily_media, "analyze_game_events", lambda *_: {"status": "UNAVAILABLE", "windows": []}
+    )
+
     def unexpected_render(**kwargs):
         pytest.fail("No render is allowed without valid narrative and native source")
+
     monkeypatch.setattr(daily_media, "_render_locked", unexpected_render)
     result = daily_media.prepare_daily_media(
-        source=source, context={"game": "Arma Reforger", "channel_id": BERTO_EDITORIAL_CHANNEL_ID,
-            "live_id": "vod-a", "owner_segments": [{"start_s": 10, "end_s": 26}]},
-        kind="shorts", work_dir=work, research={})
+        source=source,
+        context={
+            "game": "Arma Reforger",
+            "channel_id": BERTO_EDITORIAL_CHANNEL_ID,
+            "live_id": "vod-a",
+            "owner_segments": [{"start_s": 10, "end_s": 26}],
+        },
+        kind="shorts",
+        work_dir=work,
+        research={},
+    )
     assert result == []
     plan = json.loads((directory / "narrative-plan.json").read_text())
     assert plan["decision"] == "REVIEW_REQUIRED" and plan["upload_allowed"] is False
@@ -1497,27 +1617,46 @@ def test_narrative_pre_render_block(tmp_path, monkeypatch, variant):
 def test_narrative_ranks_only_verified_plans(tmp_path, monkeypatch, owner_valid):
     from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
     from src.application.services.shorts_editorial_gate import short_review_reasons
+
     source = _source(tmp_path)
     work = tmp_path / "work"
     directory = work / "analysis" / source["sha256"]
     directory.mkdir(parents=True)
     owner = _narrative_fixture(source, start=100, complete=owner_valid, score=1)
     speech = _narrative_fixture(source, start=10, score=2)
-    (directory / "narrative-reviewed.json").write_text(json.dumps({
-        "source_sha256": source["sha256"], "candidates": [owner, speech]}))
+    (directory / "narrative-reviewed.json").write_text(
+        json.dumps({"source_sha256": source["sha256"], "candidates": [owner, speech]})
+    )
     monkeypatch.setattr(daily_media.FFProbeWrapper, "probe_video", lambda _: _probe(3840, 2160))
-    monkeypatch.setattr(daily_media, "_analysis", lambda *_: {
-        "transcript_status": "AVAILABLE", "transcript_segments": [
-            {"start": 10, "end": 26, "text": "A joke with complete reaction"}],
-        "ai_analysis": {}, "activity_windows": [],
-    })
-    monkeypatch.setattr(daily_media, "analyze_game_events",
-                        lambda *_: {"status": "UNAVAILABLE", "windows": []})
+    monkeypatch.setattr(
+        daily_media,
+        "_analysis",
+        lambda *_: {
+            "transcript_status": "AVAILABLE",
+            "transcript_segments": [
+                {"start": 10, "end": 26, "text": "A joke with complete reaction"}
+            ],
+            "ai_analysis": {},
+            "activity_windows": [],
+        },
+    )
+    monkeypatch.setattr(
+        daily_media, "analyze_game_events", lambda *_: {"status": "UNAVAILABLE", "windows": []}
+    )
     _mock_render(monkeypatch, 16)
     result = daily_media.prepare_daily_media(
-        source=source, context={"game": "Arma Reforger", "channel_id": BERTO_EDITORIAL_CHANNEL_ID,
-            "live_id": "vod-a", "shorts_limit": 5, "owner_segments": [{"start_s": 100, "end_s": 116}]},
-        kind="shorts", work_dir=work, research={})
+        source=source,
+        context={
+            "game": "Arma Reforger",
+            "channel_id": BERTO_EDITORIAL_CHANNEL_ID,
+            "live_id": "vod-a",
+            "shorts_limit": 5,
+            "owner_segments": [{"start_s": 100, "end_s": 116}],
+        },
+        kind="shorts",
+        work_dir=work,
+        research={},
+    )
     (draft,) = result
     assert draft["start_seconds"] == (100 if owner_valid else 10)
     assert draft["draft_only"] and draft["status"] == "RENDER_REVIEW_REQUIRED"
@@ -1529,6 +1668,7 @@ def test_narrative_ranks_only_verified_plans(tmp_path, monkeypatch, owner_valid)
 
 def test_narrative_verified_montage_never_renders_first_segment_only(tmp_path, monkeypatch):
     from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+
     source = _source(tmp_path)
     work = tmp_path / "work"
     directory = work / "analysis" / source["sha256"]
@@ -1540,12 +1680,15 @@ def test_narrative_verified_montage_never_renders_first_segment_only(tmp_path, m
     ]
     for beat, (a, b) in zip(review["beats"], ((10, 30), (45, 60), (90, 107)), strict=False):
         beat.update(start=a, end=b)
-    (directory / "narrative-reviewed.json").write_text(json.dumps({
-        "source_sha256": source["sha256"], "candidates": [review]}))
+    (directory / "narrative-reviewed.json").write_text(
+        json.dumps({"source_sha256": source["sha256"], "candidates": [review]})
+    )
     monkeypatch.setattr(daily_media.FFProbeWrapper, "probe_video", lambda _: _probe(3840, 2160))
     monkeypatch.setattr(daily_media, "_analysis", lambda *_: _event_analysis([]))
-    monkeypatch.setattr(daily_media, "analyze_game_events",
-                        lambda *_: {"status": "UNAVAILABLE", "windows": []})
+    monkeypatch.setattr(
+        daily_media, "analyze_game_events", lambda *_: {"status": "UNAVAILABLE", "windows": []}
+    )
+
     def render(**kwargs):
         assert kwargs["narrative_draft"] is True
         assert kwargs["segments"] == review["segments"]
@@ -1553,10 +1696,19 @@ def test_narrative_verified_montage_never_renders_first_segment_only(tmp_path, m
         kwargs["output"].parent.mkdir(parents=True, exist_ok=True)
         kwargs["output"].write_bytes(b"fixture")
         return {"duration_seconds": 52}, "fixture-hash"
+
     monkeypatch.setattr(daily_media, "_render_locked", render)
     (draft,) = daily_media.prepare_daily_media(
-        source=source, context={"game": "Arma Reforger", "channel_id": BERTO_EDITORIAL_CHANNEL_ID,
-            "live_id": "vod-a"}, kind="shorts", work_dir=work, research={})
+        source=source,
+        context={
+            "game": "Arma Reforger",
+            "channel_id": BERTO_EDITORIAL_CHANNEL_ID,
+            "live_id": "vod-a",
+        },
+        kind="shorts",
+        work_dir=work,
+        research={},
+    )
     plan = json.loads((directory / "narrative-plan.json").read_text())
     assert plan["decision"] == "EDIT_PLAN_VERIFIED"
     assert plan["evaluated"][0]["gate"]["duration_seconds"] == 52
@@ -1576,14 +1728,25 @@ def test_marked_narrative_discovery_order_never_bypasses_gate(tmp_path, marked_v
     directory.mkdir(parents=True)
     marked = _narrative_fixture(source, start=100, complete=marked_valid, score=1)
     unmarked = _narrative_fixture(source, start=10, score=2)
-    (directory / "narrative-reviewed.json").write_text(json.dumps({
-        "source_sha256": source["sha256"], "candidates": [unmarked, marked],
-    }))
+    (directory / "narrative-reviewed.json").write_text(
+        json.dumps(
+            {
+                "source_sha256": source["sha256"],
+                "candidates": [unmarked, marked],
+            }
+        )
+    )
     moments = _narrative_short_moments(
-        source=source, context={"live_id": "vod-a", "priority_windows": [
-            {"start_seconds": 90, "end_seconds": 160}]},
+        source=source,
+        context={
+            "live_id": "vod-a",
+            "priority_windows": [{"start_seconds": 90, "end_seconds": 160}],
+        },
         analysis={"transcript_segments": [{"start": 10, "end": 20}, {"start": 100, "end": 110}]},
-        activity_windows=[], semantic_events=[], duration=200, work_dir=tmp_path,
+        activity_windows=[],
+        semantic_events=[],
+        duration=200,
+        work_dir=tmp_path,
         source_probe=SimpleNamespace(width=3840, height=2160, has_audio=True),
     )
     assert len(moments) == 1
@@ -1599,30 +1762,58 @@ def test_critical_zero_vetoes_even_eight_points(tmp_path, veto_key):
     from types import SimpleNamespace
 
     from src.application.services.daily_media import _narrative_short_moments
+
     source = {"sha256": "a" * 64}
     directory = tmp_path / "analysis" / source["sha256"]
     directory.mkdir(parents=True)
     plan = _narrative_fixture(source)
     plan["scores"][veto_key] = 0
-    (directory / "narrative-reviewed.json").write_text(json.dumps({
-        "source_sha256": source["sha256"], "candidates": [plan],
-    }))
-    assert _narrative_short_moments(
-        source=source, context={"live_id": "vod-a"}, analysis={}, activity_windows=[],
-        semantic_events=[], duration=200, work_dir=tmp_path,
-        source_probe=SimpleNamespace(width=3840, height=2160, has_audio=True),
-    ) == []
+    (directory / "narrative-reviewed.json").write_text(
+        json.dumps(
+            {
+                "source_sha256": source["sha256"],
+                "candidates": [plan],
+            }
+        )
+    )
+    assert (
+        _narrative_short_moments(
+            source=source,
+            context={"live_id": "vod-a"},
+            analysis={},
+            activity_windows=[],
+            semantic_events=[],
+            duration=200,
+            work_dir=tmp_path,
+            source_probe=SimpleNamespace(width=3840, height=2160, has_audio=True),
+        )
+        == []
+    )
     report = json.loads((directory / "narrative-plan.json").read_text())
     assert "Critical narrative rubric veto" in " ".join(report["evaluated"][0]["gate"]["errors"])
 
 
-@pytest.mark.parametrize("review_state", [
-    "marked", "absent", "unmarked", "invalid_json", "wrong_sha", "invalid_rubric",
-    "empty_candidates", "incomplete", "empty_scope", "failed_empty_scope",
-])
-def test_priority_short_analyzes_marked_scope_before_full_source(tmp_path, monkeypatch, review_state):
+@pytest.mark.parametrize(
+    "review_state",
+    [
+        "marked",
+        "absent",
+        "unmarked",
+        "invalid_json",
+        "wrong_sha",
+        "invalid_rubric",
+        "empty_candidates",
+        "incomplete",
+        "empty_scope",
+        "failed_empty_scope",
+    ],
+)
+def test_priority_short_analyzes_marked_scope_before_full_source(
+    tmp_path, monkeypatch, review_state
+):
     from src.application.services import priority_window_analysis
     from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+
     source = _source(tmp_path)
     work = tmp_path / "work"
     directory = work / "analysis" / source["sha256"]
@@ -1633,36 +1824,62 @@ def test_priority_short_analyzes_marked_scope_before_full_source(tmp_path, monke
         if review_state == "invalid_rubric":
             plan["scores"]["payoff"] = 0
         review_path = directory / "narrative-reviewed.json"
-        review_path.write_text("not-json" if review_state == "invalid_json" else json.dumps({
-            "source_sha256": "b" * 64 if review_state == "wrong_sha" else source["sha256"],
-            "candidates": [] if review_state == "empty_candidates" else [plan],
-        }))
+        review_path.write_text(
+            "not-json"
+            if review_state == "invalid_json"
+            else json.dumps(
+                {
+                    "source_sha256": "b" * 64 if review_state == "wrong_sha" else source["sha256"],
+                    "candidates": [] if review_state == "empty_candidates" else [plan],
+                }
+            )
+        )
     calls = []
+
     def bounded(*_args):
         calls.append("marked")
         return {
-            "analysis_scope": "priority_windows", "analyzed_windows": [{"start": 90, "end": 160}],
+            "analysis_scope": "priority_windows",
+            "analyzed_windows": [{"start": 90, "end": 160}],
             "analysis_cache": str(directory / "priority.json"),
-            "transcript_status": "FAILED" if review_state == "failed_empty_scope" else (
-                "NO_SPEECH" if review_state == "empty_scope" else "AVAILABLE"),
+            "transcript_status": "FAILED"
+            if review_state == "failed_empty_scope"
+            else ("NO_SPEECH" if review_state == "empty_scope" else "AVAILABLE"),
             "coverage_seconds": [90, 100, 120],
-            "transcript_segments": [] if review_state in {"empty_scope", "failed_empty_scope"} else [
-                {"start": 100, "end": 116, "text": "Observed joke"}],
-            "ai_analysis": {}, "activity_windows": [],
+            "transcript_segments": []
+            if review_state in {"empty_scope", "failed_empty_scope"}
+            else [{"start": 100, "end": 116, "text": "Observed joke"}],
+            "ai_analysis": {},
+            "activity_windows": [],
         }
+
     def full(*_args):
         calls.append("whole")
-        return {"transcript_status": "AVAILABLE", "transcript_segments": [],
-                "ai_analysis": {}, "activity_windows": []}
+        return {
+            "transcript_status": "AVAILABLE",
+            "transcript_segments": [],
+            "ai_analysis": {},
+            "activity_windows": [],
+        }
+
     monkeypatch.setattr(priority_window_analysis, "analyze_priority_windows", bounded)
     monkeypatch.setattr(daily_media, "_analysis", full)
     monkeypatch.setattr(daily_media.FFProbeWrapper, "probe_video", lambda _: _probe(3840, 2160))
-    monkeypatch.setattr(daily_media, "analyze_game_events", lambda *_: {"status": "UNAVAILABLE", "windows": []})
+    monkeypatch.setattr(
+        daily_media, "analyze_game_events", lambda *_: {"status": "UNAVAILABLE", "windows": []}
+    )
     _mock_render(monkeypatch, 16)
     result = daily_media.prepare_daily_media(
-        source=source, context={"game": "Arma Reforger", "channel_id": BERTO_EDITORIAL_CHANNEL_ID,
-            "live_id": "vod-a", "priority_windows": [{"start_seconds": 90, "end_seconds": 160}]},
-        kind="shorts", work_dir=work, research={},
+        source=source,
+        context={
+            "game": "Arma Reforger",
+            "channel_id": BERTO_EDITORIAL_CHANNEL_ID,
+            "live_id": "vod-a",
+            "priority_windows": [{"start_seconds": 90, "end_seconds": 160}],
+        },
+        kind="shorts",
+        work_dir=work,
+        research={},
     )
     manifest = json.loads((directory / "narrative-plan.json").read_text())
     if review_state == "empty_scope":

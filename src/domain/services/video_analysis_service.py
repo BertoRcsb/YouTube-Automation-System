@@ -144,9 +144,7 @@ class VideoAnalysisService:
                 previous = merged[-1]
                 merged[-1] = PacingIssue(
                     start=previous.start,
-                    end=Timestamp(
-                        max(previous.end.milliseconds, issue.end.milliseconds)
-                    ),
+                    end=Timestamp(max(previous.end.milliseconds, issue.end.milliseconds)),
                     issue_type=previous.issue_type,
                     severity=max(previous.severity, issue.severity),
                 )

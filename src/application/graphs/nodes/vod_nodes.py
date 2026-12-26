@@ -10,106 +10,74 @@ to merge outputs from concurrent operations.
 
 from __future__ import annotations
 
-import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
+import click
+
 from src.application.graphs.state import RunState
+from src.application.graphs.vod_contract import PrepareOptions, validate_run_id
 from src.interfaces.cli.pipeline_commands import (
+    PREPARE_STEPS,
     PipelineRunStore,
-    _collect_research,
-    _generate_seo,
+    _assert_ready_release,
+    _manifest_sha256,
+    _publication_manifest,
     _run_prepare,
 )
 
 
-async def node_ingest(state: RunState) -> dict[str, Any]:
-    """Ingest phase: minimal setup, no actual work.
-
-    In future phases, this could handle source validation, format detection, etc.
-    For now, it just marks the workflow as started.
-    """
-    run_id = state.get("run_id", "unknown")
-    store = PipelineRunStore(run_id)
-
-    # Mark that ingestion started (idempotent)
-    if not store.done("INGEST"):
-        store.mark("INGEST", "DONE")
-
+def _audit(node: str, event: str, detail: str | None = None) -> dict[str, Any]:
     return {
         "audit": [
-            {
-                "at": datetime.now(UTC).isoformat(),
-                "node": "ingest",
-                "event": "DONE",
-                "detail": None,
-            }
-        ],
+            {"at": datetime.now(UTC).isoformat(), "node": node, "event": event, "detail": detail}
+        ]
     }
+
+
+def _blocked(node: str, detail: str) -> dict[str, Any]:
+    return {**_audit(node, "BLOCKED", detail), "blockers": [detail]}
+
+
+async def node_ingest(state: RunState) -> dict[str, Any]:
+    """Validate graph inputs before any run directory or expensive preparation."""
+    try:
+        options = PrepareOptions.from_state(state)
+        if options.from_step is not None and options.from_step not in PREPARE_STEPS:
+            raise ValueError("Only local preparation steps can be reopened")
+        store = PipelineRunStore(options.run_id)
+        # A reviewed/approved run replay is read-only, even for checkpoints
+        # created before the graph introduced an INGEST step.
+        if not store.path.exists():
+            store.mark("INGEST", "DONE")
+    except (ValueError, click.ClickException) as exc:
+        return _blocked("ingest", str(exc))
+    return _audit("ingest", "DONE")
 
 
 async def node_prepare_all(state: RunState) -> dict[str, Any]:
-    """Prepare all: thick wrapper around _run_prepare.
+    """Use exactly the owner options from the graph checkpoint.
 
-    Calls _run_prepare entirely, which includes:
-    - ANALYZE (local content analysis)
-    - RESEARCH (evidence aggregation from multiple sources)
-    - EDIT_PLAN (pacing/value-signal analysis)
-    - RENDER (FFmpeg-based editing)
-    - SEO (title/description/tags optimization)
-    - THUMBNAILS (generation and selection)
-    - QUALITY_GATE (publication readiness check)
-    - READY_FOR_REVIEW (release artifacts and approval preparation)
-
-    This node is idempotent: if READY_FOR_REVIEW is already DONE,
-    it returns immediately without re-executing work.
+    The linear preparation service owns replay, source identity, re-opening,
+    quality and immutable release checks. Never skip it based on status alone.
     """
-    run_id = state.get("run_id", "unknown")
-    store = PipelineRunStore(run_id)
-
-    # Idempotency check: if prepare is already done, skip
-    if store.done("READY_FOR_REVIEW"):
-        return {
-            "audit": [
-                {
-                    "at": datetime.now(UTC).isoformat(),
-                    "node": "prepare_all",
-                    "event": "SKIPPED_ALREADY_DONE",
-                    "detail": None,
-                }
-            ],
-        }
-
-    # Extract parameters from state (these were set by CLI before graph invocation)
-    video_file = state.get("source_path", "")
-    final_privacy = state.state.get("final_privacy", "public") if hasattr(state, "state") else "public"
-    optimization_level = state.state.get("optimization_level", "MAX") if hasattr(state, "state") else "MAX"
-    game = state.state.get("game", "") if hasattr(state, "state") else ""
-    title = None  # Already in run_id-based store if provided
-    from_step = None
-
-    # Call the full prepare pipeline
-    result_store = await _run_prepare(
-        video_file=video_file,
-        final_privacy=final_privacy,
-        optimization_level=optimization_level,
-        game=game,
-        title=title,
-        run_id=run_id,
-        from_step=from_step,
-        skip_vidiq=False,
-    )
-
-    return {
-        "audit": [
-            {
-                "at": datetime.now(UTC).isoformat(),
-                "node": "prepare_all",
-                "event": "DONE",
-                "detail": None,
-            }
-        ],
-    }
+    try:
+        options = PrepareOptions.from_state(state)
+        await _run_prepare(
+            video_file=options.source_path,
+            final_privacy=options.final_privacy,
+            optimization_level=options.optimization_level,
+            game=options.game,
+            title=options.title,
+            run_id=options.run_id,
+            from_step=options.from_step,
+            skip_vidiq=options.skip_vidiq,
+            thumbnail_path=options.thumbnail_path,
+            expected_source_sha256=state.get("source_sha256") or None,
+        )
+    except (ValueError, click.ClickException) as exc:
+        return _blocked("prepare_all", str(exc))
+    return _audit("prepare_all", "DONE")
 
 
 async def node_research(state: RunState) -> dict[str, Any]:
@@ -122,7 +90,7 @@ async def node_research(state: RunState) -> dict[str, Any]:
     In future phases, _run_prepare will be refactored to skip research,
     and this node will do the actual work in parallel with node_seo.
     """
-    run_id = state.get("run_id", "unknown")
+    run_id = validate_run_id(state.get("run_id"))
     store = PipelineRunStore(run_id)
 
     # For now, research is already done inside node_prepare_all
@@ -161,7 +129,7 @@ async def node_seo(state: RunState) -> dict[str, Any]:
     In future phases, _run_prepare will be refactored to skip SEO,
     and this node will do the actual work in parallel with node_research.
     """
-    run_id = state.get("run_id", "unknown")
+    run_id = validate_run_id(state.get("run_id"))
     store = PipelineRunStore(run_id)
 
     # For now, SEO is already done inside node_prepare_all
@@ -191,200 +159,68 @@ async def node_seo(state: RunState) -> dict[str, Any]:
 
 
 async def node_quality_gate(state: RunState) -> dict[str, Any]:
-    """Quality gate phase: already run inside prepare_all, just verify.
-
-    This node checks that QUALITY_GATE is DONE, signaling that the
-    video has passed publication readiness checks.
-    """
-    run_id = state.get("run_id", "unknown")
-    store = PipelineRunStore(run_id)
-
-    if not store.done("QUALITY_GATE"):
-        return {
-            "blockers": ["QUALITY_GATE not completed in prepare_all"],
-            "audit": [
-                {
-                    "at": datetime.now(UTC).isoformat(),
-                    "node": "quality_gate",
-                    "event": "BLOCKED",
-                    "detail": "QUALITY_GATE step not marked DONE",
-                }
-            ],
-        }
-
-    return {
-        "audit": [
-            {
-                "at": datetime.now(UTC).isoformat(),
-                "node": "quality_gate",
-                "event": "DONE",
-                "detail": None,
-            }
-        ],
-    }
+    """Required quality is not fulfilled by an optional SKIPPED state."""
+    store = PipelineRunStore(validate_run_id(state.get("run_id")))
+    quality = store.get("quality_gate") or {}
+    if (
+        store.step_status("QUALITY_GATE") != "DONE"
+        or not isinstance(quality, dict)
+        or quality.get("status") != "PASS"
+    ):
+        return _blocked("quality_gate", "QUALITY_GATE has no passing evidence")
+    return _audit("quality_gate", "DONE")
 
 
 async def node_ready_for_review(state: RunState) -> dict[str, Any]:
-    """Ready for review phase: generate final artifacts for human review.
-
-    This node verifies that READY_FOR_REVIEW step is DONE and returns
-    the state for approval.
-    """
-    run_id = state.get("run_id", "unknown")
-    store = PipelineRunStore(run_id)
-
-    if not store.done("READY_FOR_REVIEW"):
-        return {
-            "blockers": ["READY_FOR_REVIEW not completed in prepare_all"],
-            "audit": [
-                {
-                    "at": datetime.now(UTC).isoformat(),
-                    "node": "ready_for_review",
-                    "event": "BLOCKED",
-                    "detail": "READY_FOR_REVIEW step not marked DONE",
-                }
-            ],
-        }
-
-    return {
-        "audit": [
-            {
-                "at": datetime.now(UTC).isoformat(),
-                "node": "ready_for_review",
-                "event": "DONE",
-                "detail": None,
-            }
-        ],
-    }
+    """Verify the durable local review report and immutable release."""
+    try:
+        store = PipelineRunStore(validate_run_id(state.get("run_id")))
+        _assert_ready_release(store)
+    except (ValueError, click.ClickException) as exc:
+        return _blocked("ready_for_review", str(exc))
+    return _audit("ready_for_review", "DONE")
 
 
 async def node_verify_approval(state: RunState) -> dict[str, Any]:
-    """Verify approval before remote publishing.
-
-    This node checks that the workflow has been approved and that the
-    manifest_sha256 matches, ensuring the approved artifacts haven't changed.
-    """
-    from src.interfaces.cli.pipeline_commands import (
-        _manifest_sha256,
-        _publication_manifest,
-        _verify_release,
-    )
-
-    run_id = state.get("run_id", "unknown")
-    store = PipelineRunStore(run_id)
-
-    # Check approval state
-    approval = store.state.get("approval", {})
-    if not approval.get("approved"):
-        return {
-            "blockers": ["Run not approved. Execute: make approve-run RUN_ID={run_id}"],
-            "audit": [
-                {
-                    "at": datetime.now(UTC).isoformat(),
-                    "node": "verify_approval",
-                    "event": "BLOCKED",
-                    "detail": "Run not approved",
-                }
-            ],
-        }
-
-    # Verify release integrity
+    """Check local approval without granting any remote-write authority."""
     try:
-        _verify_release(store)
-    except Exception as exc:
-        return {
-            "blockers": [f"Release verification failed: {str(exc)[:200]}"],
-            "audit": [
-                {
-                    "at": datetime.now(UTC).isoformat(),
-                    "node": "verify_approval",
-                    "event": "BLOCKED",
-                    "detail": str(exc)[:200],
-                }
-            ],
-        }
-
-    # Verify manifest hasn't changed since approval
-    current_manifest = _publication_manifest(store)
-    current_hash = _manifest_sha256(current_manifest)
-    approved_hash = approval.get("manifest_sha256")
-
-    if not approved_hash or approved_hash != current_hash:
-        return {
-            "blockers": [
+        store = PipelineRunStore(validate_run_id(state.get("run_id")))
+        approval = store.state.get("approval")
+        if not isinstance(approval, dict) or approval.get("approved") is not True:
+            raise click.ClickException(
+                f"Run not approved. Execute: make approve-run RUN_ID={store.run_id}"
+            )
+        _assert_ready_release(store)
+        current_hash = _manifest_sha256(_publication_manifest(store))
+        if approval.get("manifest_sha256") != current_hash:
+            raise click.ClickException(
                 "Approved publication manifest changed; create and approve a new READY_FOR_REVIEW run"
-            ],
-            "audit": [
-                {
-                    "at": datetime.now(UTC).isoformat(),
-                    "node": "verify_approval",
-                    "event": "BLOCKED",
-                    "detail": "manifest_sha256 mismatch",
-                }
-            ],
-        }
-
-    # Verify release_id matches
-    if approval.get("release_id") != store.get("release_id"):
-        return {
-            "blockers": ["Approved release_id does not match the immutable release"],
-            "audit": [
-                {
-                    "at": datetime.now(UTC).isoformat(),
-                    "node": "verify_approval",
-                    "event": "BLOCKED",
-                    "detail": "release_id mismatch",
-                }
-            ],
-        }
-
-    return {
-        "audit": [
-            {
-                "at": datetime.now(UTC).isoformat(),
-                "node": "verify_approval",
-                "event": "DONE",
-                "detail": None,
-            }
-        ],
-    }
+            )
+        if not store.get("release_id") or approval.get("release_id") != store.get("release_id"):
+            raise click.ClickException("Approved release_id does not match the immutable release")
+    except (ValueError, click.ClickException) as exc:
+        return {**_blocked("verify_approval", str(exc)), "approval_verified": False}
+    return {**_audit("verify_approval", "DONE"), "approval_verified": True}
 
 
 async def node_remote(state: RunState) -> dict[str, Any]:
-    """Remote publishing phase: upload to YouTube and apply metadata.
+    """Legacy graph remains blocked by the remote write guard.
 
-    This node wraps _run_remote, which performs all remote operations:
-    upload, metadata application, thumbnail setting, privacy changes, etc.
-
-    This is the ONLY node that imports YouTubeClient/googleapiclient.
-    All other nodes (ingest, prepare_all, research, seo, quality_gate,
-    ready_for_review, verify_approval) are forbidden from importing YouTube.
+    A graph approval flag alone can never authorize publication. Direct
+    invocation and failed verification both stop before the legacy service.
     """
     from src.interfaces.cli.pipeline_commands import _run_remote
 
-    run_id = state.get("run_id", "unknown")
-
+    if state.get("approval_verified") is not True or state.get("blockers"):
+        return _blocked("remote", "Local approval has not passed verification")
     try:
-        result_store = await _run_remote(run_id)
-        return {
-            "audit": [
-                {
-                    "at": datetime.now(UTC).isoformat(),
-                    "node": "remote",
-                    "event": "DONE",
-                    "detail": None,
-                }
-            ],
-        }
+        run_id = validate_run_id(state.get("run_id"))
+        # The service itself calls reject_legacy_remote_write before any API.
+        await _run_remote(run_id)
     except Exception as exc:
         return {
+            **_audit("remote", "FAILED", str(exc)[:200]),
             "blockers": [f"Remote publishing failed: {str(exc)[:200]}"],
-            "audit": [
-                {
-                    "at": datetime.now(UTC).isoformat(),
-                    "node": "remote",
-                    "event": "FAILED",
-                    "detail": str(exc)[:200],
-                }
-            ],
         }
+    # Even a local return cannot establish an OwnerOrder/readback contract.
+    return _blocked("remote", "Legacy graph does not authorize remote publication")

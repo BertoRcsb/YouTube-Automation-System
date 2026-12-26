@@ -1,14 +1,14 @@
-from datetime import UTC, datetime
 import hashlib
 import json
+from datetime import UTC, datetime
 
 import pytest
 
+from src.application.services.authority.order_ledger import OrderLedger, OrderLedgerError
 from src.application.services.master_orchestrator import (
     MasterOrchestrator,
     OrderAlreadyConsumedError,
 )
-from src.application.services.authority.order_ledger import OrderLedger, OrderLedgerError
 from src.application.services.model_router import ModelRouter
 from src.application.services.write_barrier import WriteBarrierViolation
 from src.domain.value_objects.owner_order import OwnerOrder
@@ -75,7 +75,9 @@ def test_specific_target_orders_can_be_accepted_repeatedly(tmp_path) -> None:
     package = tmp_path / "order-2.json"
     package.write_text(json.dumps({"reviewed": True}), encoding="utf-8")
     master.order_ledger.register(
-        "order-2", second, package_path=str(package),
+        "order-2",
+        second,
+        package_path=str(package),
         payload_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
     )
     master.accept_order(first, order_id="order-1")
@@ -137,9 +139,7 @@ def test_commit_accepted_result_requires_valid_authorization_for_active_order(tm
         cost_incurred=0.1,
     )
     sink_calls: list[TaskResult] = []
-    master.commit_accepted_result(
-        authorization=auth, result=result, state_sink=sink_calls.append
-    )
+    master.commit_accepted_result(authorization=auth, result=result, state_sink=sink_calls.append)
     assert sink_calls == [result]
 
 
@@ -172,7 +172,9 @@ def test_commit_accepted_result_rejects_authorization_from_superseded_order(tmp_
     package = tmp_path / "order-2.json"
     package.write_text(json.dumps({"reviewed": True}), encoding="utf-8")
     master.order_ledger.register(
-        "order-2", second, package_path=str(package),
+        "order-2",
+        second,
+        package_path=str(package),
         payload_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
     )
     auth = master.accept_order(first, order_id="order-1")
@@ -188,6 +190,4 @@ def test_commit_accepted_result_rejects_authorization_from_superseded_order(tmp_
         cost_incurred=0.1,
     )
     with pytest.raises(OrderAlreadyConsumedError):
-        master.commit_accepted_result(
-            authorization=auth, result=result, state_sink=lambda _r: None
-        )
+        master.commit_accepted_result(authorization=auth, result=result, state_sink=lambda _r: None)

@@ -138,9 +138,17 @@ render.render_edit_plan(
 )
 """
     worker = subprocess.Popen(
-        [sys.executable, "-c", script, str(source), str(destination),
-         str(work), json.dumps(segments)],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        [
+            sys.executable,
+            "-c",
+            script,
+            str(source),
+            str(destination),
+            str(work),
+            json.dumps(segments),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
     try:
         deadline = time.monotonic() + 45
@@ -149,7 +157,7 @@ render.render_edit_plan(
             first = next((work / "blocks").glob("*/block-0000.json"), None)
             if first is not None:
                 break
-            time.sleep(.01)
+            time.sleep(0.01)
         assert first is not None and worker.poll() is None, "worker did not commit its first block"
         worker.send_signal(signal.SIGINT)
         assert worker.wait(timeout=15) != 0
@@ -165,7 +173,10 @@ render.render_edit_plan(
     assert json.loads(first.read_text())["sha256"] == digest
 
     render.render_edit_plan(
-        str(source), str(destination), segments, str(work),
+        str(source),
+        str(destination),
+        segments,
+        str(work),
         options=render.RenderOptions(threads=1, block_seconds=1),
     )
     assert block.stat().st_mtime_ns == modified
@@ -208,10 +219,18 @@ except render.RenderError as exc:
     sys.exit(1)
 """
     result = subprocess.run(
-        [sys.executable, "-c", script, str(source), str(tmp_path / "final.mp4"),
-         str(tmp_path / "work")],
+        [
+            sys.executable,
+            "-c",
+            script,
+            str(source),
+            str(tmp_path / "final.mp4"),
+            str(tmp_path / "work"),
+        ],
         env={**os.environ, "FFMPEG_BINARY": str(tmp_path / "missing" / "ffmpeg")},
-        capture_output=True, text=True, timeout=15,
+        capture_output=True,
+        text=True,
+        timeout=15,
     )
     assert result.returncode == 1
     assert "ffmpeg unavailable" in result.stdout
@@ -261,9 +280,16 @@ def test_background_cli_reaches_verified_done(source, tmp_path):
     from src.interfaces.cli.media_commands import media_group
 
     job = tmp_path / "job.json"
-    render.atomic_json(job, {"source": str(source), "output": str(tmp_path / "background.mp4"),
-        "work_dir": str(tmp_path / "bg-work"), "segments": [[2, 3], [0, 0.5]],
-        "options": {"threads": 1}})
+    render.atomic_json(
+        job,
+        {
+            "source": str(source),
+            "output": str(tmp_path / "background.mp4"),
+            "work_dir": str(tmp_path / "bg-work"),
+            "segments": [[2, 3], [0, 0.5]],
+            "options": {"threads": 1},
+        },
+    )
     result = CliRunner().invoke(media_group, ["render-plan", str(job), "--background"])
     assert result.exit_code == 0, result.output
     started = time.monotonic()
@@ -274,6 +300,7 @@ def test_background_cli_reaches_verified_done(source, tmp_path):
         time.sleep(0.1)
     assert state["status"] == "DONE", state
     assert state["result"]["decoded_frames"] == 90
+
 
 def test_orphan_child_keeps_lock_until_exit(tmp_path):
     """An abruptly killed worker cannot overlap a still-writing child."""
@@ -296,12 +323,13 @@ with _lock(Path(sys.argv[1])) as fd:
                Path(sys.argv[1] + '.log'), on_progress=lambda _: None,
                pass_fds=(fd,), timeout_seconds=15)
 """
-    worker = subprocess.Popen([sys.executable, "-c", worker_code, str(lock),
-                               child, str(ready), str(stop)])
+    worker = subprocess.Popen(
+        [sys.executable, "-c", worker_code, str(lock), child, str(ready), str(stop)]
+    )
     try:
         deadline = time.monotonic() + 5
         while not ready.exists() and time.monotonic() < deadline:
-            time.sleep(.02)
+            time.sleep(0.02)
         assert ready.exists()
         worker.kill()
         worker.wait(timeout=5)
@@ -314,7 +342,7 @@ with _lock(Path(sys.argv[1])) as fd:
                 with render._lock(lock):
                     return
             except render.RenderError:
-                time.sleep(.02)
+                time.sleep(0.02)
         pytest.fail("orphan process did not release its inherited lock")
     finally:
         stop.touch()

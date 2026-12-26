@@ -138,11 +138,7 @@ class MetadataRecoverySeoProvider:
         for word in title_words:
             # Remove punctuation
             word_clean = re.sub(r"[^\w]", "", word)
-            if (
-                len(word_clean) > 3
-                and word_clean not in stopwords
-                and not word_clean.isdigit()
-            ):
+            if len(word_clean) > 3 and word_clean not in stopwords and not word_clean.isdigit():
                 keywords.add(word_clean)
 
         return sorted(keywords)

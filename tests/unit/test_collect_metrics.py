@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
-from datetime import UTC, date, datetime, timedelta
+from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, patch
@@ -16,10 +15,12 @@ import pytest
 from src.application.use_cases.analytics.collect_analytics import CollectMetricsUseCase
 from src.domain.entities.video import Video
 from src.domain.value_objects.title import Title
-from src.infrastructure.persistence.repositories.metrics_repository_impl import MetricsRepositoryImpl
+from src.infrastructure.persistence.repositories.metrics_repository_impl import (
+    MetricsRepositoryImpl,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable
+    pass
 
 
 # Fake implementations
@@ -30,9 +31,7 @@ class FakeAnalyticsPort:
         self.fail_on_batch = fail_on_batch
         self.call_count = 0
 
-    async def get_video_metrics(
-        self, video_ids: list[str], start: date, end: date
-    ) -> list[dict]:
+    async def get_video_metrics(self, video_ids: list[str], start: date, end: date) -> list[dict]:
         """Return fixed test data or raise exception."""
         if self.fail_on_batch is not None and self.call_count == self.fail_on_batch:
             self.call_count += 1

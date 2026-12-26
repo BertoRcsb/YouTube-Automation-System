@@ -9,6 +9,7 @@ inspect, and audit every decision before anything is deleted or archived.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -17,7 +18,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 import structlog
 
@@ -43,7 +44,7 @@ class CleanupPolicy:
     archive_ttl_days: int = 30
 
     @classmethod
-    def from_env(cls, env: dict[str, str] | None = None) -> "CleanupPolicy":
+    def from_env(cls, env: dict[str, str] | None = None) -> CleanupPolicy:
         source = env if env is not None else os.environ
         after_publish = _parse_bool(source.get("STORAGE_CLEANUP_AFTER_PUBLISH"), True)
         try:
@@ -232,10 +233,17 @@ def verify_remote_publication(
     return (not reasons, reasons)
 
 
-def write_publication_json(capture_dir: Path, status: str, video_ids: list[str],
-                           verified_at: str, processing_status: str | None = None,
-                           privacy_status: str | None = None, publish_at: str | None = None,
-                           payload_sha256: str | None = None, source_sha256: str | None = None) -> Path:
+def write_publication_json(
+    capture_dir: Path,
+    status: str,
+    video_ids: list[str],
+    verified_at: str,
+    processing_status: str | None = None,
+    privacy_status: str | None = None,
+    publish_at: str | None = None,
+    payload_sha256: str | None = None,
+    source_sha256: str | None = None,
+) -> Path:
     """Writes PUBLICATION.json to a capture directory to mark a publication as verified.
 
     This file serves as the source of truth for whether a capture directory's contents
@@ -275,7 +283,9 @@ def write_publication_json(capture_dir: Path, status: str, video_ids: list[str],
 
     publication_path = capture_dir / "PUBLICATION.json"
     capture_dir.mkdir(parents=True, exist_ok=True)
-    publication_path.write_text(json.dumps(publication_data, indent=2, ensure_ascii=False, default=str))
+    publication_path.write_text(
+        json.dumps(publication_data, indent=2, ensure_ascii=False, default=str)
+    )
     logger.info("publication_json_written", path=str(publication_path), status=status)
     return publication_path
 
@@ -342,7 +352,9 @@ class StorageCleanup:
             if pattern.startswith("**/"):
                 basename_pattern = pattern[3:]
                 # Check if any part of the path matches
-                if fnmatch(path_str, pattern) or any(fnmatch(p, basename_pattern) for p in path_parts):
+                if fnmatch(path_str, pattern) or any(
+                    fnmatch(p, basename_pattern) for p in path_parts
+                ):
                     return True, pattern
             else:
                 if fnmatch(path_str, pattern):
@@ -406,7 +418,9 @@ class StorageCleanup:
         """
         items: list[CleanupItem] = []
         capture_dir = Path(capture_dir).resolve()
-        action: Literal["delete", "archive"] = "archive" if self.policy.mode == "archive" else "delete"
+        action: Literal["delete", "archive"] = (
+            "archive" if self.policy.mode == "archive" else "delete"
+        )
 
         # Check if PUBLICATION.json exists
         publication_file = capture_dir / "PUBLICATION.json"
@@ -527,7 +541,9 @@ class StorageCleanup:
     def plan_intermediates(self, store: Any) -> list[CleanupItem]:
         items: list[CleanupItem] = []
         run_id = store.run_id
-        action: Literal["delete", "archive"] = "archive" if self.policy.mode == "archive" else "delete"
+        action: Literal["delete", "archive"] = (
+            "archive" if self.policy.mode == "archive" else "delete"
+        )
 
         if store.done("RENDER"):
             work_dir = self.storage_root / "rendered" / run_id / "work"
@@ -565,7 +581,9 @@ class StorageCleanup:
             confined.append(item)
         return confined
 
-    def _plain_item(self, path: Path, kind: str, action: Literal["delete", "archive"]) -> CleanupItem:
+    def _plain_item(
+        self, path: Path, kind: str, action: Literal["delete", "archive"]
+    ) -> CleanupItem:
         try:
             size = path.stat().st_size
         except OSError:
@@ -574,7 +592,9 @@ class StorageCleanup:
 
     def plan_after_publish(self, store: Any) -> list[CleanupItem]:
         items: list[CleanupItem] = []
-        action: Literal["delete", "archive"] = "archive" if self.policy.mode == "archive" else "delete"
+        action: Literal["delete", "archive"] = (
+            "archive" if self.policy.mode == "archive" else "delete"
+        )
         run_id = store.run_id
 
         rendered_file = store.get("rendered_file")
@@ -586,15 +606,22 @@ class StorageCleanup:
                     size = path.stat().st_size
                     items.append(
                         CleanupItem(
-                            path=path, kind="rendered_final", size_bytes=size,
-                            sha256=_sha256_file(path), action=action,
+                            path=path,
+                            kind="rendered_final",
+                            size_bytes=size,
+                            sha256=_sha256_file(path),
+                            action=action,
                         )
                     )
                 else:
                     items.append(
                         CleanupItem(
-                            path=path, kind="rendered_final", size_bytes=0,
-                            sha256=None, action="skip", reason=reason,
+                            path=path,
+                            kind="rendered_final",
+                            size_bytes=0,
+                            sha256=None,
+                            action="skip",
+                            reason=reason,
                         )
                     )
 
@@ -607,15 +634,22 @@ class StorageCleanup:
                     size = path.stat().st_size
                     items.append(
                         CleanupItem(
-                            path=path, kind="original_input", size_bytes=size,
-                            sha256=_sha256_file(path), action=action,
+                            path=path,
+                            kind="original_input",
+                            size_bytes=size,
+                            sha256=_sha256_file(path),
+                            action=action,
                         )
                     )
                 else:
                     items.append(
                         CleanupItem(
-                            path=path, kind="original_input", size_bytes=path.stat().st_size,
-                            sha256=None, action="skip", reason="SOURCE_OUTSIDE_ALLOWED_ROOTS",
+                            path=path,
+                            kind="original_input",
+                            size_bytes=path.stat().st_size,
+                            sha256=None,
+                            action="skip",
+                            reason="SOURCE_OUTSIDE_ALLOWED_ROOTS",
                         )
                     )
 
@@ -656,7 +690,9 @@ class StorageCleanup:
         return items
 
     def plan_abandoned(self, *, older_than_days: int | None = None) -> dict[str, list[CleanupItem]]:
-        threshold_days = older_than_days if older_than_days is not None else self.policy.abandoned_days
+        threshold_days = (
+            older_than_days if older_than_days is not None else self.policy.abandoned_days
+        )
         cutoff = self._now() - threshold_days * 86400
         result: dict[str, list[CleanupItem]] = {}
 
@@ -695,7 +731,9 @@ class StorageCleanup:
             view = _RunStateView(state, run_id, run_dir, state_path)
             items = list(self.plan_intermediates(view))
 
-            action: Literal["delete", "archive"] = "archive" if self.policy.mode == "archive" else "delete"
+            action: Literal["delete", "archive"] = (
+                "archive" if self.policy.mode == "archive" else "delete"
+            )
 
             input_path = state.get("input")
             if input_path:
@@ -707,8 +745,12 @@ class StorageCleanup:
                     else:
                         items.append(
                             CleanupItem(
-                                path=path, kind="abandoned_run_media", size_bytes=0,
-                                sha256=None, action="skip", reason="OUTSIDE_STORAGE",
+                                path=path,
+                                kind="abandoned_run_media",
+                                size_bytes=0,
+                                sha256=None,
+                                action="skip",
+                                reason="OUTSIDE_STORAGE",
                             )
                         )
 
@@ -722,8 +764,12 @@ class StorageCleanup:
                     else:
                         items.append(
                             CleanupItem(
-                                path=path, kind="abandoned_run_media", size_bytes=0,
-                                sha256=None, action="skip", reason="OUTSIDE_STORAGE",
+                                path=path,
+                                kind="abandoned_run_media",
+                                size_bytes=0,
+                                sha256=None,
+                                action="skip",
+                                reason="OUTSIDE_STORAGE",
                             )
                         )
 
@@ -733,7 +779,9 @@ class StorageCleanup:
 
     def plan_tmp_shorts(self) -> list[CleanupItem]:
         items: list[CleanupItem] = []
-        action: Literal["delete", "archive"] = "archive" if self.policy.mode == "archive" else "delete"
+        action: Literal["delete", "archive"] = (
+            "archive" if self.policy.mode == "archive" else "delete"
+        )
         shorts_root = self.storage_root / "shorts"
         if not shorts_root.exists():
             return items
@@ -745,7 +793,9 @@ class StorageCleanup:
             items.append(self._plain_item(path, "tmp_short", action))
         return items
 
-    def execute(self, items: list[CleanupItem], *, dry_run: bool, store: Any | None = None) -> CleanupReport:
+    def execute(
+        self, items: list[CleanupItem], *, dry_run: bool, store: Any | None = None
+    ) -> CleanupReport:
         run_id = getattr(store, "run_id", None)
         report = CleanupReport(
             run_id=run_id,
@@ -835,9 +885,7 @@ class StorageCleanup:
         for item in report.items:
             if item.action != "delete":
                 continue
-            if any(
-                err for err in report.errors if str(item.path) in err
-            ):
+            if any(err for err in report.errors if str(item.path) in err):
                 continue
             if item.kind == "rendered_final":
                 tombstone["rendered_file_deleted_at"] = now_iso
@@ -920,7 +968,9 @@ def reconcile_live_capture_publication(
                 )
                 return False
         except (ValueError, TypeError):
-            logger.warning("reconcile_live_capture_scheduled_at_invalid", scheduled_at=scheduled_at_utc)
+            logger.warning(
+                "reconcile_live_capture_scheduled_at_invalid", scheduled_at=scheduled_at_utc
+            )
             return False
 
     # Extract video_id from the upload state
@@ -945,7 +995,21 @@ def reconcile_live_capture_publication(
     return True
 
 
-def resume_deferred_cleanups(storage_root: Path, policy: CleanupPolicy, *, now: Any = time.time) -> dict[str, Any]:
+class _DeferredCleanupStats(TypedDict):
+    resumed: int
+    still_pending: int
+    errors: list[str]
+
+
+class _ArchiveExpiryStats(TypedDict):
+    deleted_count: int
+    freed_bytes: int
+    errors: list[str]
+
+
+def resume_deferred_cleanups(
+    storage_root: Path, policy: CleanupPolicy, *, now: Any = time.time
+) -> dict[str, Any]:
     """Resume cleanup operations deferred by grace_hours > 0.
 
     Scans storage/pipeline_runs/*/state.json for cleanup entries with status="PENDING"
@@ -959,18 +1023,18 @@ def resume_deferred_cleanups(storage_root: Path, policy: CleanupPolicy, *, now: 
     Returns:
         Dict with stats: {"resumed": count, "still_pending": count, "errors": [...]}
     """
-    result = {
+    result: _DeferredCleanupStats = {
         "resumed": 0,
         "still_pending": 0,
         "errors": [],
     }
 
     if not policy.grace_hours or policy.grace_hours <= 0:
-        return result
+        return dict(result)
 
     runs_root = storage_root / "pipeline_runs"
     if not runs_root.exists():
-        return result
+        return dict(result)
 
     grace_seconds = policy.grace_hours * 3600
     current_time = now()
@@ -1024,10 +1088,12 @@ def resume_deferred_cleanups(storage_root: Path, policy: CleanupPolicy, *, now: 
             result["errors"].append(f"Failed to resume cleanup for {run_dir.name}: {exc}")
             logger.error("resume_deferred_cleanups_failed", run_id=run_dir.name, error=str(exc))
 
-    return result
+    return dict(result)
 
 
-def expire_archive_entries(storage_root: Path, policy: CleanupPolicy, *, now: Any = time.time) -> dict[str, Any]:
+def expire_archive_entries(
+    storage_root: Path, policy: CleanupPolicy, *, now: Any = time.time
+) -> dict[str, Any]:
     """Expire archived files that exceed the TTL configured in policy.archive_ttl_days.
 
     Scans storage/archive/*/YYYY-MMDDTHHMMSZ/* for directories older than the TTL
@@ -1041,27 +1107,61 @@ def expire_archive_entries(storage_root: Path, policy: CleanupPolicy, *, now: An
     Returns:
         Dict with stats: {"deleted_count": count, "freed_bytes": int, "errors": [...]}
     """
-    result = {
+    result: _ArchiveExpiryStats = {
         "deleted_count": 0,
         "freed_bytes": 0,
         "errors": [],
     }
 
     if policy.archive_ttl_days <= 0:
-        return result
+        return dict(result)
+
+    def reject(path: Path) -> None:
+        result["errors"].append(f"Refused unsafe archive path: {path}")
+        logger.warning("archive_path_refused", path=str(path))
+
+    def direct_directory(path: Path, parent: Path) -> bool:
+        # Check both the lexical path and its real target. Never descend through
+        # a symlink, including symlinks pointing elsewhere inside the archive.
+        try:
+            return (
+                not path.is_symlink()
+                and path.is_dir()
+                and path.resolve(strict=True).parent == parent
+            )
+        except (OSError, RuntimeError):
+            return False
 
     archive_root = storage_root / "archive"
+    if storage_root.is_symlink() or archive_root.is_symlink():
+        reject(archive_root)
+        return dict(result)
     if not archive_root.exists():
-        return result
+        return dict(result)
+    resolved_storage = storage_root.resolve()
+    if not direct_directory(archive_root, resolved_storage):
+        reject(archive_root)
+        return dict(result)
+    archive_root = archive_root.resolve()
 
     ttl_seconds = policy.archive_ttl_days * 86400
     current_time = now()
 
     for run_dir in sorted(archive_root.iterdir()):
+        if run_dir.is_symlink() or (
+            run_dir.is_dir() and not direct_directory(run_dir, archive_root)
+        ):
+            reject(run_dir)
+            continue
         if not run_dir.is_dir():
             continue
 
         for timestamp_dir in sorted(run_dir.iterdir()):
+            if timestamp_dir.is_symlink() or (
+                timestamp_dir.is_dir() and not direct_directory(timestamp_dir, run_dir)
+            ):
+                reject(timestamp_dir)
+                continue
             if not timestamp_dir.is_dir():
                 continue
 
@@ -1075,22 +1175,37 @@ def expire_archive_entries(storage_root: Path, policy: CleanupPolicy, *, now: An
 
             # TTL has expired, delete this timestamp directory
             try:
-                # Calculate freed bytes before deletion
+                # Recheck confinement before inspecting and again before removing.
+                if (
+                    not direct_directory(archive_root, resolved_storage)
+                    or not direct_directory(run_dir, archive_root)
+                    or not direct_directory(timestamp_dir, run_dir)
+                ):
+                    reject(timestamp_dir)
+                    continue
+                freed_bytes = 0
                 for file_path in timestamp_dir.rglob("*"):
-                    if file_path.is_file():
-                        try:
-                            result["freed_bytes"] += file_path.stat().st_size
-                        except OSError:
-                            pass
-
+                    if not file_path.is_symlink() and file_path.is_file():
+                        with contextlib.suppress(OSError):
+                            freed_bytes += file_path.stat().st_size
+                if (
+                    not direct_directory(archive_root, resolved_storage)
+                    or not direct_directory(run_dir, archive_root)
+                    or not direct_directory(timestamp_dir, run_dir)
+                ):
+                    reject(timestamp_dir)
+                    continue
                 shutil.rmtree(timestamp_dir)
+                result["freed_bytes"] += freed_bytes
                 result["deleted_count"] += 1
                 logger.info("archive_entry_expired", path=str(timestamp_dir))
             except OSError as exc:
                 result["errors"].append(f"Failed to delete {timestamp_dir}: {exc}")
-                logger.error("archive_entry_deletion_failed", path=str(timestamp_dir), error=str(exc))
+                logger.error(
+                    "archive_entry_deletion_failed", path=str(timestamp_dir), error=str(exc)
+                )
 
-    return result
+    return dict(result)
 
 
 async def maybe_cleanup_after_publish(
@@ -1134,7 +1249,9 @@ async def maybe_cleanup_after_publish(
                 },
             )
 
-        cleanup = StorageCleanup(storage_root=Path(os.getenv("STORAGE_PATH", "./storage")), policy=policy)
+        cleanup = StorageCleanup(
+            storage_root=Path(os.getenv("STORAGE_PATH", "./storage")), policy=policy
+        )
         items = cleanup.plan_intermediates(store) + cleanup.plan_after_publish(store)
         report = cleanup.execute(items, dry_run=False, store=store)
         report.verification = {"eligible": True, "reasons": []}
@@ -1152,12 +1269,16 @@ async def maybe_cleanup_after_publish(
         )
 
 
-def cleanup_after_render(store: Any, work_dir: Path, *, policy: CleanupPolicy | None = None) -> CleanupReport | None:
+def cleanup_after_render(
+    store: Any, work_dir: Path, *, policy: CleanupPolicy | None = None
+) -> CleanupReport | None:
     policy = policy or CleanupPolicy.from_env()
     if not policy.eager_intermediates:
         return None
     try:
-        cleanup = StorageCleanup(storage_root=Path(os.getenv("STORAGE_PATH", "./storage")), policy=policy)
+        cleanup = StorageCleanup(
+            storage_root=Path(os.getenv("STORAGE_PATH", "./storage")), policy=policy
+        )
         items = [item for item in cleanup.plan_intermediates(store) if item.kind == "render_work"]
         return cleanup.execute(items, dry_run=False, store=None)
     except Exception as exc:  # noqa: BLE001
@@ -1165,14 +1286,19 @@ def cleanup_after_render(store: Any, work_dir: Path, *, policy: CleanupPolicy | 
         return None
 
 
-def cleanup_after_analyze(store: Any, working_dir: Path, *, policy: CleanupPolicy | None = None) -> CleanupReport | None:
+def cleanup_after_analyze(
+    store: Any, working_dir: Path, *, policy: CleanupPolicy | None = None
+) -> CleanupReport | None:
     policy = policy or CleanupPolicy.from_env()
     if not policy.eager_intermediates:
         return None
     try:
-        cleanup = StorageCleanup(storage_root=Path(os.getenv("STORAGE_PATH", "./storage")), policy=policy)
+        cleanup = StorageCleanup(
+            storage_root=Path(os.getenv("STORAGE_PATH", "./storage")), policy=policy
+        )
         items = [
-            item for item in cleanup.plan_intermediates(store)
+            item
+            for item in cleanup.plan_intermediates(store)
             if item.kind in {"audio_wav", "proxy_video"}
         ]
         return cleanup.execute(items, dry_run=False, store=None)

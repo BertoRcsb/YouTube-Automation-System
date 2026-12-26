@@ -6,7 +6,9 @@ from typing import Any
 
 
 def stable_hash(payload: Any) -> str:
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    encoded = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str
+    )
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
@@ -23,4 +25,3 @@ def build_idempotency_key(
         "payload": payload,
     }
     return stable_hash(data)
-

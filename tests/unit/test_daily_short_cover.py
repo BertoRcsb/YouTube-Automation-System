@@ -19,11 +19,23 @@ from src.application.services.daily_short_cover import (
 def test_cover_is_vertical_jpeg_under_limit_with_hash(tmp_path):
     video = tmp_path / "short.mp4"
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=1080x1920:rate=30:duration=4",
-         "-pix_fmt", "yuv420p", str(video)],
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=1080x1920:rate=30:duration=4",
+            "-pix_fmt",
+            "yuv420p",
+            str(video),
+        ],
         check=True,
     )
-    cover = make_short_cover(video, tmp_path / "covers" / "c.jpg", title="Granada no telhado! #shorts")
+    cover = make_short_cover(
+        video, tmp_path / "covers" / "c.jpg", title="Granada no telhado! #shorts"
+    )
     image = Image.open(cover["path"])
     assert image.size == (1080, 1920) and image.format == "JPEG"
     assert cover["valid"] is True and len(cover["sha256"]) == 64
@@ -67,7 +79,9 @@ def test_explicit_headline_from_the_caller_is_used_as_given(tmp_path, monkeypatc
         classmethod(lambda cls, _path: SimpleNamespace(duration_seconds=4.0)),
     )
     monkeypatch.setattr(
-        daily_short_cover, "_frame_at", lambda _video, _s: Image.new("RGB", (1080, 1920), (40, 40, 40))
+        daily_short_cover,
+        "_frame_at",
+        lambda _video, _s: Image.new("RGB", (1080, 1920), (40, 40, 40)),
     )
     cover = make_short_cover(
         tmp_path / "x.mp4",
@@ -130,9 +144,11 @@ def test_no_cover_ends_in_the_middle_of_a_sentence():
         for event in (None, *natural_text.HUMAN_BANK):
             text = " ".join(daily_short_cover._cover_lines(title, event=event))
             assert len(text) > 0
-            assert text in _bank_upper() or text == " ".join(
-                w for w in title.split("|")[0].split() if not w.startswith("#")
-            ).upper(), (title, event, text)
+            assert (
+                text in _bank_upper()
+                or text
+                == " ".join(w for w in title.split("|")[0].split() if not w.startswith("#")).upper()
+            ), (title, event, text)
 
 
 def test_two_line_cover_is_drawn_and_reports_the_joined_text(tmp_path, monkeypatch):
@@ -142,7 +158,9 @@ def test_two_line_cover_is_drawn_and_reports_the_joined_text(tmp_path, monkeypat
         classmethod(lambda cls, _path: SimpleNamespace(duration_seconds=4.0)),
     )
     monkeypatch.setattr(
-        daily_short_cover, "_frame_at", lambda _video, _s: Image.new("RGB", (1080, 1920), (40, 40, 40))
+        daily_short_cover,
+        "_frame_at",
+        lambda _video, _s: Image.new("RGB", (1080, 1920), (40, 40, 40)),
     )
     cover = make_short_cover(
         tmp_path / "x.mp4",

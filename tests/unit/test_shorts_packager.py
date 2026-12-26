@@ -1,8 +1,6 @@
 """Tests for ShortsPackager: caption building and clip packaging with manifests."""
 
 import json
-import pytest
-from pathlib import Path
 
 from src.application.services.knowledge_base import KnowledgeBase
 from src.application.services.shorts_packager import ShortsPackager, build_caption
@@ -394,9 +392,7 @@ class TestShortsPackager:
             storage_path=str(tmp_path),
         )
 
-        caption_file_tiktok = (
-            tmp_path / "shorts" / "test_video" / "tiktok" / "clip_00.caption.txt"
-        )
+        caption_file_tiktok = tmp_path / "shorts" / "test_video" / "tiktok" / "clip_00.caption.txt"
         caption_content = caption_file_tiktok.read_text(encoding="utf-8")
 
         # Hashtags should respect tiktok's max (5)

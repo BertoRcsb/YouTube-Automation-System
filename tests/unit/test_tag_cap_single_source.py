@@ -18,7 +18,7 @@ class TestTagCapSingleSource:
 
     def test_constant_matches_loaded_config(self):
         expected = int(KnowledgeBase.load().seo.get("tags_max", PACKAGING_TAGS_MAX))
-        assert PACKAGING_TAGS_MAX == expected
+        assert expected == PACKAGING_TAGS_MAX
 
     def test_config_value_is_twenty(self):
         assert KnowledgeBase.load().seo.get("tags_max") == 20

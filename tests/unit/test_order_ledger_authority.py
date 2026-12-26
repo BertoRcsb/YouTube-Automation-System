@@ -5,6 +5,7 @@ semantics) and at the AST level (no other production module constructs
 `MasterAuthorization` or wires `PublicationGateway` without an
 `order_ledger=`).
 """
+
 from __future__ import annotations
 
 import ast
@@ -31,16 +32,16 @@ ALLOWED_MASTER_AUTHORIZATION_CONSTRUCTORS = {
 
 
 def _order(channel_id: str = "chan1", target: str = "vid12345678", **overrides) -> OwnerOrder:
-    base = dict(
-        channel_id=channel_id,
-        target=target,
-        operations=frozenset({"metadata", "thumbnail"}),
-        selection_policy="all_strong",
-        schedule_slots=(),
-        cost_policy="standard",
-        algorithm_versions={},
-        issued_at=datetime.now(UTC),
-    )
+    base = {
+        "channel_id": channel_id,
+        "target": target,
+        "operations": frozenset({"metadata", "thumbnail"}),
+        "selection_policy": "all_strong",
+        "schedule_slots": (),
+        "cost_policy": "standard",
+        "algorithm_versions": {},
+        "issued_at": datetime.now(UTC),
+    }
     base.update(overrides)
     return OwnerOrder(**base)
 
@@ -52,7 +53,9 @@ def test_register_mints_an_authorization_the_check_accepts(tmp_path):
     import hashlib
 
     auth = ledger.register(
-        "order-1", _order(), package_path=str(package),
+        "order-1",
+        _order(),
+        package_path=str(package),
         payload_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
     )
     record = ledger.check(auth, channel_id="chan1", operation="update_metadata")
@@ -64,7 +67,9 @@ def test_check_rejects_a_hand_built_authorization_with_no_backing_order(tmp_path
     with an invented hash and try to use it. `isinstance` alone would accept
     this; the ledger must not."""
     ledger = OrderLedger(root=tmp_path)
-    fabricated = MasterAuthorization(owner_order_hash="not-a-real-order", granted_at=datetime.now(UTC))
+    fabricated = MasterAuthorization(
+        owner_order_hash="not-a-real-order", granted_at=datetime.now(UTC)
+    )
     with pytest.raises(OrderLedgerError, match="no registered order"):
         ledger.check(fabricated, channel_id="chan1", operation="update_metadata")
 
@@ -88,7 +93,9 @@ def test_check_rejects_wrong_channel(tmp_path):
     import hashlib
 
     auth = ledger.register(
-        "order-1", _order(channel_id="chan1"), package_path=str(package),
+        "order-1",
+        _order(channel_id="chan1"),
+        package_path=str(package),
         payload_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
     )
     with pytest.raises(OrderLedgerError, match="authorizes channel chan1"):
@@ -102,7 +109,9 @@ def test_check_binds_concrete_destination_and_revalidates_package(tmp_path):
     package = tmp_path / "pkg.json"
     package.write_text('{"title":"reviewed"}')
     auth = ledger.register(
-        "order-1", _order(target="video-A"), package_path=str(package),
+        "order-1",
+        _order(target="video-A"),
+        package_path=str(package),
         payload_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
     )
     ledger.check(auth, channel_id="chan1", operation="update_metadata", target="video-A")
@@ -120,7 +129,9 @@ def test_editorial_exception_rejects_blank_and_keeps_explicit_labels(tmp_path):
     package = tmp_path / "pkg.json"
     package.write_text("{}")
     ledger.register(
-        "order-1", _order(), package_path=str(package),
+        "order-1",
+        _order(),
+        package_path=str(package),
         payload_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
     )
     with pytest.raises(OrderLedgerError, match="explicit"):
@@ -136,7 +147,9 @@ def test_check_rejects_operation_not_authorized_by_the_order(tmp_path):
     import hashlib
 
     auth = ledger.register(
-        "order-1", _order(operations=frozenset({"metadata"})), package_path=str(package),
+        "order-1",
+        _order(operations=frozenset({"metadata"})),
+        package_path=str(package),
         payload_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
     )
     with pytest.raises(OrderLedgerError, match="does not authorize"):
@@ -151,7 +164,9 @@ def test_check_rejects_expired_order(tmp_path):
 
     stale_order = _order(issued_at=datetime.now(UTC) - timedelta(hours=10))
     auth = ledger.register(
-        "order-1", stale_order, package_path=str(package),
+        "order-1",
+        stale_order,
+        package_path=str(package),
         payload_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
         ttl=timedelta(hours=2),
     )
@@ -166,7 +181,9 @@ def test_finalize_is_idempotent_and_blocks_reuse(tmp_path):
     import hashlib
 
     auth = ledger.register(
-        "order-1", _order(), package_path=str(package),
+        "order-1",
+        _order(),
+        package_path=str(package),
         payload_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
     )
     ledger.finalize("order-1")
@@ -182,7 +199,9 @@ def test_load_package_rejects_a_file_changed_after_registration(tmp_path):
     import hashlib
 
     ledger.register(
-        "order-1", _order(), package_path=str(package),
+        "order-1",
+        _order(),
+        package_path=str(package),
         payload_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
     )
     package.write_text('{"title": "tampered"}')
@@ -213,9 +232,7 @@ def test_concurrent_register_for_the_same_order_id_has_exactly_one_winner(tmp_pa
     def worker() -> None:
         ledger = OrderLedger(root=tmp_path)
         try:
-            ledger.register(
-                "race-order", _order(), package_path=str(package), payload_sha256=sha
-            )
+            ledger.register("race-order", _order(), package_path=str(package), payload_sha256=sha)
             outcome = "ok"
         except OrderLedgerError:
             outcome = "rejected"
@@ -241,7 +258,9 @@ def test_editorial_exception_never_implicitly_waives_a_technical_gate(tmp_path):
     import hashlib
 
     auth = ledger.register(
-        "order-1", _order(), package_path=str(package),
+        "order-1",
+        _order(),
+        package_path=str(package),
         payload_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
     )
     ledger.grant_editorial_exception("order-1", "seo_score_below_85")
@@ -296,7 +315,9 @@ def test_live_session_commands_always_wires_the_gateway_to_the_ledger():
         and isinstance(node.func, ast.Name)
         and node.func.id == "PublicationGateway"
     ]
-    assert calls, "expected at least one PublicationGateway(...) construction in live_session_commands.py"
+    assert calls, (
+        "expected at least one PublicationGateway(...) construction in live_session_commands.py"
+    )
     for call in calls:
         keyword_names = {kw.arg for kw in call.keywords}
         assert "order_ledger" in keyword_names, (

@@ -2,16 +2,16 @@
 Test suite for StrongPattern value object (T04 - memory and learning).
 """
 
+from datetime import UTC, datetime
+
 import pytest
-from datetime import datetime, timezone, timedelta
 
 from src.domain.value_objects.strong_pattern import (
-    StrongPattern,
-    PatternState,
     InvalidStrongPatternError,
     PatternPromotionError,
-    promote_to_validated,
+    StrongPattern,
     demote_or_invalidate,
+    promote_to_validated,
 )
 
 
@@ -26,8 +26,8 @@ def sample_strong_pattern() -> StrongPattern:
         effect_size=0.15,
         confidence_class="medium",
         evidence_ids=("video_001", "video_002", "analytics_003"),
-        valid_from=datetime(2026, 11, 1, 10, 0, 0, tzinfo=timezone.utc),
-        valid_until=datetime(2027, 11, 1, 10, 0, 0, tzinfo=timezone.utc),
+        valid_from=datetime(2026, 11, 1, 10, 0, 0, tzinfo=UTC),
+        valid_until=datetime(2027, 11, 1, 10, 0, 0, tzinfo=UTC),
         state="CANDIDATE",
     )
 
@@ -57,7 +57,7 @@ class TestStrongPatternCreation:
             effect_size=0.08,
             confidence_class="low",
             evidence_ids=("study_001",),
-            valid_from=datetime(2026, 11, 1, tzinfo=timezone.utc),
+            valid_from=datetime(2026, 11, 1, tzinfo=UTC),
             valid_until=None,
         )
         assert pattern.valid_until is None
@@ -77,7 +77,7 @@ class TestStrongPatternValidation:
                 effect_size=0.1,
                 confidence_class="medium",
                 evidence_ids=("ev_001",),
-                valid_from=datetime(2026, 11, 1, tzinfo=timezone.utc),
+                valid_from=datetime(2026, 11, 1, tzinfo=UTC),
                 valid_until=None,
             )
 
@@ -92,7 +92,7 @@ class TestStrongPatternValidation:
                 effect_size=0.1,
                 confidence_class="medium",
                 evidence_ids=(),
-                valid_from=datetime(2026, 11, 1, tzinfo=timezone.utc),
+                valid_from=datetime(2026, 11, 1, tzinfo=UTC),
                 valid_until=None,
             )
 
@@ -114,7 +114,7 @@ class TestStrongPatternValidation:
 
     def test_reject_naive_valid_until(self):
         """valid_until must be timezone-aware if provided."""
-        aware_from = datetime(2026, 11, 1, tzinfo=timezone.utc)
+        aware_from = datetime(2026, 11, 1, tzinfo=UTC)
         naive_until = datetime(2027, 11, 1)
         with pytest.raises(InvalidStrongPatternError, match="valid_until must be timezone-aware"):
             StrongPattern(
@@ -131,7 +131,7 @@ class TestStrongPatternValidation:
 
     def test_reject_valid_until_equal_to_valid_from(self):
         """valid_until must be strictly > valid_from."""
-        dt = datetime(2026, 11, 1, tzinfo=timezone.utc)
+        dt = datetime(2026, 11, 1, tzinfo=UTC)
         with pytest.raises(InvalidStrongPatternError, match="valid_until.*must be >"):
             StrongPattern(
                 version=1,
@@ -147,8 +147,8 @@ class TestStrongPatternValidation:
 
     def test_reject_valid_until_before_valid_from(self):
         """valid_until must be after valid_from."""
-        from_dt = datetime(2026, 11, 2, tzinfo=timezone.utc)
-        until_dt = datetime(2026, 11, 1, tzinfo=timezone.utc)
+        from_dt = datetime(2026, 11, 2, tzinfo=UTC)
+        until_dt = datetime(2026, 11, 1, tzinfo=UTC)
         with pytest.raises(InvalidStrongPatternError, match="valid_until.*must be >"):
             StrongPattern(
                 version=1,
@@ -214,7 +214,7 @@ class TestPromoteToValidated:
             effect_size=0.1,
             confidence_class="medium",
             evidence_ids=("ev_001",),
-            valid_from=datetime(2026, 11, 1, tzinfo=timezone.utc),
+            valid_from=datetime(2026, 11, 1, tzinfo=UTC),
             valid_until=None,
             state="VALIDATED",  # Already validated
         )
@@ -255,7 +255,7 @@ class TestDemoteOrInvalidate:
             effect_size=0.1,
             confidence_class="medium",
             evidence_ids=("ev_001",),
-            valid_from=datetime(2026, 11, 1, tzinfo=timezone.utc),
+            valid_from=datetime(2026, 11, 1, tzinfo=UTC),
             valid_until=None,
             state="VALIDATED",
         )
@@ -278,7 +278,7 @@ class TestDemoteOrInvalidate:
             effect_size=0.1,
             confidence_class="medium",
             evidence_ids=("ev_001",),
-            valid_from=datetime(2026, 11, 1, tzinfo=timezone.utc),
+            valid_from=datetime(2026, 11, 1, tzinfo=UTC),
             valid_until=None,
             state="DEMOTED",
         )
@@ -295,7 +295,7 @@ class TestDemoteOrInvalidate:
             effect_size=0.1,
             confidence_class="medium",
             evidence_ids=("ev_001",),
-            valid_from=datetime(2026, 11, 1, tzinfo=timezone.utc),
+            valid_from=datetime(2026, 11, 1, tzinfo=UTC),
             valid_until=None,
             state="INVALIDATED",
         )
@@ -313,7 +313,7 @@ class TestDemoteOrInvalidate:
             effect_size=0.1,
             confidence_class="medium",
             evidence_ids=("ev_001",),
-            valid_from=datetime(2026, 11, 1, tzinfo=timezone.utc),
+            valid_from=datetime(2026, 11, 1, tzinfo=UTC),
             valid_until=None,
             state="VALIDATED",
         )
@@ -345,7 +345,7 @@ class TestPatternStateTransitions:
             effect_size=0.1,
             confidence_class="medium",
             evidence_ids=("ev_001",),
-            valid_from=datetime(2026, 11, 1, tzinfo=timezone.utc),
+            valid_from=datetime(2026, 11, 1, tzinfo=UTC),
             valid_until=None,
             state="VALIDATED",
         )
@@ -372,7 +372,7 @@ class TestEdgeCases:
             effect_size=0.20,
             confidence_class="high",
             evidence_ids=("thumb_001",),
-            valid_from=datetime(2026, 11, 1, tzinfo=timezone.utc),
+            valid_from=datetime(2026, 11, 1, tzinfo=UTC),
             valid_until=None,
         )
         assert len(pattern.evidence_ids) == 1
@@ -388,7 +388,7 @@ class TestEdgeCases:
             effect_size=0.05,
             confidence_class="high",
             evidence_ids=evidence,
-            valid_from=datetime(2026, 11, 1, tzinfo=timezone.utc),
+            valid_from=datetime(2026, 11, 1, tzinfo=UTC),
             valid_until=None,
         )
         assert len(pattern.evidence_ids) == 100
@@ -430,15 +430,24 @@ class TestEdgeCases:
             effect_size=-0.25,
             confidence_class="high",
             evidence_ids=("ev_001",),
-            valid_from=datetime(2026, 11, 1, tzinfo=timezone.utc),
+            valid_from=datetime(2026, 11, 1, tzinfo=UTC),
             valid_until=None,
         )
         assert pattern.effect_size == -0.25
 
     def test_various_scopes(self):
         """All allowed scopes are valid."""
-        scopes = ["tags", "keywords", "hooks", "retention", "ctr", "avd_avp",
-                  "engagement_per_mille", "schedule", "visual"]
+        scopes = [
+            "tags",
+            "keywords",
+            "hooks",
+            "retention",
+            "ctr",
+            "avd_avp",
+            "engagement_per_mille",
+            "schedule",
+            "visual",
+        ]
         for scope in scopes:
             pattern = StrongPattern(
                 version=1,
@@ -448,7 +457,7 @@ class TestEdgeCases:
                 effect_size=0.1,
                 confidence_class="medium",
                 evidence_ids=("ev_001",),
-                valid_from=datetime(2026, 11, 1, tzinfo=timezone.utc),
+                valid_from=datetime(2026, 11, 1, tzinfo=UTC),
                 valid_until=None,
             )
             assert pattern.scope == scope

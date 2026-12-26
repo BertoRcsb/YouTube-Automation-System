@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -78,9 +78,7 @@ def _research() -> dict[str, Any]:
                 "kind": "official_documentation",
                 "status": "AVAILABLE",
                 "url": "https://support.google.com/youtube/answer/11914225",
-                "observations": [
-                    "Search considers metadata relevance and whether viewers watch."
-                ],
+                "observations": ["Search considers metadata relevance and whether viewers watch."],
             }
         ],
         "verified_keywords": [
@@ -119,7 +117,7 @@ def _markers(tmp_path: Path) -> list[dict[str, Any]]:
     for index, marker in enumerate(raw):
         beats = []
         for beat_type, offset in zip(
-            ("hook", "escalation", "climax", "payoff"), (0.5, 4.0, 10.0, 18.0)
+            ("hook", "escalation", "climax", "payoff"), (0.5, 4.0, 10.0, 18.0), strict=False
         ):
             frame = tmp_path / f"cli-{index}-{beat_type}.jpg"
             frame.write_bytes(f"{index}:{beat_type}".encode())
@@ -686,9 +684,13 @@ def test_schedule_plan_fails_closed_when_expected_channel_id_is_unset(
     result = CliRunner().invoke(
         local_cli,
         [
-            "live-shorts", "schedule-plan", "live-001",
-            "--slot", "11:00",
-            "--channel-snapshot", str(snapshot),
+            "live-shorts",
+            "schedule-plan",
+            "live-001",
+            "--slot",
+            "11:00",
+            "--channel-snapshot",
+            str(snapshot),
         ],
     )
 
@@ -707,9 +709,13 @@ def test_schedule_plan_rejects_snapshot_from_a_different_channel(
     result = CliRunner().invoke(
         local_cli,
         [
-            "live-shorts", "schedule-plan", "live-001",
-            "--slot", "11:00",
-            "--channel-snapshot", str(snapshot),
+            "live-shorts",
+            "schedule-plan",
+            "live-001",
+            "--slot",
+            "11:00",
+            "--channel-snapshot",
+            str(snapshot),
         ],
     )
 

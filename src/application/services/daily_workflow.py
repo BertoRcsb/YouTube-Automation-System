@@ -77,7 +77,12 @@ def _short_trace(exc: BaseException, lines: int = 5) -> list[str]:
 
 def _prior_art(state: dict, kind: str, candidate_id: str | None = None) -> dict:
     assets = state.get("art", {})
-    return assets.get(candidate_id, assets.get(kind, {}))
+    if not isinstance(assets, dict):
+        raise DailySessionError("O estado de arte da sessão deve ser um objeto.")
+    prior = assets.get(candidate_id, assets.get(kind, {}))
+    if not isinstance(prior, dict):
+        raise DailySessionError("O registro de arte da sessão deve ser um objeto.")
+    return prior
 
 
 def _profile_language(game: str | None) -> str:
@@ -175,6 +180,7 @@ class DailyWorkflow:
             # Always build package from whatever research returned, with shortfall recorded
             package = self._live_package(state, research)
             from src.application.services.learning.live_preparation import persist_live_learning
+
             learning_path = persist_live_learning(
                 package_path=package, base_dir=self.store.root.parent / "learning"
             )
@@ -244,14 +250,25 @@ class DailyWorkflow:
             state.get("art", {}).pop("live", None)
         if any(
             context.get(field) != previous.get(field)
-            for field in ("game", "platform", "map", "server", "campaign", "hook", "mode", "scenario")
+            for field in (
+                "game",
+                "platform",
+                "map",
+                "server",
+                "campaign",
+                "hook",
+                "mode",
+                "scenario",
+            )
         ):
             directory = self.store.directory(state["session_id"])
             current = directory / "research.json"
             if current.is_file():
                 from src.application.services.learning.live_preparation import historical_checkpoint
+
                 state["historic_research_checkpoint"] = historical_checkpoint(
-                    read_json(current), "CONTEXT_CHANGED")
+                    read_json(current), "CONTEXT_CHANGED"
+                )
                 digest = hashlib.sha256(current.read_bytes()).hexdigest()
                 archive = directory / f"research-{digest}.json"
                 current.replace(archive)
@@ -397,7 +414,8 @@ class DailyWorkflow:
                     sorted(
                         path
                         for path in game_folder.iterdir()
-                        if path.is_file() and path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+                        if path.is_file()
+                        and path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
                     )
                 )
 
@@ -538,11 +556,12 @@ class DailyWorkflow:
             if historic:
                 collected["historical_checkpoint"] = historic
             collected["attempts"] = attempts
-            collected["market_advisory"], collected["live_packaging_advisory"] = (
-                await asyncio.gather(
-                    enrich_market_analysis(collected, root=self.store.root),
-                    enrich_market_analysis(collected, root=self.store.root, kinds=("live",)),
-                )
+            (
+                collected["market_advisory"],
+                collected["live_packaging_advisory"],
+            ) = await asyncio.gather(
+                enrich_market_analysis(collected, root=self.store.root),
+                enrich_market_analysis(collected, root=self.store.root, kinds=("live",)),
             )
             return collected
 
@@ -621,7 +640,11 @@ class DailyWorkflow:
                                 title=title, description=description, tags=tags, keywords=tags
                             )
                             self._prompts(
-                                state, row["kind"], evidence=title, candidate_id=key, research=enriched
+                                state,
+                                row["kind"],
+                                evidence=title,
+                                candidate_id=key,
+                                research=enriched,
                             )
                             updated.append(key)
             else:
@@ -653,8 +676,12 @@ class DailyWorkflow:
 
         research = validate_package_research(research, state)
         context = state["context"]
-        research = reuse_audit_terms(context=context, research=research, channel_id=state["channel_id"])
-        metadata = build_live_metadata(context={**context, "channel_id": state["channel_id"]}, research=research)
+        research = reuse_audit_terms(
+            context=context, research=research, channel_id=state["channel_id"]
+        )
+        metadata = build_live_metadata(
+            context={**context, "channel_id": state["channel_id"]}, research=research
+        )
         # The daily packaging order does not authorize changing existing languages.
         metadata.update(default_language=None, default_audio_language=None)
         art = _prior_art(state, "live")
@@ -764,7 +791,9 @@ class DailyWorkflow:
                     if research_path.is_file():
                         self._live_package(state, read_json(research_path))
                     elif state.get("live_package"):
-                        self._live_package(state, read_json(Path(state["live_package"]))["research"])
+                        self._live_package(
+                            state, read_json(Path(state["live_package"]))["research"]
+                        )
             return {"session_id": session_id, "candidate_id": candidate_id, "art": art}
 
     def activate(self, session_id: str, *, publication: Any, wait_seconds: int) -> dict:
@@ -831,9 +860,12 @@ class DailyWorkflow:
         with self.store.lock(session_id):
             state = self.store.load(session_id)
             if state["phase"] in TERMINAL_STATES:
-                return state.get(
+                finish_result = state.get(
                     "finish_result", {"session_id": session_id, "status": state["phase"]}
                 )
+                if not isinstance(finish_result, dict):
+                    raise DailySessionError("O resultado final da sessão deve ser um objeto.")
+                return finish_result
             if live_id:
                 if not VIDEO_ID.fullmatch(live_id) or state.get("live_id") not in {None, live_id}:
                     raise DailySessionError("A live informada não corresponde à sessão.")
@@ -1035,9 +1067,14 @@ class DailyWorkflow:
                         prepare_daily_media,
                         source=source,
                         # Spec 002 RF-05: speech evidence (local Whisper) ranks Shorts.
-                        context={**state["context"], "enable_whisper": True,
-                                 "live_id": state.get("live_id"), "channel_id": state["channel_id"],
-                                 "priority_windows": priority_by_format[kind], **limit},
+                        context={
+                            **state["context"],
+                            "enable_whisper": True,
+                            "live_id": state.get("live_id"),
+                            "channel_id": state["channel_id"],
+                            "priority_windows": priority_by_format[kind],
+                            **limit,
+                        },
                         kind=kind,
                         work_dir=directory / "media",
                         research=research,
@@ -1114,21 +1151,34 @@ class DailyWorkflow:
                         outcomes[kind] = {
                             "status": (
                                 "REVIEW_REQUIRED"
-                                if results and kind == "shorts" and any(
+                                if results
+                                and kind == "shorts"
+                                and any(
                                     item.get("report", {}).get("status") == "REVIEW_REQUIRED"
                                     for item in results
                                 )
-                                else "READY_FOR_REVIEW" if results else "SEM_TRECHOS_ELEGÍVEIS"
+                                else "READY_FOR_REVIEW"
+                                if results
+                                else "SEM_TRECHOS_ELEGÍVEIS"
                             ),
                             "candidates": [self._candidate_summary(item) for item in results],
                         }
-                        if (kind == "shorts" and state["channel_id"] == BERTO_EDITORIAL_CHANNEL_ID):
-                            plan = directory / "media" / "analysis" / source["sha256"] / "narrative-plan.json"
+                        if kind == "shorts" and state["channel_id"] == BERTO_EDITORIAL_CHANNEL_ID:
+                            plan = (
+                                directory
+                                / "media"
+                                / "analysis"
+                                / source["sha256"]
+                                / "narrative-plan.json"
+                            )
                             if plan.is_file():
                                 json.loads(plan.read_text(encoding="utf-8"))
                                 outcomes[kind]["narrative"] = {
-                                    "status": "RENDER_REVIEW_REQUIRED" if results else "REVIEW_REQUIRED",
-                                    "manifest": str(plan), "upload_allowed": False,
+                                    "status": "RENDER_REVIEW_REQUIRED"
+                                    if results
+                                    else "REVIEW_REQUIRED",
+                                    "manifest": str(plan),
+                                    "upload_allowed": False,
                                 }
                                 state["short_narrative_plan"] = outcomes[kind]["narrative"]
                         if kind == "shorts":
@@ -1210,9 +1260,13 @@ class DailyWorkflow:
             if state["phase"] == "CLEANED":
                 results = {}
                 for key, row in state.get("candidates", {}).items():
-                    if (candidate_id and key != candidate_id) or (kinds and row["kind"] not in kinds):
+                    if (candidate_id and key != candidate_id) or (
+                        kinds and row["kind"] not in kinds
+                    ):
                         continue
-                    existing_id = row.get("existing_video_id") or row.get("result", {}).get("video_id")
+                    existing_id = row.get("existing_video_id") or row.get("result", {}).get(
+                        "video_id"
+                    )
                     path = row.get("existing_package_path")
                     if not existing_id or not path:
                         continue
@@ -1220,11 +1274,18 @@ class DailyWorkflow:
                         reviewed = read_json(Path(path))
                         when = publish_at or (slots or {}).get(key) or reviewed.get("publish_at")
                         if when != reviewed.get("publish_at"):
-                            path = _package(self.store.directory(session_id), key,
-                                            {**reviewed, "publish_at": when})
+                            path = _package(
+                                self.store.directory(session_id),
+                                key,
+                                {**reviewed, "publish_at": when},
+                            )
                         applied = self._publish_existing_candidate(
-                            state, publication=publication, candidate_id=key,
-                            package_path=str(path), video_id=existing_id)
+                            state,
+                            publication=publication,
+                            candidate_id=key,
+                            package_path=str(path),
+                            video_id=existing_id,
+                        )
                         results.update(applied["results"])
                     except (OSError, ValueError, RuntimeError) as exc:
                         results[key] = {"status": "PENDENTE", "error_message": _error_message(exc)}
@@ -1248,7 +1309,8 @@ class DailyWorkflow:
                 # Ambiguous or not found, but proceed with publishing candidates
                 # They will record individual failures if live_id is required
                 logger.warning(
-                    "Live ID auto-detection: %s", state.get("live_source_resolution", {}).get("status")
+                    "Live ID auto-detection: %s",
+                    state.get("live_source_resolution", {}).get("status"),
                 )
             directory = self.store.directory(session_id)
             if state["phase"] == "LIVE_FINISHED":
@@ -1309,12 +1371,8 @@ class DailyWorkflow:
                             "live_id": state["live_id"],
                             "studio_policy": "manual",
                             "category_id": row.get("category_id") or "20",
-                            "thumbnail_path": art.get("path")
-                            if art.get("valid")
-                            else None,
-                            "thumbnail_sha256": art.get("sha256")
-                            if art.get("valid")
-                            else None,
+                            "thumbnail_path": art.get("path") if art.get("valid") else None,
+                            "thumbnail_sha256": art.get("sha256") if art.get("valid") else None,
                             "thumbnail_policy": "custom"
                             if art.get("valid")
                             else "platform_default",
@@ -1350,7 +1408,9 @@ class DailyWorkflow:
                     orders[key] = order_id
                     self.store.save(state)
                 except Exception as exc:
-                    logger.warning("Registro de publicação de %s falhou (%s)", key, _error_message(exc))
+                    logger.warning(
+                        "Registro de publicação de %s falhou (%s)", key, _error_message(exc)
+                    )
                     results[key] = {
                         "status": "FAILED_BLOCKING" if isinstance(exc, ValueError) else "PENDENTE",
                         "reason": type(exc).__name__,
@@ -1364,10 +1424,12 @@ class DailyWorkflow:
                         existing = state["candidates"][key].get("existing_video_id")
                         if existing:
                             results[key] = publication.publish_existing_candidate(
-                                order_id=order_id, session_id=session_id, video_id=existing)
+                                order_id=order_id, session_id=session_id, video_id=existing
+                            )
                         else:
                             results[key] = publication.publish_candidate(
-                                order_id=order_id, session_id=session_id)
+                                order_id=order_id, session_id=session_id
+                            )
 
                     except Exception as exc:
                         logger.warning("Publicação de %s pendente (%s)", key, _error_message(exc))
@@ -1474,12 +1536,16 @@ class DailyWorkflow:
                     None,
                 )
                 try:
-                    checklist.extend(studio_capability_checklist(
-                        channel_id=state["channel_id"],
-                        video_id=candidate_video,
-                        kind=row["kind"],
-                        artifacts={"related_video": {"related_video_id": related}} if related else {},
-                    ))
+                    checklist.extend(
+                        studio_capability_checklist(
+                            channel_id=state["channel_id"],
+                            video_id=candidate_video,
+                            kind=row["kind"],
+                            artifacts={"related_video": {"related_video_id": related}}
+                            if related
+                            else {},
+                        )
+                    )
                 except ValueError:
                     # A malformed local receipt is not an actionable target.
                     continue
@@ -1511,7 +1577,11 @@ class DailyWorkflow:
         )
         row["result"] = result
         self.store.save(state)
-        return {"session_id": state["session_id"], "results": {candidate_id: result}, "status": "LOTE_PROCESSADO"}
+        return {
+            "session_id": state["session_id"],
+            "results": {candidate_id: result},
+            "status": "LOTE_PROCESSADO",
+        }
 
     def _consolidate(self, state: dict) -> None:
         rows = state["candidates"].values()

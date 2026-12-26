@@ -359,12 +359,23 @@ def _write_candidate_package(
         package["report"]["quality"].update(source_resolution=[3840, 2160], upscaled=False)
         package["report"]["short_editorial_review"] = {
             "status": "VERIFIED",
-            **{key: package[key] for key in ("video_sha256", "source_sha256", "title", "description")},
+            **{
+                key: package[key]
+                for key in ("video_sha256", "source_sha256", "title", "description")
+            },
             "opening_evidence": "Reviewed opening",
             "context_evidence": "Reviewed context",
             "payoff_evidence": "Reviewed payoff",
-            **dict.fromkeys(("standalone", "factual_title", "native_crop", "mobile_legible",
-                             "no_severe_letterbox"), True),
+            **dict.fromkeys(
+                (
+                    "standalone",
+                    "factual_title",
+                    "native_crop",
+                    "mobile_legible",
+                    "no_severe_letterbox",
+                ),
+                True,
+            ),
         }
     path = tmp_path / f"{kind}-package.json"
     path.write_text(json.dumps(package))
@@ -406,16 +417,18 @@ def test_berto_studio_gate_never_resolves_configured_factory(tmp_path, monkeypat
         raise RuntimeError("the configured factory must not be imported")
 
     monkeypatch.setenv("DAILY_STUDIO_ADAPTER", "dangerous_adapter:make")
-    monkeypatch.setattr(
-        "src.application.services.daily_studio.import_module", forbidden_import
-    )
+    monkeypatch.setattr("src.application.services.daily_studio.import_module", forbidden_import)
     operations = [
         {"operation": "card", "required": True},
         {"operation": "trim", "preserve_original": True},
     ]
     result = publication._run_studio(
-        operations, auth=auth, channel_id=channel_id, video_id=LIVE_ID,
-        ledger_operation="studio_extras", target=LIVE_ID,
+        operations,
+        auth=auth,
+        channel_id=channel_id,
+        video_id=LIVE_ID,
+        ledger_operation="studio_extras",
+        target=LIVE_ID,
     )
     assert touches == []
     assert "_studio_adapter" not in publication.__dict__
@@ -430,8 +443,12 @@ def test_berto_studio_gate_never_resolves_configured_factory(tmp_path, monkeypat
     ]
     with pytest.raises(OrderLedgerError):
         publication._run_studio(
-            operations, auth=auth, channel_id=channel_id, video_id=LIVE_ID,
-            ledger_operation="set_privacy", target=LIVE_ID,
+            operations,
+            auth=auth,
+            channel_id=channel_id,
+            video_id=LIVE_ID,
+            ledger_operation="set_privacy",
+            target=LIVE_ID,
         )
     assert touches == []
 
@@ -816,7 +833,12 @@ def test_manual_studio_belongs_to_the_result_and_never_to_the_package_hash(tmp_p
 def _gameplay_package(duration: float, **extra) -> dict:
     return {
         "kind": "gameplay",
-        "report": {"quality": {"passed": True, "ffprobe": {"duration_seconds": duration, "has_audio": True}}},
+        "report": {
+            "quality": {
+                "passed": True,
+                "ffprobe": {"duration_seconds": duration, "has_audio": True},
+            }
+        },
         **extra,
     }
 
@@ -836,12 +858,18 @@ def test_gigante_compilation_may_exceed_the_ordinary_gameplay_maximum() -> None:
         DailyPublication._validate_media({**gigante, "report": _gameplay_package(4501.0)["report"]})
     # a claimed gigante without a compilation session does not get the longer limit
     with pytest.raises(ValueError):
-        DailyPublication._validate_media(_gameplay_package(3600.0, session_id="2026-12-05-1", moment_source="gigante"))
+        DailyPublication._validate_media(
+            _gameplay_package(3600.0, session_id="2026-12-05-1", moment_source="gigante")
+        )
     with pytest.raises(ValueError):
-        DailyPublication._validate_media(_gameplay_package(3600.0, session_id="compilacao-2026-12-05-1"))
+        DailyPublication._validate_media(
+            _gameplay_package(3600.0, session_id="compilacao-2026-12-05-1")
+        )
 
 
-def _publish_candidate_started_at(tmp_path, monkeypatch, *, start_offset_days, start_clock, created_at=None):
+def _publish_candidate_started_at(
+    tmp_path, monkeypatch, *, start_offset_days, start_clock, created_at=None
+):
     """Publish a candidate whose source live starts on session date + offset at a local clock time."""
     store, state = _make_store(tmp_path, ended=True, live_id=LIVE_ID)
     if created_at is not None:
@@ -905,7 +933,12 @@ def test_legacy_short_rejected_at_registration_and_at_upload(tmp_path, monkeypat
     package["report"]["quality"]["ffprobe"].update(width=1080, height=1920)
     package["report"].pop("short_editorial_review")
     package_path.write_text(json.dumps(package))
-    register = {'channel_id': CHANNEL, 'session_id': SESSION, 'live_id': LIVE_ID, 'package_path': str(package_path)}
+    register = {
+        "channel_id": CHANNEL,
+        "session_id": SESSION,
+        "live_id": LIVE_ID,
+        "package_path": str(package_path),
+    }
 
     with pytest.raises(ValueError, match="REVIEW_REQUIRED"):
         service.register_candidate(**register)

@@ -86,12 +86,16 @@ def test_receipt_binds_exact_owner_live_and_digest(tmp_path):
     dl = FakeDownloader()
     first = _run(tmp_path, downloader=dl)
     assert first["verified_receipt"] == {
-        "schema": 1, "channel_id": "UCowner", "live_id": LIVE,
+        "schema": 1,
+        "channel_id": "UCowner",
+        "live_id": LIVE,
         "sha256": __import__("hashlib").sha256(b"video").hexdigest(),
     }
     assert _run(tmp_path, downloader=dl)["verified_receipt"] == first["verified_receipt"]
     assert len(dl.calls) == 1
-    assert _run(tmp_path, downloader=dl, verify_owner=lambda _: "UCother")["verified_receipt"] is None
+    assert (
+        _run(tmp_path, downloader=dl, verify_owner=lambda _: "UCother")["verified_receipt"] is None
+    )
 
 
 def test_same_name_unreceipted_and_replaced_file_never_proves_timeline(tmp_path):

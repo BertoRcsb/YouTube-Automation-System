@@ -8,6 +8,7 @@ from typing import Any
 
 import anthropic
 import structlog
+from anthropic.types import ContentBlockParam, UserMessageParam
 
 from src.application.ports.ai_provider import (
     KeyMoment,
@@ -141,9 +142,7 @@ class ClaudeVisionProvider:
 
             # Aggregate results
             avg_engagement = (
-                sum(engagement_scores) / len(engagement_scores)
-                if engagement_scores
-                else 0.5
+                sum(engagement_scores) / len(engagement_scores) if engagement_scores else 0.5
             )
 
             all_key_moments = [
@@ -200,7 +199,9 @@ class ClaudeVisionProvider:
             )
 
         except anthropic.RateLimitError as exc:
-            logger.warning("claude_rate_limit", retry_after_seconds=getattr(exc, "retry_after", None))
+            logger.warning(
+                "claude_rate_limit", retry_after_seconds=getattr(exc, "retry_after", None)
+            )
             raise TransientProviderError(f"Claude API rate limit: {exc}") from exc
         except anthropic.APIStatusError as exc:
             if exc.status_code >= 500:
@@ -290,7 +291,7 @@ class ClaudeVisionProvider:
     ) -> dict[str, Any] | None:
         """Analyze a single batch of frames using Claude Vision."""
         # Convert frames to base64 content
-        frame_contents = []
+        frame_contents: list[ContentBlockParam] = []
         for sample in frame_samples:
             try:
                 frame_path = Path(sample.path)
@@ -322,14 +323,16 @@ class ClaudeVisionProvider:
         game = metadata.get("game", "Unknown Game")
         frames_per_second = metadata.get("fps", 30)
         batch_start_seconds = frame_samples[0].timestamp_seconds if frame_samples else 0.0
-        batch_end_seconds = frame_samples[-1].timestamp_seconds if frame_samples else batch_start_seconds
+        batch_end_seconds = (
+            frame_samples[-1].timestamp_seconds if frame_samples else batch_start_seconds
+        )
 
         prompt = f"""Analyze this video game footage and provide a detailed breakdown.
 
 Video Information:
 - Title: {title}
 - Game: {game}
-- Duration: ~{video_duration:.0f} seconds ({video_duration/60:.1f} minutes)
+- Duration: ~{video_duration:.0f} seconds ({video_duration / 60:.1f} minutes)
 - FPS: {frames_per_second}
 - Frames shown: Real extracted timestamps from {batch_start_seconds:.2f}s to {batch_end_seconds:.2f}s
 
@@ -383,22 +386,13 @@ Format your response as a valid JSON object with this structure:
 }}"""
 
         # Call Claude with vision capability
+        frame_contents.append({"type": "text", "text": prompt})
+        user_message: UserMessageParam = {"role": "user", "content": frame_contents}
         try:
             message = client.messages.create(
                 model=self.model,
                 max_tokens=2000,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": frame_contents  # type: ignore[typeddict-item]
-                        + [
-                            {
-                                "type": "text",
-                                "text": prompt,
-                            }
-                        ],
-                    }
-                ],
+                messages=[user_message],
             )
 
             # Extract and parse JSON response
@@ -411,7 +405,9 @@ Format your response as a valid JSON object with this structure:
                 logger.warning("no_json_in_response", response=response_text[:200])
                 return None
 
-            result: dict[str, Any] = json.loads(response_text[json_start:json_end])
+            result = json.loads(response_text[json_start:json_end])
+            if not isinstance(result, dict):
+                return None
 
             # Adjust timestamps based on the real extraction timestamps.
             # The model returns offsets relative to the batch; we anchor them
@@ -421,7 +417,9 @@ Format your response as a valid JSON object with this structure:
                 scene["end_seconds"] = int(batch_start_seconds + scene.get("end_seconds", 5))
 
             for moment in result.get("key_moments", []):
-                moment["timestamp_seconds"] = int(batch_start_seconds + moment.get("timestamp_seconds", 0))
+                moment["timestamp_seconds"] = int(
+                    batch_start_seconds + moment.get("timestamp_seconds", 0)
+                )
 
             logger.info("frame_batch_analyzed", scenes=len(result.get("scenes", [])))
             return result
@@ -439,7 +437,11 @@ Format your response as a valid JSON object with this structure:
         if not isinstance(raw, dict):
             return None
         game = raw.get("game")
-        if not isinstance(game, str) or not game.strip() or game.strip().lower() in {"null", "none", "unknown", "unknown game"}:
+        if (
+            not isinstance(game, str)
+            or not game.strip()
+            or game.strip().lower() in {"null", "none", "unknown", "unknown game"}
+        ):
             return None
         evidence = raw.get("evidence")
         if not isinstance(evidence, (list, tuple)):

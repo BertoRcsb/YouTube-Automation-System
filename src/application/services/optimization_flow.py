@@ -95,16 +95,17 @@ def write_changeset(
     evidence: dict | None = None,
     privacy_status_after: str | None = None,
 ) -> dict:
-    changeset = {
+    after: dict[str, object] = {
+        "title": proposal["title_after"],
+        "description": proposal["description_after"],
+        "tags": proposal["tags_after"],
+    }
+    changeset: dict[str, object] = {
         "changeset_id": f"{video_id}-{snapshot['checksum_sha256'][:12]}",
         "video_id": video_id,
         "state": "READY_FOR_REVIEW",
         "before": snapshot,
-        "after": {
-            "title": proposal["title_after"],
-            "description": proposal["description_after"],
-            "tags": proposal["tags_after"],
-        },
+        "after": after,
         "preserved": {
             "categoryId": video.get("category_id"),
             "privacyStatus": video.get("privacy_status"),
@@ -115,12 +116,12 @@ def write_changeset(
         changeset["kind"] = kind
     if thumbnail_path:
         payload = Path(thumbnail_path).read_bytes()
-        changeset["after"]["thumbnail_path"] = thumbnail_path
-        changeset["after"]["thumbnail_sha256"] = hashlib.sha256(payload).hexdigest()
+        after["thumbnail_path"] = thumbnail_path
+        after["thumbnail_sha256"] = hashlib.sha256(payload).hexdigest()
     if privacy_status_after is not None:
         if privacy_status_after not in {"private", "unlisted", "public"}:
             raise ValueError(f"Invalid privacy status: {privacy_status_after}")
-        changeset["after"]["privacyStatus"] = privacy_status_after
+        after["privacyStatus"] = privacy_status_after
     if distribution:
         changeset["distribution"] = distribution
     if evidence:
@@ -191,13 +192,9 @@ def load_exact_changeset(
         if data.get("video_id") != video_id or data.get("changeset_id") != changeset_id:
             continue
         if state is not None and data.get("state") != state:
-            raise ValueError(
-                f"Changeset {changeset_id} is {data.get('state')}, expected {state}"
-            )
+            raise ValueError(f"Changeset {changeset_id} is {data.get('state')}, expected {state}")
         return path, data
-    raise FileNotFoundError(
-        f"Changeset {changeset_id} for video {video_id} was not found"
-    )
+    raise FileNotFoundError(f"Changeset {changeset_id} for video {video_id} was not found")
 
 
 def changeset_approval_manifest_sha256(changeset: dict) -> str:
@@ -259,9 +256,7 @@ def compare_before_to_remote(changeset: dict, remote: dict) -> list[str]:
         before_value = _normalize_for_comparison(_before_value(changeset, before_key), before_key)
         remote_value = _normalize_for_comparison(remote.get(remote_key), before_key)
         if before_value != remote_value:
-            errors.append(
-                f"{before_key}: before={before_value!r} remote={remote_value!r}"
-            )
+            errors.append(f"{before_key}: before={before_value!r} remote={remote_value!r}")
     return errors
 
 
@@ -299,6 +294,8 @@ def verify_after_publish(changeset: dict, before_remote: dict, after_remote: dic
     if approved_privacy is None:
         unchanged_fields.append("privacy_status")
     for key in unchanged_fields:
-        if _normalize_field(after_remote.get(key), key) != _normalize_field(before_remote.get(key), key):
+        if _normalize_field(after_remote.get(key), key) != _normalize_field(
+            before_remote.get(key), key
+        ):
             errors.append(f"{key} changed unexpectedly")
     return errors

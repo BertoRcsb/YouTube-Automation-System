@@ -34,7 +34,9 @@ class ArtifactGate:
         "QUALITY_AUDIT_PASSED": "QUALITY_AUDIT",
     }
 
-    def evaluate(self, artifact: WorkflowArtifact, result: AgentTaskResult, next_state: str) -> GateDecision:
+    def evaluate(
+        self, artifact: WorkflowArtifact, result: AgentTaskResult, next_state: str
+    ) -> GateDecision:
         reasons: list[str] = []
         expected = self.REQUIRED_TYPES.get(next_state)
         if result.status is not AgentTaskStatus.PASS:
@@ -48,7 +50,9 @@ class ArtifactGate:
         if not 0.0 <= result.confidence <= 1.0:
             reasons.append("confidence_out_of_range")
         if next_state == "SEO_READY":
-            self._require_keys(artifact.payload, ("title_candidates", "description", "tags"), reasons)
+            self._require_keys(
+                artifact.payload, ("title_candidates", "description", "tags"), reasons
+            )
             # IMPORTANT: Only accept scores with independent scorer provenance.
             # Scores must come from title_scoring list with an evaluator field,
             # and that evaluator must be different from the generating agent.

@@ -1,3 +1,5 @@
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from src.application.services.thumbnail_studio.provider_reference_capability import (
@@ -47,7 +49,7 @@ class TestProviderReferenceCapability:
             provider_name="test_provider",
             supports_image_reference_input=True,
         )
-        with pytest.raises(Exception):  # FrozenInstanceError from dataclass
+        with pytest.raises(FrozenInstanceError):  # FrozenInstanceError from dataclass
             cap.provider_name = "new_name"  # type: ignore
 
 
@@ -121,9 +123,7 @@ class TestDisableProviderForIgnoringReference:
             provider_name="test_provider",
             supports_image_reference_input=True,
         )
-        disabled = disable_provider_for_ignoring_reference(
-            original, evidence="Some evidence"
-        )
+        disabled = disable_provider_for_ignoring_reference(original, evidence="Some evidence")
         assert disabled.provider_name == "test_provider"
 
     def test_preserves_supports_flag(self) -> None:
@@ -132,9 +132,7 @@ class TestDisableProviderForIgnoringReference:
             provider_name="dalle3",
             supports_image_reference_input=True,
         )
-        disabled = disable_provider_for_ignoring_reference(
-            original, evidence="Some evidence"
-        )
+        disabled = disable_provider_for_ignoring_reference(original, evidence="Some evidence")
         assert disabled.supports_image_reference_input is True
 
     def test_empty_evidence_raises_value_error(self) -> None:
@@ -171,9 +169,7 @@ class TestDisableProviderForIgnoringReference:
             supports_image_reference_input=True,
             disabled_reason="Old reason",
         )
-        disabled = disable_provider_for_ignoring_reference(
-            cap, evidence="New reason"
-        )
+        disabled = disable_provider_for_ignoring_reference(cap, evidence="New reason")
         # Should update the reason
         assert disabled.disabled_reason == "New reason"
         assert disabled.provider_name == "dalle3"

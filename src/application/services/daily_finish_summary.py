@@ -94,8 +94,11 @@ def finish_summary(state: dict, *, reader_available: bool) -> dict:
             avisos.append("o leitor de cenas não está instalado")
         else:
             avisos.append("o leitor não achou combate; escolha trechos com --trecho")
-    if any(is_detector_text(str(item.get("description") or "")) for item in items
-           if item.get("kind") == "shorts"):
+    if any(
+        is_detector_text(str(item.get("description") or ""))
+        for item in items
+        if item.get("kind") == "shorts"
+    ):
         avisos.append("descrição com rótulo do detector; use `ajustar texto do short`")
     if labels and fala * 2 > len(labels):
         avisos.append("capítulos fracos (frases de fala); não aplique como estão")

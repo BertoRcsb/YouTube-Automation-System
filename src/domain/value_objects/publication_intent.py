@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Literal, Mapping
-
+from datetime import UTC, datetime
+from typing import Any, Literal
 
 # YouTube video ID format: 11 alphanumeric characters (uppercase, lowercase, underscore, hyphen)
 _YOUTUBE_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -24,11 +24,13 @@ _CHANNEL_BRANDING_FIELDS = frozenset({"keywords", "description", "default_langua
 
 class InvalidPublicationIntentError(ValueError):
     """Raised when a PublicationIntent validation fails."""
+
     pass
 
 
 class InvalidPublicationReceiptError(ValueError):
     """Raised when a PublicationReceipt validation fails."""
+
     pass
 
 
@@ -62,8 +64,13 @@ class PublicationIntent:
     source_id: str
     candidate_id: str
     operation: Literal[
-        "upload_private", "update_metadata", "set_thumbnail", "schedule_publish",
-        "set_privacy", "add_to_playlist", "update_channel_branding",
+        "upload_private",
+        "update_metadata",
+        "set_thumbnail",
+        "schedule_publish",
+        "set_privacy",
+        "add_to_playlist",
+        "update_channel_branding",
     ]
     source_hashes: tuple[str, ...]
     render_sha256: str | None = None
@@ -76,7 +83,7 @@ class PublicationIntent:
     thumbnail_path: str | None = None
     playlist_id: str | None = None
     order_id: str | None = None
-    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def __post_init__(self) -> None:
         """Validate all fields after initialization."""
@@ -87,7 +94,9 @@ class PublicationIntent:
         # Validate owner_order_hash
         if not self.owner_order_hash or not isinstance(self.owner_order_hash, str):
             raise InvalidPublicationIntentError("owner_order_hash must be a non-empty string")
-        if self.order_id is not None and (not isinstance(self.order_id, str) or not self.order_id.strip()):
+        if self.order_id is not None and (
+            not isinstance(self.order_id, str) or not self.order_id.strip()
+        ):
             raise InvalidPublicationIntentError("order_id must be a non-empty string or None")
 
         # Validate channel_id
@@ -104,8 +113,13 @@ class PublicationIntent:
 
         # Validate operation (type checking is handled by Literal, but we validate the value)
         valid_operations = {
-            "upload_private", "update_metadata", "set_thumbnail", "schedule_publish",
-            "set_privacy", "add_to_playlist", "update_channel_branding",
+            "upload_private",
+            "update_metadata",
+            "set_thumbnail",
+            "schedule_publish",
+            "set_privacy",
+            "add_to_playlist",
+            "update_channel_branding",
         }
         if self.operation not in valid_operations:
             raise InvalidPublicationIntentError(
@@ -121,14 +135,18 @@ class PublicationIntent:
                 raise InvalidPublicationIntentError("source_hashes must contain non-empty strings")
 
         # Validate render_sha256 if provided
-        if self.render_sha256 is not None:
-            if not isinstance(self.render_sha256, str) or not self.render_sha256:
-                raise InvalidPublicationIntentError("render_sha256 must be a non-empty string or None")
+        if (self.render_sha256 is not None) and (
+            not isinstance(self.render_sha256, str) or not self.render_sha256
+        ):
+            raise InvalidPublicationIntentError("render_sha256 must be a non-empty string or None")
 
         # Validate thumbnail_sha256 if provided
-        if self.thumbnail_sha256 is not None:
-            if not isinstance(self.thumbnail_sha256, str) or not self.thumbnail_sha256:
-                raise InvalidPublicationIntentError("thumbnail_sha256 must be a non-empty string or None")
+        if (self.thumbnail_sha256 is not None) and (
+            not isinstance(self.thumbnail_sha256, str) or not self.thumbnail_sha256
+        ):
+            raise InvalidPublicationIntentError(
+                "thumbnail_sha256 must be a non-empty string or None"
+            )
 
         # Validate metadata_payload
         if not isinstance(self.metadata_payload, Mapping):
@@ -137,7 +155,9 @@ class PublicationIntent:
         # Validate scheduled_publish_at_utc if provided
         if self.scheduled_publish_at_utc is not None:
             if not isinstance(self.scheduled_publish_at_utc, str):
-                raise InvalidPublicationIntentError("scheduled_publish_at_utc must be a string or None")
+                raise InvalidPublicationIntentError(
+                    "scheduled_publish_at_utc must be a string or None"
+                )
 
             # Validate ISO-8601 format and timezone presence
             try:
@@ -146,12 +166,12 @@ class PublicationIntent:
                 # Ensure it has timezone info
                 if parsed_dt.tzinfo is None:
                     raise InvalidPublicationIntentError(
-                        f"scheduled_publish_at_utc must include timezone info (ISO-8601 with Z or +00:00)"
+                        "scheduled_publish_at_utc must include timezone info (ISO-8601 with Z or +00:00)"
                     )
             except ValueError as e:
                 raise InvalidPublicationIntentError(
                     f"scheduled_publish_at_utc must be valid ISO-8601 UTC format: {e}"
-                )
+                ) from e
 
         # Validate privacy_status
         valid_privacy = {"private", "unlisted", "public"}
@@ -205,11 +225,15 @@ class PublicationIntent:
                     f"update_channel_branding payload must have exactly {sorted(_CHANNEL_BRANDING_FIELDS)}"
                 )
             keywords = payload["keywords"]
-            if not isinstance(keywords, (list, tuple)) or not all(isinstance(k, str) for k in keywords):
+            if not isinstance(keywords, (list, tuple)) or not all(
+                isinstance(k, str) for k in keywords
+            ):
                 raise InvalidPublicationIntentError("channel keywords must be a list of strings")
             for name in ("description", "default_language"):
                 if not isinstance(payload[name], str) or not payload[name].strip():
-                    raise InvalidPublicationIntentError(f"channel {name} must be a non-empty string")
+                    raise InvalidPublicationIntentError(
+                        f"channel {name} must be a non-empty string"
+                    )
 
         # Validate created_at
         if not isinstance(self.created_at, datetime):
@@ -294,6 +318,30 @@ class PublicationReceipt:
         # Validate readback_matches
         if not isinstance(self.readback_matches, bool):
             raise InvalidPublicationReceiptError("readback_matches must be a boolean")
+
+
+def require_verified_publication_result(
+    *, operation: str, processing_status: object, readback_matches: object
+) -> None:
+    """Reject incomplete publication stages before permitting the next intent.
+
+    This is a local policy decision on the status returned by the actual
+    gateway; it does not itself attest to remote processing or readback.
+    An upload is kept available for reconciliation, but only completed and
+    verified processing may progress to metadata, thumbnail or visibility.
+    """
+    if operation == "Upload" and processing_status != "succeeded":
+        if processing_status == "pending":
+            raise InvalidPublicationReceiptError(
+                "Upload processing pending or poll timed out; no further publication intents allowed"
+            )
+        raise InvalidPublicationReceiptError(
+            "Upload processing failed or unconfirmed; no further publication intents allowed"
+        )
+    if readback_matches is not True:
+        raise InvalidPublicationReceiptError(f"{operation} readback failed")
+    if processing_status != "succeeded":
+        raise InvalidPublicationReceiptError(f"{operation} processing not confirmed")
 
 
 def idempotency_key(intent: PublicationIntent) -> str:

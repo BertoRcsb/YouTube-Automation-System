@@ -31,8 +31,18 @@ def secrets_group() -> None:
 
 @secrets_group.command(name="set")
 @click.argument("name")
-@click.option("--from-stdin", is_flag=True, default=False, help="Read the secret value from stdin instead of a hidden prompt.")
-@click.option("--force", is_flag=True, default=False, help="Save even if the value looks cut short (no prompt).")
+@click.option(
+    "--from-stdin",
+    is_flag=True,
+    default=False,
+    help="Read the secret value from stdin instead of a hidden prompt.",
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    default=False,
+    help="Save even if the value looks cut short (no prompt).",
+)
 def secrets_set(name: str, from_stdin: bool, force: bool) -> None:
     """Store a secret value under NAME (hidden prompt unless --from-stdin)."""
     from src.infrastructure.ai.registry import SECRET_KEY_FORMAT, key_looks_complete
@@ -49,8 +59,7 @@ def secrets_set(name: str, from_stdin: bool, force: bool) -> None:
     if name in SECRET_KEY_FORMAT and not key_looks_complete(name, value) and not force:
         _, minimum = SECRET_KEY_FORMAT[name]
         click.echo(
-            f"⚠ parece cortado: {len(value)} caracteres "
-            f"({name} costuma ter {minimum} ou mais).",
+            f"⚠ parece cortado: {len(value)} caracteres ({name} costuma ter {minimum} ou mais).",
             err=True,
         )
         if from_stdin:

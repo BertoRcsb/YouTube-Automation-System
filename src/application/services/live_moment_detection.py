@@ -33,12 +33,13 @@ from __future__ import annotations
 
 import hashlib
 import math
+import subprocess
 import wave
 from array import array
-import subprocess
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any
 
 from src.application.ports.ai_provider import AiProvider, KeyMoment, ValueSignal
 
@@ -121,8 +122,17 @@ def extract_frame_at(
     """
     output_path.parent.mkdir(parents=True, exist_ok=True)
     command = [
-        "ffmpeg", "-y", "-ss", f"{timestamp_seconds:.3f}", "-i", str(source_path),
-        "-frames:v", "1", "-q:v", "2", str(output_path),
+        "ffmpeg",
+        "-y",
+        "-ss",
+        f"{timestamp_seconds:.3f}",
+        "-i",
+        str(source_path),
+        "-frames:v",
+        "1",
+        "-q:v",
+        "2",
+        str(output_path),
     ]
     result = runner(command, capture_output=True, text=True, timeout=120)
     if result.returncode != 0 or not output_path.is_file():
@@ -175,7 +185,7 @@ def _heuristic_rubric_scores(
     base = round(max(0.0, min(1.0, confidence)) * 5)
     if not all(hard_gates.values()):
         base = 0
-    scores = {field: base for field in _RUBRIC_FIELDS}
+    scores = dict.fromkeys(_RUBRIC_FIELDS, base)
     return {
         "category": category,
         "scores": scores,
@@ -186,7 +196,10 @@ def _heuristic_rubric_scores(
 
 
 def _hard_gates_for_window(
-    *, hook_delay_seconds: float, window_start: float, window_end: float,
+    *,
+    hook_delay_seconds: float,
+    window_start: float,
+    window_end: float,
     value_signals: Sequence[ValueSignal],
 ) -> dict[str, bool]:
     """Keys must exactly match LiveShortsPipeline's required hard gates."""
@@ -258,9 +271,7 @@ def build_candidate_marker(
         category=category, confidence=moment.confidence, hard_gates=hard_gates
     )
     signal_types = {
-        signal.signal_type
-        for signal in value_signals
-        if start <= signal.timestamp.seconds <= end
+        signal.signal_type for signal in value_signals if start <= signal.timestamp.seconds <= end
     } | {moment.moment_type}
 
     return {
@@ -375,37 +386,46 @@ async def refine_action_markers(
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> list[dict[str, Any]]:
     """Review dense frame sequences for an observed opening and a resolved event."""
-    markers = []
+    markers: list[dict[str, Any]] = []
     for triage in triage_markers[:12]:
         window = (float(triage["start"]), float(triage["end"]))
         frames = {}
         for index in range(int((window[1] - window[0]) * 2)):
             timestamp = round(window[0] + index * 0.5, 3)
             frame = extract_frame_at(
-                source_path, timestamp,
-                frame_output_dir / f"review-{timestamp:.3f}.jpg", runner=runner,
+                source_path,
+                timestamp,
+                frame_output_dir / f"review-{timestamp:.3f}.jpg",
+                runner=runner,
             )
             frames[timestamp] = frame
 
         analysis = await ai_provider.analyze_video(
-            transcript, {"shorts_clip_review": True},
-            {"frame_samples": [
-                {"path": str(frame.path), "timestamp_seconds": ts}
-                for ts, frame in frames.items()
-            ]},
+            transcript,
+            {"shorts_clip_review": True},
+            {
+                "frame_samples": [
+                    {"path": str(frame.path), "timestamp_seconds": ts}
+                    for ts, frame in frames.items()
+                ]
+            },
         )
         for scene in analysis.scenes:
             marker = _verified_action_marker(scene, frames, source_duration_seconds)
             if marker is None:
                 continue
-            if any(marker["start"] < item["end"] and item["start"] < marker["end"] for item in markers):
+            if any(
+                marker["start"] < item["end"] and item["start"] < marker["end"] for item in markers
+            ):
                 continue
             markers.append(marker)
     return markers
 
 
 def _verified_action_marker(
-    scene: dict[str, Any], frames: dict[float, GroundedFrame], duration: float,
+    scene: dict[str, Any],
+    frames: dict[float, GroundedFrame],
+    duration: float,
 ) -> dict[str, Any] | None:
     category_by_event = {
         "combat": "tactical_coordination_with_immediate_consequence",
@@ -421,7 +441,9 @@ def _verified_action_marker(
         category = category_by_event[event]
         summary = scene["factual_summary"].strip()
         scores = {key: scene["scores"][key] for key in _RUBRIC_FIELDS}
-        if not summary or any(type(value) is not int or not 0 <= value <= 5 for value in scores.values()):
+        if not summary or any(
+            type(value) is not int or not 0 <= value <= 5 for value in scores.values()
+        ):
             return None
         beats = []
         for role in ("hook", "escalation", "climax", "payoff"):
@@ -430,27 +452,41 @@ def _verified_action_marker(
             description = observation["description"].strip()
             if not description:
                 return None
-            beats.append({
-                "type": role, "timestamp": frame.timestamp_seconds,
-                "observed_description": description,
-                "frame_path": str(frame.path), "frame_sha256": frame.sha256,
-            })
+            beats.append(
+                {
+                    "type": role,
+                    "timestamp": frame.timestamp_seconds,
+                    "observed_description": description,
+                    "frame_path": str(frame.path),
+                    "frame_sha256": frame.sha256,
+                }
+            )
         start, escalation, climax, payoff = [beat["timestamp"] for beat in beats]
-        if not start < escalation < climax < payoff or len({beat["observed_description"] for beat in beats}) != 4:
+        if (
+            not start < escalation < climax < payoff
+            or len({beat["observed_description"] for beat in beats}) != 4
+        ):
             return None
     except (AttributeError, KeyError, TypeError, ValueError):
         return None
 
     return {
-        "start": start, "end": min(duration, payoff + 0.5),
-        "event_type": event, "factual_summary": summary,
+        "start": start,
+        "end": min(duration, payoff + 0.5),
+        "event_type": event,
+        "factual_summary": summary,
         "enemy_visible": scene.get("enemy_visible") is True,
         "threat": event in {"combat", "explosion", "elimination"},
-        "payoff": True, "humor": False, "visual_beats": beats,
+        "payoff": True,
+        "humor": False,
+        "visual_beats": beats,
         "event_rubric": {
-            "category": category, "scores": scores, "total": sum(scores.values()),
+            "category": category,
+            "scores": scores,
+            "total": sum(scores.values()),
             "hard_gates": {
-                "event_by_1_5_seconds": True, "no_idle_over_2_seconds": True,
+                "event_by_1_5_seconds": True,
+                "no_idle_over_2_seconds": True,
                 "visual_evidence_complete": True,
             },
             "rejection_reasons": [],

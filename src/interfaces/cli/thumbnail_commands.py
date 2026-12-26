@@ -11,7 +11,6 @@ import asyncio
 import io
 import json
 import os
-import sys
 import tempfile
 import urllib.request
 from dataclasses import asdict
@@ -59,16 +58,22 @@ def _print_candidates_table(candidates: list) -> None:
     rows = [("concept", "path", "studio_score")]
     for c in candidates:
         d = c.to_state_dict() if hasattr(c, "to_state_dict") else c
-        rows.append((str(d.get("concept") or d.get("concept_id")), str(d.get("path") or d.get("image_path")), str(d.get("studio_score"))))
+        rows.append(
+            (
+                str(d.get("concept") or d.get("concept_id")),
+                str(d.get("path") or d.get("image_path")),
+                str(d.get("studio_score")),
+            )
+        )
     widths = [max(len(r[i]) for r in rows) for i in range(3)]
     for r in rows:
         click.echo("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(r)))
 
 
 async def _build_youtube_client_async():
+    from src.infrastructure.secrets import get_secret_provider
     from src.infrastructure.youtube.youtube_client import YouTubeClient
     from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
-    from src.infrastructure.secrets import get_secret_provider
 
     credentials = await YouTubeOAuthClient(get_secret_provider()).get_authenticated_service()
     return YouTubeClient(credentials)
@@ -80,16 +85,23 @@ def _build_youtube_client():
 
 
 def _download_bytes(url: str) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": "youtube-automation-thumbnail-cli/1"})
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "youtube-automation-thumbnail-cli/1"}
+    )
     with urllib.request.urlopen(request, timeout=20) as response:
-        return response.read(10 * 1024 * 1024)
+        payload = response.read(10 * 1024 * 1024)
+        if not isinstance(payload, bytes):
+            raise ValueError("Thumbnail download returned invalid bytes")
+        return payload
 
 
 def _best_thumbnail_url(thumbnails: dict) -> str | None:
     for key in ("maxres", "standard", "high", "medium", "default"):
         entry = thumbnails.get(key)
-        if entry and entry.get("url"):
-            return entry["url"]
+        if isinstance(entry, dict):
+            url = entry.get("url")
+            if isinstance(url, str) and url:
+                return url
     return None
 
 
@@ -106,7 +118,10 @@ async def _maybe_build_vidiq_tools(options: StudioOptions, secret_provider) -> A
         client = VidIQMcpClient(settings, secret_provider)
         await client.connect()
         guard = CreditBudgetGuard(
-            CreditPolicy(allow_credit_usage=settings.allow_credit_usage, max_credits_per_video=options.vidiq_max_credits)
+            CreditPolicy(
+                allow_credit_usage=settings.allow_credit_usage,
+                max_credits_per_video=options.vidiq_max_credits,
+            )
         )
         return VidIQThumbnailTools(client, guard, known_costs=settings.known_costs)
     except Exception as exc:
@@ -114,7 +129,9 @@ async def _maybe_build_vidiq_tools(options: StudioOptions, secret_provider) -> A
         return None
 
 
-def _apply_cli_overrides(options: StudioOptions, *, providers, max_images, max_cost_usd, no_vidiq, vidiq_credits, judge) -> StudioOptions:
+def _apply_cli_overrides(
+    options: StudioOptions, *, providers, max_images, max_cost_usd, no_vidiq, vidiq_credits, judge
+) -> StudioOptions:
     if providers is not None:
         parsed = tuple(p.strip() for p in providers.split(",") if p.strip())
         options.image_providers = parsed
@@ -139,7 +156,9 @@ async def _run_id_mode(run_id: str, options: StudioOptions, adopt: bool) -> None
 
     video_path = outputs.get("rendered_file") or outputs.get("input")
     if not video_path or not Path(video_path).exists():
-        raise click.ClickException(f"No usable local video found for run {run_id} (rendered_file/input missing on disk)")
+        raise click.ClickException(
+            f"No usable local video found for run {run_id} (rendered_file/input missing on disk)"
+        )
 
     output_dir = str(_storage_root() / "thumbnails_generated" / run_id)
     request = StudioRequest(
@@ -162,7 +181,9 @@ async def _run_id_mode(run_id: str, options: StudioOptions, adopt: bool) -> None
     studio = ThumbnailStudio.from_env(get_secret_provider())
     result = await studio.run(request)
     _print_candidates_table(result.candidates)
-    click.echo(f"\nSelected: {result.selected_concept} -> {result.selected_path} ({result.generation_mode})")
+    click.echo(
+        f"\nSelected: {result.selected_concept} -> {result.selected_path} ({result.generation_mode})"
+    )
 
     if adopt:
         _assert_not_published(outputs)
@@ -233,10 +254,15 @@ async def _video_id_mode(
             if extract_frame(str(section_path), 1.0, str(frame_path)):
                 frame_paths.append(frame_path)
         if not frame_paths:
-            raise click.ClickException("could not extract any still frame from the downloaded sections")
+            raise click.ClickException(
+                "could not extract any still frame from the downloaded sections"
+            )
         reference_frames = tuple(str(p) for p in frame_paths)
 
-    from src.application.services.thumbnail_pipeline import ThumbnailConceptService, ThumbnailResearchService
+    from src.application.services.thumbnail_pipeline import (
+        ThumbnailConceptService,
+        ThumbnailResearchService,
+    )
     from src.infrastructure.secrets import get_secret_provider
 
     secret_provider = get_secret_provider()
@@ -280,7 +306,9 @@ async def _video_id_mode(
     studio = ThumbnailStudio.from_env(secret_provider, youtube_client=yt)
     result = await studio.run(request)
     _print_candidates_table(result.candidates)
-    click.echo(f"\nSelected: {result.selected_concept} -> {result.selected_path} ({result.generation_mode})")
+    click.echo(
+        f"\nSelected: {result.selected_concept} -> {result.selected_path} ({result.generation_mode})"
+    )
 
     if not do_apply:
         return
@@ -319,8 +347,14 @@ async def _video_id_mode(
         vidiq_tools = await _maybe_build_vidiq_tools(options, secret_provider)
         if vidiq_tools is not None and old_bytes is not None:
             try:
-                old_score = await vidiq_tools.score(image=old_bytes, title=details.get("title"), video_id=video_id)
-                new_score = await vidiq_tools.score(image=Path(result.selected_path).read_bytes(), title=details.get("title"), video_id=video_id)
+                old_score = await vidiq_tools.score(
+                    image=old_bytes, title=details.get("title"), video_id=video_id
+                )
+                new_score = await vidiq_tools.score(
+                    image=Path(result.selected_path).read_bytes(),
+                    title=details.get("title"),
+                    video_id=video_id,
+                )
                 click.echo(f"vidIQ score old={old_score.score} new={new_score.score}")
                 if new_score.score < old_score.score:
                     with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
@@ -341,25 +375,61 @@ def thumbnail_group() -> None:
 
 @thumbnail_group.command(name="studio")
 @click.option("--run-id", default=None, help="Use an existing local pipeline run's state as input.")
-@click.option("--video-id", default=None, help="A published YouTube video ID (downloads reference frames via yt-dlp).")
+@click.option(
+    "--video-id",
+    default=None,
+    help="A published YouTube video ID (downloads reference frames via yt-dlp).",
+)
 @click.option("--game", default=None)
-@click.option("--providers", default=None, help="Comma-separated image providers, overrides THUMBNAIL_IMAGE_PROVIDERS.")
+@click.option(
+    "--providers",
+    default=None,
+    help="Comma-separated image providers, overrides THUMBNAIL_IMAGE_PROVIDERS.",
+)
 @click.option("--max-images", type=int, default=None)
 @click.option("--max-cost-usd", type=float, default=None)
 @click.option("--no-vidiq", is_flag=True, default=False)
 @click.option("--vidiq-credits", type=float, default=None)
 @click.option("--judge", default=None, type=click.Choice(["first", "all"]))
-@click.option("--reference-frames", default=None, help="Directory of pre-extracted frame images (video-id mode).")
-@click.option("--adopt", is_flag=True, default=False, help="--run-id mode: adopt the winner as the run's thumbnail_winner.")
-@click.option("--apply", "do_apply", is_flag=True, default=False, help="--video-id mode: apply the winner to the live video.")
+@click.option(
+    "--reference-frames",
+    default=None,
+    help="Directory of pre-extracted frame images (video-id mode).",
+)
+@click.option(
+    "--adopt",
+    is_flag=True,
+    default=False,
+    help="--run-id mode: adopt the winner as the run's thumbnail_winner.",
+)
+@click.option(
+    "--apply",
+    "do_apply",
+    is_flag=True,
+    default=False,
+    help="--video-id mode: apply the winner to the live video.",
+)
 @click.option("--keep-best", is_flag=True, default=False)
 def thumbnail_studio_cmd(
-    run_id, video_id, game, providers, max_images, max_cost_usd, no_vidiq, vidiq_credits, judge,
-    reference_frames, adopt, do_apply, keep_best,
+    run_id,
+    video_id,
+    game,
+    providers,
+    max_images,
+    max_cost_usd,
+    no_vidiq,
+    vidiq_credits,
+    judge,
+    reference_frames,
+    adopt,
+    do_apply,
+    keep_best,
 ) -> None:
     """Run the Thumbnail Studio for either a local pipeline run or a published video."""
     if bool(run_id) == bool(video_id):
-        raise click.ClickException("Exactly one of --run-id or --video-id must be given. Usage: thumbnail studio --run-id RUN | --video-id VIDEO_ID")
+        raise click.ClickException(
+            "Exactly one of --run-id or --video-id must be given. Usage: thumbnail studio --run-id RUN | --video-id VIDEO_ID"
+        )
 
     options = _apply_cli_overrides(
         StudioOptions.from_env(),
@@ -379,7 +449,9 @@ def thumbnail_studio_cmd(
         else:
             if adopt:
                 raise click.ClickException("--adopt is only valid with --run-id")
-            asyncio.run(_video_id_mode(video_id, game, options, reference_frames, do_apply, keep_best))
+            asyncio.run(
+                _video_id_mode(video_id, game, options, reference_frames, do_apply, keep_best)
+            )
     except click.ClickException:
         raise
     except Exception as exc:
@@ -404,12 +476,16 @@ def thumbnail_adopt_cmd(run_id, candidate) -> None:
                 chosen_concept = candidate
                 break
         if not chosen_path:
-            raise click.ClickException(f"No thumbnail candidate {candidate!r} found in run {run_id}")
+            raise click.ClickException(
+                f"No thumbnail candidate {candidate!r} found in run {run_id}"
+            )
     elif Path(candidate).exists():
         chosen_path = candidate
         chosen_concept = "CUSTOM"
     else:
-        raise click.ClickException(f"Candidate {candidate!r} is not A/B/C and not an existing file path")
+        raise click.ClickException(
+            f"Candidate {candidate!r} is not A/B/C and not an existing file path"
+        )
 
     outputs["thumbnail_winner"] = chosen_path
     outputs["thumbnail_winner_concept"] = chosen_concept
@@ -464,8 +540,14 @@ def thumbnail_apply_cmd(video_id, image_path, keep_best, yes) -> None:
             options = StudioOptions.from_env()
             vidiq_tools = await _maybe_build_vidiq_tools(options, get_secret_provider())
             if vidiq_tools is not None:
-                old_score = await vidiq_tools.score(image=old_bytes, title=details.get("title"), video_id=video_id)
-                new_score = await vidiq_tools.score(image=Path(image_path).read_bytes(), title=details.get("title"), video_id=video_id)
+                old_score = await vidiq_tools.score(
+                    image=old_bytes, title=details.get("title"), video_id=video_id
+                )
+                new_score = await vidiq_tools.score(
+                    image=Path(image_path).read_bytes(),
+                    title=details.get("title"),
+                    video_id=video_id,
+                )
                 click.echo(f"vidIQ score old={old_score.score} new={new_score.score}")
                 if new_score.score < old_score.score:
                     with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
@@ -508,6 +590,7 @@ def thumbnail_score_cmd(image_path, video_id, no_vidiq) -> None:
     if not no_vidiq:
         options = StudioOptions.from_env()
         if "vidiq" in options.image_providers:
+
             async def _score_vidiq():
                 from src.infrastructure.secrets import get_secret_provider
 
@@ -515,8 +598,16 @@ def thumbnail_score_cmd(image_path, video_id, no_vidiq) -> None:
                 if vidiq_tools is None:
                     click.echo("vidIQ not available/configured; skipping.")
                     return
-                score = await vidiq_tools.score(image=Path(image_path).read_bytes(), title=title, video_id=video_id)
-                click.echo(json.dumps(asdict(score) if hasattr(score, "__dataclass_fields__") else vars(score), indent=2, default=str))
+                score = await vidiq_tools.score(
+                    image=Path(image_path).read_bytes(), title=title, video_id=video_id
+                )
+                click.echo(
+                    json.dumps(
+                        asdict(score) if hasattr(score, "__dataclass_fields__") else vars(score),
+                        indent=2,
+                        default=str,
+                    )
+                )
 
             try:
                 asyncio.run(_score_vidiq())

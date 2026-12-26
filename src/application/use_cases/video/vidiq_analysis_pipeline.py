@@ -33,8 +33,21 @@ from src.infrastructure.vidiq.vidiq_video_understanding_provider import (
 logger = structlog.get_logger(__name__)
 
 _STOPWORDS = {
-    "the", "and", "for", "with", "this", "that", "from", "your", "video", "youtube",
-    "https", "http", "www", "com", "watch",
+    "the",
+    "and",
+    "for",
+    "with",
+    "this",
+    "that",
+    "from",
+    "your",
+    "video",
+    "youtube",
+    "https",
+    "http",
+    "www",
+    "com",
+    "watch",
 }
 
 _VIDIQ_CAPABILITY_BLOCKERS: dict[type[Exception], str] = {
@@ -110,8 +123,8 @@ class VidIQAnalysisPipeline:
             if self.local_content_analyzer:
                 try:
                     logger.info("phase_a_local_analysis_start", run_id=run.run_id)
-                    local_analysis_result: LocalContentAnalysisResult = await self.local_content_analyzer(
-                        run.youtube_video_id
+                    local_analysis_result: LocalContentAnalysisResult = (
+                        await self.local_content_analyzer(run.youtube_video_id)
                     )
                     if local_analysis_result:
                         local_evidence = {
@@ -120,7 +133,11 @@ class VidIQAnalysisPipeline:
                             else ["Video analyzed with local AI provider"],
                             "scenes": local_analysis_result.ai_analysis.scenes or [],
                             "key_moments": [
-                                {"timestamp": km.timestamp, "description": km.description, "type": km.moment_type}
+                                {
+                                    "timestamp": km.timestamp,
+                                    "description": km.description,
+                                    "type": km.moment_type,
+                                }
                                 for km in (local_analysis_result.ai_analysis.key_moments or [])
                             ],
                             "transcript": local_analysis_result.transcript,
@@ -134,13 +151,17 @@ class VidIQAnalysisPipeline:
                             scene_count=len(local_analysis_result.ai_analysis.scenes or []),
                         )
                 except Exception as exc:
-                    logger.warning("phase_a_local_analysis_failed", run_id=run.run_id, error=str(exc))
+                    logger.warning(
+                        "phase_a_local_analysis_failed", run_id=run.run_id, error=str(exc)
+                    )
                     run.sections["LOCAL_ANALYSIS"] = "FAILED"
 
             # === PHASE B: Best-effort vidIQ video_watch (non-fatal) ===
             try:
                 logger.info("phase_b_vidiq_analysis_start", run_id=run.run_id)
-                video_watch_evidence = await self.provider.analyze_video(run.youtube_video_id, private=private)
+                video_watch_evidence = await self.provider.analyze_video(
+                    run.youtube_video_id, private=private
+                )
                 run.sections["VIDEO_WATCH"] = "AVAILABLE"
                 run.sections["TRANSCRIPT"] = (
                     "AVAILABLE" if video_watch_evidence.get("transcript") else "UNAVAILABLE"
@@ -155,7 +176,11 @@ class VidIQAnalysisPipeline:
                 PaidJobRetryRequiredError,
             ) as exc:
                 video_watch_blocker = _VIDIQ_CAPABILITY_BLOCKERS[type(exc)]
-                logger.warning("phase_b_vidiq_capability_error", run_id=run.run_id, error=exc.__class__.__name__)
+                logger.warning(
+                    "phase_b_vidiq_capability_error",
+                    run_id=run.run_id,
+                    error=exc.__class__.__name__,
+                )
                 run.sections["VIDEO_WATCH"] = "UNAVAILABLE"
             except TransientProviderError as exc:
                 # vidIQ job failed/expired server-side. Non-fatal: fall through with
@@ -167,11 +192,19 @@ class VidIQAnalysisPipeline:
             # === FINAL GATE: Check if we have ANY usable evidence ===
             if not local_evidence and not video_watch_evidence:
                 if video_watch_blocker is not None:
-                    logger.error("vidiq_capability_blocked", run_id=run.run_id, blocker=video_watch_blocker)
-                    self.run_store.mark_blocked(run, video_watch_blocker, "vidIQ video_watch unavailable")
+                    logger.error(
+                        "vidiq_capability_blocked", run_id=run.run_id, blocker=video_watch_blocker
+                    )
+                    self.run_store.mark_blocked(
+                        run, video_watch_blocker, "vidIQ video_watch unavailable"
+                    )
                 else:
                     logger.error("no_content_analysis_available", run_id=run.run_id)
-                    self.run_store.mark_blocked(run, "NO_CONTENT_ANALYSIS_AVAILABLE", "Neither local nor vidIQ analysis produced usable evidence")
+                    self.run_store.mark_blocked(
+                        run,
+                        "NO_CONTENT_ANALYSIS_AVAILABLE",
+                        "Neither local nor vidIQ analysis produced usable evidence",
+                    )
                 return run
 
             # === Use whichever evidence source is available (prefer local if both exist) ===
@@ -268,7 +301,10 @@ class VidIQAnalysisPipeline:
         }
         artifacts = {
             "video-analysis.json": analysis_doc,
-            "cuts.json": {**ids, "cuts": _extract_list(watch, ("moments", "chapters", "highlights", "cuts"))},
+            "cuts.json": {
+                **ids,
+                "cuts": _extract_list(watch, ("moments", "chapters", "highlights", "cuts")),
+            },
             "seo.json": {
                 **ids,
                 "keywords": _extract_list(research.get("keyword_research", {}), ("result",)),
@@ -276,9 +312,14 @@ class VidIQAnalysisPipeline:
             },
             "thumbnail.json": {
                 **ids,
-                "similar_thumbnails": _extract_list(research.get("similar_thumbnails", {}), ("result",)),
+                "similar_thumbnails": _extract_list(
+                    research.get("similar_thumbnails", {}), ("result",)
+                ),
             },
-            "shorts-plan.json": {**ids, "candidates": _extract_list(watch, ("moments", "highlights"))},
+            "shorts-plan.json": {
+                **ids,
+                "candidates": _extract_list(watch, ("moments", "highlights")),
+            },
         }
         for name, payload in artifacts.items():
             (run_dir / name).write_text(json.dumps(payload, indent=2, default=str))
@@ -324,7 +365,17 @@ def derive_content_seeds(evidence: dict[str, Any]) -> list[str]:
         if depth > 4 or not isinstance(node, dict):
             return
         for key, value in node.items():
-            if key.lower() in {"game", "topic", "topics", "keywords", "tags", "subject", "category", "intent", "narrative"}:
+            if key.lower() in {
+                "game",
+                "topic",
+                "topics",
+                "keywords",
+                "tags",
+                "subject",
+                "category",
+                "intent",
+                "narrative",
+            }:
                 collect(value)
             elif isinstance(value, dict):
                 walk(value, depth + 1)

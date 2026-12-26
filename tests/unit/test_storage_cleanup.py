@@ -40,7 +40,10 @@ class FakeStore:
         self.save()
 
     def done(self, step: str) -> bool:
-        return str(self.state.get("steps", {}).get(step, {}).get("status", "PENDING")) in {"DONE", "SKIPPED"}
+        return str(self.state.get("steps", {}).get(step, {}).get("status", "PENDING")) in {
+            "DONE",
+            "SKIPPED",
+        }
 
     def save(self) -> None:
         if self.path is not None:
@@ -62,8 +65,7 @@ def _eligible_store(**overrides) -> FakeStore:
         "approval": {"approved": True},
     }
     state.update(overrides)
-    store = FakeStore(state=state)
-    return store
+    return FakeStore(state=state)
 
 
 def _eligible_details_status():
@@ -87,7 +89,10 @@ def test_policy_from_env_defaults():
     assert policy.source_roots == ()
 
 
-@pytest.mark.parametrize("raw,expected", [("1", True), ("true", True), ("YES", True), ("on", True), ("0", False), ("no", False)])
+@pytest.mark.parametrize(
+    "raw,expected",
+    [("1", True), ("true", True), ("YES", True), ("on", True), ("0", False), ("no", False)],
+)
 def test_policy_from_env_bool_parsing(raw, expected):
     policy = CleanupPolicy.from_env({"STORAGE_CLEANUP_AFTER_PUBLISH": raw})
     assert policy.after_publish is expected
@@ -342,7 +347,9 @@ def test_execute_delete_real(tmp_path: Path):
     run_dir.mkdir(parents=True)
     f = root / "f.mp4"
     f.write_bytes(b"data1234")
-    store = FakeStore(run_id="run-1", dir=run_dir, path=run_dir / "state.json", state={"outputs": {}})
+    store = FakeStore(
+        run_id="run-1", dir=run_dir, path=run_dir / "state.json", state={"outputs": {}}
+    )
     cleanup = StorageCleanup(root, CleanupPolicy())
     items = [cleanup._plain_item(f, "rendered_final", "delete")]
     report = cleanup.execute(items, dry_run=False, store=store)
@@ -509,7 +516,14 @@ def test_maybe_cleanup_after_publish_exception_is_swallowed(tmp_path: Path, monk
 
 def test_source_has_no_youtube_mutation_patterns():
     source = Path("src/application/services/storage_cleanup.py").read_text()
-    forbidden = ["videos().delete", ".delete_video", "yt.delete", "yt.update_video", "yt.upload_video", "yt.set_thumbnail"]
+    forbidden = [
+        "videos().delete",
+        ".delete_video",
+        "yt.delete",
+        "yt.update_video",
+        "yt.upload_video",
+        "yt.set_thumbnail",
+    ]
     for pattern in forbidden:
         assert pattern not in source, f"forbidden pattern found: {pattern}"
     # The only methods ever invoked on the `yt` parameter are the two
@@ -578,7 +592,9 @@ def test_cleanup_after_analyze_disabled(tmp_path: Path, monkeypatch):
     audio.write_bytes(b"audio")
 
     store = FakeStore(run_id=run_id, state={})
-    report = cleanup_after_analyze(store, working_dir, policy=CleanupPolicy(eager_intermediates=False))
+    report = cleanup_after_analyze(
+        store, working_dir, policy=CleanupPolicy(eager_intermediates=False)
+    )
     assert report is None
     assert audio.exists()
 

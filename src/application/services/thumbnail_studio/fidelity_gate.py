@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-
 MIN_REFERENCE_SIMILARITY: float = 0.6
 
 GENERIC_THEMES = {

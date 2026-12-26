@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 from src.application.services.knowledge_base import KnowledgeBase
 
@@ -28,7 +27,7 @@ def build_caption(
         Line 3+: Hashtags (respecting min/max from platform_spec)
     """
     caption_visible_chars = platform_spec.get("caption_visible_chars", 100)
-    hashtags_min = platform_spec.get("hashtags_min", 3)
+    platform_spec.get("hashtags_min", 3)
     hashtags_max = platform_spec.get("hashtags_max", 5)
 
     # Line 1: Hook
@@ -45,7 +44,9 @@ def build_caption(
     all_hashtags = list(dict.fromkeys(hashtag_seeds + ([game_hashtag] if game_hashtag else [])))
 
     # Filter to within min/max range (cut if exceeding max, no padding if below min)
-    hashtags_to_use = all_hashtags[: hashtags_max] if len(all_hashtags) > hashtags_max else all_hashtags
+    hashtags_to_use = (
+        all_hashtags[:hashtags_max] if len(all_hashtags) > hashtags_max else all_hashtags
+    )
     hashtags_str = " ".join(f"#{tag}" for tag in hashtags_to_use)
 
     # Line 2 blank, Line 3+: hashtags
@@ -160,6 +161,8 @@ class ShortsPackager:
         }
 
         manifest_path = storage_dir / "manifest.json"
-        manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+        manifest_path.write_text(
+            json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
 
         return manifest

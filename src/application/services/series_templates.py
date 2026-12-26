@@ -38,7 +38,9 @@ class SeriesTemplates:
         games = data.get("games") or {}
         defaults = data.get("defaults") or {}
         if file_path == DEFAULT_PATH and isinstance(games, dict):
-            games, defaults = _apply_channel_profile(games, defaults if isinstance(defaults, dict) else {})
+            games, defaults = _apply_channel_profile(
+                games, defaults if isinstance(defaults, dict) else {}
+            )
         return cls(
             games=games if isinstance(games, dict) else {},
             defaults=defaults if isinstance(defaults, dict) else {},
@@ -66,9 +68,17 @@ class SeriesTemplates:
 
     def render_title(self, entry: dict, *, hook: str, context: str = "", server: str = "") -> str:
         """Render the first title pattern, safely ignoring missing slots."""
-        patterns = entry.get("title_patterns") or self.defaults.get("title_patterns") or ["{game}: {hook}"]
+        patterns = (
+            entry.get("title_patterns") or self.defaults.get("title_patterns") or ["{game}: {hook}"]
+        )
+        if not isinstance(patterns, (list, tuple)) or not patterns:
+            raise ValueError("title_patterns must contain a textual title pattern")
         pattern = patterns[0]
-        slots = defaultdict(str, hook=hook, context=context, server=server, game=entry.get("display_name", ""))
+        if not isinstance(pattern, str):
+            raise ValueError("title_patterns must contain a textual title pattern")
+        slots = defaultdict(
+            str, hook=hook, context=context, server=server, game=entry.get("display_name", "")
+        )
         return pattern.format_map(slots)
 
     def render_description(self, entry: dict, **slots) -> str:
@@ -83,7 +93,9 @@ class SeriesTemplates:
 
         # Extract all field names from the template by parsing format strings
         formatter = string.Formatter()
-        template_fields = {field_name for _, field_name, _, _ in formatter.parse(template) if field_name}
+        template_fields = {
+            field_name for _, field_name, _, _ in formatter.parse(template) if field_name
+        }
 
         # Check if any provided slots are not in the template
         provided_fields = set(slots.keys())

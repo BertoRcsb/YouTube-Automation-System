@@ -1,12 +1,13 @@
 """Tests for schedule_learner module."""
 
 import pytest
+
 from src.application.services.learning.schedule_learner import (
-    SlotPerformanceSample,
-    InvalidSlotSampleError,
-    learn_schedule_slots,
     DEFAULT_SCHEDULE_SLOTS,
     MIN_SAMPLES_PER_SLOT_TO_LEARN,
+    InvalidSlotSampleError,
+    SlotPerformanceSample,
+    learn_schedule_slots,
 )
 
 
@@ -134,19 +135,13 @@ class TestLearnScheduleSlots:
         """Test with exactly MIN_SAMPLES_PER_SLOT_TO_LEARN samples."""
         samples = [
             SlotPerformanceSample(
-                slot="12:00",
-                sample_count=MIN_SAMPLES_PER_SLOT_TO_LEARN,
-                average_metric=80.0
+                slot="12:00", sample_count=MIN_SAMPLES_PER_SLOT_TO_LEARN, average_metric=80.0
             ),
             SlotPerformanceSample(
-                slot="17:00",
-                sample_count=MIN_SAMPLES_PER_SLOT_TO_LEARN,
-                average_metric=90.0
+                slot="17:00", sample_count=MIN_SAMPLES_PER_SLOT_TO_LEARN, average_metric=90.0
             ),
             SlotPerformanceSample(
-                slot="19:30",
-                sample_count=MIN_SAMPLES_PER_SLOT_TO_LEARN,
-                average_metric=100.0
+                slot="19:30", sample_count=MIN_SAMPLES_PER_SLOT_TO_LEARN, average_metric=100.0
             ),
         ]
         result = learn_schedule_slots(samples)
@@ -158,9 +153,7 @@ class TestLearnScheduleSlots:
             SlotPerformanceSample(slot="12:00", sample_count=10, average_metric=80.0),
             SlotPerformanceSample(slot="17:00", sample_count=10, average_metric=90.0),
             SlotPerformanceSample(
-                slot="19:30",
-                sample_count=MIN_SAMPLES_PER_SLOT_TO_LEARN - 1,
-                average_metric=100.0
+                slot="19:30", sample_count=MIN_SAMPLES_PER_SLOT_TO_LEARN - 1, average_metric=100.0
             ),
         ]
         result = learn_schedule_slots(samples)
@@ -241,7 +234,7 @@ class TestLearnScheduleSlots:
         samples = [
             SlotPerformanceSample(slot="12:00", sample_count=10, average_metric=0.0),
             SlotPerformanceSample(slot="17:00", sample_count=10, average_metric=10.0),  # Best
-            SlotPerformanceSample(slot="19:30", sample_count=10, average_metric=5.0),   # 2nd best
+            SlotPerformanceSample(slot="19:30", sample_count=10, average_metric=5.0),  # 2nd best
         ]
         result = learn_schedule_slots(samples)
         # Top 3: 17:00 (10), 19:30 (5), 12:00 (0)

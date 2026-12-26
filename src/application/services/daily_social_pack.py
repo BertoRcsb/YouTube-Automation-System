@@ -69,13 +69,42 @@ def build_social_pack(row: dict, out_dir: Path) -> dict:
     target = out_dir / f"{key}.mp4"
     partial = out_dir / f".{key}.partial.mp4"
     subprocess.run(
-        ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(source),
-         "-map", "0:v:0", "-map", "0:a:0",
-         "-c:v", "libx264", "-preset", "slow", "-crf", "17", "-profile:v", "high",
-         "-r", before["fps_raw"], "-pix_fmt", "yuv420p",
-         "-c:a", "aac", "-ar", "48000", "-b:a", "192k",
-         "-movflags", "+faststart", str(partial)],
-        check=True, timeout=1800,
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            str(source),
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "slow",
+            "-crf",
+            "17",
+            "-profile:v",
+            "high",
+            "-r",
+            before["fps_raw"],
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-ar",
+            "48000",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+            str(partial),
+        ],
+        check=True,
+        timeout=1800,
     )
     after = _probe(partial)
     if (
@@ -97,5 +126,7 @@ def build_social_pack(row: dict, out_dir: Path) -> dict:
         "tiktok_caption": texts["tiktok"],
         "upload": "manual nos aplicativos (spec 002 D-03)",
     }
-    (out_dir / f"{key}.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    (out_dir / f"{key}.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     return manifest

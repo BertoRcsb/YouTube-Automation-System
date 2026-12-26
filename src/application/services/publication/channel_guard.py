@@ -12,9 +12,7 @@ class ChannelMismatchError(RuntimeError):
     pass
 
 
-def assert_expected_channel(
-    *, expected_channel_id: str, authenticated_channel_id: str
-) -> None:
+def assert_expected_channel(*, expected_channel_id: str, authenticated_channel_id: str) -> None:
     """
     Validate that the authenticated channel matches the expected channel exactly.
 
@@ -81,6 +79,5 @@ def assert_expected_channel_for_intent(
     # Then, separately validate the intent channel against the expected channel
     if intent_channel_id != expected_channel_id:
         raise ChannelMismatchError(
-            f"Intent channel mismatch: expected={expected_channel_id}, "
-            f"intent={intent_channel_id}"
+            f"Intent channel mismatch: expected={expected_channel_id}, intent={intent_channel_id}"
         )

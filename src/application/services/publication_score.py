@@ -77,7 +77,9 @@ def compute_publication_score(
     }
     for name, item in breakdown.items():
         item["weight"] = WEIGHTS[name]
-        item["weighted"] = round(item["score"] * WEIGHTS[name], 2) if item["score"] is not None else 0.0
+        item["weighted"] = (
+            round(item["score"] * WEIGHTS[name], 2) if item["score"] is not None else 0.0
+        )
 
     score = round(sum(item["weighted"] for item in breakdown.values()), 2)
     threshold = publication_score_threshold()
@@ -91,7 +93,8 @@ def compute_publication_score(
     return {
         "score": score,
         "threshold": threshold,
-        "passes": score >= threshold and all(item["status"] == "MEASURED" for item in breakdown.values()),
+        "passes": score >= threshold
+        and all(item["status"] == "MEASURED" for item in breakdown.values()),
         "breakdown": breakdown,
         "weakest_components": weakest,
     }

@@ -1,6 +1,5 @@
 from pathlib import Path
 
-
 ROOT = Path(__file__).parents[2]
 CANONICAL = ROOT / "src" / "application"
 
@@ -8,7 +7,7 @@ CANONICAL = ROOT / "src" / "application"
 def test_canonical_agents_have_no_niche_defaults():
     source = (CANONICAL / "agents" / "master_agents.py").read_text()
     lowered = source.lower()
-    assert " or \"gaming\"" not in lowered
+    assert ' or "gaming"' not in lowered
     assert "ps5" not in lowered
     assert "real gameplay" not in lowered
 

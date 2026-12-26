@@ -34,7 +34,7 @@ from src.application.services.shorts_visual_evidence import (
 )
 
 
-def _pipeline_for(live_id: str, state: RunState) -> LiveShortsPipeline:
+def _pipeline_for(live_id: str | None, state: RunState) -> LiveShortsPipeline:
     """Build the LiveShortsPipeline for this run, honoring state["workspace"]
     when present (workspace is storage_root/live_id/shorts_pipeline) instead
     of silently defaulting to the hardcoded storage/live_capture root. Every
@@ -42,6 +42,8 @@ def _pipeline_for(live_id: str, state: RunState) -> LiveShortsPipeline:
     so a non-default storage root (e.g. in tests, or multi-environment runs)
     is honored consistently across the whole graph.
     """
+    if not live_id:
+        raise PipelineGateError("Live workflow requires a valid live_id")
     workspace = state.get("workspace")
     if workspace:
         storage_root = Path(workspace).parent.parent
@@ -191,7 +193,9 @@ async def node_detect_markers(state: RunState) -> dict[str, Any]:
         extractor.extract_audio(str(source_path), str(audio_path))
     runner = _make_frame_runner()
     sampled_frames.extend(
-        extract_frame_at(source_path, timestamp, frame_dir / f"audio-{timestamp:.3f}.jpg", runner=runner)
+        extract_frame_at(
+            source_path, timestamp, frame_dir / f"audio-{timestamp:.3f}.jpg", runner=runner
+        )
         for timestamp in audio_transient_times(audio_path)
         if timestamp < duration
         and not any(abs(timestamp - frame.timestamp_seconds) < 0.25 for frame in sampled_frames)
@@ -330,7 +334,9 @@ async def node_review(state: RunState) -> dict[str, Any]:
     live_id = state["live_id"]
     pipeline = _pipeline_for(live_id, state)
     source = pipeline._read_json(pipeline.workspace / "source.json", required=True)
-    candidates_doc = pipeline._read_json(pipeline.workspace / "candidates.json", required=False) or {}
+    candidates_doc = (
+        pipeline._read_json(pipeline.workspace / "candidates.json", required=False) or {}
+    )
     machine_results = []
     blockers = []
     source_path = Path(str(source.get("path", ""))).expanduser().resolve()
@@ -339,13 +345,12 @@ async def node_review(state: RunState) -> dict[str, Any]:
     for candidate in candidates_doc.get("candidates", []):
         candidate_id = str(candidate.get("candidate_id", ""))
         duration = float(source.get("probe", {}).get("duration_seconds", 0))
-        timestamps_ok = (
-            0 <= float(candidate.get("start", -1)) < float(candidate.get("end", -1)) <= duration
-            and all(
-                float(beat.get("timestamp", -1)) >= float(candidate["start"])
-                and float(beat.get("timestamp", duration + 1)) <= float(candidate["end"])
-                for beat in candidate.get("visual_beats", [])
-            )
+        timestamps_ok = 0 <= float(candidate.get("start", -1)) < float(
+            candidate.get("end", -1)
+        ) <= duration and all(
+            float(beat.get("timestamp", -1)) >= float(candidate["start"])
+            and float(beat.get("timestamp", duration + 1)) <= float(candidate["end"])
+            for beat in candidate.get("visual_beats", [])
         )
         frame_checks = []
         for index, beat in enumerate(candidate.get("visual_beats", [])):
@@ -359,7 +364,8 @@ async def node_review(state: RunState) -> dict[str, Any]:
             extracted_frame_ok = False
             if stored_frame_ok and 0 <= timestamp <= duration and source_path.is_file():
                 check_path = (
-                    pipeline.workspace / "automated_review_frames"
+                    pipeline.workspace
+                    / "automated_review_frames"
                     / f"{candidate_id}-{index:02d}.jpg"
                 )
                 try:
@@ -370,52 +376,65 @@ async def node_review(state: RunState) -> dict[str, Any]:
             frame_checks.append(stored_frame_ok and extracted_frame_ok)
         frames_ok = bool(frame_checks) and all(frame_checks)
         passed = bool(source_path.is_file()) and timestamps_ok and frames_ok
-        machine_results.append({
-            "candidate_id": candidate_id,
-            "source_sha256": source.get("sha256"),
-            "candidate_interval_seconds": {
-                "start": candidate.get("start"), "end": candidate.get("end"),
-            },
-            "visual_beats": [
-                {
-                    "type": beat.get("type"),
-                    "timestamp_seconds": beat.get("timestamp"),
-                    "frame_path": beat.get("frame_path"),
-                    "frame_sha256": beat.get("frame_sha256"),
-                    "source_sha256": beat.get("source_sha256"),
-                }
-                for beat in candidate.get("visual_beats", [])
-            ],
-            "source_hash_verified": bool(source_path.is_file()) and _sha256_file(source_path) == source.get("sha256"),
-            "timestamps_within_source_and_candidate": timestamps_ok,
-            "source_frames_reextracted_at_timestamps": frames_ok,
-            "uncertainty": {
-                "semantic_event_and_payoff": "REQUIRES_HUMAN_REVIEW",
-                "audio_clarity_and_context": "REQUIRES_HUMAN_REVIEW",
-                "timestamp_precision": "SECONDS_FROM_SOURCE; frame identity verified by SHA-256",
-                "machine_evidence_limitations": [
-                    "Frame hashes establish file identity, not interpretation.",
-                    "Automated checks do not establish that the event is understandable or valuable.",
+        machine_results.append(
+            {
+                "candidate_id": candidate_id,
+                "source_sha256": source.get("sha256"),
+                "candidate_interval_seconds": {
+                    "start": candidate.get("start"),
+                    "end": candidate.get("end"),
+                },
+                "visual_beats": [
+                    {
+                        "type": beat.get("type"),
+                        "timestamp_seconds": beat.get("timestamp"),
+                        "frame_path": beat.get("frame_path"),
+                        "frame_sha256": beat.get("frame_sha256"),
+                        "source_sha256": beat.get("source_sha256"),
+                    }
+                    for beat in candidate.get("visual_beats", [])
                 ],
-            },
-            "render_qc": "PENDING_RENDER" if not (pipeline.workspace / "renders" / f"{candidate_id}.mp4").is_file() else "REQUIRES_RENDER_AUDIT",
-            "passed": passed,
-        })
+                "source_hash_verified": bool(source_path.is_file())
+                and _sha256_file(source_path) == source.get("sha256"),
+                "timestamps_within_source_and_candidate": timestamps_ok,
+                "source_frames_reextracted_at_timestamps": frames_ok,
+                "uncertainty": {
+                    "semantic_event_and_payoff": "REQUIRES_HUMAN_REVIEW",
+                    "audio_clarity_and_context": "REQUIRES_HUMAN_REVIEW",
+                    "timestamp_precision": "SECONDS_FROM_SOURCE; frame identity verified by SHA-256",
+                    "machine_evidence_limitations": [
+                        "Frame hashes establish file identity, not interpretation.",
+                        "Automated checks do not establish that the event is understandable or valuable.",
+                    ],
+                },
+                "render_qc": "PENDING_RENDER"
+                if not (pipeline.workspace / "renders" / f"{candidate_id}.mp4").is_file()
+                else "REQUIRES_RENDER_AUDIT",
+                "passed": passed,
+            }
+        )
         if not passed:
             blockers.append(f"AUTOMATED_MEDIA_EVIDENCE_FAILED:{candidate_id}")
-    pipeline._write_json(pipeline.workspace / "automated_media_review.json", {
-        "schema_version": 1, "live_id": live_id,
-        "review_type": "machine_verification_only",
-        "human_review_performed": False,
-        "remote_writes": 0,
-        "candidates": machine_results,
-    })
+    pipeline._write_json(
+        pipeline.workspace / "automated_media_review.json",
+        {
+            "schema_version": 1,
+            "live_id": live_id,
+            "review_type": "machine_verification_only",
+            "human_review_performed": False,
+            "remote_writes": 0,
+            "candidates": machine_results,
+        },
+    )
     decisions_path = pipeline.workspace / "review_decisions.json"
 
     if not decisions_path.exists():
         return {
-            "automated_review_path": str((pipeline.workspace / "automated_media_review.json").resolve()),
-            "blockers": blockers + [
+            "automated_review_path": str(
+                (pipeline.workspace / "automated_media_review.json").resolve()
+            ),
+            "blockers": blockers
+            + [
                 f"REVIEW_DECISIONS_MISSING:{live_id}: run `live-shorts review "
                 f"{live_id} --decisions <file>` before continuing; the graph "
                 "never treats an un-reviewed candidate as reviewed."
@@ -425,16 +444,18 @@ async def node_review(state: RunState) -> dict[str, Any]:
     decisions_doc = pipeline._read_json(decisions_path, required=True)
     if decisions_doc.get("live_id") not in (None, live_id):
         return {
-            "automated_review_path": str((pipeline.workspace / "automated_media_review.json").resolve()),
+            "automated_review_path": str(
+                (pipeline.workspace / "automated_media_review.json").resolve()
+            ),
             "blockers": blockers + [f"REVIEW_DECISIONS_LIVE_ID_MISMATCH:{live_id}"],
         }
     reviews = decisions_doc.get("reviews", [])
-    reviewed_ids = [
-        str(item["candidate_id"]) for item in reviews if item.get("candidate_id")
-    ]
+    reviewed_ids = [str(item["candidate_id"]) for item in reviews if item.get("candidate_id")]
 
     return {
-        "automated_review_path": str((pipeline.workspace / "automated_media_review.json").resolve()),
+        "automated_review_path": str(
+            (pipeline.workspace / "automated_media_review.json").resolve()
+        ),
         "review_decisions_sha256": _sha256_file(decisions_path),
         "reviewed_candidate_ids": reviewed_ids,
         "blockers": blockers,
@@ -501,7 +522,8 @@ def _real_render_qc_record(
         },
         "source_sha256": source_sha256,
         "candidate_interval_seconds": {
-            "start": candidate.get("start"), "end": candidate.get("end"),
+            "start": candidate.get("start"),
+            "end": candidate.get("end"),
         },
         "output_path": str(output_path),
         "render_sha256": _sha256_file(output_path),
@@ -567,9 +589,7 @@ async def node_render(state: RunState) -> dict[str, Any]:
 
     render_qc_path = pipeline.workspace / "render_qc.generated.json"
     existing_qc_doc = pipeline._read_json(render_qc_path, required=False) or {}
-    render_qc_by_id = {
-        item["candidate_id"]: item for item in existing_qc_doc.get("render_qc", [])
-    }
+    render_qc_by_id = {item["candidate_id"]: item for item in existing_qc_doc.get("render_qc", [])}
 
     renderer = _make_renderer()
     rendered_ids = []
@@ -595,8 +615,10 @@ async def node_render(state: RunState) -> dict[str, Any]:
             and candidate_id in render_qc_by_id
             and prior_qc.get("render_sha256") == _sha256_file(output_path)
             and prior_qc.get("source_sha256") == source_sha256
-            and prior_qc.get("candidate_interval_seconds") == {
-                "start": candidate.get("start"), "end": candidate.get("end"),
+            and prior_qc.get("candidate_interval_seconds")
+            == {
+                "start": candidate.get("start"),
+                "end": candidate.get("end"),
             }
         ):
             rendered_ids.append(candidate_id)
@@ -698,11 +720,13 @@ async def node_audit_render(state: RunState) -> dict[str, Any]:
         for item in generated_doc.get("render_qc", [])
         if item.get("candidate_id")
     }
-    qc_by_id.update({
-        item["candidate_id"]: item
-        for item in prior_audit_doc.get("render_qc", [])
-        if item.get("candidate_id")
-    })
+    qc_by_id.update(
+        {
+            item["candidate_id"]: item
+            for item in prior_audit_doc.get("render_qc", [])
+            if item.get("candidate_id")
+        }
+    )
 
     for candidate_id, candidate in candidates.items():
         if not candidate.get("eligible"):
@@ -715,7 +739,9 @@ async def node_audit_render(state: RunState) -> dict[str, Any]:
         if not render_path.exists():
             reason = "render file is missing"
             blockers.append(f"AUDIT_RENDER_MISSING:{candidate_id}")
-            audit_errors.append({"candidate_id": candidate_id, "status": "FAILED", "reason": reason})
+            audit_errors.append(
+                {"candidate_id": candidate_id, "status": "FAILED", "reason": reason}
+            )
             continue
 
         output_dir = pipeline.workspace / "render_comparisons" / candidate_id
@@ -730,7 +756,8 @@ async def node_audit_render(state: RunState) -> dict[str, Any]:
             if qc.get("source_sha256") != source_doc.get("sha256"):
                 raise ValueError("render QC refers to a different source hash")
             if qc.get("candidate_interval_seconds") != {
-                "start": candidate.get("start"), "end": candidate.get("end"),
+                "start": candidate.get("start"),
+                "end": candidate.get("end"),
             }:
                 raise ValueError("render QC refers to a different candidate interval")
             comparisons = evidence.compare_candidate(
@@ -749,8 +776,7 @@ async def node_audit_render(state: RunState) -> dict[str, Any]:
                 "native_audio_clear",
             )
             missing_checks = [
-                field for field in required_review_checks
-                if not isinstance(review.get(field), bool)
+                field for field in required_review_checks if not isinstance(review.get(field), bool)
             ]
             if missing_checks:
                 raise ValueError(
@@ -763,12 +789,13 @@ async def node_audit_render(state: RunState) -> dict[str, Any]:
             overlay_applied = False
             hud_clear = review["critical_hud_clear"] is True
             text_clear = (
-                review.get("text_clear_of_critical_action") is True
-                if overlay_applied else True
+                review.get("text_clear_of_critical_action") is True if overlay_applied else True
             )
             structural_ok = (
-                qc.get("upscaled") is False and qc.get("no_crop") is True
-                and qc.get("has_audio") is True and qc.get("layout_mode") == "honest_graphic"
+                qc.get("upscaled") is False
+                and qc.get("no_crop") is True
+                and qc.get("has_audio") is True
+                and qc.get("layout_mode") == "honest_graphic"
             )
             qc_by_id[candidate_id] = {
                 **qc,
@@ -779,10 +806,13 @@ async def node_audit_render(state: RunState) -> dict[str, Any]:
                 "native_audio_clear": review["native_audio_clear"] is True and audio.acceptable,
                 "sharpness_acceptable": sharpness.acceptable,
                 "passed": bool(
-                    structural_ok and review["first_frame_hook_verified"] is True
-                    and hud_clear and text_clear
+                    structural_ok
+                    and review["first_frame_hook_verified"] is True
+                    and hud_clear
+                    and text_clear
                     and review["native_audio_clear"] is True
-                    and sharpness.acceptable and audio.acceptable
+                    and sharpness.acceptable
+                    and audio.acceptable
                 ),
                 "comparison_frames": comparisons,
                 "overlay_text_applied": overlay_applied,
@@ -792,20 +822,25 @@ async def node_audit_render(state: RunState) -> dict[str, Any]:
             audited_ids.append(candidate_id)
         except Exception as exc:  # noqa: BLE001 - surfaced as a blocker, not swallowed
             blockers.append(f"AUDIT_COMPARISON_FAILED:{candidate_id}:{exc}")
-            audit_errors.append({
-                "candidate_id": candidate_id,
-                "status": "FAILED",
-                "reason": str(exc),
-            })
+            audit_errors.append(
+                {
+                    "candidate_id": candidate_id,
+                    "status": "FAILED",
+                    "reason": str(exc),
+                }
+            )
 
-    pipeline._write_json(audited_path, {
-        "schema_version": 2,
-        "live_id": live_id,
-        "review_decisions_sha256": _sha256_file(decisions_path),
-        "render_qc": list(qc_by_id.values()),
-        "audit_errors": audit_errors,
-        "remote_writes": 0,
-    })
+    pipeline._write_json(
+        audited_path,
+        {
+            "schema_version": 2,
+            "live_id": live_id,
+            "review_decisions_sha256": _sha256_file(decisions_path),
+            "render_qc": list(qc_by_id.values()),
+            "audit_errors": audit_errors,
+            "remote_writes": 0,
+        },
+    )
 
     return {"audited_candidate_ids": audited_ids, "blockers": blockers}
 
@@ -825,8 +860,11 @@ def _load_json_from_path(path: Path) -> dict[str, Any] | None:
     if not path.exists():
         return None
     try:
-        with path.open("r") as f:
-            return json.load(f)
+        with path.open("r", encoding="utf-8") as f:
+            document = json.load(f)
+        if not isinstance(document, dict):
+            raise ValueError(f"Expected a JSON object in {path}")
+        return document
     except (json.JSONDecodeError, OSError) as e:
         raise ValueError(f"Failed to load JSON from {path}: {e}") from e
 
@@ -889,7 +927,9 @@ async def node_finalize(state: RunState) -> dict[str, Any]:
     research_ids = _research_evidence_ids(research_evidence_doc or {})
 
     # Load review_template for factual candidate data (not for review decisions)
-    review_template = pipeline._read_json(pipeline.workspace / "review_template.json", required=True)
+    review_template = pipeline._read_json(
+        pipeline.workspace / "review_template.json", required=True
+    )
 
     metadata = []
     for candidate in review_template.get("candidates", []):
@@ -944,10 +984,14 @@ async def node_finalize(state: RunState) -> dict[str, Any]:
     # missing evidence must never be silently treated as a passing score.
     render_qc_path = pipeline.workspace / "render_qc.audited.v2.json"
     if not render_qc_path.exists():
-        return {"blockers": [f"RENDER_AUDIT_MISSING:{live_id}: audit approved renders before finalize."]}
+        return {
+            "blockers": [f"RENDER_AUDIT_MISSING:{live_id}: audit approved renders before finalize."]
+        }
     render_qc_doc = pipeline._read_json(render_qc_path, required=True)
     if render_qc_doc.get("review_decisions_sha256") != _sha256_file(decisions_path):
-        return {"blockers": [f"RENDER_AUDIT_STALE:{live_id}: review decisions changed after audit."]}
+        return {
+            "blockers": [f"RENDER_AUDIT_STALE:{live_id}: review decisions changed after audit."]
+        }
     render_qc = list(render_qc_doc.get("render_qc", []))
 
     # Load optional research evidence and music license manifest from state or workspace.

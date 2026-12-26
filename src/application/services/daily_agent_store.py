@@ -46,7 +46,8 @@ class DailyAdvisoryStore:
             # Only enforce budget if it's finite (not unlimited).
             if (
                 self.budget_cents != float("inf")
-                and sum(receipt["reserved_cents"] for receipt in attempts.values()) + cents > self.budget_cents
+                and sum(receipt["reserved_cents"] for receipt in attempts.values()) + cents
+                > self.budget_cents
             ):
                 return "budget_exhausted", None
             # A request that began just before midnight remains in flight after rollover.

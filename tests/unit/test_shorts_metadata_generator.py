@@ -17,9 +17,7 @@ from src.application.services.shorts_metadata_generator import (
     tag_list_cost,
 )
 
-_SUMMARY = (
-    "Sniper posicionado numa laje engaja uma base inimiga do outro lado do vale."
-)
+_SUMMARY = "Sniper posicionado numa laje engaja uma base inimiga do outro lado do vale."
 _CTA = "Comente se você seguraria essa base."
 
 
@@ -154,9 +152,7 @@ def test_title_and_description_pull_per_game_packaging_from_series_templates() -
     assert arma_title != build_title(event_headline="sniper na laje")
     assert "ARMA REFORGER" not in build_title(event_headline="sniper na laje")
 
-    gt7_description = build_description(
-        factual_summary=_SUMMARY, cta=_CTA, game="Gran Turismo 7"
-    )
+    gt7_description = build_description(factual_summary=_SUMMARY, cta=_CTA, game="Gran Turismo 7")
     assert "#granturismo7" in gt7_description
     assert "#armareforger" not in gt7_description
 

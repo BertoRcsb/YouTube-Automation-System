@@ -38,7 +38,9 @@ from src.domain.value_objects.owner_order import OwnerOrder
 from src.domain.value_objects.publication_intent import PublicationIntent
 from src.infrastructure.youtube.remote_write_api import YouTubeRemoteWriteApi
 
-DEFAULT_PROFILE = Path(__file__).resolve().parents[3] / "config" / "knowledge" / "channel_profile.yaml"
+DEFAULT_PROFILE = (
+    Path(__file__).resolve().parents[3] / "config" / "knowledge" / "channel_profile.yaml"
+)
 FIELDS = ("keywords", "description", "default_language")
 READBACK_ATTEMPTS = 12  # channel reads lag after a write; see PublicationGateway._channel_verdict
 
@@ -96,7 +98,10 @@ def _same(left: dict, right: dict) -> bool:
 def branding_state_sha256(current: dict) -> str:
     """Digest of the complete brandingSettings read from the channel (all sub-fields)."""
     canonical = json.dumps(
-        {"channel_id": current.get("channel_id"), "branding_settings": current.get("branding_settings")},
+        {
+            "channel_id": current.get("channel_id"),
+            "branding_settings": current.get("branding_settings"),
+        },
         sort_keys=True,
         ensure_ascii=False,
         allow_nan=False,
@@ -196,7 +201,10 @@ class DailyChannel:
             channel_id=self.channel_id, current=current, profile=profile, directory=self.directory
         )
         if result["status"] == "READY_FOR_REVIEW":
-            pointer = {"package_path": result["package_path"], "package_sha256": result["package_sha256"]}
+            pointer = {
+                "package_path": result["package_path"],
+                "package_sha256": result["package_sha256"],
+            }
             _write_atomic(
                 self.directory / "latest.json",
                 json.dumps(pointer, indent=2, sort_keys=True).encode("utf-8"),
@@ -263,15 +271,22 @@ class DailyChannel:
     def apply(self) -> dict[str, Any]:
         path, package, digest = self._prepared_package()
         client = self._authenticated_client()
-        api = YouTubeRemoteWriteApi(client, self.channel_id, self.directory / "remote_attestations.json")
+        api = YouTubeRemoteWriteApi(
+            client, self.channel_id, self.directory / "remote_attestations.json"
+        )
         current = api.get_channel_branding()
         if current.get("channel_id") != self.channel_id:
             raise ChannelBrandingError("O canal lido não é o canal configurado.")
         wanted = package["after"]
         base = {"channel_id": self.channel_id, "package": str(path), "package_sha256": digest}
         if _same(_state(current), wanted):
-            return {**base, "status": "VERIFIED", "idempotent": True, "readback_matches": True,
-                    "after": _state(current)}
+            return {
+                **base,
+                "status": "VERIFIED",
+                "idempotent": True,
+                "readback_matches": True,
+                "after": _state(current),
+            }
         if branding_state_sha256(current) != package["before_sha256"]:
             raise ChannelBrandingError(
                 "O canal mudou desde a preparação. Rode `preparar o canal` de novo e revise o antes e depois."
@@ -279,7 +294,9 @@ class DailyChannel:
         order_id = self._register(path, digest)
         record, _raw = self.ledger.load_package(order_id)
         snapshot = self.directory / "snapshots" / f"{order_id}-{self.channel_id}.json"
-        snapshot_bytes = json.dumps(current, indent=2, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        snapshot_bytes = json.dumps(current, indent=2, sort_keys=True, ensure_ascii=False).encode(
+            "utf-8"
+        )
         if snapshot.exists():
             try:
                 same_snapshot = json.loads(snapshot.read_text(encoding="utf-8")) == current
@@ -313,19 +330,39 @@ class DailyChannel:
             order_id=order_id,
         )
         receipt = gateway.apply(intent, authorization=auth)
-        result = {**base, "order_id": order_id, "snapshot": str(snapshot), "before": package["before"]}
+        result = {
+            **base,
+            "order_id": order_id,
+            "snapshot": str(snapshot),
+            "before": package["before"],
+        }
         if receipt.processing_status == "pending":
-            return {**result, "status": "PENDING", "reason": "NOT_VISIBLE_YET",
-                    "readback_matches": False, "rollback": "não necessário",
-                    "message": "A escrita foi enviada, mas o canal ainda mostra o estado anterior. "
-                               "Rode `preparar o canal` daqui a alguns minutos: se disser SEM_MUDANCAS, está aplicado."}
+            return {
+                **result,
+                "status": "PENDING",
+                "reason": "NOT_VISIBLE_YET",
+                "readback_matches": False,
+                "rollback": "não necessário",
+                "message": "A escrita foi enviada, mas o canal ainda mostra o estado anterior. "
+                "Rode `preparar o canal` daqui a alguns minutos: se disser SEM_MUDANCAS, está aplicado.",
+            }
         if not receipt.readback_matches:
-            return {**result, "status": "PENDING", "reason": "REMOTE_BRANDING_MISMATCH",
-                    "readback_matches": False, "rollback": "confirmado"}
+            return {
+                **result,
+                "status": "PENDING",
+                "reason": "REMOTE_BRANDING_MISMATCH",
+                "readback_matches": False,
+                "rollback": "confirmado",
+            }
         after = _state(api.get_channel_branding())
         if not _same(after, wanted):
-            return {**result, "status": "PENDING", "reason": "REMOTE_BRANDING_MISMATCH",
-                    "readback_matches": False, "after": after}
+            return {
+                **result,
+                "status": "PENDING",
+                "reason": "REMOTE_BRANDING_MISMATCH",
+                "readback_matches": False,
+                "after": after,
+            }
         self.ledger.finalize(order_id)
         return {**result, "status": "VERIFIED", "readback_matches": True, "after": after}
 

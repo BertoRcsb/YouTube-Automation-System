@@ -69,9 +69,7 @@ async def _run(tmp_path, client=None, **kwargs):
     client = client or FakeClient()
     kwargs.setdefault("guard", _guard(tmp_path))
     kwargs.setdefault("cache", _cache(tmp_path))
-    result = await study.estudar_vidiq(
-        client, storage=tmp_path / "storage", hoje=HOJE, **kwargs
-    )
+    result = await study.estudar_vidiq(client, storage=tmp_path / "storage", hoje=HOJE, **kwargs)
     return result, client
 
 
@@ -139,7 +137,12 @@ async def test_destaques_saem_do_resultado_sem_campos_brutos(tmp_path):
         "vidiq_outliers": SimpleNamespace(
             data={
                 "outliers": [
-                    {"title": "Titulo " * 40, "channelTitle": "Canal", "views": 900, "outlierScore": 4.2}
+                    {
+                        "title": "Titulo " * 40,
+                        "channelTitle": "Canal",
+                        "views": 900,
+                        "outlierScore": 4.2,
+                    }
                 ]
                 * 50
             },
@@ -158,9 +161,7 @@ async def test_destaques_saem_do_resultado_sem_campos_brutos(tmp_path):
 
 async def test_resposta_em_texto_vira_no_maximo_40_linhas(tmp_path):
     texto = "\n".join("linha " + "x" * 300 for _ in range(60))
-    respostas = {
-        "vidiq_trending_videos": SimpleNamespace(data=None, text=texto, is_error=False)
-    }
+    respostas = {"vidiq_trending_videos": SimpleNamespace(data=None, text=texto, is_error=False)}
     result, _ = await _run(tmp_path, FakeClient(saldo=500, respostas=respostas))
 
     trending = [c for c in result["chamadas"] if c["ferramenta"] == "vidiq_trending_videos"][0]
@@ -263,9 +264,7 @@ async def test_erro_de_uma_chamada_e_mascarado_e_nao_derruba_as_outras(tmp_path)
 
 
 async def test_resposta_de_erro_sem_texto_de_credito_nao_gasta(tmp_path):
-    respostas = {
-        "vidiq_score_thumbnail": SimpleNamespace(data=None, text="falhou", is_error=True)
-    }
+    respostas = {"vidiq_score_thumbnail": SimpleNamespace(data=None, text="falhou", is_error=True)}
     result, _ = await _run(tmp_path, FakeClient(saldo=500, respostas=respostas))
 
     erros = [c for c in result["chamadas"] if c["status"] == "ERRO"]
@@ -304,7 +303,9 @@ def test_estudo_sem_nenhuma_chamada_por_falta_de_saldo_e_sem_saldo():
 
     with tempfile.TemporaryDirectory() as tmp:
         result = asyncio.run(
-            study.estudar_vidiq(Cliente(), storage=Path(tmp), hoje=date(2026, 12, 14), guard=Guard())
+            study.estudar_vidiq(
+                Cliente(), storage=Path(tmp), hoje=date(2026, 12, 14), guard=Guard()
+            )
         )
     assert result["status"] == "SEM_SALDO"
     assert result["creditos_gastos"] == 0

@@ -95,7 +95,9 @@ async def test_researched_brief_built_from_mocked_search_and_vision(config_path)
         vision_provider=_FakeVisionProvider(VISION_PATTERNS),
     )
 
-    with patch.object(ThumbnailResearchService, "_download_thumbnail", return_value=b"\xff\xd8jpegbytes"):
+    with patch.object(
+        ThumbnailResearchService, "_download_thumbnail", return_value=b"\xff\xd8jpegbytes"
+    ):
         research = await service.build_researched(
             run_id="run-1",
             video_id="vid-1",
@@ -166,7 +168,9 @@ async def test_failure_falls_back_to_synthesized_local(config_path):
 @pytest.mark.asyncio
 async def test_network_error_falls_back_to_synthesized_local(config_path):
     yt = MagicMock()
-    yt.service.search.return_value.list.return_value.execute.side_effect = RuntimeError("quotaExceeded")
+    yt.service.search.return_value.list.return_value.execute.side_effect = RuntimeError(
+        "quotaExceeded"
+    )
     service = ThumbnailResearchService(
         youtube_client=yt,
         secret_provider=_FakeSecretProvider(),
@@ -241,7 +245,23 @@ def _run_generate_three(tmp_path, brief):
     with patch.object(thumbnail_generator, "extract_frame", side_effect=fake_extract):
         return thumbnail_generator.generate_three(
             video_path="fake.mp4",
-            timestamps=[10.0, 40.0, 80.0, 120.0, 160.0, 200.0, 240.0, 280.0, 320.0, 360.0, 400.0, 440.0, 480.0, 520.0, 560.0],
+            timestamps=[
+                10.0,
+                40.0,
+                80.0,
+                120.0,
+                160.0,
+                200.0,
+                240.0,
+                280.0,
+                320.0,
+                360.0,
+                400.0,
+                440.0,
+                480.0,
+                520.0,
+                560.0,
+            ],
             duration=600.0,
             title="Arma Reforger Intense Firefight Ambush",
             game="Arma Reforger",
@@ -325,7 +345,9 @@ async def test_choose_best_empty_verdict_falls_back_to_metrics(tmp_path):
     from src.application.services.thumbnail_generator import choose_best
     from src.infrastructure.ai.claude_vision_image_provider import LocalVisionProvider
 
-    winner = await choose_best(_make_candidates(tmp_path), "Some Title", vision_provider=LocalVisionProvider())
+    winner = await choose_best(
+        _make_candidates(tmp_path), "Some Title", vision_provider=LocalVisionProvider()
+    )
     assert winner.concept_id == "C"  # highest local metric score
 
 

@@ -5,7 +5,13 @@ from __future__ import annotations
 import numpy as np
 from PIL import Image
 
-from src.infrastructure.imaging.grading import GradePreset, enhance_pipeline, film_grain, split_tone, vignette
+from src.infrastructure.imaging.grading import (
+    GradePreset,
+    enhance_pipeline,
+    film_grain,
+    split_tone,
+    vignette,
+)
 
 
 def build_background(
@@ -23,7 +29,7 @@ def build_background(
     im = src.convert("RGB")
     if crop_box is not None:
         im = im.crop(crop_box)
-    im = im.resize(size, Image.LANCZOS)
+    im = im.resize(size, Image.Resampling.LANCZOS)
 
     if enhance:
         im = enhance_pipeline(im)
@@ -89,7 +95,7 @@ def cover_resize(img: Image.Image, size: tuple[int, int]) -> Image.Image:
         new_w = target_w
         new_h = int(round(src_h * scale))
 
-    resized = img.resize((new_w, new_h), Image.LANCZOS)
+    resized = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
     left = (new_w - target_w) // 2
     top = (new_h - target_h) // 2
     return resized.crop((left, top, left + target_w, top + target_h))

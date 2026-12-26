@@ -21,8 +21,8 @@ import pytest
 from src.interfaces.cli.pipeline_commands import (
     PipelineRunStore,
     _hash_distance,
-    _perceptual_dhash,
     _manifest_sha256,
+    _perceptual_dhash,
     _publication_manifest,
     _release_artifacts,
     _run_remote,
@@ -42,7 +42,10 @@ def test_thumbnail_perceptual_hash_tolerates_jpeg_recompression(tmp_path):
     second = BytesIO()
     image.save(first, format="JPEG", quality=95)
     image.resize((480, 270)).save(second, format="JPEG", quality=70)
-    assert _hash_distance(_perceptual_dhash(first.getvalue()), _perceptual_dhash(second.getvalue())) <= 48
+    assert (
+        _hash_distance(_perceptual_dhash(first.getvalue()), _perceptual_dhash(second.getvalue()))
+        <= 48
+    )
 
 
 def _approve_test_store(store: PipelineRunStore, tmp_path) -> None:
@@ -193,9 +196,7 @@ async def test_run_remote_blocks_public_when_processing_failed(tmp_path, monkeyp
     fake_client = _FakeYouTubeClient(video_id="yt_fake_123", title="Test Title")
 
     with (
-        patch(
-            "src.infrastructure.youtube.youtube_oauth.YouTubeOAuthClient"
-        ) as mock_oauth_cls,
+        patch("src.infrastructure.youtube.youtube_oauth.YouTubeOAuthClient") as mock_oauth_cls,
         patch("src.infrastructure.youtube.youtube_client.YouTubeClient") as mock_yt_cls,
         patch("src.interfaces.cli.main._has_write_scope", return_value=True),
         patch("src.interfaces.cli.main.get_secret_provider", return_value=object()),
@@ -257,9 +258,7 @@ async def test_run_remote_allows_public_when_processing_succeeded(tmp_path, monk
     fake_client.get_video_status = _succeeding_get_video_status  # type: ignore[method-assign]
 
     with (
-        patch(
-            "src.infrastructure.youtube.youtube_oauth.YouTubeOAuthClient"
-        ) as mock_oauth_cls,
+        patch("src.infrastructure.youtube.youtube_oauth.YouTubeOAuthClient") as mock_oauth_cls,
         patch("src.infrastructure.youtube.youtube_client.YouTubeClient") as mock_yt_cls,
         patch("src.interfaces.cli.main._has_write_scope", return_value=True),
         patch("src.interfaces.cli.main.get_secret_provider", return_value=object()),
@@ -305,7 +304,9 @@ async def test_run_remote_blocks_artifact_mutation_after_approval(tmp_path, monk
 
 
 @pytest.mark.asyncio
-async def test_run_remote_updates_approved_existing_video_without_duplicate_upload(tmp_path, monkeypatch):
+async def test_run_remote_updates_approved_existing_video_without_duplicate_upload(
+    tmp_path, monkeypatch
+):
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
     run_id = "update-existing"
     store = PipelineRunStore(run_id)

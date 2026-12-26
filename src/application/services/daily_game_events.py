@@ -121,7 +121,7 @@ class QwenCpu:
         if retry:
             stricter_prompt = (
                 "Output valid JSON only. Keys: label (string), observations (array). "
-                "Each observation: {\"frame\": N (1-6), \"cue\": string}. "
+                'Each observation: {"frame": N (1-6), "cue": string}. '
                 "Valid cues: firing, impact, recoil, blast, new_smoke, debris, casualty, "
                 "assistance, evacuation, movement, positioning, formation, ragdoll, eliminated. "
                 "No prose or explanation."
@@ -371,17 +371,19 @@ def analyze_game_events(source: dict, analysis: dict, work_dir: Path, context: d
         )
         # Spread the first six reviews over the recording. On a tie, a loud
         # opening can otherwise consume the entire inference budget.
-        duration = float(source.get("duration_seconds") or max(
-            (row["end"] for row in windows), default=1))
+        duration = float(
+            source.get("duration_seconds") or max((row["end"] for row in windows), default=1)
+        )
         sectors: dict[int, list[dict]] = {}
         for row in windows:
             if row["end"] - row["start"] >= 2:
                 sectors.setdefault(min(5, int(row["start"] * 6 / duration)), []).append(row)
-        selected = []
+        selected: list[dict] = []
         for rank in range(max((len(group) for group in sectors.values()), default=0)):
             for group in sectors.values():
-                if rank < len(group) and all(abs(group[rank]["start"] - other["start"]) >= 15
-                                             for other in selected):
+                if rank < len(group) and all(
+                    abs(group[rank]["start"] - other["start"]) >= 15 for other in selected
+                ):
                     selected.append(group[rank])
             if len(selected) >= 18:
                 break
@@ -391,18 +393,24 @@ def analyze_game_events(source: dict, analysis: dict, work_dir: Path, context: d
         with file_lock(cache_file.with_suffix(".lock")):
             try:
                 cached_report = read_json(cache_file)
-                if (cached_report.get("identity") == identity_list
-                        and cached_report.get("source_sha256") == source["sha256"]):
+                if (
+                    cached_report.get("identity") == identity_list
+                    and cached_report.get("source_sha256") == source["sha256"]
+                ):
                     window_cache = cached_report.get("window_results", {})
             except (OSError, ValueError):
                 pass
 
-            results = []
+            results: list[dict] = []
             for row in selected[:18]:
-                if len(results) >= 6 and sum(
-                    r.get("event", {}).get("moment_type") in {"COMBAT", "DEATH", "EXPLOSION"}
-                    for r in results
-                ) >= 3:
+                if (
+                    len(results) >= 6
+                    and sum(
+                        r.get("event", {}).get("moment_type") in {"COMBAT", "DEATH", "EXPLOSION"}
+                        for r in results
+                    )
+                    >= 3
+                ):
                     break
                 window_key = f"{row['start']:.3f}-{row['end']:.3f}"
                 # Reuse cached result only if it succeeded (no error field).
@@ -419,7 +427,11 @@ def analyze_game_events(source: dict, analysis: dict, work_dir: Path, context: d
                             audio=row.get("audio_rms_db"),
                         )
                     except (OSError, subprocess.SubprocessError, ValueError) as exc:
-                        result = {**row, "status": "AUDIOVISUAL_ACTIVITY", "error": type(exc).__name__}
+                        result = {
+                            **row,
+                            "status": "AUDIOVISUAL_ACTIVITY",
+                            "error": type(exc).__name__,
+                        }
                     window_cache[window_key] = result
                     results.append(result)
 

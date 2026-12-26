@@ -58,6 +58,8 @@ def fetch_official_thumbnail(
         if content_length and int(content_length) > _MAX_THUMBNAIL_BYTES:
             raise ValueError("remote thumbnail exceeds the size limit")
         payload = response.read(_MAX_THUMBNAIL_BYTES + 1)
+    if not isinstance(payload, bytes):
+        raise ValueError("remote thumbnail did not contain bytes")
     if len(payload) > _MAX_THUMBNAIL_BYTES:
         raise ValueError("remote thumbnail exceeds the size limit")
     return payload

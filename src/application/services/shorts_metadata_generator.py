@@ -21,6 +21,7 @@ CTA_MAX_CHARS = 48
 
 _TITLE_HASHTAGS = ("#shorts",)
 
+
 def _series_entry(game: str | None) -> Mapping[str, Any]:
     """Resolve a per-media game profile, with only configured defaults."""
     from src.application.services.series_templates import SeriesTemplates
@@ -93,7 +94,6 @@ def fit_tags(candidates: Sequence[str], *, budget: int = TAG_LIST_MAX_CHARS) -> 
     return selected
 
 
-
 def _hashtag_block(hashtags: Sequence[str], max_hashtags: int) -> str:
     return " ".join(hashtags[: max(0, max_hashtags)])
 
@@ -157,7 +157,7 @@ def build_title(
     lowered = headline.casefold()
     for redundant in _title_strip_prefixes_for(entry):
         if lowered.startswith(redundant):
-            headline = headline[len(redundant):].lstrip(" :-|").strip()
+            headline = headline[len(redundant) :].lstrip(" :-|").strip()
             break
     if not headline:
         raise ShortsMetadataError("event_headline has no event after the game name")
@@ -234,9 +234,7 @@ def build_shorts_metadata(
         raise ShortsMetadataError("research snapshot carries no verified keyword")
     evidence_ids = _research_evidence_for(keyword, research)
     if not evidence_ids:
-        raise ShortsMetadataError(
-            f"verified keyword '{keyword}' carries no research evidence IDs"
-        )
+        raise ShortsMetadataError(f"verified keyword '{keyword}' carries no research evidence IDs")
 
     description = build_description(
         factual_summary=summary,

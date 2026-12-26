@@ -68,7 +68,11 @@ def shape_ranking(own_history: Iterable[dict], game: str) -> list[str]:
 
 
 def recent_live_titles(own_history: Iterable[dict], limit: int = RECENT_LIVES) -> list[str]:
-    rows = [row for row in own_history if isinstance(row, dict) and is_live_title(_clean(row.get("title")))]
+    rows = [
+        row
+        for row in own_history
+        if isinstance(row, dict) and is_live_title(_clean(row.get("title")))
+    ]
     rows.sort(key=lambda row: str(row.get("published_at") or ""), reverse=True)
     return [_clean(row["title"]) for row in rows[:limit]]
 
@@ -82,7 +86,9 @@ def _differentiator(context: dict) -> tuple[str, str]:
     return "", ""
 
 
-_BOILERPLATE = frozenset({"ps5", "ps4", "pc", "xbox", "ao", "vivo", "live", "no", "na", "com", "o", "a"})
+_BOILERPLATE = frozenset(
+    {"ps5", "ps4", "pc", "xbox", "ao", "vivo", "live", "no", "na", "com", "o", "a"}
+)
 
 
 def _distinctive(title: str, game: str) -> str:
@@ -147,7 +153,11 @@ def build_live_title(
             try:
                 candidates[GAME_FIRST].append(
                     str(pattern).format(
-                        game=display_game, platform=platform, hook=diff, context=map_name, server=server
+                        game=display_game,
+                        platform=platform,
+                        hook=diff,
+                        context=map_name,
+                        server=server,
                     )
                 )
             except (KeyError, ValueError):

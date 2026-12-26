@@ -6,9 +6,9 @@ edge cases for durable live session management.
 
 import hashlib
 import json
-import pytest
 from datetime import UTC, datetime
-from pathlib import Path
+
+import pytest
 
 from src.application.services.live_session import (
     LiveSessionManifest,
@@ -208,7 +208,11 @@ class TestLiveSessionManifestSerialization:
             temporary_roots=("tmp1", "tmp2"),
             events=(
                 {"at": "2026-11-12T10:00:00+00:00", "from": "PREPARED", "to": "READY_FOR_REVIEW"},
-                {"at": "2026-11-12T10:01:00+00:00", "from": "READY_FOR_REVIEW", "to": "LIVE_DETECTED"},
+                {
+                    "at": "2026-11-12T10:01:00+00:00",
+                    "from": "READY_FOR_REVIEW",
+                    "to": "LIVE_DETECTED",
+                },
             ),
         )
         serialized = original.to_dict()

@@ -242,14 +242,10 @@ def test_titulo_longo_recusa_duracao_em_minutos() -> None:
 def test_titulo_longo_limite_de_100_caracteres_e_hashtag() -> None:
     from src.application.services.natural_text import check_natural as checar
 
-    assert checar("a" * 101, "titulo_longo") == [
-        "título de vídeo longo com mais de 100 caracteres"
-    ]
+    assert checar("a" * 101, "titulo_longo") == ["título de vídeo longo com mais de 100 caracteres"]
     assert checar("a" * 100, "titulo_longo") == []
     assert checar("Defendi o Brasil #fps", "titulo_longo") == ["título com hashtag"]
-    assert checar("FOI POR POUCO NA AMAZÔNIA", "titulo_longo") == [
-        "título todo em maiúsculas"
-    ]
+    assert checar("FOI POR POUCO NA AMAZÔNIA", "titulo_longo") == ["título todo em maiúsculas"]
     assert checar("Defendi o Brasil 😅", "titulo_longo") == ["título com emoji"]
 
 
@@ -263,7 +259,9 @@ def test_titulo_longo_no_banco_e_kind_registrado() -> None:
 
 
 def test_short_variants_titulo_longo_prefere_ate_70_caracteres() -> None:
-    longa = "Ataque gigante na Amazônia brasileira contra a base inteira, sem nenhuma ajuda de ninguém"
+    longa = (
+        "Ataque gigante na Amazônia brasileira contra a base inteira, sem nenhuma ajuda de ninguém"
+    )
     curta = "Defendi o Brasil contra uma invasão na Amazônia"
     llm = FakeLLM(response={"text": "", "json": {"variantes": [longa, curta]}})
     resultado = asyncio.run(

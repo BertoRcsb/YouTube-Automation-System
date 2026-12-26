@@ -15,7 +15,8 @@ never the input or existing v2 documents.
 from __future__ import annotations
 
 import hashlib
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 
 def normalize_v3_to_v2(doc: Mapping[str, Any]) -> dict[str, Any]:

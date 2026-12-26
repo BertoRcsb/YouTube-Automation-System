@@ -1,4 +1,5 @@
 """Test that gates require independent scorer provenance for artifact approval."""
+
 from src.application.workflow.contracts import AgentTaskResult, SEOPlan
 from src.application.workflow.gates import ArtifactGate
 from src.domain.enums.agent_task_status import AgentTaskStatus
@@ -92,4 +93,6 @@ def test_seo_score_with_independent_scorer_provenance_passes():
 
     # This should pass because the score is from an independent evaluator
     # (not from SEOArchitectAgent itself)
-    assert decision.passed, f"Gate should accept SEO artifact with independent scorer. Decision: {decision}"
+    assert decision.passed, (
+        f"Gate should accept SEO artifact with independent scorer. Decision: {decision}"
+    )

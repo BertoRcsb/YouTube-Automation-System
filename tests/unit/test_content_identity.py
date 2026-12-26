@@ -92,7 +92,9 @@ class TestClaudeIdentityParsing:
         assert ClaudeVisionProvider._parse_identity(raw) is None
 
     def test_bad_confidence_becomes_zero(self):
-        identity = ClaudeVisionProvider._parse_identity({"game": "X", "confidence": "n/a", "evidence": "oops"})
+        identity = ClaudeVisionProvider._parse_identity(
+            {"game": "X", "confidence": "n/a", "evidence": "oops"}
+        )
         assert identity is not None
         assert identity.confidence == 0.0
         assert identity.evidence == ()
@@ -100,14 +102,18 @@ class TestClaudeIdentityParsing:
 
 class TestHeuristicIdentity:
     def test_from_metadata_game(self):
-        identity = derive_heuristic_identity({"game": "Arma Reforger", "title": "Raid"}, "/tmp/v.mp4")
+        identity = derive_heuristic_identity(
+            {"game": "Arma Reforger", "title": "Raid"}, "/tmp/v.mp4"
+        )
         assert identity is not None
         assert identity.game == "Arma Reforger"
         assert identity.confidence <= 0.3
         assert any("metadata" in item for item in identity.evidence)
 
     def test_from_filename_when_no_metadata_game(self):
-        identity = derive_heuristic_identity({"game": "Unknown Game"}, "/tmp/arma_reforger_2026-08-01_clip.mp4")
+        identity = derive_heuristic_identity(
+            {"game": "Unknown Game"}, "/tmp/arma_reforger_2026-08-01_clip.mp4"
+        )
         assert identity is not None
         assert "Arma Reforger" in identity.game
         assert identity.confidence <= 0.3
@@ -128,13 +134,17 @@ class TestPipelineGameResolution:
         assert _resolve_effective_game(store, "User Game") == "User Game"
 
     def test_confident_identity_used_without_user_game(self, store):
-        store.put("content_identity", ContentIdentity(game="Arma Reforger", confidence=0.8).to_dict())
+        store.put(
+            "content_identity", ContentIdentity(game="Arma Reforger", confidence=0.8).to_dict()
+        )
         assert _resolve_effective_game(store, "") == "Arma Reforger"
 
     def test_threshold_boundary(self, store):
         store.put(
             "content_identity",
-            ContentIdentity(game="Arma Reforger", confidence=pipeline_commands.IDENTITY_CONFIDENCE_THRESHOLD).to_dict(),
+            ContentIdentity(
+                game="Arma Reforger", confidence=pipeline_commands.IDENTITY_CONFIDENCE_THRESHOLD
+            ).to_dict(),
         )
         assert _resolve_effective_game(store, "") == "Arma Reforger"
 

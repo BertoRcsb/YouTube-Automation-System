@@ -5,7 +5,6 @@ contain references (paths, IDs, hashes), not payloads (transcripts, frames, etc)
 """
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
 
 from src.application.graphs.state import RunState
 from tests.unit.test_state_no_payloads import assert_state_is_lean
@@ -15,11 +14,12 @@ from tests.unit.test_state_no_payloads import assert_state_is_lean
 async def test_state_remains_lean_after_prepare_nodes(tmp_path):
     """Test that state remains lean after running prepare nodes."""
     import os
+
     from src.application.graphs.nodes.vod_nodes import (
         node_ingest,
+        node_quality_gate,
         node_research,
         node_seo,
-        node_quality_gate,
     )
 
     original_storage = os.getenv("STORAGE_PATH")

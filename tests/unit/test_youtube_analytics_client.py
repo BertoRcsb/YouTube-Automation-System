@@ -105,18 +105,14 @@ class TestGetVideoMetrics:
         assert result[0]["shares"] == 9
 
     @pytest.mark.asyncio
-    async def test_get_video_metrics_does_not_request_impression_metrics(
-        self, analytics_client
-    ):
+    async def test_get_video_metrics_does_not_request_impression_metrics(self, analytics_client):
         """The API rejects impression identifiers for this report with HTTP 400."""
         analytics_client._service.reports().query().execute.return_value = {
             "columnHeaders": [{"name": "video"}, {"name": "views"}],
             "rows": [["vid1", 10]],
         }
 
-        await analytics_client.get_video_metrics(
-            ["vid1"], date(2026, 1, 1), date(2026, 1, 31)
-        )
+        await analytics_client.get_video_metrics(["vid1"], date(2026, 1, 1), date(2026, 1, 31))
 
         requested = analytics_client._service.reports().query.call_args.kwargs["metrics"]
         assert "impressions" not in requested
@@ -147,9 +143,7 @@ class TestGetVideoMetrics:
         )
 
         with pytest.raises(Exception, match="quota exceeded"):
-            await analytics_client.get_video_metrics(
-                ["vid1"], date(2026, 1, 1), date(2026, 1, 31)
-            )
+            await analytics_client.get_video_metrics(["vid1"], date(2026, 1, 1), date(2026, 1, 31))
 
 
 class TestGetTrafficSources:
@@ -219,9 +213,7 @@ class TestGetTrafficSources:
         )
 
         with pytest.raises(Exception, match="video not found"):
-            await analytics_client.get_traffic_sources(
-                "vid1", date(2026, 1, 1), date(2026, 1, 31)
-            )
+            await analytics_client.get_traffic_sources("vid1", date(2026, 1, 1), date(2026, 1, 31))
 
 
 class TestGetRetention:
@@ -282,9 +274,7 @@ class TestGetRetention:
     @pytest.mark.asyncio
     async def test_get_retention_exception_propagates(self, analytics_client):
         """Test that exceptions from execute() propagate."""
-        analytics_client._service.reports().query().execute.side_effect = Exception(
-            "invalid video"
-        )
+        analytics_client._service.reports().query().execute.side_effect = Exception("invalid video")
 
         with pytest.raises(Exception, match="invalid video"):
             await analytics_client.get_retention("vid1")

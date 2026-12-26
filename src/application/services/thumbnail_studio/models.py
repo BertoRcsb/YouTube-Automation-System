@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal, Mapping
+from typing import Literal
 
 
 @dataclass(slots=True)
@@ -11,7 +12,9 @@ class HeroSpec:
     fx: list[str] = field(default_factory=list)
     grading: str = "teal_orange"
     subject_hint: Literal["right-third", "center", "left"] | None = "right-third"
-    negative: str = "text, letters, captions, watermark, logo, cartoon, low detail, deformed hands, extra limbs"
+    negative: str = (
+        "text, letters, captions, watermark, logo, cartoon, low detail, deformed hands, extra limbs"
+    )
 
 
 @dataclass(slots=True)
@@ -63,7 +66,7 @@ class StudioOptions:
     rembg_mode: str = "auto"
 
     @classmethod
-    def from_env(cls, env: Mapping[str, str] | None = None) -> "StudioOptions":
+    def from_env(cls, env: Mapping[str, str] | None = None) -> StudioOptions:
         import os
 
         env = env if env is not None else os.environ

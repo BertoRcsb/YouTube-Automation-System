@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -56,11 +57,10 @@ class OptimizeChannelUseCase:
         # Convert channel_id to UUID if string
         if isinstance(channel_id, str):
             from uuid import UUID
-            try:
-                channel_id = UUID(channel_id)
-            except ValueError:
+
+            with contextlib.suppress(ValueError):
                 # If it fails, keep as-is for find_by_channel
-                pass
+                channel_id = UUID(channel_id)
 
         logger.info("optimize_channel_started", channel_id=channel_id, limit=limit)
 
@@ -72,12 +72,14 @@ class OptimizeChannelUseCase:
         # For now, we construct a minimal dict to pass to rank_videos later
         videos_basic = []
         for ve in videos_entities:
-            videos_basic.append({
-                "video_id": ve.youtube_video_id,
-                "entity_id": ve.id,
-                "views": 0,  # Placeholder; actual views come from fetch_video_details
-                "published_at": "2000-01-01T00:00:00Z",  # Placeholder; actual date from fetch_video_details
-            })
+            videos_basic.append(
+                {
+                    "video_id": ve.youtube_video_id,
+                    "entity_id": ve.id,
+                    "views": 0,  # Placeholder; actual views come from fetch_video_details
+                    "published_at": "2000-01-01T00:00:00Z",  # Placeholder; actual date from fetch_video_details
+                }
+            )
 
         # Step 3: Fetch metrics if available
         if self.metrics_repo is not None:
@@ -113,28 +115,32 @@ class OptimizeChannelUseCase:
                 # Write changeset
                 changeset = write_changeset(video_id, video_details, proposal, snapshot)
 
-                batch_results.append({
-                    "video_id": video_id,
-                    "score": ranked_video.score,
-                    "breakdown": ranked_video.breakdown,
-                    "changeset_path": changeset.get("path"),
-                    "state": changeset.get("state", "READY_FOR_REVIEW"),
-                    "error": None,
-                })
+                batch_results.append(
+                    {
+                        "video_id": video_id,
+                        "score": ranked_video.score,
+                        "breakdown": ranked_video.breakdown,
+                        "changeset_path": changeset.get("path"),
+                        "state": changeset.get("state", "READY_FOR_REVIEW"),
+                        "error": None,
+                    }
+                )
 
                 logger.info("changeset_created", video_id=video_id, score=ranked_video.score)
 
             except Exception as e:
                 error_msg = str(e)
                 logger.exception("changeset_creation_failed", video_id=video_id, error=error_msg)
-                batch_results.append({
-                    "video_id": video_id,
-                    "score": ranked_video.score,
-                    "breakdown": ranked_video.breakdown,
-                    "changeset_path": None,
-                    "state": "FAILED",
-                    "error": error_msg,
-                })
+                batch_results.append(
+                    {
+                        "video_id": video_id,
+                        "score": ranked_video.score,
+                        "breakdown": ranked_video.breakdown,
+                        "changeset_path": None,
+                        "state": "FAILED",
+                        "error": error_msg,
+                    }
+                )
 
             # Throttle between API calls (but not after the last one)
             if i < len(ranked[:limit]) - 1:

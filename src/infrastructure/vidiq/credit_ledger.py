@@ -26,7 +26,7 @@ import tempfile
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, TypeGuard, overload
 from zoneinfo import ZoneInfo
 
 import structlog
@@ -56,8 +56,8 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _valid_shape(data: Any) -> bool:
-    if not isinstance(data, dict):
+def _valid_shape(data: Any) -> TypeGuard[dict[str, Any]]:
+    if not isinstance(data, dict) or not all(isinstance(key, str) for key in data):
         return False
     if not isinstance(data.get("month"), str):
         return False
@@ -154,7 +154,15 @@ class CreditLedger:
                 os.unlink(tmp)
             raise
 
-    def _with_state(self, mutate: Callable[[dict[str, Any]], Any] | None = None) -> Any:
+    @overload
+    def _with_state(self, mutate: None = None) -> dict[str, Any]: ...
+
+    @overload
+    def _with_state[T](self, mutate: Callable[[dict[str, Any]], T]) -> T: ...
+
+    def _with_state[T](
+        self, mutate: Callable[[dict[str, Any]], T] | None = None
+    ) -> dict[str, Any] | T:
         """Run ``mutate`` on the locked state and persist it; without ``mutate`` just read."""
         handle = self._acquire()
         try:

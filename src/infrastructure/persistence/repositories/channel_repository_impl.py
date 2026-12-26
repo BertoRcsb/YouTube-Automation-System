@@ -18,8 +18,12 @@ class ChannelRepositoryImpl:
             youtube_channel_id=channel.youtube_channel_id,
             name=channel.name,
             description=channel.description,
-            created_at=channel.created_at.replace(tzinfo=None) if channel.created_at.tzinfo else channel.created_at,
-            updated_at=channel.updated_at.replace(tzinfo=None) if channel.updated_at.tzinfo else channel.updated_at,
+            created_at=channel.created_at.replace(tzinfo=None)
+            if channel.created_at.tzinfo
+            else channel.created_at,
+            updated_at=channel.updated_at.replace(tzinfo=None)
+            if channel.updated_at.tzinfo
+            else channel.updated_at,
         )
         stmt = stmt.on_conflict_do_update(
             index_elements=[ChannelModel.youtube_channel_id],

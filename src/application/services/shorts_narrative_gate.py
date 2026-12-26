@@ -5,6 +5,7 @@ plan. It does not watch media, authenticate a reviewer, validate artifact bytes
 or infer a narrative from discovery signals. Callers must bind the plan to the
 actual source and preserve the spec 032 publication block.
 """
+
 from __future__ import annotations
 
 import math
@@ -13,13 +14,22 @@ from typing import Any
 
 RUBRIC_VERSION = "034-v1"
 _FLAGS = (
-    "coherent", "non_truncated", "truthful", "meaningful_event",
-    "no_menu_or_empty", "continuity_preserved",
+    "coherent",
+    "non_truncated",
+    "truthful",
+    "meaningful_event",
+    "no_menu_or_empty",
+    "continuity_preserved",
 )
 _KIND_PHASE = {
-    "setup": 0, "opening": 0, "context": 0,
-    "event": 1, "development": 1,
-    "consequence": 2, "reaction": 2, "payoff": 2,
+    "setup": 0,
+    "opening": 0,
+    "context": 0,
+    "event": 1,
+    "development": 1,
+    "consequence": 2,
+    "reaction": 2,
+    "payoff": 2,
 }
 
 
@@ -35,10 +45,14 @@ def _interval(value: Any) -> tuple[float, float] | None:
     if not isinstance(value, dict):
         return None
     start, end = value.get("start"), value.get("end")
-    if (not isinstance(start, (int, float)) or not isinstance(end, (int, float))
-            or type(start) not in (int, float) or type(end) not in (int, float)
-            or (type(start) is float and not math.isfinite(start))
-            or (type(end) is float and not math.isfinite(end))):
+    if (
+        not isinstance(start, (int, float))
+        or not isinstance(end, (int, float))
+        or type(start) not in (int, float)
+        or type(end) not in (int, float)
+        or (type(start) is float and not math.isfinite(start))
+        or (type(end) is float and not math.isfinite(end))
+    ):
         return None
     if start < 0 or end <= start:
         return None
@@ -71,8 +85,7 @@ def evaluate_narrative_gate(candidate: dict[str, Any]) -> dict[str, Any]:
     duration = None
 
     def result() -> dict[str, Any]:
-        decision = ("REJECTED" if reject else "REVIEW_REQUIRED" if missing
-                    else "EDIT_PLAN_VERIFIED")
+        decision = "REJECTED" if reject else "REVIEW_REQUIRED" if missing else "EDIT_PLAN_VERIFIED"
         return {
             "rubric_version": RUBRIC_VERSION,
             "decision": decision,
@@ -130,7 +143,10 @@ def evaluate_narrative_gate(candidate: dict[str, Any]) -> dict[str, Any]:
             if span is None:
                 reject.append(f"Invalid edit interval {index}.")
                 continue
-            if source_identity is None or (segment.get("source_id"), segment.get("sha256")) != source_identity:
+            if (
+                source_identity is None
+                or (segment.get("source_id"), segment.get("sha256")) != source_identity
+            ):
                 reject.append(f"Edit interval {index} does not bind to the source.")
             if not _nonempty(segment.get("episode_id")):
                 missing.append(f"Episode ID absent in edit interval {index}.")
@@ -172,7 +188,10 @@ def evaluate_narrative_gate(candidate: dict[str, Any]) -> dict[str, Any]:
             if previous_start is not None and span[0] < previous_start:
                 reject.append(f"Observed beats out of source order at {index}.")
             previous_start = span[0]
-            if source_identity is None or (beat.get("source_id"), beat.get("sha256")) != source_identity:
+            if (
+                source_identity is None
+                or (beat.get("source_id"), beat.get("sha256")) != source_identity
+            ):
                 reject.append(f"Observed beat {index} does not bind to the source.")
             if episode_id is None or beat.get("episode_id") != episode_id:
                 reject.append(f"Observed beat {index} does not bind to the episode.")

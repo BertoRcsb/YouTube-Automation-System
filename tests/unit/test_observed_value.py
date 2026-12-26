@@ -1,9 +1,12 @@
+from dataclasses import FrozenInstanceError
+from datetime import UTC, datetime
+
 import pytest
-from datetime import datetime, timezone
+
 from src.domain.value_objects.observed_value import (
+    InvalidObservedValueError,
     ObservedValue,
     unavailable,
-    InvalidObservedValueError,
 )
 
 
@@ -76,7 +79,7 @@ class TestObservedValueValidCreation:
 
     def test_create_with_timezone_aware_datetime(self):
         """Create ObservedValue with timezone-aware observed_at."""
-        dt = datetime(2026, 11, 10, 15, 30, 0, tzinfo=timezone.utc)
+        dt = datetime(2026, 11, 10, 15, 30, 0, tzinfo=UTC)
         value = ObservedValue(
             status="MEASURED",
             value=100,
@@ -92,7 +95,7 @@ class TestObservedValueValidCreation:
             value=15000,
             unit="views",
             source="youtube_analytics",
-            observed_at=datetime(2026, 11, 10, 12, 0, 0, tzinfo=timezone.utc),
+            observed_at=datetime(2026, 11, 10, 12, 0, 0, tzinfo=UTC),
             market="BR",
             language="pt-BR",
             game="arma_reforger",
@@ -232,7 +235,7 @@ class TestUnavailableConvenienceFunction:
 
     def test_unavailable_preserves_all_provenance_fields(self):
         """Verify unavailable() preserves comprehensive provenance."""
-        dt = datetime(2026, 11, 10, 12, 0, 0, tzinfo=timezone.utc)
+        dt = datetime(2026, 11, 10, 12, 0, 0, tzinfo=UTC)
         value = unavailable(
             unit="views",
             source="vidiq",
@@ -283,13 +286,13 @@ class TestObservedValueFrozenness:
     def test_cannot_mutate_status(self):
         """Verify status field cannot be mutated."""
         value = ObservedValue(status="MEASURED", value=42)
-        with pytest.raises(Exception):  # dataclass frozen raises AttributeError
+        with pytest.raises(FrozenInstanceError):  # dataclass frozen raises AttributeError
             value.status = "DERIVED"
 
     def test_cannot_mutate_value(self):
         """Verify value field cannot be mutated."""
         value = ObservedValue(status="MEASURED", value=42)
-        with pytest.raises(Exception):
+        with pytest.raises(FrozenInstanceError):
             value.value = 100
 
     def test_cannot_mutate_evidence_ids(self):

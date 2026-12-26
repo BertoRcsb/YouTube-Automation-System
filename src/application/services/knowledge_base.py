@@ -48,7 +48,8 @@ class KnowledgeBase:
         return self.seo
 
     def platform_spec(self, platform: str) -> dict:
-        return self.platforms.get(platform, {})
+        spec = self.platforms.get(platform)
+        return spec if isinstance(spec, dict) else {}
 
     def shorts_editorial_rules(self) -> dict:
         return self.shorts_editorial

@@ -15,16 +15,21 @@ import re
 import sys
 import time
 import unicodedata
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 import click
 
 from src.application.services.channel_profile import load_channel_profile
 from src.application.services.daily_session_store import DailySessionError
+
+if TYPE_CHECKING:
+    from src.application.services.daily_cover_flow import RefineFn
+    from src.application.services.image_refine import RefineResult
+    from src.application.services.standing_order import StandingOrderStore
 
 SAO_PAULO = ZoneInfo("America/Sao_Paulo")
 DEFAULT_COVERS_PER_RUN = 5
@@ -118,12 +123,14 @@ def _nvg_instructions() -> str | None:
     )
 
 
-def _refiner_for(providers: list) -> Callable[[bytes], Any]:
+def _refiner_for(providers: list) -> RefineFn:
     """Refino da imagem do Gemini (spec 017): o Codex CLI, se estiver entre os provedores."""
     refiner = next((p for p in providers if getattr(p, "name", "") == "codex"), None)
     extra = _nvg_instructions()
 
-    async def refine(image_bytes: bytes, protect: list | None = None) -> Any:
+    async def refine(
+        image_bytes: bytes, *, protect: Sequence[Sequence[float]] | None = None
+    ) -> RefineResult:
         from src.application.services.image_refine import refine_image
 
         return await refine_image(
@@ -315,7 +322,8 @@ def cover_undo(storage: Path, video_id: str, publication: Callable) -> dict:
             last = json.loads(packages[-1].read_text(encoding="utf-8"))
         except (OSError, ValueError):
             last = {}
-    report = last.get("report") if isinstance(last.get("report"), dict) else {}
+    report_value = last.get("report")
+    report = report_value if isinstance(report_value, dict) else {}
     video = _load_videos(storage).get(video_id) or {}
     # The package does not store live/video; the inventory format is what prepare_covers used.
     kind = "video" if video.get("format") == "video" else "live"
@@ -589,6 +597,8 @@ def vidiq_tools(game: str, platform: str) -> dict[str, Callable[[], Awaitable[di
                 )
                 parsed = await client.call_tool(name, _vidiq_args(schema or {}, desired(query)))
                 payload = parsed.as_dict()
+                if not isinstance(payload, dict):
+                    raise RuntimeError(f"vidIQ {name}: resposta inválida")
                 if parsed.is_error and "not enough credits" not in str(payload).lower():
                     raise RuntimeError(f"vidIQ {name}: {parsed.text or 'erro'}")
                 return payload
@@ -728,7 +738,11 @@ def _cover_study(storage: Path, data: dict, today: date) -> dict:
     """Estudo de capas do jogo principal (grava thumbs-<dia>.json; só uma vez por run)."""
     from src.application.services.thumb_market import study_thumbnails
 
-    def as_thumbs(rows: list) -> list[dict]:
+    def as_thumbs(rows: object) -> list[dict]:
+        if rows is None:
+            return []
+        if not isinstance(rows, list):
+            raise ValueError("Invalid market thumbnail rows")
         return [
             {"titulo": r.get("titulo"), "canal": r.get("canal"), "url": _thumb_url(r["video_id"])}
             for r in rows or []
@@ -863,10 +877,7 @@ def _recent_short_titles(storage: Path, limite: int = 8) -> list[str]:
         if row.get("format") == "short" and row.get("title")
     ]
     shorts.sort(key=lambda row: str(row.get("published_at") or ""), reverse=True)
-    return [
-        " ".join(_HASHTAG_TITULO.sub("", str(row["title"])).split())
-        for row in shorts[:limite]
-    ]
+    return [" ".join(_HASHTAG_TITULO.sub("", str(row["title"])).split()) for row in shorts[:limite]]
 
 
 def text_variants(
@@ -912,9 +923,7 @@ def text_variants(
         except Exception:  # sem IA cai no banco; a mensagem do provedor não sai daqui
             llm = None
         if tipo == "legenda_reel":
-            return await natural_text.reel_caption(
-                llm, moment=moment, game=game, avoid=avoid
-            )
+            return await natural_text.reel_caption(llm, moment=moment, game=game, avoid=avoid)
         return await natural_text.short_variants(
             llm, moment=moment, game=game, avoid=avoid, kind=tipo
         )
@@ -1134,9 +1143,7 @@ async def _diagnose_image(registry: Any) -> list[dict]:
     )
 
     env = getattr(registry, "env", os.environ)
-    names = _parse_provider_names(
-        env.get("THUMBNAIL_IMAGE_PROVIDERS", DEFAULT_IMAGE_PROVIDERS)
-    )
+    names = _parse_provider_names(env.get("THUMBNAIL_IMAGE_PROVIDERS", DEFAULT_IMAGE_PROVIDERS))
     # O registry só devolve os de imagem disponíveis (chave presente ou Codex com login);
     # nenhum deles gera imagem aqui.
     available = {str(getattr(p, "name", "?")) for p in await registry.image_providers()}
@@ -1304,7 +1311,7 @@ def ai_diagnose(storage: Path, *, agora: datetime | None = None) -> dict:
 # --- standing order ---------------------------------------------------------------
 
 
-def _standing(storage: Path):
+def _standing(storage: Path) -> StandingOrderStore:
     from src.application.services.standing_order import StandingOrderStore
 
     return StandingOrderStore(base=storage / "authority" / "standing")
@@ -1405,7 +1412,7 @@ def improve(
             else "primeiros dias da ordem"
         )
 
-    steps: dict[str, Any] = {}
+    steps: dict[str, dict[str, Any]] = {}
 
     def run_step(name: str, fn: Callable[[], dict]) -> dict:
         try:

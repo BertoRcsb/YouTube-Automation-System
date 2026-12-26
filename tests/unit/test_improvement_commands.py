@@ -869,7 +869,9 @@ def test_cli_sem_videos_nem_estilo_repassa_none(cli_env, monkeypatch):
 def test_cli_videos_com_id_invalido_da_erro(cli_env):
     from click.testing import CliRunner
 
-    out = CliRunner().invoke(daily_commands.daily, ["preparar capas", "--videos", "curto,VID00000001"])
+    out = CliRunner().invoke(
+        daily_commands.daily, ["preparar capas", "--videos", "curto,VID00000001"]
+    )
 
     assert out.exit_code != 0
     assert "ids de vídeo do YouTube (11 caracteres)" in out.output
@@ -1335,12 +1337,22 @@ def _factory_de(llm):
 
 def _write_inventario_shorts(storage) -> None:
     rows = [
-        {"id": f"s{i:02d}", "format": "short", "published_at": f"2026-12-{i:02d}T19:00:00Z",
-         "title": f"Titulo do short {i:02d} #armareforger #ps5"}
+        {
+            "id": f"s{i:02d}",
+            "format": "short",
+            "published_at": f"2026-12-{i:02d}T19:00:00Z",
+            "title": f"Titulo do short {i:02d} #armareforger #ps5",
+        }
         for i in range(1, 11)
     ]
-    rows.append({"id": "longo", "format": "video", "published_at": "2026-12-11T19:00:00Z",
-                 "title": "Video longo que nao deve entrar"})
+    rows.append(
+        {
+            "id": "longo",
+            "format": "video",
+            "published_at": "2026-12-11T19:00:00Z",
+            "title": "Video longo que nao deve entrar",
+        }
+    )
     inventory = storage / "channel_inventory"
     inventory.mkdir(parents=True, exist_ok=True)
     (inventory / "videos.json").write_text(json.dumps(rows), encoding="utf-8")
@@ -1444,6 +1456,7 @@ def test_variar_texto_nao_grava_nada(cli_env, monkeypatch, perfil_arma):
         return {str(p.relative_to(cli_env)) for p in cli_env.rglob("*") if p.is_file()}
 
     antes = arquivos()
+
     # A publicação falha se for chamada: a ordem é só leitura.
     def publicacao_proibida():
         raise AssertionError("variar texto não pode escrever no canal")
@@ -1486,8 +1499,15 @@ def test_cli_variar_texto_despacha_com_opcoes(cli_env, monkeypatch):
     out = CliRunner().invoke(
         daily_commands.daily,
         [
-            "variar texto", "--evento", "COMBAT", "--descricao", "tiros na rua",
-            "--cenario", "fronteira do Texas", "--tipo", "capa",
+            "variar texto",
+            "--evento",
+            "COMBAT",
+            "--descricao",
+            "tiros na rua",
+            "--cenario",
+            "fronteira do Texas",
+            "--tipo",
+            "capa",
         ],
     )
 
@@ -1586,7 +1606,9 @@ def test_cover_prepare_sem_estilo_nao_chama_a_fabrica_de_texto(tmp_path, monkeyp
     async def fabrica_nao_pode_ser_chamada():
         raise AssertionError("estilo antigo não deve pedir IA de texto")
 
-    monkeypatch.setattr(improvement_commands, "TEXT_VARIANTS_LLM_FACTORY", fabrica_nao_pode_ser_chamada)
+    monkeypatch.setattr(
+        improvement_commands, "TEXT_VARIANTS_LLM_FACTORY", fabrica_nao_pode_ser_chamada
+    )
 
     cover_prepare(storage, CHANNEL, None, video_ids=["VID00000001"])
 
@@ -1610,8 +1632,13 @@ def test_cli_tipo_titulo_longo_repassa_o_tipo(cli_env, monkeypatch):
     out = CliRunner().invoke(
         daily_commands.daily,
         [
-            "variar texto", "--evento", "COMBAT", "--descricao", "travessia da ponte sob fogo",
-            "--tipo", "titulo_longo",
+            "variar texto",
+            "--evento",
+            "COMBAT",
+            "--descricao",
+            "travessia da ponte sob fogo",
+            "--tipo",
+            "titulo_longo",
         ],
     )
 

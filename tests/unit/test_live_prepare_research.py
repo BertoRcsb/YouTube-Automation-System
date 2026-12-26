@@ -1,13 +1,13 @@
 """Tests for the live research payload assembly orchestration."""
+
 from datetime import UTC, datetime
 
 import pytest
 
 from src.application.services.live_prepare_research import (
-    OwnHistoryCollector,
+    adapt_message_for_mode,
     assemble_research_payload,
     classify_pve_pvp,
-    adapt_message_for_mode,
 )
 from src.application.services.research.payload import (
     ResearchPayload,
@@ -120,10 +120,16 @@ class TestAssembleResearchPayload:
         sample_international_references: tuple,
     ) -> None:
         """Payload assembles successfully with 10+10 references."""
+
         # Create simple collector lambdas
-        own_collector = lambda ch, g: sample_own_metrics
-        br_collector = lambda g: sample_brazilian_references
-        intl_collector = lambda g: sample_international_references
+        def own_collector(ch, g):
+            return sample_own_metrics
+
+        def br_collector(g):
+            return sample_brazilian_references
+
+        def intl_collector(g):
+            return sample_international_references
 
         payload = assemble_research_payload(
             channel_id="test_channel",
@@ -163,9 +169,14 @@ class TestAssembleResearchPayload:
             for i in range(5)
         )
 
-        own_collector = lambda ch, g: sample_own_metrics
-        br_collector = lambda g: insufficient_br
-        intl_collector = lambda g: sample_international_references
+        def own_collector(ch, g):
+            return sample_own_metrics
+
+        def br_collector(g):
+            return insufficient_br
+
+        def intl_collector(g):
+            return sample_international_references
 
         with pytest.raises(
             ValueError,
@@ -199,9 +210,14 @@ class TestAssembleResearchPayload:
             for i in range(8)
         )
 
-        own_collector = lambda ch, g: sample_own_metrics
-        br_collector = lambda g: sample_brazilian_references
-        intl_collector = lambda g: insufficient_intl
+        def own_collector(ch, g):
+            return sample_own_metrics
+
+        def br_collector(g):
+            return sample_brazilian_references
+
+        def intl_collector(g):
+            return insufficient_intl
 
         with pytest.raises(
             ValueError,
@@ -222,9 +238,15 @@ class TestAssembleResearchPayload:
         sample_international_references: tuple,
     ) -> None:
         """vidiq_used is True when policy enabled AND explicit order given."""
-        own_collector = lambda ch, g: sample_own_metrics
-        br_collector = lambda g: sample_brazilian_references
-        intl_collector = lambda g: sample_international_references
+
+        def own_collector(ch, g):
+            return sample_own_metrics
+
+        def br_collector(g):
+            return sample_brazilian_references
+
+        def intl_collector(g):
+            return sample_international_references
 
         payload = assemble_research_payload(
             channel_id="test_channel",
@@ -239,9 +261,7 @@ class TestAssembleResearchPayload:
         assert payload.vidiq_used is True
 
         # Verify vidIQ provenance is present
-        vidiq_provenance = [
-            p for p in payload.provenance if p.source.lower() == "vidiq"
-        ]
+        vidiq_provenance = [p for p in payload.provenance if p.source.lower() == "vidiq"]
         assert len(vidiq_provenance) == 1
         assert vidiq_provenance[0].source == "vidiq"
 
@@ -252,9 +272,15 @@ class TestAssembleResearchPayload:
         sample_international_references: tuple,
     ) -> None:
         """vidiq_used is False when policy enabled but explicit order NOT given."""
-        own_collector = lambda ch, g: sample_own_metrics
-        br_collector = lambda g: sample_brazilian_references
-        intl_collector = lambda g: sample_international_references
+
+        def own_collector(ch, g):
+            return sample_own_metrics
+
+        def br_collector(g):
+            return sample_brazilian_references
+
+        def intl_collector(g):
+            return sample_international_references
 
         payload = assemble_research_payload(
             channel_id="test_channel",
@@ -269,9 +295,7 @@ class TestAssembleResearchPayload:
         assert payload.vidiq_used is False
 
         # Verify NO vidIQ provenance is present
-        vidiq_provenance = [
-            p for p in payload.provenance if p.source.lower() == "vidiq"
-        ]
+        vidiq_provenance = [p for p in payload.provenance if p.source.lower() == "vidiq"]
         assert len(vidiq_provenance) == 0
 
     def test_assemble_provenance_includes_own_history(
@@ -281,9 +305,15 @@ class TestAssembleResearchPayload:
         sample_international_references: tuple,
     ) -> None:
         """Provenance always includes own_channel_history entry."""
-        own_collector = lambda ch, g: sample_own_metrics
-        br_collector = lambda g: sample_brazilian_references
-        intl_collector = lambda g: sample_international_references
+
+        def own_collector(ch, g):
+            return sample_own_metrics
+
+        def br_collector(g):
+            return sample_brazilian_references
+
+        def intl_collector(g):
+            return sample_international_references
 
         payload = assemble_research_payload(
             channel_id="test_channel",
@@ -298,35 +328,39 @@ class TestAssembleResearchPayload:
         ]
         assert len(own_history_provenance) == 1
 
-    def test_assemble_with_custom_reference_counts(
-        self, now_utc: datetime
-    ) -> None:
+    def test_assemble_with_custom_reference_counts(self, now_utc: datetime) -> None:
         """Custom required counts are respected."""
-        own_collector = lambda ch, g: ()
+
+        def own_collector(ch, g):
+            return ()
+
         # Only 3 Brazilian references
-        br_collector = lambda g: tuple(
-            ResearchReference(
-                channel_id=f"br_channel_{i}",
-                video_id=f"br_video_{i}",
-                market="BR",
-                title=f"Arma BR {i}",
-                url=f"https://youtube.com/watch?v=br_{i}",
-                observed_at=now_utc,
+        def br_collector(g):
+            return tuple(
+                ResearchReference(
+                    channel_id=f"br_channel_{i}",
+                    video_id=f"br_video_{i}",
+                    market="BR",
+                    title=f"Arma BR {i}",
+                    url=f"https://youtube.com/watch?v=br_{i}",
+                    observed_at=now_utc,
+                )
+                for i in range(3)
             )
-            for i in range(3)
-        )
+
         # 5 international references
-        intl_collector = lambda g: tuple(
-            ResearchReference(
-                channel_id=f"intl_channel_{i}",
-                video_id=f"intl_video_{i}",
-                market="INTERNATIONAL",
-                title=f"Arma Intl {i}",
-                url=f"https://youtube.com/watch?v=intl_{i}",
-                observed_at=now_utc,
+        def intl_collector(g):
+            return tuple(
+                ResearchReference(
+                    channel_id=f"intl_channel_{i}",
+                    video_id=f"intl_video_{i}",
+                    market="INTERNATIONAL",
+                    title=f"Arma Intl {i}",
+                    url=f"https://youtube.com/watch?v=intl_{i}",
+                    observed_at=now_utc,
+                )
+                for i in range(5)
             )
-            for i in range(5)
-        )
 
         # Should succeed with lower requirements
         payload = assemble_research_payload(

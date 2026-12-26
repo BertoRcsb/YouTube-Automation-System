@@ -467,7 +467,9 @@ class TestThroughTheRealSdk:
         assert server.bearers("initialize") == ["at-new"]
         assert parsed.data == {"balance": 7}
 
-    async def test_connect_with_a_token_that_looks_fresh_but_is_refused_renews_it_once(self, monkeypatch):
+    async def test_connect_with_a_token_that_looks_fresh_but_is_refused_renews_it_once(
+        self, monkeypatch
+    ):
         # A suspended WSL2 keeps a clock that runs behind, so an expired token
         # still looks fresh by its stored date. The server is the judge.
         server = FakeVidIQServer()  # at-old is refused although obtained_at says "now"
@@ -487,7 +489,9 @@ class TestThroughTheRealSdk:
         assert json.loads(secrets.data[TOKENS_KEY])["refresh_token"] == "rt-new"
         assert asyncio.current_task().cancelling() == 0
 
-    async def test_connect_refused_with_a_dead_refresh_token_asks_for_login_after_one_renewal(self, monkeypatch):
+    async def test_connect_refused_with_a_dead_refresh_token_asks_for_login_after_one_renewal(
+        self, monkeypatch
+    ):
         server = FakeVidIQServer()
         server.refresh_token_revoked = True
         _serve_over_mock_transport(monkeypatch, server)

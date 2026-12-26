@@ -23,12 +23,16 @@ def sha256_file(path: str | Path) -> str:
     return digest.hexdigest()
 
 
-def build_schedule(start_day: date, *, count: int = 30, timezone: str = "America/Sao_Paulo") -> list[str]:
+def build_schedule(
+    start_day: date, *, count: int = 30, timezone: str = "America/Sao_Paulo"
+) -> list[str]:
     """Return three timezone-aware slots per day at 12:00, 17:00 and 19:30."""
     tz = ZoneInfo(timezone)
     slots = (time(12, 0), time(17, 0), time(19, 30))
     return [
-        datetime.combine(start_day + timedelta(days=index // 3), slots[index % 3], tzinfo=tz).isoformat()
+        datetime.combine(
+            start_day + timedelta(days=index // 3), slots[index % 3], tzinfo=tz
+        ).isoformat()
         for index in range(count)
     ]
 
@@ -59,7 +63,9 @@ def load_and_validate_manifest(path: str | Path, *, require_count: int = 30) -> 
         thumbnail_hashes = set(item.thumbnail_hashes)
         if len(thumbnail_hashes) != 3 or len(set(item.thumbnail_paths)) != 3:
             raise ShortBatchError(f"three distinct thumbnails required: {item.short_id}")
-        for thumb_path, expected_hash in zip(item.thumbnail_paths, item.thumbnail_hashes, strict=True):
+        for thumb_path, expected_hash in zip(
+            item.thumbnail_paths, item.thumbnail_hashes, strict=True
+        ):
             thumb = Path(thumb_path)
             if not thumb.is_file() or sha256_file(thumb) != expected_hash:
                 raise ShortBatchError(f"thumbnail hash mismatch: {item.short_id}")
@@ -95,6 +101,8 @@ def verify_approval(path: str | Path) -> dict:
     if not approval_path.is_file():
         raise ShortBatchError("batch has no human approval")
     approval = json.loads(approval_path.read_text(encoding="utf-8"))
+    if not isinstance(approval, dict):
+        raise ShortBatchError("batch approval must contain a JSON object")
     if approval.get("manifest_sha256") != approval_digest(manifest_path):
         raise ShortBatchError("approved manifest changed; create a new review")
     return approval

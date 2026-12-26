@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,14 +52,20 @@ class ParallelSubagentRunner:
         with ThreadPoolExecutor(max_workers=self._max_workers) as pool:
             while pending:
                 ready = [
-                    task_map[task_id] for task_id in sorted(pending)
-                    if all(dep in completed and completed[dep].status == "PASSED"
-                           for dep in task_map[task_id].dependencies)
+                    task_map[task_id]
+                    for task_id in sorted(pending)
+                    if all(
+                        dep in completed and completed[dep].status == "PASSED"
+                        for dep in task_map[task_id].dependencies
+                    )
                 ]
                 blocked = [
-                    task_map[task_id] for task_id in sorted(pending)
+                    task_map[task_id]
+                    for task_id in sorted(pending)
                     if all(dep in completed for dep in task_map[task_id].dependencies)
-                    and any(completed[dep].status != "PASSED" for dep in task_map[task_id].dependencies)
+                    and any(
+                        completed[dep].status != "PASSED" for dep in task_map[task_id].dependencies
+                    )
                 ]
                 for task in blocked:
                     completed[task.task_id] = AgentTaskResult(
@@ -67,7 +74,9 @@ class ParallelSubagentRunner:
                     pending.remove(task.task_id)
                 if not ready:
                     if pending:
-                        raise RuntimeError("scheduler made no progress; dependency cycle or invalid state")
+                        raise RuntimeError(
+                            "scheduler made no progress; dependency cycle or invalid state"
+                        )
                     break
                 futures: dict[Future[Any], AgentTask] = {}
                 for task in ready:
@@ -86,13 +95,19 @@ class ParallelSubagentRunner:
     def _execute(self, task: AgentTask) -> AgentTaskResult:
         agent = self._agents.get(task.agent_name)
         if agent is None:
-            return AgentTaskResult(task.task_id, task.agent_name, "FAILED", error="agent not registered")
+            return AgentTaskResult(
+                task.task_id, task.agent_name, "FAILED", error="agent not registered"
+            )
         validator = self._validators.get(task.agent_name)
         revision_feedback: list[str] = []
         for attempt in range(1, self._max_attempts + 1):
             payload = task.payload
             if revision_feedback:
-                payload = {"input": task.payload, "attempt": attempt, "revision_feedback": revision_feedback}
+                payload = {
+                    "input": task.payload,
+                    "attempt": attempt,
+                    "revision_feedback": revision_feedback,
+                }
             try:
                 output = agent(payload)
             except Exception as exc:  # noqa: BLE001

@@ -22,9 +22,7 @@ AUDIO_MAX_SILENCE_RATIO = 0.5
 _SILENCE_NOISE_DB = -50
 _SILENCE_MIN_SECONDS = 0.5
 
-_LAPLACIAN = np.array(
-    [[0.0, 1.0, 0.0], [1.0, -4.0, 1.0], [0.0, 1.0, 0.0]], dtype=np.float64
-)
+_LAPLACIAN = np.array([[0.0, 1.0, 0.0], [1.0, -4.0, 1.0], [0.0, 1.0, 0.0]], dtype=np.float64)
 _LUFS_PATTERN = re.compile(r"^\s*I:\s*(-?\d+(?:\.\d+)?)\s*LUFS", re.MULTILINE)
 _PEAK_PATTERN = re.compile(r"^\s*Peak:\s*(-?\d+(?:\.\d+)?)\s*dBFS", re.MULTILINE)
 _SILENCE_PATTERN = re.compile(r"silence_duration:\s*(\d+(?:\.\d+)?)")
@@ -78,7 +76,7 @@ def _laplacian_variance(path: str | Path, *, size: tuple[int, int] | None = None
     except OSError as exc:
         raise PerceptualQcError(f"could not read frame: {path}") from exc
     if size is not None and image.size != size:
-        image = image.resize(size, Image.LANCZOS)
+        image = image.resize(size, Image.Resampling.LANCZOS)
     data = np.asarray(image, dtype=np.float64)
     if data.ndim != 2 or min(data.shape) < 3:
         raise PerceptualQcError(f"frame is too small to measure: {path}")
@@ -88,9 +86,9 @@ def _laplacian_variance(path: str | Path, *, size: tuple[int, int] | None = None
         for column in range(3):
             weight = _LAPLACIAN[row, column]
             if weight:
-                response += weight * padded[
-                    row : row + data.shape[0], column : column + data.shape[1]
-                ]
+                response += (
+                    weight * padded[row : row + data.shape[0], column : column + data.shape[1]]
+                )
     return float(response.var())
 
 
@@ -148,7 +146,19 @@ def measure_audio(media_path: str | Path, *, ffmpeg: str = "ffmpeg") -> AudioMea
         raise PerceptualQcError(f"media is missing: {path}")
     duration = _media_duration(path)
     loudness_output = _run(
-        [ffmpeg, "-nostats", "-i", str(path), "-map", "0:a", "-af", "ebur128=peak=true", "-f", "null", "-"]
+        [
+            ffmpeg,
+            "-nostats",
+            "-i",
+            str(path),
+            "-map",
+            "0:a",
+            "-af",
+            "ebur128=peak=true",
+            "-f",
+            "null",
+            "-",
+        ]
     )
     silence_output = _run(
         [
@@ -185,13 +195,9 @@ def measure_audio(media_path: str | Path, *, ffmpeg: str = "ffmpeg") -> AudioMea
         if true_peak is None:
             reasons.append("true peak not reported")
         elif true_peak > AUDIO_MAX_TRUE_PEAK_DBTP:
-            reasons.append(
-                f"true peak {true_peak} dBFS exceeds {AUDIO_MAX_TRUE_PEAK_DBTP}"
-            )
+            reasons.append(f"true peak {true_peak} dBFS exceeds {AUDIO_MAX_TRUE_PEAK_DBTP}")
         if silence_ratio > AUDIO_MAX_SILENCE_RATIO:
-            reasons.append(
-                f"silence ratio {silence_ratio} exceeds {AUDIO_MAX_SILENCE_RATIO}"
-            )
+            reasons.append(f"silence ratio {silence_ratio} exceeds {AUDIO_MAX_SILENCE_RATIO}")
     return AudioMeasurement(
         has_audio=has_audio,
         integrated_lufs=integrated,

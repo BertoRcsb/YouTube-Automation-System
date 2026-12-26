@@ -7,8 +7,6 @@ Verifies that scopes are correctly built based on environment variables:
 - Combined mode includes all four scopes
 """
 
-import os
-
 import pytest
 
 from src.infrastructure.youtube.youtube_oauth import (

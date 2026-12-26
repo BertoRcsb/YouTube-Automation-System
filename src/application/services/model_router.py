@@ -17,7 +17,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
-
 DecisionKind = Literal["critical", "delegated"]
 """Decision type: "critical" = Master decision (high stakes), "delegated" = subagent task."""
 

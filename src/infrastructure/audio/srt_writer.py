@@ -37,9 +37,7 @@ def write_srt(segments: list[Any], path: str | Path) -> Path:
         start = _get(seg, "start")
         end = _get(seg, "end")
         text = _get(seg, "text") or ""
-        blocks.append(
-            f"{index}\n{_format_timestamp(start)} --> {_format_timestamp(end)}\n{text}\n"
-        )
+        blocks.append(f"{index}\n{_format_timestamp(start)} --> {_format_timestamp(end)}\n{text}\n")
 
     content = "\n".join(blocks)
     out_path.write_text(content, encoding="utf-8")

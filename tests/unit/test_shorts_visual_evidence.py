@@ -33,6 +33,7 @@ def test_visual_evidence_generates_hashed_beats_and_storyboard(tmp_path: Path) -
                     for beat, timestamp in zip(
                         ("hook", "escalation", "climax", "payoff"),
                         (10.5, 14.0, 22.0, 29.0),
+                        strict=False,
                     )
                 ],
             }

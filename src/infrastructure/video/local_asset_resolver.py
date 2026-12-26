@@ -32,7 +32,9 @@ class LocalVideoAssetResolver:
     and its FFprobe duration must match the YouTube duration within tolerance.
     """
 
-    def __init__(self, storage_path: str = "./storage", duration_tolerance_ratio: float | None = None):
+    def __init__(
+        self, storage_path: str = "./storage", duration_tolerance_ratio: float | None = None
+    ):
         self.storage_path = Path(storage_path)
         self.duration_tolerance_ratio = (
             duration_tolerance_ratio
@@ -56,7 +58,9 @@ class LocalVideoAssetResolver:
 
         incoming = self.storage_path / "incoming"
         for extension in SUPPORTED_VIDEO_EXTENSIONS:
-            candidates.append((incoming / f"{video.youtube_video_id}{extension}", "YOUTUBE_ID_FILENAME"))
+            candidates.append(
+                (incoming / f"{video.youtube_video_id}{extension}", "YOUTUBE_ID_FILENAME")
+            )
 
         seen: set[Path] = set()
         for path, match_source in candidates:

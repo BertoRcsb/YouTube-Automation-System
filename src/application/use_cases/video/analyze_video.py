@@ -99,7 +99,9 @@ class AnalyzeVideoUseCase:
     ) -> dict:
         from src.application.services.local_content_analysis import run_local_content_analysis
 
-        video_file = local_asset.path if local_asset is not None else self._get_local_video_file(video)
+        video_file = (
+            local_asset.path if local_asset is not None else self._get_local_video_file(video)
+        )
         if not video_file.exists():
             raise DeterministicAnalysisError(f"Video file not found: {video_file}")
 
@@ -149,8 +151,12 @@ class AnalyzeVideoUseCase:
             "source_evidence": {
                 "path": str(video_file),
                 "sha256": local_asset.sha256 if local_asset else None,
-                "match_source": local_asset.match_source if local_asset else "DECLARED_LOCAL_SOURCE",
-                "duration_delta_seconds": local_asset.duration_delta_seconds if local_asset else None,
+                "match_source": local_asset.match_source
+                if local_asset
+                else "DECLARED_LOCAL_SOURCE",
+                "duration_delta_seconds": local_asset.duration_delta_seconds
+                if local_asset
+                else None,
             },
         }
 
@@ -173,7 +179,10 @@ class AnalyzeVideoUseCase:
                 else "VIDIQ_RUNTIME_INTEGRATION_REQUIRED",
             )
 
-        if video.source.lower() in {"youtube", "youtube_private", "youtube_live"} and video.youtube_video_id:
+        if (
+            video.source.lower() in {"youtube", "youtube_private", "youtube_live"}
+            and video.youtube_video_id
+        ):
             private = video.source.lower() == "youtube_private"
             try:
                 evidence = await self.video_understanding_provider.analyze_video(

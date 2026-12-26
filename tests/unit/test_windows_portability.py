@@ -83,7 +83,10 @@ except RenderError as exc:
     def attempt():
         result = subprocess.run(
             [sys.executable, "-c", child, str(path)],
-            capture_output=True, text=True, check=True, timeout=15,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=15,
         )
         return result.stdout.strip()
 

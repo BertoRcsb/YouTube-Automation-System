@@ -94,7 +94,9 @@ class SecretProviderMcpTokenStorage:
             return None
 
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
-        await self._secrets.set(self._client_info_key, client_info.model_dump_json(exclude_none=True))
+        await self._secrets.set(
+            self._client_info_key, client_info.model_dump_json(exclude_none=True)
+        )
         logger.info("vidiq_oauth_client_info_stored")
 
     async def clear(self) -> None:

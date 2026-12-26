@@ -9,32 +9,22 @@ from datetime import datetime
 
 class InvalidOwnerOrderError(ValueError):
     """Raised when an OwnerOrder validation fails."""
+
     pass
 
 
 # Valid operations that can be authorized
-VALID_OPERATIONS = frozenset({
-    "research",
-    "metadata",
-    "thumbnail",
-    "schedule",
-    "publish"
-})
+VALID_OPERATIONS = frozenset({"research", "metadata", "thumbnail", "schedule", "publish"})
 
 _OPERATION_ALIASES = frozenset(
     {"set_privacy", "add_to_playlist", "studio_extras", "channel_branding"}
 )
 
 # Valid selection policies
-VALID_SELECTION_POLICIES = frozenset({
-    "all_strong"
-})
+VALID_SELECTION_POLICIES = frozenset({"all_strong"})
 
 # Valid cost policies
-VALID_COST_POLICIES = frozenset({
-    "standard",
-    "low_cost"
-})
+VALID_COST_POLICIES = frozenset({"standard", "low_cost"})
 
 _YOUTUBE_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
@@ -143,7 +133,8 @@ class OwnerOrder:
             raise InvalidOwnerOrderError("issued_at must be timezone-aware")
 
         # Check if it's UTC (we can't strictly enforce UTC timezone, but we document it)
-        if self.issued_at.tzinfo.utcoffset(self.issued_at).total_seconds() != 0:
+        offset = self.issued_at.utcoffset()
+        if offset is None or offset.total_seconds() != 0:
             raise InvalidOwnerOrderError("issued_at must be in UTC timezone")
 
     @staticmethod

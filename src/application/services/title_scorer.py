@@ -79,12 +79,12 @@ class TitleScorer:
         structure_score = self._score_structure_quality(title)
 
         # Weighted composite score
-        final_score = round(
-            (search_score * self.KEYWORD_WEIGHT) +
-            (narrative_score * self.NARRATIVE_WEIGHT) +
-            (trend_score * self.TRENDING_WEIGHT) +
-            (retention_score * self.TIMELINE_WEIGHT) +
-            (structure_score * self.STRUCTURE_WEIGHT)
+        final_score: float = round(
+            (search_score * self.KEYWORD_WEIGHT)
+            + (narrative_score * self.NARRATIVE_WEIGHT)
+            + (trend_score * self.TRENDING_WEIGHT)
+            + (retention_score * self.TIMELINE_WEIGHT)
+            + (structure_score * self.STRUCTURE_WEIGHT)
         )
 
         # Bounded prior from learned channel patterns (signal, not a rule): at most
@@ -277,7 +277,8 @@ class TitleScorer:
 
         # Extract high-value segments
         high_value_segments = [
-            s for s in timeline
+            s
+            for s in timeline
             if s.get("decision") == "KEEP" and s.get("retention_risk") in ("LOW", "MEDIUM")
         ]
 
@@ -286,9 +287,20 @@ class TitleScorer:
 
         # Keywords indicating high retention
         action_keywords = {
-            "combat", "fight", "battle", "action", "intense",
-            "explosive", "raid", "assault", "confronto", "combate",
-            "confrontação", "luta", "tiroteio", "explosivo"
+            "combat",
+            "fight",
+            "battle",
+            "action",
+            "intense",
+            "explosive",
+            "raid",
+            "assault",
+            "confronto",
+            "combate",
+            "confrontação",
+            "luta",
+            "tiroteio",
+            "explosivo",
         }
 
         title_lower = title.lower()
@@ -398,11 +410,13 @@ class TitleScorer:
                 learned_patterns=learned_patterns,
             )
 
-            ranked.append({
-                "title": title,
-                "score": scores.get("TITLE_SCORE", 0),
-                "details": scores,
-            })
+            ranked.append(
+                {
+                    "title": title,
+                    "score": scores.get("TITLE_SCORE", 0),
+                    "details": scores,
+                }
+            )
 
         # Sort by score descending
         ranked.sort(key=lambda x: x["score"], reverse=True)

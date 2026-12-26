@@ -36,9 +36,7 @@ def assert_vod_authorized(order: OwnerOrder) -> None:
     a live run.
     """
     if not order.include_vod:
-        raise VodNotAuthorizedError(
-            "OwnerOrder does not set include_vod=True; VOD is opt-in only"
-        )
+        raise VodNotAuthorizedError("OwnerOrder does not set include_vod=True; VOD is opt-in only")
     if "publish" not in order.operations:
         raise VodNotAuthorizedError(
             "OwnerOrder does not authorize the 'publish' operation required for VOD"

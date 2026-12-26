@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+
 from tests.database_urls import default_test_database_url, validate_test_database_url
 
 os.environ["SECRET_PROVIDER"] = "keyring"

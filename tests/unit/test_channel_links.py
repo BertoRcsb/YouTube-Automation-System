@@ -49,19 +49,28 @@ def test_prepare_links_only_changes_only_the_description(tmp_path):
 
         async def get_video_details(self, video_id):
             return {
-                "channel_id": "UC1", "title": "TÍTULO ANTIGO", "tags": ["a", "b"],
-                "description": self.description, "category_id": "20",
-                "privacy_status": "public", "duration_seconds": 600,
+                "channel_id": "UC1",
+                "title": "TÍTULO ANTIGO",
+                "tags": ["a", "b"],
+                "description": self.description,
+                "category_id": "20",
+                "privacy_status": "public",
+                "duration_seconds": 600,
             }
 
-    prepared = prepare_links_only("abcdefghijk", channel_id="UC1", client=Client("Abertura.\n\nCorpo."), workdir=tmp_path)
+    prepared = prepare_links_only(
+        "abcdefghijk", channel_id="UC1", client=Client("Abertura.\n\nCorpo."), workdir=tmp_path
+    )
     package = prepared["package"]
     assert package["title"] == "TÍTULO ANTIGO" and package["tags"] == ["a", "b"]
     assert has_links(package["description"]) and package["report"]["scope"] == "links"
 
     import pytest
+
     with pytest.raises(OptimizeError):
         prepare_links_only(
-            "abcdefghijk", channel_id="UC1",
-            client=Client(package["description"]), workdir=tmp_path,
+            "abcdefghijk",
+            channel_id="UC1",
+            client=Client(package["description"]),
+            workdir=tmp_path,
         )

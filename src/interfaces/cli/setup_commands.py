@@ -15,6 +15,7 @@ Nothing here writes to YouTube: ``login`` only reads ``channels.list(mine=true)`
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import glob
 import json
 import os
@@ -43,19 +44,31 @@ FORMATS = ("shorts", "cuts", "gameplay")
 PLACEHOLDER_NAME = "Meu Canal"
 
 GOOGLE_STEPS = (
-    ("Criar um projeto no Google Cloud (nome livre, ex.: meu-canal-youtube)",
-     "https://console.cloud.google.com/projectcreate"),
-    ("Ativar a YouTube Data API v3 no projeto (botão ATIVAR)",
-     "https://console.cloud.google.com/apis/library/youtube.googleapis.com"),
-    ("Ativar a YouTube Analytics API no projeto (botão ATIVAR)",
-     "https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com"),
-    ("Tela de consentimento: Começar > nome do app, seu e-mail > Público: Externo > concluir",
-     "https://console.cloud.google.com/auth/overview"),
-    ("Público-alvo: clique em PUBLICAR APP e confirme (status 'Em produção'). Sem isso o login "
-     "expira a cada 7 dias. Não precisa pedir verificação: o app é só seu.",
-     "https://console.cloud.google.com/auth/audience"),
-    ("Clientes: Criar cliente > Tipo 'App para computador' > Criar > BAIXAR JSON",
-     "https://console.cloud.google.com/auth/clients"),
+    (
+        "Criar um projeto no Google Cloud (nome livre, ex.: meu-canal-youtube)",
+        "https://console.cloud.google.com/projectcreate",
+    ),
+    (
+        "Ativar a YouTube Data API v3 no projeto (botão ATIVAR)",
+        "https://console.cloud.google.com/apis/library/youtube.googleapis.com",
+    ),
+    (
+        "Ativar a YouTube Analytics API no projeto (botão ATIVAR)",
+        "https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com",
+    ),
+    (
+        "Tela de consentimento: Começar > nome do app, seu e-mail > Público: Externo > concluir",
+        "https://console.cloud.google.com/auth/overview",
+    ),
+    (
+        "Público-alvo: clique em PUBLICAR APP e confirme (status 'Em produção'). Sem isso o login "
+        "expira a cada 7 dias. Não precisa pedir verificação: o app é só seu.",
+        "https://console.cloud.google.com/auth/audience",
+    ),
+    (
+        "Clientes: Criar cliente > Tipo 'App para computador' > Criar > BAIXAR JSON",
+        "https://console.cloud.google.com/auth/clients",
+    ),
 )
 
 
@@ -94,12 +107,15 @@ def set_env_value(key: str, value: str, path: Path = ENV_PATH) -> None:
     """Set ``KEY=value`` in .env, creating it from .env.example; keeps every other line."""
     if not path.is_file():
         path.write_text(
-            ENV_EXAMPLE.read_text(encoding="utf-8") if ENV_EXAMPLE.is_file() else "", encoding="utf-8"
+            ENV_EXAMPLE.read_text(encoding="utf-8") if ENV_EXAMPLE.is_file() else "",
+            encoding="utf-8",
         )
     lines = path.read_text(encoding="utf-8").splitlines()
     wanted = f"{key}={value}"
     active = [i for i, line in enumerate(lines) if line.strip().startswith(f"{key}=")]
-    commented = [i for i, line in enumerate(lines) if line.lstrip("# ").strip().startswith(f"{key}=")]
+    commented = [
+        i for i, line in enumerate(lines) if line.lstrip("# ").strip().startswith(f"{key}=")
+    ]
     if active:
         # Keep one active line (the first) and drop duplicates: dotenv reads the last one.
         lines[active[0]] = wanted
@@ -137,7 +153,10 @@ def find_client_secret() -> Path | None:
     if CLIENT_SECRET.is_file():
         return CLIENT_SECRET
     candidates = [
-        path for folder in _downloads_dirs() for path in folder.glob("client_secret*.json") if path.is_file()
+        path
+        for folder in _downloads_dirs()
+        for path in folder.glob("client_secret*.json")
+        if path.is_file()
     ]
     return max(candidates, key=lambda path: path.stat().st_mtime, default=None)
 
@@ -151,10 +170,8 @@ def _install_client_secret(found: Path) -> Path:
     if found != CLIENT_SECRET:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
         shutil.copyfile(found, CLIENT_SECRET)
-    try:
+    with contextlib.suppress(OSError):
         os.chmod(CLIENT_SECRET, 0o600)  # no-op on Windows; the user folder is already private
-    except OSError:
-        pass
     return CLIENT_SECRET
 
 
@@ -176,32 +193,73 @@ def collect_status() -> list[dict]:
     """Every setup item with ok/required/next action, cheapest first."""
     data = _read_profile_data() if (LOCAL_PATH.is_file() or EXAMPLE_PATH.is_file()) else {}
     channel = data.get("canal") or {}
-    has_profile = LOCAL_PATH.is_file() and (channel.get("nome") or PLACEHOLDER_NAME) != PLACEHOLDER_NAME
+    has_profile = (
+        LOCAL_PATH.is_file() and (channel.get("nome") or PLACEHOLDER_NAME) != PLACEHOLDER_NAME
+    )
     channel_id = _env_value("YOUTUBE_EXPECTED_CHANNEL_ID") or str(channel.get("id") or "")
     instagram = bool((data.get("redes") or {}).get("instagram"))
-    rows = [
-        {"item": "Python 3.13+", "ok": sys.version_info >= (3, 13), "required": True,
-         "next": "Rode o instalador (scripts/instalar_windows.ps1 ou scripts/instalar_linux_mac.sh)."},
-        {"item": "FFmpeg e FFprobe", "ok": bool(_binary("ffmpeg") and _binary("ffprobe")), "required": True,
-         "next": "Rode o instalador de novo ou instale o FFmpeg (winget install Gyan.FFmpeg)."},
-        {"item": "yt-dlp (baixa o VOD da sua live)", "ok": bool(_binary("yt-dlp", "YTDLP_BIN")), "required": True,
-         "next": "Instale o yt-dlp (winget install yt-dlp.yt-dlp)."},
-        {"item": "Node.js (usado pelo yt-dlp)", "ok": bool(_binary("node")), "required": True,
-         "next": "Instale o Node.js LTS (winget install OpenJS.NodeJS.LTS)."},
-        {"item": "Arquivo .env", "ok": ENV_PATH.is_file(), "required": True,
-         "next": "Rode: configurar perfil --nome \"<nome do canal>\" --plataforma PC"},
-        {"item": "Perfil do canal (config/channel.yaml)", "ok": has_profile, "required": True,
-         "next": "Rode: configurar perfil --nome \"<nome do canal>\" --plataforma PC"},
-        {"item": "Cliente OAuth do Google (client_secret.json)", "ok": CLIENT_SECRET.is_file(), "required": True,
-         "next": "Rode: configurar google  (siga os passos e baixe o JSON)"},
-        {"item": "Login do YouTube", "ok": asyncio.run(_has_token()), "required": True,
-         "next": "Rode: configurar login  (abre o navegador para você autorizar)"},
-        {"item": "Canal detectado (YOUTUBE_EXPECTED_CHANNEL_ID)", "ok": bool(channel_id), "required": True,
-         "next": "Rode: configurar login"},
-        {"item": "Instagram (opcional)", "ok": instagram and bool(_env_value("SOCIAL_INSTAGRAM_ID")),
-         "required": False, "next": "Opcional: configurar instagram --email ... --id ... --handle ..."},
+    return [
+        {
+            "item": "Python 3.13+",
+            "ok": sys.version_info >= (3, 13),
+            "required": True,
+            "next": "Rode o instalador (scripts/instalar_windows.ps1 ou scripts/instalar_linux_mac.sh).",
+        },
+        {
+            "item": "FFmpeg e FFprobe",
+            "ok": bool(_binary("ffmpeg") and _binary("ffprobe")),
+            "required": True,
+            "next": "Rode o instalador de novo ou instale o FFmpeg (winget install Gyan.FFmpeg).",
+        },
+        {
+            "item": "yt-dlp (baixa o VOD da sua live)",
+            "ok": bool(_binary("yt-dlp", "YTDLP_BIN")),
+            "required": True,
+            "next": "Instale o yt-dlp (winget install yt-dlp.yt-dlp).",
+        },
+        {
+            "item": "Node.js (usado pelo yt-dlp)",
+            "ok": bool(_binary("node")),
+            "required": True,
+            "next": "Instale o Node.js LTS (winget install OpenJS.NodeJS.LTS).",
+        },
+        {
+            "item": "Arquivo .env",
+            "ok": ENV_PATH.is_file(),
+            "required": True,
+            "next": 'Rode: configurar perfil --nome "<nome do canal>" --plataforma PC',
+        },
+        {
+            "item": "Perfil do canal (config/channel.yaml)",
+            "ok": has_profile,
+            "required": True,
+            "next": 'Rode: configurar perfil --nome "<nome do canal>" --plataforma PC',
+        },
+        {
+            "item": "Cliente OAuth do Google (client_secret.json)",
+            "ok": CLIENT_SECRET.is_file(),
+            "required": True,
+            "next": "Rode: configurar google  (siga os passos e baixe o JSON)",
+        },
+        {
+            "item": "Login do YouTube",
+            "ok": asyncio.run(_has_token()),
+            "required": True,
+            "next": "Rode: configurar login  (abre o navegador para você autorizar)",
+        },
+        {
+            "item": "Canal detectado (YOUTUBE_EXPECTED_CHANNEL_ID)",
+            "ok": bool(channel_id),
+            "required": True,
+            "next": "Rode: configurar login",
+        },
+        {
+            "item": "Instagram (opcional)",
+            "ok": instagram and bool(_env_value("SOCIAL_INSTAGRAM_ID")),
+            "required": False,
+            "next": "Opcional: configurar instagram --email ... --id ... --handle ...",
+        },
     ]
-    return rows
 
 
 def _print_status(rows: list[dict]) -> None:
@@ -213,7 +271,7 @@ def _print_status(rows: list[dict]) -> None:
     if pending:
         click.echo(f"Próximo passo: {pending['next']}")
     else:
-        click.echo("Tudo pronto. Próximo passo: diga \"preparar a live\" ao seu agente.")
+        click.echo('Tudo pronto. Próximo passo: diga "preparar a live" ao seu agente.')
 
 
 # --------------------------------------------------------------------------- commands
@@ -245,17 +303,44 @@ def configurar(ctx: click.Context, as_json: bool) -> None:
 
 @configurar.command(name="perfil")
 @click.option("--nome", help="Nome do canal, como aparece na descrição e na capa.")
-@click.option("--plataforma", type=click.Choice(PLATFORMS, case_sensitive=False), help="Onde você joga.")
+@click.option(
+    "--plataforma", type=click.Choice(PLATFORMS, case_sensitive=False), help="Onde você joga."
+)
 @click.option("--jogo", help="Jogo principal (padrão: Arma Reforger).")
 @click.option("--comunidade", help="Clã, grupo ou servidor (opcional).")
 @click.option("--apresentador", help="Como você se apresenta no chat (opcional).")
 @click.option("--handle", help="@ do canal, sem a URL (opcional).")
-@click.option("--thumbnail", "thumb_mode", type=click.Choice(THUMBNAIL_MODES), help="Como a capa é feita.")
-@click.option("--imagem", "image", type=click.Path(exists=True, dir_okay=False),
-              help="Seu desenho/arte (modo imagem_propria) ou a capa de todo dia (modo fixa).")
-@click.option("--pos-live", "post_live", help="Formatos depois da live, separados por vírgula: shorts,cuts,gameplay.")
-@click.option("--gravacoes", type=click.Path(file_okay=False), help="Pasta onde o OBS grava as lives (opcional).")
-def perfil(nome, plataforma, jogo, comunidade, apresentador, handle, thumb_mode, image, post_live, gravacoes) -> None:
+@click.option(
+    "--thumbnail", "thumb_mode", type=click.Choice(THUMBNAIL_MODES), help="Como a capa é feita."
+)
+@click.option(
+    "--imagem",
+    "image",
+    type=click.Path(exists=True, dir_okay=False),
+    help="Seu desenho/arte (modo imagem_propria) ou a capa de todo dia (modo fixa).",
+)
+@click.option(
+    "--pos-live",
+    "post_live",
+    help="Formatos depois da live, separados por vírgula: shorts,cuts,gameplay.",
+)
+@click.option(
+    "--gravacoes",
+    type=click.Path(file_okay=False),
+    help="Pasta onde o OBS grava as lives (opcional).",
+)
+def perfil(
+    nome,
+    plataforma,
+    jogo,
+    comunidade,
+    apresentador,
+    handle,
+    thumb_mode,
+    image,
+    post_live,
+    gravacoes,
+) -> None:
     """Cria ou atualiza config/channel.yaml e o .env com as suas respostas."""
     data = _read_profile_data()
     canal = data.setdefault("canal", {})
@@ -264,23 +349,47 @@ def perfil(nome, plataforma, jogo, comunidade, apresentador, handle, thumb_mode,
     pos = data.setdefault("pos_live", {})
     data.setdefault("redes", {"instagram": False})
     interactive = sys.stdin.isatty() and not any(
-        (nome, plataforma, jogo, comunidade, apresentador, handle, thumb_mode, image, post_live, gravacoes)
+        (
+            nome,
+            plataforma,
+            jogo,
+            comunidade,
+            apresentador,
+            handle,
+            thumb_mode,
+            image,
+            post_live,
+            gravacoes,
+        )
     )
     if interactive:
         nome = click.prompt("Nome do canal", default=canal.get("nome") or PLACEHOLDER_NAME)
-        plataforma = click.prompt("Plataforma", type=click.Choice(PLATFORMS, case_sensitive=False),
-                                  default=live.get("plataforma") or "PC")
-        comunidade = click.prompt("Comunidade/clã (Enter para nenhuma)", default=canal.get("comunidade") or "",
-                                  show_default=False)
-        thumb_mode = click.prompt("Capa", type=click.Choice(THUMBNAIL_MODES),
-                                  default=thumb.get("modo") or "prompt_epico")
+        plataforma = click.prompt(
+            "Plataforma",
+            type=click.Choice(PLATFORMS, case_sensitive=False),
+            default=live.get("plataforma") or "PC",
+        )
+        comunidade = click.prompt(
+            "Comunidade/clã (Enter para nenhuma)",
+            default=canal.get("comunidade") or "",
+            show_default=False,
+        )
+        thumb_mode = click.prompt(
+            "Capa", type=click.Choice(THUMBNAIL_MODES), default=thumb.get("modo") or "prompt_epico"
+        )
     if nome:
         canal["nome"] = nome.strip()
-    for key, value in (("comunidade", comunidade), ("apresentador", apresentador), ("handle", handle)):
+    for key, value in (
+        ("comunidade", comunidade),
+        ("apresentador", apresentador),
+        ("handle", handle),
+    ):
         if value is not None:
             canal[key] = value.strip().lstrip("@")
     if plataforma:
-        live["plataforma"] = next(item for item in PLATFORMS if item.casefold() == plataforma.casefold())
+        live["plataforma"] = next(
+            item for item in PLATFORMS if item.casefold() == plataforma.casefold()
+        )
     if jogo:
         live["jogo"] = jogo.strip()
     if thumb_mode:
@@ -351,8 +460,12 @@ def _attest_fixed_cover(cover: Path) -> Path:
 
 @configurar.command(name="google")
 @click.option("--abrir/--nao-abrir", default=False, help="Abre cada link no navegador.")
-@click.option("--json-cliente", "client_json", type=click.Path(exists=True, dir_okay=False),
-              help="Caminho do JSON baixado, se não estiver em Downloads.")
+@click.option(
+    "--json-cliente",
+    "client_json",
+    type=click.Path(exists=True, dir_okay=False),
+    help="Caminho do JSON baixado, se não estiver em Downloads.",
+)
 def google(abrir: bool, client_json: str | None) -> None:
     """Passo a passo do Google Cloud e instalação do client_secret.json."""
     found = Path(client_json) if client_json else find_client_secret()
@@ -385,8 +498,12 @@ def login() -> None:
     client_path = _install_client_secret(found)
     set_env_value("YOUTUBE_OAUTH_MODE", "write")
     set_env_value("YOUTUBE_OAUTH_INCLUDE_ANALYTICS", "1")
-    click.echo("Abrindo o navegador: entre com a conta DONA do canal e clique em Continuar/Permitir.")
-    click.echo("Se aparecer 'O Google não verificou este app', clique em Avançado > Acessar (é o seu próprio app).")
+    click.echo(
+        "Abrindo o navegador: entre com a conta DONA do canal e clique em Continuar/Permitir."
+    )
+    click.echo(
+        "Se aparecer 'O Google não verificou este app', clique em Avançado > Acessar (é o seu próprio app)."
+    )
 
     async def _run():
         provider = get_secret_provider()

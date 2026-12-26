@@ -36,15 +36,15 @@ import click
 from src.application.services.authority.order_ledger import OrderLedger, OrderLedgerError
 from src.application.services.live_session import LiveSessionStore, SessionError, SessionState
 from src.application.services.publication.publication_gateway import PublicationGateway
-from src.domain.value_objects.owner_order import OwnerOrder, normalize_and_hash
+from src.domain.value_objects.owner_order import OwnerOrder
 from src.domain.value_objects.publication_intent import PublicationIntent
 from src.infrastructure.youtube.remote_write_api import YouTubeRemoteWriteApi
 
 
 async def _build_youtube_client_async():
+    from src.infrastructure.secrets import get_secret_provider
     from src.infrastructure.youtube.youtube_client import YouTubeClient
     from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
-    from src.infrastructure.secrets import get_secret_provider
 
     credentials = await YouTubeOAuthClient(get_secret_provider()).get_authenticated_service()
     return YouTubeClient(credentials)
@@ -162,7 +162,7 @@ def live_session_mark_short_cmd(session_id: str) -> None:
             "marked_at": timestamp_iso,
             "window_seconds": window_duration,
             "window_start_seconds": -window_duration,  # relative to marked_at
-            "window_end_seconds": 0,                    # relative to marked_at (marked_at itself)
+            "window_end_seconds": 0,  # relative to marked_at (marked_at itself)
         }
         mark_file.write_text(json.dumps(evidence, indent=2, ensure_ascii=False))
         click.echo(f"marked: {str(mark_file)}")
@@ -195,17 +195,25 @@ def live_session_acknowledge_success_cmd(session_id: str, message: str) -> None:
 
 
 @live_session_group.command(name="order")
-@click.option("--session-id", required=True, help="Existing session this order authorizes a write for")
 @click.option(
-    "--verb", required=True, type=click.Choice(["live-ativa", "publicar"]),
+    "--session-id", required=True, help="Existing session this order authorizes a write for"
+)
+@click.option(
+    "--verb",
+    required=True,
+    type=click.Choice(["live-ativa", "publicar"]),
     help="Which canonical owner order this registers",
 )
 @click.option(
-    "--package", required=True, type=click.Path(exists=True, dir_okay=False),
+    "--package",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False),
     help="JSON file with the exact already-reviewed fields this order authorizes",
 )
 @click.option(
-    "--ttl-hours", default=2.0, show_default=True,
+    "--ttl-hours",
+    default=2.0,
+    show_default=True,
     help="How long the order stays valid before it must be re-issued",
 )
 def live_session_order_cmd(session_id: str, verb: str, package: str, ttl_hours: float) -> None:
@@ -248,10 +256,24 @@ def live_session_order_cmd(session_id: str, verb: str, package: str, ttl_hours: 
 
     operations = {
         "live-ativa": frozenset({"metadata", "thumbnail"}),
-        "publicar": (frozenset({"publish", "metadata", "thumbnail", "schedule" if payload.get("publish_at") else "set_privacy"})
-                     if is_release_manifest else frozenset({"publish", "thumbnail"})),
+        "publicar": (
+            frozenset(
+                {
+                    "publish",
+                    "metadata",
+                    "thumbnail",
+                    "schedule" if payload.get("publish_at") else "set_privacy",
+                }
+            )
+            if is_release_manifest
+            else frozenset({"publish", "thumbnail"})
+        ),
     }[verb]
-    target = payload["live_video_id"] if verb == "live-ativa" else str(payload.get("run_id") or "next_live_once")
+    target = (
+        payload["live_video_id"]
+        if verb == "live-ativa"
+        else str(payload.get("run_id") or "next_live_once")
+    )
 
     order = OwnerOrder(
         channel_id=manifest.channel_id,
@@ -284,12 +306,16 @@ def live_session_order_cmd(session_id: str, verb: str, package: str, ttl_hours: 
     click.echo(f"package: {package_path}")
     click.echo(f"payload_sha256: {payload_sha256}")
     click.echo(f"expires_in_hours: {ttl_hours}")
-    click.echo("Use exatamente este order_id em `apply`/`publish`; expira e só autoriza este pacote.")
+    click.echo(
+        "Use exatamente este order_id em `apply`/`publish`; expira e só autoriza este pacote."
+    )
 
 
 @live_session_group.command(name="apply")
 @click.option("--session-id", required=True, help="Session in LIVE_DETECTED state")
-@click.option("--order-id", required=True, help="Order registered via `live-session order --verb live-ativa`")
+@click.option(
+    "--order-id", required=True, help="Order registered via `live-session order --verb live-ativa`"
+)
 @click.option("--yes", is_flag=True, default=False)
 def live_session_apply_cmd(session_id: str, order_id: str, yes: bool) -> None:
     """`live ativa`: apply the prepared metadata/thumbnail to the one active live.
@@ -300,7 +326,9 @@ def live_session_apply_cmd(session_id: str, order_id: str, yes: bool) -> None:
     VERIFIED if the remote readback confirms every field actually landed.
     """
     if not yes:
-        click.echo("Dry run (pass --yes to proceed). This command writes to YouTube when confirmed.")
+        click.echo(
+            "Dry run (pass --yes to proceed). This command writes to YouTube when confirmed."
+        )
         return
 
     store = LiveSessionStore()
@@ -353,7 +381,9 @@ def live_session_apply_cmd(session_id: str, order_id: str, yes: bool) -> None:
         )
         return
     if channel_id != record["channel_id"]:
-        click.echo(f"ERROR: order {order_id} autoriza o canal {record['channel_id']}, não {channel_id}")
+        click.echo(
+            f"ERROR: order {order_id} autoriza o canal {record['channel_id']}, não {channel_id}"
+        )
         return
 
     api = YouTubeRemoteWriteApi(
@@ -362,7 +392,7 @@ def live_session_apply_cmd(session_id: str, order_id: str, yes: bool) -> None:
     authorization = ledger.authorization_for(order_id)
     gateway = PublicationGateway(api=api, expected_channel_id=channel_id, order_ledger=ledger)
 
-    source_sha256 = hashlib.sha256(f"{title}|{description}".encode("utf-8")).hexdigest()
+    source_sha256 = hashlib.sha256(f"{title}|{description}".encode()).hexdigest()
     api.attest_existing_video(live_video_id, source_sha256=source_sha256)
 
     metadata_intent = PublicationIntent(
@@ -411,7 +441,9 @@ def live_session_apply_cmd(session_id: str, order_id: str, yes: bool) -> None:
         thumbnail_receipt is None or thumbnail_receipt.readback_matches
     )
     if not verified:
-        click.echo("readback não confirmou a escrita; sessão permanece em CLAIMED (sem VERIFIED fabricado)")
+        click.echo(
+            "readback não confirmou a escrita; sessão permanece em CLAIMED (sem VERIFIED fabricado)"
+        )
         return
 
     store.transition(session_id, SessionState.APPLIED, package_sha256=source_sha256)
@@ -427,7 +459,9 @@ def live_session_apply_cmd(session_id: str, order_id: str, yes: bool) -> None:
 
 @live_session_group.command(name="publish")
 @click.option("--session-id", required=True, help="Session in VERIFIED state")
-@click.option("--order-id", required=True, help="Order registered via `live-session order --verb publicar`")
+@click.option(
+    "--order-id", required=True, help="Order registered via `live-session order --verb publicar`"
+)
 @click.option("--yes", is_flag=True, default=False)
 def live_session_publish_cmd(session_id: str, order_id: str, yes: bool) -> None:
     """`publicar`: upload the prepared session item, starting private, and
@@ -436,7 +470,9 @@ def live_session_publish_cmd(session_id: str, order_id: str, yes: bool) -> None:
     a separate, explicitly authorized step this command does not perform.
     """
     if not yes:
-        click.echo("Dry run (pass --yes to proceed). This command writes to YouTube when confirmed.")
+        click.echo(
+            "Dry run (pass --yes to proceed). This command writes to YouTube when confirmed."
+        )
         return
 
     store = LiveSessionStore()
@@ -484,7 +520,9 @@ def live_session_publish_cmd(session_id: str, order_id: str, yes: bool) -> None:
         )
         return
     if channel_id != record["channel_id"]:
-        click.echo(f"ERROR: order {order_id} autoriza o canal {record['channel_id']}, não {channel_id}")
+        click.echo(
+            f"ERROR: order {order_id} autoriza o canal {record['channel_id']}, não {channel_id}"
+        )
         return
 
     api = YouTubeRemoteWriteApi(

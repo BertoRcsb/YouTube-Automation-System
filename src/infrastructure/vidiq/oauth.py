@@ -27,6 +27,7 @@ _MCP_IMPORT_ERROR: Exception | None
 try:
     from mcp.client.auth import OAuthClientProvider
     from mcp.shared.auth import OAuthClientMetadata
+
     _MCP_IMPORT_ERROR = None
 except Exception as exc:  # pragma: no cover - dependency wiring validated at runtime
     OAuthClientProvider = None
@@ -100,7 +101,9 @@ class OAuthCallbackServer:
                     )
                 return
 
-            await self._respond(writer, 200, "vidIQ authorization received. You can close this tab.")
+            await self._respond(
+                writer, 200, "vidIQ authorization received. You can close this tab."
+            )
             if self._result and not self._result.done():
                 self._result.set_result((code, state))
         except Exception as exc:  # pragma: no cover - network edge cases
@@ -117,7 +120,8 @@ class OAuthCallbackServer:
             f"HTTP/1.1 {status} {reason}\r\n"
             f"Content-Type: text/plain; charset=utf-8\r\n"
             f"Content-Length: {len(payload)}\r\n"
-            "Connection: close\r\n\r\n".encode() + payload
+            "Connection: close\r\n\r\n".encode()
+            + payload
         )
         await writer.drain()
 

@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -17,11 +17,8 @@ from src.application.graphs.nodes import live_nodes
 from src.application.graphs.nodes.live_nodes import node_detect_markers
 from src.application.graphs.state import RunState
 from src.application.ports.ai_provider import KeyMoment, VideoAnalysisResult
-from src.application.services.live_moment_detection import GroundedFrame
-from src.infrastructure.video.ffmpeg_processor import FrameSample
 from src.domain.value_objects.timestamp import Timestamp
-
-import sys
+from src.infrastructure.video.ffmpeg_processor import FrameSample
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_live_shorts_pipeline import _pipeline, _source  # noqa: E402
@@ -68,21 +65,39 @@ class _FakeAiProvider:
     async def analyze_video(self, transcript, metadata, frames_analysis=None):
         if metadata.get("shorts_clip_review"):
             return VideoAnalysisResult(
-                key_moments=[], pacing_issues=[], engagement_score=0.5, recommendations=[],
-                scenes=[{
-                    "event_type": "elimination",
-                    "factual_summary": "eliminou o atirador",
-                    "standalone": True, "no_idle_over_2_seconds": True, "enemy_visible": True,
-                    "scores": dict.fromkeys(
-                        ("clarity", "hook_strength", "risk", "progression", "payoff", "final_legibility"), 5,
-                    ),
-                    "beats": {
-                        "hook": {"timestamp_seconds": 20, "description": "Atirador entra no quadro"},
-                        "escalation": {"timestamp_seconds": 21, "description": "Atirador mira"},
-                        "climax": {"timestamp_seconds": 22, "description": "Disparo visível"},
-                        "payoff": {"timestamp_seconds": 23, "description": "Atirador cai"},
-                    },
-                }],
+                key_moments=[],
+                pacing_issues=[],
+                engagement_score=0.5,
+                recommendations=[],
+                scenes=[
+                    {
+                        "event_type": "elimination",
+                        "factual_summary": "eliminou o atirador",
+                        "standalone": True,
+                        "no_idle_over_2_seconds": True,
+                        "enemy_visible": True,
+                        "scores": dict.fromkeys(
+                            (
+                                "clarity",
+                                "hook_strength",
+                                "risk",
+                                "progression",
+                                "payoff",
+                                "final_legibility",
+                            ),
+                            5,
+                        ),
+                        "beats": {
+                            "hook": {
+                                "timestamp_seconds": 20,
+                                "description": "Atirador entra no quadro",
+                            },
+                            "escalation": {"timestamp_seconds": 21, "description": "Atirador mira"},
+                            "climax": {"timestamp_seconds": 22, "description": "Disparo visível"},
+                            "payoff": {"timestamp_seconds": 23, "description": "Atirador cai"},
+                        },
+                    }
+                ],
             )
         return VideoAnalysisResult(
             key_moments=self._key_moments,
@@ -165,9 +180,7 @@ def test_successful_detection_writes_real_markers_json(
     _patch_factories(
         monkeypatch,
         samples=[FrameSample(path=str(frame_path), timestamp_seconds=20.0)],
-        key_moments=[
-            KeyMoment(Timestamp(20_000), "ACTION", "eliminou o atirador", confidence=0.9)
-        ],
+        key_moments=[KeyMoment(Timestamp(20_000), "ACTION", "eliminou o atirador", confidence=0.9)],
         runner=_fake_subprocess_runner,
     )
 

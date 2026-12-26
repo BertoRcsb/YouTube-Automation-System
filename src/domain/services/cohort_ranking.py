@@ -58,7 +58,13 @@ class RankedVideo:
 
 
 def _value(observation: VideoObservation, metric: str) -> float | None:
-    return getattr(observation, metric)
+    metrics = {
+        "views": observation.views,
+        "minutes_watched": observation.minutes_watched,
+        "avg_view_percentage": observation.avg_view_percentage,
+        "subscribers_gained": observation.subscribers_gained,
+    }
+    return metrics[metric]
 
 
 def _exclusion_reasons(
@@ -90,7 +96,7 @@ def _score_video(
             missing.append(metric)
             continue
         cohort_values = [
-            _value(other, metric) for other in cohort if _value(other, metric) is not None
+            measured for other in cohort if (measured := _value(other, metric)) is not None
         ]
         median = statistics.median(cohort_values)
         if median == 0:
@@ -127,6 +133,7 @@ def rank_by_cohort(
         cohorts[(observation.format, observation.age_days)].append(observation)
 
     ranked = []
+    metric_reasons: list[str]
     for observation in observations:
         cohort = cohorts[(observation.format, observation.age_days)]
         exclusion = _exclusion_reasons(observation, rest_days, min_age_days)

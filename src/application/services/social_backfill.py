@@ -146,7 +146,9 @@ def download_short(
             raise BackfillError(f"Falha no download de {video_id}: {str(exc)[-300:]}") from exc
         if not _valid(target, probe):
             target.unlink(missing_ok=True)
-            raise BackfillError(f"{video_id}: o arquivo baixado não é um MP4 9:16 nativo de pelo menos 1080×1920 com áudio.")
+            raise BackfillError(
+                f"{video_id}: o arquivo baixado não é um MP4 9:16 nativo de pelo menos 1080×1920 com áudio."
+            )
     return {
         **video,
         "asset": str(target),

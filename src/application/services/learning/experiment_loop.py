@@ -92,7 +92,8 @@ _RATE_KEYS = frozenset({"avg_view_percentage"})
 
 def after_window_days(window_days: int, pattern_id: str | None) -> int:
     """Dias da janela "depois": a da base, ou o mínimo do padrão se for maior."""
-    return max(int(window_days), PATTERN_MIN_DAYS.get(pattern_id, 0))
+    minimum = PATTERN_MIN_DAYS.get(pattern_id, 0) if pattern_id is not None else 0
+    return max(int(window_days), minimum)
 
 
 def _per_base_days(window: Window, factor: float) -> Window:

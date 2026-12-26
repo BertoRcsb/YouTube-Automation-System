@@ -173,7 +173,14 @@ async def test_describe_shape():
     entries = await registry.describe()
     assert entries
     for entry in entries:
-        assert set(entry.keys()) == {"name", "kind", "enabled", "key_present", "sdk_importable", "model"}
+        assert set(entry.keys()) == {
+            "name",
+            "kind",
+            "enabled",
+            "key_present",
+            "sdk_importable",
+            "model",
+        }
         assert isinstance(entry["sdk_importable"], bool)
         assert isinstance(entry["enabled"], bool)
         assert isinstance(entry["key_present"], bool)
@@ -298,7 +305,8 @@ async def test_refiner_is_codex_when_available_and_can_be_disabled(monkeypatch):
         return True
 
     monkeypatch.setattr(
-        "src.infrastructure.ai.codex_cli_image_provider.CodexCliImageProvider.is_available", available
+        "src.infrastructure.ai.codex_cli_image_provider.CodexCliImageProvider.is_available",
+        available,
     )
     on = await ProviderRegistry(_FakeSecretProvider(), env={}).refiner()
     off = await ProviderRegistry(_FakeSecretProvider(), env={"THUMBNAIL_REFINER": ""}).refiner()

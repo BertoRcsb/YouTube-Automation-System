@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from os import environ
-from typing import Optional
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.infrastructure.ai.routing.profiles import ProviderTier
 
 import structlog
 
@@ -59,7 +63,7 @@ class LLMBudgetPolicy:
     assumed_unknown_usd: float = 0.25
 
     @classmethod
-    def from_env(cls, env: Optional[dict] = None) -> LLMBudgetPolicy:
+    def from_env(cls, env: Mapping[str, str] | None = None) -> LLMBudgetPolicy:
         """Load policy from environment variables.
 
         Environment variables:
@@ -92,7 +96,7 @@ class LLMBudgetPolicy:
         )
 
 
-def _lookup_tier(provider: str) -> "ProviderTier":
+def _lookup_tier(provider: str) -> ProviderTier:
     """Resolve o tier pelo ProviderProfile quando o chamador nao informa.
 
     Fail-closed: provider desconhecido e tratado como PAID, para que um nome
@@ -145,7 +149,7 @@ class LLMBudgetGuard:
         task: str,
         provider: str,
         estimated_usd: float | None,
-        tier: "ProviderTier | None" = None,
+        tier: ProviderTier | None = None,
     ) -> None:
         """Raise unless an LLM call to ``provider`` for ``task`` may proceed.
 

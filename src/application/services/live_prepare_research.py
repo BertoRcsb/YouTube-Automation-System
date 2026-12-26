@@ -4,15 +4,17 @@ This module coordinates optional collectors (own history, Brazilian references,
 international references) without making any network calls, validating that
 provenance is explicit and vidIQ is opt-in only.
 """
+
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any, Callable, Protocol
+from typing import Any, Protocol
 
 from src.application.services.research.payload import (
+    Provenance,
     ResearchPayload,
     ResearchReference,
-    Provenance,
     VidIQPolicy,
 )
 from src.domain.value_objects.observed_value import ObservedValue
@@ -26,9 +28,7 @@ class OwnHistoryCollector(Protocol):
     from this class explicitly.
     """
 
-    def __call__(
-        self, channel_id: str, game: str
-    ) -> tuple[tuple[str, ObservedValue[Any]], ...]:
+    def __call__(self, channel_id: str, game: str) -> tuple[tuple[str, ObservedValue[Any]], ...]:
         """Collect own channel metrics for the given channel and game.
 
         Args:
@@ -42,6 +42,9 @@ class OwnHistoryCollector(Protocol):
         ...
 
 
+_DEFAULT_VIDIQ_POLICY = VidIQPolicy()
+
+
 def assemble_research_payload(
     *,
     channel_id: str,
@@ -49,7 +52,7 @@ def assemble_research_payload(
     own_history_collector: Callable[[str, str], tuple[tuple[str, ObservedValue[Any]], ...]],
     brazilian_collector: Callable[[str], tuple[ResearchReference, ...]],
     international_collector: Callable[[str], tuple[ResearchReference, ...]],
-    vidiq_policy: VidIQPolicy = VidIQPolicy(),
+    vidiq_policy: VidIQPolicy = _DEFAULT_VIDIQ_POLICY,
     vidiq_explicit_order: bool = False,
     required_brazilian: int = 10,
     required_international: int = 10,
@@ -159,12 +162,11 @@ def classify_pve_pvp(game_mode_description: str) -> str:
 
     if has_pve and has_pvp:
         return "MIXED"
-    elif has_pve:
+    if has_pve:
         return "PVE"
-    elif has_pvp:
+    if has_pvp:
         return "PVP"
-    else:
-        return "UNKNOWN"
+    return "UNKNOWN"
 
 
 def adapt_message_for_mode(base_message: str, mode: str) -> str:
@@ -186,8 +188,7 @@ def adapt_message_for_mode(base_message: str, mode: str) -> str:
             base_message
             + " Relaxa e joga no seu ritmo — aqui no servidor é PvE, sem pressão de PvP."
         )
-    elif mode == "PVP":
+    if mode == "PVP":
         return base_message + " Quer competir de verdade? Aqui tem PvP de respeito."
-    else:
-        # For MIXED, UNKNOWN, or any other value, return unchanged
-        return base_message
+    # For MIXED, UNKNOWN, or any other value, return unchanged
+    return base_message

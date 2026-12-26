@@ -5,20 +5,23 @@ should not re-execute the work. This is critical for LangGraph checkpoint resump
 """
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
 
 from src.application.graphs.nodes.vod_nodes import (
     node_ingest,
     node_prepare_all,
-    node_research,
-    node_seo,
     node_quality_gate,
     node_ready_for_review,
+    node_research,
+    node_seo,
     node_verify_approval,
-    node_remote,
 )
 from src.application.graphs.state import RunState
-from src.interfaces.cli.pipeline_commands import PipelineRunStore
+from src.application.graphs.vod_contract import PrepareOptions
+from src.interfaces.cli.pipeline_commands import (
+    PipelineRunStore,
+    _build_vod_prepare_state,
+    _prepare_preflight,
+)
 
 
 @pytest.fixture
@@ -45,6 +48,7 @@ def sample_state() -> RunState:
 async def test_node_ingest_idempotent(sample_state: RunState, tmp_path):
     """Test that calling node_ingest twice doesn't re-do work."""
     import os
+
     original_storage = os.getenv("STORAGE_PATH")
     try:
         os.environ["STORAGE_PATH"] = str(tmp_path)
@@ -66,24 +70,32 @@ async def test_node_ingest_idempotent(sample_state: RunState, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_node_prepare_all_skips_if_ready(sample_state: RunState, tmp_path):
-    """Test that node_prepare_all skips if READY_FOR_REVIEW is already done."""
+async def test_node_prepare_all_rejects_unverified_ready(tmp_path):
+    """A replay may not skip preparation solely on a DONE marker."""
     import os
+
     original_storage = os.getenv("STORAGE_PATH")
     try:
         os.environ["STORAGE_PATH"] = str(tmp_path)
 
-        # Set up store with READY_FOR_REVIEW already done
-        store = PipelineRunStore("test-run-123")
+        # Exercise actual source identity without claiming these bytes are media.
+        # No preparation is allowed to start on this incomplete reviewed package.
+        source = tmp_path / "identity.bin"
+        source.write_bytes(b"local input identity for replay rejection")
+        options = PrepareOptions(run_id="test-run-123", source_path=str(source))
+        sample_state = _build_vod_prepare_state(options)
+        store = PipelineRunStore(options.run_id)
+        assert _prepare_preflight(store, options, source) is False
         store.mark("READY_FOR_REVIEW", "DONE")
+        before = store.path.read_bytes()
 
-        # Call node_prepare_all
         result = await node_prepare_all(sample_state)
 
-        # Should return SKIPPED_ALREADY_DONE
-        audit_events = result.get("audit", [])
-        assert len(audit_events) > 0
-        assert audit_events[0]["event"] == "SKIPPED_ALREADY_DONE"
+        assert result["audit"][0]["event"] == "BLOCKED"
+        assert result["blockers"] == [
+            "Run is not READY_FOR_REVIEW: QUALITY_GATE and READY_FOR_REVIEW must both be DONE"
+        ]
+        assert store.path.read_bytes() == before
 
     finally:
         if original_storage:
@@ -96,6 +108,7 @@ async def test_node_prepare_all_skips_if_ready(sample_state: RunState, tmp_path)
 async def test_node_research_skips_if_done(sample_state: RunState, tmp_path):
     """Test that node_research skips if RESEARCH is already done."""
     import os
+
     original_storage = os.getenv("STORAGE_PATH")
     try:
         os.environ["STORAGE_PATH"] = str(tmp_path)
@@ -123,6 +136,7 @@ async def test_node_research_skips_if_done(sample_state: RunState, tmp_path):
 async def test_node_seo_skips_if_done(sample_state: RunState, tmp_path):
     """Test that node_seo skips if SEO is already done."""
     import os
+
     original_storage = os.getenv("STORAGE_PATH")
     try:
         os.environ["STORAGE_PATH"] = str(tmp_path)
@@ -148,23 +162,24 @@ async def test_node_seo_skips_if_done(sample_state: RunState, tmp_path):
 
 @pytest.mark.asyncio
 async def test_node_quality_gate_checks_completion(sample_state: RunState, tmp_path):
-    """Test that node_quality_gate checks QUALITY_GATE is done."""
+    """Both a DONE marker and actual passing evidence are necessary."""
     import os
+
     original_storage = os.getenv("STORAGE_PATH")
     try:
         os.environ["STORAGE_PATH"] = str(tmp_path)
 
-        # Case 1: QUALITY_GATE not done
         result = await node_quality_gate(sample_state)
-        assert len(result.get("blockers", [])) > 0
+        assert result["blockers"] == ["QUALITY_GATE has no passing evidence"]
 
-        # Case 2: QUALITY_GATE done
         store = PipelineRunStore("test-run-123")
         store.mark("QUALITY_GATE", "DONE")
+        before = store.path.read_bytes()
 
         result = await node_quality_gate(sample_state)
-        assert len(result.get("blockers", [])) == 0
-        assert result["audit"][0]["event"] == "DONE"
+        assert result["blockers"] == ["QUALITY_GATE has no passing evidence"]
+        assert result["audit"][0]["event"] == "BLOCKED"
+        assert store.path.read_bytes() == before
 
     finally:
         if original_storage:
@@ -175,23 +190,25 @@ async def test_node_quality_gate_checks_completion(sample_state: RunState, tmp_p
 
 @pytest.mark.asyncio
 async def test_node_ready_for_review_checks_completion(sample_state: RunState, tmp_path):
-    """Test that node_ready_for_review checks READY_FOR_REVIEW is done."""
+    """A DONE marker is insufficient without quality and immutable release."""
     import os
+
     original_storage = os.getenv("STORAGE_PATH")
     try:
         os.environ["STORAGE_PATH"] = str(tmp_path)
 
-        # Case 1: READY_FOR_REVIEW not done
+        reason = "Run is not READY_FOR_REVIEW: QUALITY_GATE and READY_FOR_REVIEW must both be DONE"
         result = await node_ready_for_review(sample_state)
-        assert len(result.get("blockers", [])) > 0
+        assert result["blockers"] == [reason]
 
-        # Case 2: READY_FOR_REVIEW done
         store = PipelineRunStore("test-run-123")
         store.mark("READY_FOR_REVIEW", "DONE")
+        before = store.path.read_bytes()
 
         result = await node_ready_for_review(sample_state)
-        assert len(result.get("blockers", [])) == 0
-        assert result["audit"][0]["event"] == "DONE"
+        assert result["blockers"] == [reason]
+        assert result["audit"][0]["event"] == "BLOCKED"
+        assert store.path.read_bytes() == before
 
     finally:
         if original_storage:
@@ -204,6 +221,7 @@ async def test_node_ready_for_review_checks_completion(sample_state: RunState, t
 async def test_node_verify_approval_checks_approval(sample_state: RunState, tmp_path):
     """Test that node_verify_approval checks approval state."""
     import os
+
     original_storage = os.getenv("STORAGE_PATH")
     try:
         os.environ["STORAGE_PATH"] = str(tmp_path)

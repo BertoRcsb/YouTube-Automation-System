@@ -73,7 +73,10 @@ def test_sessao_open_is_ok(tmp_path):
 
 
 def test_idade_same_or_previous_day_is_ok(tmp_path):
-    assert _check(_run(_state(tmp_path, date="2026-12-11"), tmp_path), "idade_da_sessao")["status"] == "OK"
+    assert (
+        _check(_run(_state(tmp_path, date="2026-12-11"), tmp_path), "idade_da_sessao")["status"]
+        == "OK"
+    )
 
 
 def test_idade_old_session_blocks_with_days(tmp_path):
@@ -133,13 +136,17 @@ def test_disco_below_6_gb_blocks(tmp_path):
 
 
 def test_disco_between_6_and_15_gb_warns(tmp_path):
-    check = _check(_run(_state(tmp_path), tmp_path, disk_free=lambda _p: 10 * GB), "espaco_em_disco")
+    check = _check(
+        _run(_state(tmp_path), tmp_path, disk_free=lambda _p: 10 * GB), "espaco_em_disco"
+    )
     assert check["status"] == "AVISO"
     assert "4 GB" in check["detalhe"]
 
 
 def test_disco_above_15_gb_is_ok_with_value(tmp_path):
-    check = _check(_run(_state(tmp_path), tmp_path, disk_free=lambda _p: 20 * GB), "espaco_em_disco")
+    check = _check(
+        _run(_state(tmp_path), tmp_path, disk_free=lambda _p: 20 * GB), "espaco_em_disco"
+    )
     assert check["status"] == "OK"
     assert "20.0 GB" in check["detalhe"]
 

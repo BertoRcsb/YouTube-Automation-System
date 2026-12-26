@@ -100,7 +100,9 @@ class YouTubeGatewayPort(ABC):
         """Get authenticated channel information."""
 
     @abstractmethod
-    async def list_channel_videos(self, uploads_playlist_id: str) -> tuple[list[YouTubeVideoData], int]:
+    async def list_channel_videos(
+        self, uploads_playlist_id: str
+    ) -> tuple[list[YouTubeVideoData], int]:
         """
         List all videos from channel uploads playlist.
 
@@ -109,9 +111,7 @@ class YouTubeGatewayPort(ABC):
         """
 
     @abstractmethod
-    async def enrich_video_metadata(
-        self, video_ids: list[str]
-    ) -> dict[str, YouTubeVideoData]:
+    async def enrich_video_metadata(self, video_ids: list[str]) -> dict[str, YouTubeVideoData]:
         """
         Enrich video metadata by fetching detailed information.
 

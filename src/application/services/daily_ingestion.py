@@ -81,7 +81,7 @@ def select_recording(
 
     ranked = []
     seen: set[Path] = set()
-    root = Path(root_name).expanduser().resolve() if root_name else None
+    authorized_root = Path(root_name).expanduser().resolve() if root_name else None
     local_resolved = local.resolve()
     for candidate, priority in candidates:
         try:
@@ -111,7 +111,7 @@ def select_recording(
                 "session_source"
                 if path.parent == local_resolved
                 else "recordings_root"
-                if root and path.is_relative_to(root)
+                if authorized_root and path.is_relative_to(authorized_root)
                 else "provided"
             )
             result = {

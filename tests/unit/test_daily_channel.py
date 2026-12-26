@@ -82,7 +82,9 @@ class FakeChannelClient:
         return [event for event in self.events if event[0] == "update"]
 
 
-def _service(tmp_path: Path, client: FakeChannelClient, profile: dict | None = None) -> DailyChannel:
+def _service(
+    tmp_path: Path, client: FakeChannelClient, profile: dict | None = None
+) -> DailyChannel:
     return DailyChannel(
         storage=tmp_path / "storage",
         channel_id=CHANNEL,
@@ -156,7 +158,9 @@ def test_prepare_is_idempotent_same_sha(tmp_path):
     second = _service(tmp_path, client).prepare()
     assert first["package_sha256"] == second["package_sha256"]
     assert first["package_path"] == second["package_path"]
-    assert len(list((tmp_path / "storage" / "channel_branding").glob("channel_branding-*.json"))) == 1
+    assert (
+        len(list((tmp_path / "storage" / "channel_branding").glob("channel_branding-*.json"))) == 1
+    )
 
 
 def test_channel_equal_to_profile_returns_no_changes_and_no_package(tmp_path):
@@ -268,7 +272,9 @@ def test_cached_succeeded_receipt_with_diverging_channel_is_pending(tmp_path, mo
     original = copy.deepcopy(client.branding)
     service = _service(tmp_path, client)
     service.prepare()
-    monkeypatch.setattr(OrderLedger, "finalize", lambda self, order_id: (_ for _ in ()).throw(OSError("x")))
+    monkeypatch.setattr(
+        OrderLedger, "finalize", lambda self, order_id: (_ for _ in ()).throw(OSError("x"))
+    )
     with pytest.raises(OSError):
         service.apply()
     assert len(client.writes) == 1
@@ -276,7 +282,9 @@ def test_cached_succeeded_receipt_with_diverging_channel_is_pending(tmp_path, mo
     monkeypatch.undo()
     result = service.apply()
     assert result["status"] == "PENDING" and result["readback_matches"] is False
-    record = json.loads(next((tmp_path / "storage" / "authority" / "orders").glob("*.json")).read_text())
+    record = json.loads(
+        next((tmp_path / "storage" / "authority" / "orders").glob("*.json")).read_text()
+    )
     assert record["finalized_at"] is None
 
 
@@ -284,11 +292,15 @@ def test_existing_snapshot_with_other_content_is_refused(tmp_path, monkeypatch):
     client = FakeChannelClient()
     service = _service(tmp_path, client)
     service.prepare()
-    monkeypatch.setattr(OrderLedger, "finalize", lambda self, order_id: (_ for _ in ()).throw(OSError("x")))
+    monkeypatch.setattr(
+        OrderLedger, "finalize", lambda self, order_id: (_ for _ in ()).throw(OSError("x"))
+    )
     with pytest.raises(OSError):
         service.apply()
     snap = next((tmp_path / "storage" / "channel_branding" / "snapshots").glob("*.json"))
-    snap.write_text(json.dumps({"channel_id": CHANNEL, "description": "adulterado"}), encoding="utf-8")
+    snap.write_text(
+        json.dumps({"channel_id": CHANNEL, "description": "adulterado"}), encoding="utf-8"
+    )
     monkeypatch.undo()
     client.branding["channel"]["description"] = "texto antigo"
     client.branding["channel"]["keywords"] = ""

@@ -13,13 +13,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
-
-import subprocess
-from typing import Any
 
 from src.application.graphs.nodes import live_nodes
 from src.application.graphs.nodes.live_nodes import node_audit_render, node_finalize, node_render
@@ -27,22 +27,22 @@ from src.application.graphs.state import RunState
 from src.application.services.shorts_renderer import ShortsRenderer
 from src.infrastructure.video.ffprobe import VideoProbeResult
 
-import sys
-
 sys.path.insert(0, str(Path(__file__).parent))
 from test_live_shorts_pipeline import (  # noqa: E402
-    _pipeline,
-    _source,
     _markers,
-    _research,
-    _ready_inputs,
+    _pipeline,
     _probe,
+    _ready_inputs,
+    _research,
+    _source,
 )
 
 pytestmark = pytest.mark.unit
 
 
-def test_node_audit_render_persists_measured_and_hashed_audit_qc(tmp_path: Path, monkeypatch) -> None:
+def test_node_audit_render_persists_measured_and_hashed_audit_qc(
+    tmp_path: Path, monkeypatch
+) -> None:
     pipeline = _pipeline(tmp_path)
     source_path = _source(tmp_path)
     source_doc = pipeline.capture(source_path)
@@ -50,36 +50,42 @@ def test_node_audit_render_persists_measured_and_hashed_audit_qc(tmp_path: Path,
     reviews, _metadata, qc_records = _ready_inputs(pipeline, source_doc, template, approve_count=1)
     candidate_id = reviews[0]["candidate_id"]
     for review in reviews:
-        review.update({
-            "first_frame_hook_verified": True,
-            "critical_hud_clear": True,
-            "native_audio_clear": True,
-        })
+        review.update(
+            {
+                "first_frame_hook_verified": True,
+                "critical_hud_clear": True,
+                "native_audio_clear": True,
+            }
+        )
     decisions_path = pipeline.workspace / "review_decisions.json"
     decisions_path.write_text(json.dumps({"reviews": reviews}))
     render_path = pipeline.workspace / "renders" / f"{candidate_id}.mp4"
     render_path.parent.mkdir(parents=True, exist_ok=True)
     render_path.write_bytes(b"render")
     (pipeline.workspace / "render_qc.generated.json").write_text(
-        json.dumps({
-            "render_qc": [
-                {
-                    **qc_records[0],
-                    "render_sha256": hashlib.sha256(b"render").hexdigest(),
-                    "source_sha256": source_doc["sha256"],
-                    "candidate_interval_seconds": {
-                        "start": next(
-                            item["start"] for item in template["candidates"]
-                            if item["candidate_id"] == candidate_id
-                        ),
-                        "end": next(
-                            item["end"] for item in template["candidates"]
-                            if item["candidate_id"] == candidate_id
-                        ),
-                    },
-                }
-            ]
-        })
+        json.dumps(
+            {
+                "render_qc": [
+                    {
+                        **qc_records[0],
+                        "render_sha256": hashlib.sha256(b"render").hexdigest(),
+                        "source_sha256": source_doc["sha256"],
+                        "candidate_interval_seconds": {
+                            "start": next(
+                                item["start"]
+                                for item in template["candidates"]
+                                if item["candidate_id"] == candidate_id
+                            ),
+                            "end": next(
+                                item["end"]
+                                for item in template["candidates"]
+                                if item["candidate_id"] == candidate_id
+                            ),
+                        },
+                    }
+                ]
+            }
+        )
     )
 
     comparisons = [
@@ -187,6 +193,7 @@ def test_node_finalize_never_fabricates_render_qc_without_a_real_artifact(tmp_pa
         return {"status": "NO_ELIGIBLE_CANDIDATE", "approved_count": 0, "payload_sha256": ""}
 
     from unittest import mock
+
     from src.application.services.live_shorts_pipeline import LiveShortsPipeline
 
     with mock.patch.object(
@@ -246,10 +253,17 @@ def test_node_finalize_loads_real_audited_render_qc_when_present(tmp_path: Path)
         json.dumps({"render_qc": [{"candidate_id": "candidate-1", "passed": True}]})
     )
     from src.application.graphs.nodes.live_nodes import _sha256_file
-    (pipeline.workspace / "render_qc.audited.v2.json").write_text(json.dumps({
-        "render_qc": [real_qc_record],
-        "review_decisions_sha256": _sha256_file(pipeline.workspace / "review_decisions.json"),
-    }))
+
+    (pipeline.workspace / "render_qc.audited.v2.json").write_text(
+        json.dumps(
+            {
+                "render_qc": [real_qc_record],
+                "review_decisions_sha256": _sha256_file(
+                    pipeline.workspace / "review_decisions.json"
+                ),
+            }
+        )
+    )
 
     captured: dict = {}
 
@@ -258,6 +272,7 @@ def test_node_finalize_loads_real_audited_render_qc_when_present(tmp_path: Path)
         return {"status": "NO_ELIGIBLE_CANDIDATE", "approved_count": 0, "payload_sha256": ""}
 
     from unittest import mock
+
     from src.application.services.live_shorts_pipeline import LiveShortsPipeline
 
     with mock.patch.object(
@@ -286,9 +301,10 @@ def test_node_finalize_end_to_end_reaches_ready_for_review_with_real_gates(tmp_p
         research_evidence=_research(captured_at=datetime.now(UTC).isoformat()),
     )
 
-    reviews, metadata, render_qc = _ready_inputs(pipeline, source_doc, review_template, approve_count=1)
+    reviews, metadata, render_qc = _ready_inputs(
+        pipeline, source_doc, review_template, approve_count=1
+    )
     candidate_ids = [item["candidate_id"] for item in reviews]
-
 
     # Persist the real review decisions + a human-supplied metadata_override
     # (title/description/cta/related_video_id/tags — all gate-compliant, as a
@@ -320,10 +336,17 @@ def test_node_finalize_end_to_end_reaches_ready_for_review_with_real_gates(tmp_p
         json.dumps(decisions_doc, ensure_ascii=False), encoding="utf-8"
     )
     from src.application.graphs.nodes.live_nodes import _sha256_file
-    (pipeline.workspace / "render_qc.audited.v2.json").write_text(json.dumps({
-        "render_qc": render_qc,
-        "review_decisions_sha256": _sha256_file(pipeline.workspace / "review_decisions.json"),
-    }))
+
+    (pipeline.workspace / "render_qc.audited.v2.json").write_text(
+        json.dumps(
+            {
+                "render_qc": render_qc,
+                "review_decisions_sha256": _sha256_file(
+                    pipeline.workspace / "review_decisions.json"
+                ),
+            }
+        )
+    )
 
     result = asyncio.run(
         node_finalize(
@@ -401,11 +424,7 @@ def test_node_render_executes_real_ffmpeg_and_writes_truthful_qc(
         lambda: ShortsRenderer(runner=fake_runner, probe=fake_probe),
     )
 
-    result = asyncio.run(
-        node_render(
-            _state(pipeline, source_doc, source_path)
-        )
-    )
+    result = asyncio.run(node_render(_state(pipeline, source_doc, source_path)))
 
     assert result["rendered_candidate_ids"] == [approved_id]
     assert result["blockers"] == []

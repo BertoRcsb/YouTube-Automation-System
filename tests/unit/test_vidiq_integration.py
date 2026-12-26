@@ -109,8 +109,12 @@ class TestSecretProviderTokenStorage:
 
         secrets = FakeSecretProvider()
         storage = SecretProviderMcpTokenStorage(secrets)
-        await storage.set_tokens(OAuthToken(access_token="old", token_type="Bearer", refresh_token="r1"))
-        await storage.set_tokens(OAuthToken(access_token="new", token_type="Bearer", refresh_token="r2"))
+        await storage.set_tokens(
+            OAuthToken(access_token="old", token_type="Bearer", refresh_token="r1")
+        )
+        await storage.set_tokens(
+            OAuthToken(access_token="new", token_type="Bearer", refresh_token="r2")
+        )
         loaded = await storage.get_tokens()
         assert loaded.access_token == "new"
         assert loaded.refresh_token == "r2"
@@ -120,10 +124,14 @@ class TestSecretProviderTokenStorage:
 
         secrets = FakeSecretProvider()
         storage = SecretProviderMcpTokenStorage(secrets)
-        await storage.set_tokens(OAuthToken(access_token="old", token_type="Bearer", refresh_token="r1"))
+        await storage.set_tokens(
+            OAuthToken(access_token="old", token_type="Bearer", refresh_token="r1")
+        )
         before = time.time()
         # RFC 6749 section 6: a refresh answer may omit the refresh token.
-        await storage.set_tokens(OAuthToken(access_token="new", token_type="Bearer", expires_in=1800))
+        await storage.set_tokens(
+            OAuthToken(access_token="new", token_type="Bearer", expires_in=1800)
+        )
 
         loaded = await storage.get_tokens()
         assert loaded.access_token == "new"
@@ -145,7 +153,11 @@ class TestSecretProviderTokenStorage:
         )
         # The SDK model must keep ignoring the extra field, or stored logins stop loading.
         parsed = OAuthToken.model_validate_json(raw)
-        assert (parsed.access_token, parsed.refresh_token, parsed.expires_in) == ("at-1", "rt-1", 1800)
+        assert (parsed.access_token, parsed.refresh_token, parsed.expires_in) == (
+            "at-1",
+            "rt-1",
+            1800,
+        )
 
         secrets = FakeSecretProvider()
         secrets.data["vidiq_mcp_oauth_tokens"] = raw
@@ -213,7 +225,11 @@ class TestResultParser:
     def test_parses_labelled_trailing_json(self):
         parsed = parse_tool_result(
             "t",
-            _result(texts=['Summary first.\n\nKeyword data (JSON):\n{"relatedKeywords":[{"keyword":"arma"}]}']),
+            _result(
+                texts=[
+                    'Summary first.\n\nKeyword data (JSON):\n{"relatedKeywords":[{"keyword":"arma"}]}'
+                ]
+            ),
         )
         assert parsed.data == {"relatedKeywords": [{"keyword": "arma"}]}
 
@@ -302,9 +318,7 @@ class TestCreditBudgetGuard:
 
     def test_initialize_run_resets_lifecycle_preserves_policy(self):
         """Test that initialize_run clears spent/ledger but keeps the policy."""
-        guard = CreditBudgetGuard(
-            CreditPolicy(allow_credit_usage=True, max_credits_per_video=50)
-        )
+        guard = CreditBudgetGuard(CreditPolicy(allow_credit_usage=True, max_credits_per_video=50))
         guard.record("tool1", 5.0)
         guard.record("tool2", 3.0)
         assert guard.spent == 8.0
@@ -403,7 +417,11 @@ class TestProvider:
     async def test_synchronous_watch_result(self, tmp_path):
         client = FakeMcpClient(
             WATCH_TOOLS,
-            {"vidiq_video_watch": _result(structured={"summary": "gameplay of Elden Ring boss fight"})},
+            {
+                "vidiq_video_watch": _result(
+                    structured={"summary": "gameplay of Elden Ring boss fight"}
+                )
+            },
         )
         provider = _provider(client, tmp_path)
         evidence = await provider.analyze_video(CANARY)
@@ -538,15 +556,17 @@ class TestProvider:
 
         assert result["capability"] == "AVAILABLE"
         assert len([call for call in client.calls if call[0] == "vidiq_video_watch"]) == 1
-        archives = list(
-            (tmp_path / "vidiq_jobs" / CANARY).glob("vidiq_video_watch.failed.*.json")
-        )
+        archives = list((tmp_path / "vidiq_jobs" / CANARY).glob("vidiq_video_watch.failed.*.json"))
         assert len(archives) == 1
 
     async def test_private_video_unavailable(self, tmp_path):
         client = FakeMcpClient(
             WATCH_TOOLS,
-            {"vidiq_video_watch": _result(texts=["Video is private and not accessible"], is_error=True)},
+            {
+                "vidiq_video_watch": _result(
+                    texts=["Video is private and not accessible"], is_error=True
+                )
+            },
         )
         provider = _provider(client, tmp_path)
         with pytest.raises(PrivateVideoUnavailableError):
@@ -589,7 +609,9 @@ class TestProvider:
 
     def test_extract_balance_variants(self):
         assert extract_balance(parse_tool_result("b", _result(structured={"balance": 37}))) == 37.0
-        assert extract_balance(parse_tool_result("b", _result(texts=["You have 12 credits"]))) == 12.0
+        assert (
+            extract_balance(parse_tool_result("b", _result(texts=["You have 12 credits"]))) == 12.0
+        )
         assert extract_balance(parse_tool_result("b", _result(texts=["no numbers here"]))) is None
 
     def test_unknown_server_cost_uses_configured_conservative_estimate(self, tmp_path):
@@ -678,9 +700,7 @@ class TestProvider:
         assert research["keyword_research"]["status"] == "AVAILABLE"
 
         calls_after_first_run = len(client.calls)
-        await provider.run_research(
-            ["arma reforger", "ps5", "pve"], video_id=CANARY, region="BR"
-        )
+        await provider.run_research(["arma reforger", "ps5", "pve"], video_id=CANARY, region="BR")
         assert len(client.calls) == calls_after_first_run
 
     def test_schema_arguments_never_put_query_into_required_enum(self, tmp_path):
@@ -753,7 +773,10 @@ class TestAnalysisPipeline:
             {
                 "vidiq_balance": _result(structured={"balance": 100}),
                 "vidiq_video_watch": _result(
-                    structured={"summary": "elden ring malenia boss fight gameplay", "topics": ["elden ring"]}
+                    structured={
+                        "summary": "elden ring malenia boss fight gameplay",
+                        "topics": ["elden ring"],
+                    }
                 ),
             },
         )
@@ -955,7 +978,8 @@ class TestResolveVideo:
         monkeypatch.setattr(database_module, "get_db_context", lambda: FakeContext())
         monkeypatch.setattr(repo_module, "VideoRepositoryImpl", FakeRepo)
         monkeypatch.setattr(
-            "src.application.services.optimization_flow.fetch_video_details", fake_fetch_video_details
+            "src.application.services.optimization_flow.fetch_video_details",
+            fake_fetch_video_details,
         )
 
         resolved = await vidiq_commands._resolve_video(CANARY)

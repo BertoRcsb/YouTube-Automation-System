@@ -317,7 +317,12 @@ def doctor():
     click.echo(_line("YOUTUBE OAUTH", "PASS" if oauth_ok else "WARN"))
 
     studio_ok = cli_main.check_studio_browser()
-    click.echo(_line("STUDIO BROWSER (UIA)", "PASS" if studio_ok else "WARN (no Edge/Studio window reachable)"))
+    click.echo(
+        _line(
+            "STUDIO BROWSER (UIA)",
+            "PASS" if studio_ok else "WARN (no Edge/Studio window reachable)",
+        )
+    )
 
     click.echo("")
     click.echo("AI / IMAGE PROVIDERS")
@@ -328,9 +333,11 @@ def doctor():
         registry = ProviderRegistry(cli_main.get_secret_provider())
         descriptions = asyncio.run(registry.describe())
         for d in descriptions:
-            status = "ENABLED" if d["enabled"] else ("NO_KEY" if not d["key_present"] else "NO_SDK")
+            provider_status = (
+                "ENABLED" if d["enabled"] else ("NO_KEY" if not d["key_present"] else "NO_SDK")
+            )
             model = f" model={d['model']}" if d["model"] else ""
-            click.echo(_line(f"{d['name']}/{d['kind']}", f"{status}{model}"))
+            click.echo(_line(f"{d['name']}/{d['kind']}", f"{provider_status}{model}"))
     except Exception as exc:
         click.echo(_line("AI PROVIDERS", f"FAIL ({exc})"))
 
@@ -343,7 +350,9 @@ def doctor():
     fonts_ok = fonts_dir.is_dir() and any(fonts_dir.glob("*.ttf"))
     click.echo(_line("DISPLAY FONTS", "PASS" if fonts_ok else "FALLBACK (DejaVu)"))
     badges_ok = Path("assets/branding/badge_no_ps5.png").exists()
-    click.echo(_line("BADGE ASSETS", "PASS" if badges_ok else "MISSING (run scripts/make_badges.py)"))
+    click.echo(
+        _line("BADGE ASSETS", "PASS" if badges_ok else "MISSING (run scripts/make_badges.py)")
+    )
     ytdlp_ok = _shutil.which(os.getenv("YTDLP_BIN", "yt-dlp")) is not None
     node_ok = _shutil.which("node") is not None
     click.echo(_line("YT-DLP", "PASS" if ytdlp_ok else "MISSING"))
@@ -355,7 +364,11 @@ def doctor():
     except ImportError:
         rembg_ok = False
     click.echo(_line("REMBG (cutout)", "PASS" if rembg_ok else "NOT INSTALLED (optional)"))
-    cleanup_on = os.getenv("STORAGE_CLEANUP_AFTER_PUBLISH", "true").strip().lower() not in ("0", "false", "no")
+    cleanup_on = os.getenv("STORAGE_CLEANUP_AFTER_PUBLISH", "true").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+    )
     click.echo(_line("STORAGE CLEANUP", "ENABLED" if cleanup_on else "DISABLED"))
 
     click.echo("")
@@ -445,7 +458,9 @@ async def _resolve_video(video_id: str) -> dict:
         if video is None:
             raise click.ClickException(f"Video not found: {video_id}")
         source = (video.source or "").lower()
-        privacy = getattr(video, "privacy_status", None) or ("private" if source == "youtube_private" else None)
+        privacy = getattr(video, "privacy_status", None) or (
+            "private" if source == "youtube_private" else None
+        )
         if privacy is None and video.youtube_video_id:
             try:
                 from src.application.services.optimization_flow import fetch_video_details
@@ -559,6 +574,7 @@ async def _queue_analysis_async(video_id: str) -> dict | None:
 def _queue_analysis(video_id: str) -> dict | None:
     """Synchronous wrapper for tests; calls the async version."""
     import asyncio
+
     return asyncio.run(_queue_analysis_async(video_id))
 
 
@@ -614,7 +630,11 @@ def process(video_id: str, timeout: float):
         store = AnalysisRunStore()
         max_age_hours = float(os.getenv("VIDIQ_ANALYSIS_MAX_AGE_HOURS", "72"))
         run = store.latest(info["youtube_video_id"])
-        fresh = run is not None and run.status == "COMPLETED" and _is_fresh(run.updated_at, max_age_hours)
+        fresh = (
+            run is not None
+            and run.status == "COMPLETED"
+            and _is_fresh(run.updated_at, max_age_hours)
+        )
 
         if not fresh:
             queued = loop.run_until_complete(_queue_analysis_async(video_id))
@@ -660,15 +680,17 @@ def process(video_id: str, timeout: float):
             sys.exit(0)
 
         try:
+            from src.application.services.optimization_flow import fetch_video_details
             from src.application.use_cases.youtube_max_optimizer import (
                 EvidenceValidationError,
                 YouTubeMaxOptimizer,
             )
-            from src.application.services.optimization_flow import fetch_video_details
 
             youtube_data = None
             try:
-                youtube_data = loop.run_until_complete(fetch_video_details(info["youtube_video_id"]))
+                youtube_data = loop.run_until_complete(
+                    fetch_video_details(info["youtube_video_id"])
+                )
             except Exception:
                 youtube_data = None
             report = YouTubeMaxOptimizer().build_report(info["youtube_video_id"], youtube_data)

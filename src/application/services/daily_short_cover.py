@@ -32,9 +32,26 @@ def _sharpness(image: Image.Image) -> float:
 
 def _frame_at(video: Path, seconds: float) -> Image.Image:
     run = subprocess.run(
-        ["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{seconds:.3f}", "-i", str(video),
-         "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
-        capture_output=True, timeout=60, check=True,
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-ss",
+            f"{seconds:.3f}",
+            "-i",
+            str(video),
+            "-frames:v",
+            "1",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "png",
+            "-",
+        ],
+        capture_output=True,
+        timeout=60,
+        check=True,
     )
     return Image.open(io.BytesIO(run.stdout)).convert("RGB")
 
@@ -109,9 +126,7 @@ def _cover_lines(title: str, *, event: str | None = None) -> list[str]:
     passar de 26 caracteres. Se não couber em 2 linhas, rótulo de evento ou título que não
     passa, cai para uma frase curta do `HUMAN_BANK` do evento. Nunca corta frase no meio.
     """
-    body = " ".join(
-        word for word in title.split("|")[0].split() if not word.startswith("#")
-    )
+    body = " ".join(word for word in title.split("|")[0].split() if not word.startswith("#"))
     if not natural_text.check_natural(body, "capa"):
         lines = _split_lines(body.upper())
         if lines:
@@ -151,14 +166,21 @@ def make_short_cover(
     shade = Image.new("L", (1, height), 0)
     for y in range(int(height * 0.34)):
         shade.putpixel((0, y), int(190 * (1 - y / (height * 0.34))))
-    canvas = Image.composite(Image.new("RGB", COVER_SIZE, (0, 0, 0)), canvas, shade.resize(COVER_SIZE))
+    canvas = Image.composite(
+        Image.new("RGB", COVER_SIZE, (0, 0, 0)), canvas, shade.resize(COVER_SIZE)
+    )
     lines = [headline] if headline is not None else _cover_lines(title, event=event)
     lines = [line for line in lines if line]
     headline = " ".join(lines)
     left, right = int(width * 0.06), int(width * 0.94)
     if len(lines) == 1:
         box = (left, int(height * 0.07), right, int(height * 0.16))
-        canvas = _draw_text(canvas, lines[0], box, _fit_font(lines[0], "Anton-Regular.ttf", right - left, box[3] - box[1]))
+        canvas = _draw_text(
+            canvas,
+            lines[0],
+            box,
+            _fit_font(lines[0], "Anton-Regular.ttf", right - left, box[3] - box[1]),
+        )
     elif lines:
         # Two lines share one font, sized for the longest line in half of the band.
         band_top, band_bottom = int(height * 0.05), int(height * 0.20)
@@ -169,7 +191,12 @@ def make_short_cover(
             canvas = _draw_text(canvas, line, (left, top, right, top + line_h), font)
     box = (int(width * 0.06), int(height * 0.93), int(width * 0.94), int(height * 0.955))
     signature = load_channel_profile().signature_upper
-    canvas = _draw_text(canvas, signature, box, _fit_font(signature, "Oswald-Bold.ttf", box[2] - box[0], box[3] - box[1]))
+    canvas = _draw_text(
+        canvas,
+        signature,
+        box,
+        _fit_font(signature, "Oswald-Bold.ttf", box[2] - box[0], box[3] - box[1]),
+    )
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     for quality in (92, 86, 80, 72):

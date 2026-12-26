@@ -56,7 +56,7 @@ class TestProviderProfile:
         # Assertion: None is not the same as 0.0
         assert profile.usd_per_mtok_in is None
         assert profile.usd_per_mtok_out is None
-        assert 0.0 != profile.usd_per_mtok_in
+        assert profile.usd_per_mtok_in != 0.0
 
 
 class TestLoadProfiles:
@@ -155,15 +155,19 @@ class TestLoadProfiles:
         # Gemini defaulta para FREE: o uso pretendido e fallback sem custo.
         # Conta faturada se declara com LLM_TIER_GEMINI=PAID.
         assert gemini.tier == ProviderTier.FREE
-        assert load_profiles({"LLM_TIER_GEMINI": "PAID"})[("gemini", "text")].tier == ProviderTier.PAID
+        assert (
+            load_profiles({"LLM_TIER_GEMINI": "PAID"})[("gemini", "text")].tier == ProviderTier.PAID
+        )
         assert local.tier == ProviderTier.LOCAL
 
     def test_local_always_free(self):
         """Local provider should never have pricing."""
-        profiles = load_profiles({
-            "LLM_PRICE_ANTHROPIC_IN": "0.003",
-            "LLM_PRICE_ANTHROPIC_OUT": "0.015",
-        })
+        profiles = load_profiles(
+            {
+                "LLM_PRICE_ANTHROPIC_IN": "0.003",
+                "LLM_PRICE_ANTHROPIC_OUT": "0.015",
+            }
+        )
 
         local_text = profiles[("local", "text")]
         local_vision = profiles[("local", "vision")]

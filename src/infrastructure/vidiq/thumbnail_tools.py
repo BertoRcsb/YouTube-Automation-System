@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -38,14 +38,17 @@ class VidIQThumbnailScore:
 
 def _download(url: str) -> bytes:
     with urllib.request.urlopen(url, timeout=_DOWNLOAD_TIMEOUT) as resp:  # noqa: S310
-        return resp.read()
+        payload = resp.read()
+    if not isinstance(payload, bytes):
+        raise ValueError("thumbnail response did not contain bytes")
+    return payload
 
 
 class VidIQThumbnailTools:
     def __init__(
         self,
-        client: "VidIQMcpClient",
-        guard: "CreditBudgetGuard",
+        client: VidIQMcpClient,
+        guard: CreditBudgetGuard,
         *,
         job_store: VidIQJobStore | None = None,
         known_costs: dict[str, float] | None = None,
@@ -93,27 +96,33 @@ class VidIQThumbnailTools:
                 return result.as_dict()
 
         try:
-            payload = await poll_job(
+            return await poll_job(
                 self.client,
                 record,
                 job_store=self.job_store,
                 poll_interval=self._poll_interval,
                 poll_timeout=self._poll_timeout,
             )
-            return payload
         except (JobFailedError, JobPollTimeoutError):
             self.guard.refund(tool_name, cost)
             raise
 
     async def generate(
-        self, *, job_key: str, prompt: str, reference_image: bytes | None = None, video_id: str | None = None
+        self,
+        *,
+        job_key: str,
+        prompt: str,
+        reference_image: bytes | None = None,
+        video_id: str | None = None,
     ) -> GeneratedImage:
         tool_name = "vidiq_generate_thumbnail"
         desired: dict[str, Any] = {"prompt": prompt, "videoId": video_id}
         # NOTE: reference_image (raw bytes, no hosted URL) is intentionally not
         # forwarded here — the discovered schema for this tool expects a
         # hosted URL for referenceImages, which we don't have for raw bytes.
-        payload = await self._submit_and_wait(job_key=job_key, tool_name=tool_name, desired_args=desired)
+        payload = await self._submit_and_wait(
+            job_key=job_key, tool_name=tool_name, desired_args=desired
+        )
         cost = self.known_costs.get(tool_name)
         return self._to_generated_image(payload, tool_name=tool_name, prompt=prompt, cost=cost)
 
@@ -121,11 +130,15 @@ class VidIQThumbnailTools:
         tool_name = "vidiq_refine_thumbnail"
         source = f"data:{_image_mime(image)};base64,{base64.b64encode(image).decode()}"
         desired: dict[str, Any] = {"instructions": feedback, "sourceThumbnail": source}
-        payload = await self._submit_and_wait(job_key=job_key, tool_name=tool_name, desired_args=desired)
+        payload = await self._submit_and_wait(
+            job_key=job_key, tool_name=tool_name, desired_args=desired
+        )
         cost = self.known_costs.get(tool_name)
         return self._to_generated_image(payload, tool_name=tool_name, prompt=feedback, cost=cost)
 
-    def _to_generated_image(self, payload: dict[str, Any], *, tool_name: str, prompt: str, cost: float | None) -> GeneratedImage:
+    def _to_generated_image(
+        self, payload: dict[str, Any], *, tool_name: str, prompt: str, cost: float | None
+    ) -> GeneratedImage:
         # The real vidIQ job-poll shape nests the tool's own output one level
         # deeper than the MCP envelope: {"data": {"result": {"imageUrl": ...}}}
         # (verified against a real vidiq_generate_thumbnail completion) --
@@ -177,7 +190,9 @@ class VidIQThumbnailTools:
         tools = await self._tools()
         desired: dict[str, Any] = {"videoId": video_id, "title": title}
         if image is not None:
-            desired["image"] = f"data:{_image_mime(image)};base64,{base64.b64encode(image).decode()}"
+            desired["image"] = (
+                f"data:{_image_mime(image)};base64,{base64.b64encode(image).decode()}"
+            )
         elif image_url is not None:
             desired["image"] = image_url
         args = schema_arguments(tools, tool_name, desired)
@@ -195,7 +210,9 @@ class VidIQThumbnailTools:
             credits_used=float(credits_block.get("used", cost or 0.0)),
         )
 
-    async def score_title(self, title: str, *, video_id: str | None = None, channel_id: str | None = None) -> dict:
+    async def score_title(
+        self, title: str, *, video_id: str | None = None, channel_id: str | None = None
+    ) -> dict:
         tool_name = "vidiq_score_title"
         cost = self.known_costs.get(tool_name)
         tools = await self._tools()

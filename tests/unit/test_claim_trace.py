@@ -1,6 +1,7 @@
 """Tests for claim trace validator."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 import pytest
 
 from src.application.services.research.claim_trace import (
@@ -20,7 +21,7 @@ class TestEvidenceRef:
         ref = EvidenceRef(
             kind="video_frame",
             ref_id="frame_123",
-            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=timezone.utc),
+            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=UTC),
         )
         assert ref.kind == "video_frame"
         assert ref.ref_id == "frame_123"
@@ -32,7 +33,7 @@ class TestEvidenceRef:
             EvidenceRef(
                 kind="transcript",
                 ref_id="",
-                observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=timezone.utc),
+                observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=UTC),
             )
 
     def test_evidence_ref_with_naive_datetime_raises(self) -> None:
@@ -53,7 +54,7 @@ class TestMetadataClaim:
         ref = EvidenceRef(
             kind="video_frame",
             ref_id="frame_123",
-            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=timezone.utc),
+            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=UTC),
         )
         claim = MetadataClaim(
             field_name="title",
@@ -69,7 +70,7 @@ class TestMetadataClaim:
         ref = EvidenceRef(
             kind="video_frame",
             ref_id="frame_123",
-            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=timezone.utc),
+            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=UTC),
         )
         with pytest.raises(ValueError, match="claim_text must not be empty"):
             MetadataClaim(
@@ -87,7 +88,7 @@ class TestValidateClaim:
         ref = EvidenceRef(
             kind="video_frame",
             ref_id="frame_123",
-            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=timezone.utc),
+            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=UTC),
         )
         claim = MetadataClaim(
             field_name="title",
@@ -102,12 +103,12 @@ class TestValidateClaim:
         ref1 = EvidenceRef(
             kind="video_frame",
             ref_id="frame_123",
-            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=timezone.utc),
+            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=UTC),
         )
         ref2 = EvidenceRef(
             kind="transcript",
             ref_id="transcript_001",
-            observed_at=datetime(2026, 11, 10, 12, 35, tzinfo=timezone.utc),
+            observed_at=datetime(2026, 11, 10, 12, 35, tzinfo=UTC),
         )
         claim = MetadataClaim(
             field_name="description",
@@ -124,10 +125,7 @@ class TestValidateClaim:
             claim_text="Unsupported claim",
             evidence_refs=(),  # Empty tuple
         )
-        with pytest.raises(
-            UnsupportedClaimError,
-            match="has no evidence references"
-        ):
+        with pytest.raises(UnsupportedClaimError, match="has no evidence references"):
             validate_claim(claim)
 
 
@@ -139,12 +137,12 @@ class TestValidateClaimsBatch:
         ref1 = EvidenceRef(
             kind="video_frame",
             ref_id="frame_123",
-            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=timezone.utc),
+            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=UTC),
         )
         ref2 = EvidenceRef(
             kind="analytics",
             ref_id="analytics_001",
-            observed_at=datetime(2026, 11, 10, 12, 35, tzinfo=timezone.utc),
+            observed_at=datetime(2026, 11, 10, 12, 35, tzinfo=UTC),
         )
 
         claim1 = MetadataClaim(
@@ -168,7 +166,7 @@ class TestValidateClaimsBatch:
         ref1 = EvidenceRef(
             kind="video_frame",
             ref_id="frame_123",
-            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=timezone.utc),
+            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=UTC),
         )
 
         valid_claim = MetadataClaim(
@@ -184,7 +182,7 @@ class TestValidateClaimsBatch:
 
         with pytest.raises(
             UnsupportedClaimError,
-            match="description"  # Must mention the field name
+            match="description",  # Must mention the field name
         ):
             validate_claims_batch([valid_claim, invalid_claim])
 
@@ -193,7 +191,7 @@ class TestValidateClaimsBatch:
         ref = EvidenceRef(
             kind="video_frame",
             ref_id="frame_123",
-            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=timezone.utc),
+            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=UTC),
         )
 
         claim1 = MetadataClaim(
@@ -214,7 +212,7 @@ class TestValidateClaimsBatch:
 
         with pytest.raises(
             UnsupportedClaimError,
-            match="thumbnail_prompt"  # Must mention the field name
+            match="thumbnail_prompt",  # Must mention the field name
         ):
             validate_claims_batch([claim1, claim2, claim3])
 
@@ -223,7 +221,7 @@ class TestValidateClaimsBatch:
         ref = EvidenceRef(
             kind="video_frame",
             ref_id="frame_123",
-            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=timezone.utc),
+            observed_at=datetime(2026, 11, 10, 12, 30, tzinfo=UTC),
         )
 
         valid_claim = MetadataClaim(

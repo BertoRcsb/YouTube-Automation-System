@@ -6,7 +6,9 @@ from src.application.workflow.review_protocol import DeterministicReviewer, Retr
 def test_retry_policy_has_three_revisions_and_two_alternatives():
     plan = RetryPlan()
     assert plan.max_attempts == 5
-    assert [plan.kind_for(i) for i in range(1, 6)] == ["REVISION"] * 3 + ["INDEPENDENT_ALTERNATIVE"] * 2
+    assert [plan.kind_for(i) for i in range(1, 6)] == ["REVISION"] * 3 + [
+        "INDEPENDENT_ALTERNATIVE"
+    ] * 2
     with pytest.raises(ValueError):
         plan.kind_for(6)
 

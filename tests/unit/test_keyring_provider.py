@@ -1,9 +1,10 @@
+from unittest.mock import Mock, patch
+
 import pytest
-from unittest.mock import Mock, patch, AsyncMock
+
 from src.infrastructure.secrets.keyring_provider import (
-    KeyringSecretProvider,
     KeyringBackendError,
-    SecretNotFoundError,
+    KeyringSecretProvider,
 )
 
 
@@ -57,9 +58,7 @@ class TestKeyringSecureBackendAssertion:
             with pytest.raises(KeyringBackendError):
                 provider._assert_secure_backend()
 
-    def test_plaintext_backend_with_opt_in_proceeds_with_warning(
-        self, monkeypatch, caplog
-    ):
+    def test_plaintext_backend_with_opt_in_proceeds_with_warning(self, monkeypatch, caplog):
         """With ALLOW_INSECURE_KEYRING=1, should log warning but not raise."""
         monkeypatch.setenv("ALLOW_INSECURE_KEYRING", "1")
 
@@ -153,15 +152,18 @@ class TestKeyringOperationsWithInsecureBackend:
             get_password_called["called"] = True
             return "secret"
 
-        with patch("keyring.get_keyring", return_value=mock_plaintext):
-            with patch("keyring.get_password", side_effect=mock_get_password):
-                provider = KeyringSecretProvider()
-                with pytest.raises(KeyringBackendError):
-                    import asyncio
-                    asyncio.run(provider.get("test_key"))
+        with (
+            patch("keyring.get_keyring", return_value=mock_plaintext),
+            patch("keyring.get_password", side_effect=mock_get_password),
+        ):
+            provider = KeyringSecretProvider()
+            with pytest.raises(KeyringBackendError):
+                import asyncio
 
-                # Verify keyring.get_password was never called
-                assert not get_password_called["called"]
+                asyncio.run(provider.get("test_key"))
+
+            # Verify keyring.get_password was never called
+            assert not get_password_called["called"]
 
     def test_set_with_insecure_backend_raises_before_operation(self, monkeypatch):
         """set() should raise KeyringBackendError before calling keyring."""
@@ -175,15 +177,18 @@ class TestKeyringOperationsWithInsecureBackend:
         def mock_set_password(*args, **kwargs):
             set_password_called["called"] = True
 
-        with patch("keyring.get_keyring", return_value=mock_plaintext):
-            with patch("keyring.set_password", side_effect=mock_set_password):
-                provider = KeyringSecretProvider()
-                with pytest.raises(KeyringBackendError):
-                    import asyncio
-                    asyncio.run(provider.set("test_key", "secret_value"))
+        with (
+            patch("keyring.get_keyring", return_value=mock_plaintext),
+            patch("keyring.set_password", side_effect=mock_set_password),
+        ):
+            provider = KeyringSecretProvider()
+            with pytest.raises(KeyringBackendError):
+                import asyncio
 
-                # Verify keyring.set_password was never called
-                assert not set_password_called["called"]
+                asyncio.run(provider.set("test_key", "secret_value"))
+
+            # Verify keyring.set_password was never called
+            assert not set_password_called["called"]
 
     def test_exists_with_insecure_backend_raises_before_operation(self, monkeypatch):
         """exists() should raise KeyringBackendError before calling keyring."""
@@ -198,15 +203,18 @@ class TestKeyringOperationsWithInsecureBackend:
             get_password_called["called"] = True
             return "secret"
 
-        with patch("keyring.get_keyring", return_value=mock_plaintext):
-            with patch("keyring.get_password", side_effect=mock_get_password):
-                provider = KeyringSecretProvider()
-                with pytest.raises(KeyringBackendError):
-                    import asyncio
-                    asyncio.run(provider.exists("test_key"))
+        with (
+            patch("keyring.get_keyring", return_value=mock_plaintext),
+            patch("keyring.get_password", side_effect=mock_get_password),
+        ):
+            provider = KeyringSecretProvider()
+            with pytest.raises(KeyringBackendError):
+                import asyncio
 
-                # Verify keyring.get_password was never called
-                assert not get_password_called["called"]
+                asyncio.run(provider.exists("test_key"))
+
+            # Verify keyring.get_password was never called
+            assert not get_password_called["called"]
 
     def test_get_with_secure_backend_works_normally(self, monkeypatch):
         """get() with safe backend should work normally."""
@@ -215,12 +223,15 @@ class TestKeyringOperationsWithInsecureBackend:
         mock_safe = Mock()
         type(mock_safe).__name__ = "SecretServiceKeyring"
 
-        with patch("keyring.get_keyring", return_value=mock_safe):
-            with patch("keyring.get_password", return_value="my_secret"):
-                provider = KeyringSecretProvider()
-                import asyncio
-                result = asyncio.run(provider.get("test_key"))
-                assert result == "my_secret"
+        with (
+            patch("keyring.get_keyring", return_value=mock_safe),
+            patch("keyring.get_password", return_value="my_secret"),
+        ):
+            provider = KeyringSecretProvider()
+            import asyncio
+
+            result = asyncio.run(provider.get("test_key"))
+            assert result == "my_secret"
 
     def test_set_with_secure_backend_works_normally(self, monkeypatch):
         """set() with safe backend should work normally."""
@@ -229,12 +240,15 @@ class TestKeyringOperationsWithInsecureBackend:
         mock_safe = Mock()
         type(mock_safe).__name__ = "SecretServiceKeyring"
 
-        with patch("keyring.get_keyring", return_value=mock_safe):
-            with patch("keyring.set_password") as mock_set:
-                provider = KeyringSecretProvider()
-                import asyncio
-                asyncio.run(provider.set("test_key", "secret_value"))
-                mock_set.assert_called_once()
+        with (
+            patch("keyring.get_keyring", return_value=mock_safe),
+            patch("keyring.set_password") as mock_set,
+        ):
+            provider = KeyringSecretProvider()
+            import asyncio
+
+            asyncio.run(provider.set("test_key", "secret_value"))
+            mock_set.assert_called_once()
 
     def test_exists_with_secure_backend_works_normally(self, monkeypatch):
         """exists() with safe backend should work normally."""
@@ -243,12 +257,15 @@ class TestKeyringOperationsWithInsecureBackend:
         mock_safe = Mock()
         type(mock_safe).__name__ = "SecretServiceKeyring"
 
-        with patch("keyring.get_keyring", return_value=mock_safe):
-            with patch("keyring.get_password", return_value="my_secret"):
-                provider = KeyringSecretProvider()
-                import asyncio
-                result = asyncio.run(provider.exists("test_key"))
-                assert result is True
+        with (
+            patch("keyring.get_keyring", return_value=mock_safe),
+            patch("keyring.get_password", return_value="my_secret"),
+        ):
+            provider = KeyringSecretProvider()
+            import asyncio
+
+            result = asyncio.run(provider.exists("test_key"))
+            assert result is True
 
     def test_get_with_insecure_backend_and_opt_in_works(self, monkeypatch):
         """get() with ALLOW_INSECURE_KEYRING=1 should work."""
@@ -257,9 +274,12 @@ class TestKeyringOperationsWithInsecureBackend:
         mock_plaintext = Mock()
         type(mock_plaintext).__name__ = "PlaintextKeyring"
 
-        with patch("keyring.get_keyring", return_value=mock_plaintext):
-            with patch("keyring.get_password", return_value="my_secret"):
-                provider = KeyringSecretProvider()
-                import asyncio
-                result = asyncio.run(provider.get("test_key"))
-                assert result == "my_secret"
+        with (
+            patch("keyring.get_keyring", return_value=mock_plaintext),
+            patch("keyring.get_password", return_value="my_secret"),
+        ):
+            provider = KeyringSecretProvider()
+            import asyncio
+
+            result = asyncio.run(provider.get("test_key"))
+            assert result == "my_secret"

@@ -17,7 +17,10 @@ class FakeStore:
         self.tmp = tmp_path
         self.root = tmp_path
         self.data = {
-            "session_id": "S", "channel_id": "UCx", "date": "2099-01-01", "candidates": candidates,
+            "session_id": "S",
+            "channel_id": "UCx",
+            "date": "2099-01-01",
+            "candidates": candidates,
         }
 
     def directory(self, _sid):
@@ -45,9 +48,11 @@ class FakeWorkflow:
     async def read_client(self):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock
+
         client = AsyncMock()
         client.get_authenticated_channel.return_value = SimpleNamespace(
-            youtube_channel_id="UCx", uploads_playlist_id="uploads")
+            youtube_channel_id="UCx", uploads_playlist_id="uploads"
+        )
         client.list_channel_videos.return_value = ([], 1)
         client.enrich_video_metadata.return_value = {}
         return client
@@ -73,8 +78,13 @@ def _run(wf, **kw):
     kw.setdefault("no_publish", False)
     kw.setdefault("schedule", SCHEDULE)
     return run_post_live(
-        wf, session_id="S", live_id="LIVEID12345", sources=[], wait_seconds=0,
-        publication_factory=lambda: object(), **kw,
+        wf,
+        session_id="S",
+        live_id="LIVEID12345",
+        sources=[],
+        wait_seconds=0,
+        publication_factory=lambda: object(),
+        **kw,
     )
 
 
@@ -158,12 +168,19 @@ def test_recoverable_publication_stop_is_resumed_once_on_the_same_candidate(tmp_
     def publish(sid, **kw):
         calls.append(kw["candidate_id"])
         if kw["candidate_id"] is None:
-            return {"results": {"s0": {"status": "PENDENTE"}, "s1": {"status": "SCHEDULED"},
-                                "c": {"status": "FAILED_BLOCKING"}}}
+            return {
+                "results": {
+                    "s0": {"status": "PENDENTE"},
+                    "s1": {"status": "SCHEDULED"},
+                    "c": {"status": "FAILED_BLOCKING"},
+                }
+            }
         return {"results": {kw["candidate_id"]: {"status": "SCHEDULED", "video_id": "AAAAAAAAAAA"}}}
 
     wf.publish = publish
-    out = publish_in_slots(wf, "S", object(), kinds=(), wait_seconds=0, schedule=SCHEDULE, resume_delay=0)
+    out = publish_in_slots(
+        wf, "S", object(), kinds=(), wait_seconds=0, schedule=SCHEDULE, resume_delay=0
+    )
     assert calls == [None, "s0"]
     assert out["publish"]["results"]["s0"]["status"] == "SCHEDULED"
     assert out["publish"]["results"]["c"]["status"] == "FAILED_BLOCKING"
@@ -195,7 +212,9 @@ def test_resumed_candidate_adds_its_studio_tasks_to_the_result(tmp_path):
 
 def _authorized_short(publish_at):
     return {
-        "kind": "shorts", "report": {"status": "READY_FOR_REVIEW"}, "order_id": "order",
+        "kind": "shorts",
+        "report": {"status": "READY_FOR_REVIEW"},
+        "order_id": "order",
         "release": {"publish_at": publish_at.isoformat()},
     }
 
@@ -235,7 +254,9 @@ def test_unreadable_or_naive_previous_slot_is_reassigned(tmp_path, unreadable):
     wf = FakeWorkflow(tmp_path, with_source=True)
     wf.store.data["candidates"] = {
         "s": {
-            "kind": "shorts", "report": {"status": "READY_FOR_REVIEW"}, "order_id": "order",
+            "kind": "shorts",
+            "report": {"status": "READY_FOR_REVIEW"},
+            "order_id": "order",
             "release": {"publish_at": unreadable},
         }
     }
@@ -281,9 +302,10 @@ def test_reassigned_item_leaves_its_stale_slot_free(tmp_path, monkeypatch):
     assert seen["taken"] == [ahead, stale]
 
 
-
 @pytest.mark.parametrize("no_publish", [False, True])
-def test_berto_post_live_never_creates_publication_and_only_prepares_one_short(tmp_path, no_publish):
+def test_berto_post_live_never_creates_publication_and_only_prepares_one_short(
+    tmp_path, no_publish
+):
     from src.application.graphs.daily_graph import BERTO_EDITORIAL_CHANNEL_ID
 
     wf = FakeWorkflow(tmp_path, with_source=True)
@@ -295,8 +317,14 @@ def test_berto_post_live_never_creates_publication_and_only_prepares_one_short(t
         pytest.fail("Berto post-live must not build a publication client")
 
     result = run_post_live(
-        wf, session_id="S", live_id="LIVEID12345", sources=[], wait_seconds=0,
-        publication_factory=forbidden, no_publish=no_publish, schedule=SCHEDULE,
+        wf,
+        session_id="S",
+        live_id="LIVEID12345",
+        sources=[],
+        wait_seconds=0,
+        publication_factory=forbidden,
+        no_publish=no_publish,
+        schedule=SCHEDULE,
     )
     assert wf.calls == [("finish", []), ("media", ("shorts",))]
     assert wf.media_extra == {"shorts_limit": 1}
@@ -314,13 +342,15 @@ def test_post_live_identity_mismatch_stops_before_finish(tmp_path):
     assert wf.calls == []
 
 
-
-@pytest.mark.parametrize("selection,expected,status", [
-    (["new"], ["new"], None),
-    (["new", "s0"], [], "SHORT_SELECTION_UNVERIFIED"),
-    ([], [], "SHORT_SELECTION_UNVERIFIED"),
-    (["absent"], [], "SHORT_SELECTION_UNVERIFIED"),
-])
+@pytest.mark.parametrize(
+    "selection,expected,status",
+    [
+        (["new"], ["new"], None),
+        (["new", "s0"], [], "SHORT_SELECTION_UNVERIFIED"),
+        ([], [], "SHORT_SELECTION_UNVERIFIED"),
+        (["absent"], [], "SHORT_SELECTION_UNVERIFIED"),
+    ],
+)
 def test_berto_social_only_current_short(tmp_path, monkeypatch, selection, expected, status):
     from src.application.graphs.daily_graph import BERTO_EDITORIAL_CHANNEL_ID
     from src.application.services import daily_social_pack, shorts_editorial_gate
@@ -328,11 +358,15 @@ def test_berto_social_only_current_short(tmp_path, monkeypatch, selection, expec
     wf = FakeWorkflow(tmp_path, with_source=True)
     wf.store.data["channel_id"] = wf.store.channel_id = BERTO_EDITORIAL_CHANNEL_ID
     import hashlib
+
     candidates = wf.store.data["candidates"] = {}
     built = []
     monkeypatch.setattr(shorts_editorial_gate, "short_review_reasons", lambda row: [])
-    monkeypatch.setattr(daily_social_pack, "build_social_pack",
-                        lambda row, _dir: built.append(row["candidate_id"]) or {"mp4": "render.mp4"})
+    monkeypatch.setattr(
+        daily_social_pack,
+        "build_social_pack",
+        lambda row, _dir: built.append(row["candidate_id"]) or {"mp4": "render.mp4"},
+    )
 
     def prepare(*a, **kw):
         for key in selection:
@@ -340,14 +374,26 @@ def test_berto_social_only_current_short(tmp_path, monkeypatch, selection, expec
                 media = tmp_path / (key + ".mp4")
                 media.write_bytes(key.encode())
                 candidates[key] = {
-                    "kind": "shorts", "report": {"status": "READY_FOR_REVIEW"},
-                    "video_path": str(media), "video_sha256": hashlib.sha256(key.encode()).hexdigest(),
+                    "kind": "shorts",
+                    "report": {"status": "READY_FOR_REVIEW"},
+                    "video_path": str(media),
+                    "video_sha256": hashlib.sha256(key.encode()).hexdigest(),
                 }
-        return {"formats": {"shorts": {
-            "status": "READY_FOR_REVIEW",
-            "candidates": [{"candidate_id": key, "kind": "shorts",
-                            "video_path": str(tmp_path / (key + ".mp4"))} for key in selection],
-        }}}
+        return {
+            "formats": {
+                "shorts": {
+                    "status": "READY_FOR_REVIEW",
+                    "candidates": [
+                        {
+                            "candidate_id": key,
+                            "kind": "shorts",
+                            "video_path": str(tmp_path / (key + ".mp4")),
+                        }
+                        for key in selection
+                    ],
+                }
+            }
+        }
 
     wf.prepare_media = prepare
     result = _run(wf)
@@ -364,20 +410,34 @@ def test_berto_social_still_blocks_ready_without_editorial_review(tmp_path, monk
     wf = FakeWorkflow(tmp_path, with_source=True)
     wf.store.data["channel_id"] = wf.store.channel_id = BERTO_EDITORIAL_CHANNEL_ID
     import hashlib
+
     wf.store.data["candidates"] = {}
-    monkeypatch.setattr(daily_social_pack, "build_social_pack",
-                        lambda *a: pytest.fail("Short cannot bypass editorial review"))
+    monkeypatch.setattr(
+        daily_social_pack,
+        "build_social_pack",
+        lambda *a: pytest.fail("Short cannot bypass editorial review"),
+    )
 
     def prepare(*a, **kw):
         media = tmp_path / "s0.mp4"
         media.write_bytes(b"test")
-        row = {"kind": "shorts", "report": {"status": "READY_FOR_REVIEW"},
-               "video_path": str(media), "video_sha256": hashlib.sha256(b"test").hexdigest()}
+        row = {
+            "kind": "shorts",
+            "report": {"status": "READY_FOR_REVIEW"},
+            "video_path": str(media),
+            "video_sha256": hashlib.sha256(b"test").hexdigest(),
+        }
         wf.store.data["candidates"]["s0"] = row
-        return {"formats": {"shorts": {
-            "status": "READY_FOR_REVIEW",
-            "candidates": [{"candidate_id": "s0", "kind": "shorts", "video_path": str(media)}],
-        }}}
+        return {
+            "formats": {
+                "shorts": {
+                    "status": "READY_FOR_REVIEW",
+                    "candidates": [
+                        {"candidate_id": "s0", "kind": "shorts", "video_path": str(media)}
+                    ],
+                }
+            }
+        }
 
     wf.prepare_media = prepare
     result = _run(wf)
@@ -392,8 +452,11 @@ def test_berto_social_blocks_preledger_short_before_render(tmp_path, monkeypatch
 
     wf = FakeWorkflow(tmp_path, with_source=True)
     wf.store.data["channel_id"] = wf.store.channel_id = BERTO_EDITORIAL_CHANNEL_ID
-    monkeypatch.setattr(daily_social_pack, "build_social_pack",
-                        lambda *a: pytest.fail("Legacy Short cannot bypass quota"))
+    monkeypatch.setattr(
+        daily_social_pack,
+        "build_social_pack",
+        lambda *a: pytest.fail("Legacy Short cannot bypass quota"),
+    )
     wf.prepare_media = lambda *a, **kw: pytest.fail("Legacy Short must block duplicate selection")
     result = _run(wf)
     assert result["status"] == "FILA_LOCAL_REQUER_RECONCILIACAO"
@@ -401,12 +464,15 @@ def test_berto_social_blocks_preledger_short_before_render(tmp_path, monkeypatch
     assert result["publish"] is None
 
 
-@pytest.mark.parametrize("row,verified", [
-    ({"broadcast_id": "LIVEID12345", "channel_id": "UCx"}, "UCx"),
-    ({"broadcast_id": "DIFFERENTID", "channel_id": "UCx"}, False),
-    ({"broadcast_id": "LIVEID12345", "channel_id": "UCy"}, False),
-    ({"broadcast_id": "LIVEID12345"}, False),
-])
+@pytest.mark.parametrize(
+    "row,verified",
+    [
+        ({"broadcast_id": "LIVEID12345", "channel_id": "UCx"}, "UCx"),
+        ({"broadcast_id": "DIFFERENTID", "channel_id": "UCx"}, False),
+        ({"broadcast_id": "LIVEID12345", "channel_id": "UCy"}, False),
+        ({"broadcast_id": "LIVEID12345"}, False),
+    ],
+)
 def test_vod_owner_requires_exact_broadcast_and_channel(tmp_path, row, verified):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -436,7 +502,9 @@ def test_priority_vod_graph_persists_only_receipted_source(tmp_path, existing):
     wf = FakeWorkflow(tmp_path, with_source=False)
     client = AsyncMock()
     client.get_authenticated_channel.return_value = SimpleNamespace(youtube_channel_id="UCx")
-    client.list_live_broadcasts.return_value = [{"broadcast_id": "LIVEID12345", "channel_id": "UCx"}]
+    client.list_live_broadcasts.return_value = [
+        {"broadcast_id": "LIVEID12345", "channel_id": "UCx"}
+    ]
     wf.read_client = AsyncMock(return_value=client)
     wf.store.lock = lambda _sid: nullcontext()
     wf.store.save = lambda state: wf.store.data.update(state)
@@ -457,9 +525,14 @@ def test_priority_vod_graph_persists_only_receipted_source(tmp_path, existing):
 
     def fetch(live_id, session_dir, *, verify_owner, wait_seconds):
         return fetch_own_vod(
-            live_id, session_dir, verify_owner=verify_owner, downloader=Downloader(),
+            live_id,
+            session_dir,
+            verify_owner=verify_owner,
+            downloader=Downloader(),
             disk_usage=lambda _: SimpleNamespace(free=500 * 1024**3),
-            probe=lambda _: SimpleNamespace(width=1920, height=1080, has_audio=True, duration_seconds=60),
+            probe=lambda _: SimpleNamespace(
+                width=1920, height=1080, has_audio=True, duration_seconds=60
+            ),
         )
 
     target = tmp_path / "source" / "live-LIVEID12345.mp4"
@@ -467,14 +540,19 @@ def test_priority_vod_graph_persists_only_receipted_source(tmp_path, existing):
         target.parent.mkdir()
         target.write_bytes(b"other")
     elif existing == "changed":
-        assert fetch("LIVEID12345", tmp_path, verify_owner=lambda _: "UCx", wait_seconds=0)["verified_receipt"]
+        assert fetch("LIVEID12345", tmp_path, verify_owner=lambda _: "UCx", wait_seconds=0)[
+            "verified_receipt"
+        ]
         target.write_bytes(b"other")
     _run(wf, fetch_vod=fetch, no_publish=True)
     proof = wf.store.data.get("priority_vod_identity")
     if existing == "fresh":
         assert proof == {
-            "live_id": "LIVEID12345", "channel_id": "UCx", "receipt_schema": 1,
-            "origin": "own_channel_vod", "sha256": hashlib.sha256(b"video").hexdigest(),
+            "live_id": "LIVEID12345",
+            "channel_id": "UCx",
+            "receipt_schema": 1,
+            "origin": "own_channel_vod",
+            "sha256": hashlib.sha256(b"video").hexdigest(),
         }
     else:
         assert proof is None

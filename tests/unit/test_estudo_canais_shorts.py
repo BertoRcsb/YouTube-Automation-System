@@ -10,7 +10,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.fixture(scope="module")
 def estudo():
-    spec = importlib.util.spec_from_file_location("estudo_canais", ROOT / "scripts" / "estudo_canais.py")
+    spec = importlib.util.spec_from_file_location(
+        "estudo_canais", ROOT / "scripts" / "estudo_canais.py"
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

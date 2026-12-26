@@ -34,7 +34,9 @@ class AdaptiveSegmenter:
         index = 0
         while start < probe.duration_ms:
             end = min(probe.duration_ms, start + window)
-            segments.append(Segment(index=index, start_ms=start, end_ms=end, overlap_ms=self.overlap_ms))
+            segments.append(
+                Segment(index=index, start_ms=start, end_ms=end, overlap_ms=self.overlap_ms)
+            )
             if end == probe.duration_ms:
                 break
             start = end - min(self.overlap_ms, end)
@@ -49,7 +51,9 @@ class AdaptiveSegmenter:
         )
 
 
-def build_capability_plan(profile: ContentProfile, available: set[str], mode: str = "MAX") -> CapabilityPlan:
+def build_capability_plan(
+    profile: ContentProfile, available: set[str], mode: str = "MAX"
+) -> CapabilityPlan:
     required: set[str] = {"media_probe", "visual_analysis"}
     optional: set[str] = {"ocr", "audio_analysis"}
     not_applicable: set[str] = set()

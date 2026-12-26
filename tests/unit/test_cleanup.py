@@ -3,7 +3,6 @@ Tests for the cleanup module (T09 immediate cleanup).
 """
 
 import pytest
-from pathlib import Path
 
 from src.application.services.retention.cleanup import (
     CleanupReport,
@@ -159,7 +158,7 @@ class TestSweepRunDirectory:
 
         # Should have correct counts
         assert len(report.preserved_paths) == 2  # metric, pattern
-        assert len(report.deleted_paths) == 2    # cache, log
+        assert len(report.deleted_paths) == 2  # cache, log
         assert len(report.skipped_unclassified) == 1  # randomxyz123
 
     def test_report_paths_are_relative(self, tmp_path):

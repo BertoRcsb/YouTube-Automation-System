@@ -404,9 +404,11 @@ async def collect_age_metrics(
                 for window in batch:
                     video_id = window["video"]["video_id"]
                     row = by_id.get(video_id)
-                    if row is None and window["end"] + timedelta(
-                        days=ANALYTICS_LAG_DAYS + NO_ROW_GRACE_DAYS
-                    ) > today:
+                    if (
+                        row is None
+                        and window["end"] + timedelta(days=ANALYTICS_LAG_DAYS + NO_ROW_GRACE_DAYS)
+                        > today
+                    ):
                         # Analytics may still answer: recording None now would hide the
                         # real number forever, so the next run asks again.
                         failed("videos", "sem linha ainda", f"{start}..{end}", video_id)

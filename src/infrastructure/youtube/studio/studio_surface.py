@@ -44,6 +44,27 @@ class StudioOperationNotVerifiedError(StudioSurfaceError):
     class docstring for what each one needs before it can be implemented."""
 
 
+def _parse_studio_json(output: str, operation: str, *, empty_list: bool = False) -> object:
+    try:
+        return json.loads(output or "[]" if empty_list else output)
+    except json.JSONDecodeError as exc:
+        raise StudioSurfaceError(f"could not parse {operation} output as JSON: {output!r}") from exc
+
+
+def _parse_shorts_tab(output: str) -> list[dict]:
+    data = _parse_studio_json(output, "Shorts tab", empty_list=True)
+    if not isinstance(data, list) or not all(isinstance(row, dict) for row in data):
+        raise StudioSurfaceError("Shorts tab output must be a JSON array of objects")
+    return data
+
+
+def _parse_game_title_object(output: str, operation: str) -> dict:
+    data = _parse_studio_json(output, operation)
+    if not isinstance(data, dict):
+        raise StudioSurfaceError(f"{operation} output must be a JSON object")
+    return data
+
+
 @dataclass
 class StudioSurface:
     bridge: UiaBridge
@@ -58,10 +79,7 @@ class StudioSurface:
             output = self.bridge.run_script_file("read_shorts_tab", self.bridge.quote(channel_id))
         except UiaBridgeError as exc:
             raise StudioSurfaceError(str(exc)) from exc
-        try:
-            return json.loads(output or "[]")
-        except json.JSONDecodeError as exc:
-            raise StudioSurfaceError(f"could not parse Shorts tab output as JSON: {output!r}") from exc
+        return _parse_shorts_tab(output)
 
     def get_game_title(self, video_id: str) -> str | None:
         """Read the currently-set game title for `video_id`'s edit page.
@@ -69,17 +87,16 @@ class StudioSurface:
         """
         self._require_video_id(video_id)
         try:
-            output = self.bridge.run_script_file(
-                "game_title", f"{self.bridge.quote(video_id)}"
-            )
+            output = self.bridge.run_script_file("game_title", f"{self.bridge.quote(video_id)}")
         except UiaBridgeError as exc:
             raise StudioSurfaceError(str(exc)) from exc
-        try:
-            data = json.loads(output)
-        except json.JSONDecodeError as exc:
-            raise StudioSurfaceError(f"could not parse game title output as JSON: {output!r}") from exc
+        data = _parse_game_title_object(output, "game title")
         value = data.get("current_game_title")
-        return value or None
+        if value is None or value == "":
+            return None
+        if not isinstance(value, str):
+            raise StudioSurfaceError("game title must be a string or null")
+        return value
 
     def set_game_title(self, video_id: str, game_title: str, *, human_confirmation: str) -> dict:
         """Set and save the game title on `video_id`'s edit page, which must
@@ -102,11 +119,8 @@ class StudioSurface:
             )
         except UiaBridgeError as exc:
             raise StudioSurfaceError(str(exc)) from exc
-        try:
-            data = json.loads(output)
-        except json.JSONDecodeError as exc:
-            raise StudioSurfaceError(f"could not parse set_game_title output as JSON: {output!r}") from exc
-        if not data.get("confirmed_saved"):
+        data = _parse_game_title_object(output, "set_game_title")
+        if data.get("confirmed_saved") is not True:
             raise StudioSurfaceError(
                 f"Studio did not confirm the save for {video_id} "
                 "(no 'Alterações salvas' indicator); treat as failed, not applied"

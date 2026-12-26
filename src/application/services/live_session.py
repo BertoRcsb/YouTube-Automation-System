@@ -65,7 +65,9 @@ class LiveSessionManifest:
             raise SessionError("channel_id is required")
         if not self.game.strip():
             raise SessionError("game is required")
-        if self.package_sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", self.package_sha256):
+        if self.package_sha256 is not None and not re.fullmatch(
+            r"[0-9a-f]{64}", self.package_sha256
+        ):
             raise SessionError("package_sha256 must be a SHA-256 hex digest")
 
     def to_dict(self) -> dict[str, Any]:
@@ -85,7 +87,7 @@ class LiveSessionManifest:
         }
 
     @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> "LiveSessionManifest":
+    def from_dict(cls, raw: dict[str, Any]) -> LiveSessionManifest:
         return cls(
             session_id=str(raw["session_id"]),
             channel_id=str(raw["channel_id"]),
@@ -120,7 +122,9 @@ _ALLOWED: dict[SessionState, frozenset[SessionState]] = {
 
 @dataclass
 class LiveSessionStore:
-    root: Path = field(default_factory=lambda: Path(os.getenv("STORAGE_PATH", "storage")) / "live_sessions")
+    root: Path = field(
+        default_factory=lambda: Path(os.getenv("STORAGE_PATH", "storage")) / "live_sessions"
+    )
 
     def _path(self, session_id: str) -> Path:
         if not _SESSION_ID.fullmatch(session_id):
@@ -146,11 +150,17 @@ class LiveSessionStore:
             raise FileNotFoundError(path)
         return LiveSessionManifest.from_dict(json.loads(path.read_text(encoding="utf-8")))
 
-    def transition(self, session_id: str, target: SessionState, **updates: Any) -> LiveSessionManifest:
+    def transition(
+        self, session_id: str, target: SessionState, **updates: Any
+    ) -> LiveSessionManifest:
         current = self.load(session_id)
         if target not in _ALLOWED[current.state]:
             raise SessionError(f"invalid transition {current.state.value} -> {target.value}")
-        event = {"at": datetime.now(UTC).isoformat(), "from": current.state.value, "to": target.value}
+        event = {
+            "at": datetime.now(UTC).isoformat(),
+            "from": current.state.value,
+            "to": target.value,
+        }
         events = (*current.events, event)
         manifest = LiveSessionManifest(
             **{**current.to_dict(), **updates, "state": target, "events": events}
@@ -164,13 +174,17 @@ class LiveSessionStore:
             raise SessionError("success acknowledgement requires PUBLISHED state")
         if not message.strip():
             raise SessionError("success message is required")
-        return self.transition(session_id, SessionState.OWNER_CONFIRMED, owner_success_ack=_hash(message))
+        return self.transition(
+            session_id, SessionState.OWNER_CONFIRMED, owner_success_ack=_hash(message)
+        )
 
     def _write(self, manifest: LiveSessionManifest) -> None:
         path = self._path(manifest.session_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(manifest.to_dict(), sort_keys=True, indent=2, ensure_ascii=False)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=path.parent, delete=False
+        ) as handle:
             handle.write(payload)
             temporary = Path(handle.name)
         temporary.replace(path)

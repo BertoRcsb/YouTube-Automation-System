@@ -6,17 +6,12 @@ from typing import Any
 from src.application.workflow.contracts import (
     AgentTaskInput,
     AgentTaskResult,
-    CompetitorReport,
     ContentStrategy,
     EditPlanArtifact,
     QualityAudit,
-    ResearchReport,
     SEOPlan,
-    ShortsPlan,
     ThumbnailCandidateSet,
-    ThumbnailConceptSet,
     ThumbnailEvaluation,
-    ThumbnailResearch,
     VideoMap,
 )
 from src.domain.enums.agent_task_status import AgentTaskStatus
@@ -36,7 +31,9 @@ def _subject(video: dict[str, Any]) -> str:
 
 
 class VideoForensicsAgent:
-    def run(self, task: AgentTaskInput, *, video: dict[str, Any], analysis: dict[str, Any] | None = None) -> AgentOutput:
+    def run(
+        self, task: AgentTaskInput, *, video: dict[str, Any], analysis: dict[str, Any] | None = None
+    ) -> AgentOutput:
         duration = float(video.get("duration_seconds") or 0.0)
         payload = {
             "video": video,
@@ -73,7 +70,9 @@ class VideoForensicsAgent:
 
 
 class ContentStrategyAgent:
-    def run(self, task: AgentTaskInput, *, video: dict[str, Any], research: dict[str, Any]) -> AgentOutput:
+    def run(
+        self, task: AgentTaskInput, *, video: dict[str, Any], research: dict[str, Any]
+    ) -> AgentOutput:
         payload = {
             "audience": research.get("niche") or _subject(video),
             "content_promise": f"Conteúdo baseado no vídeo: {_subject(video)}",
@@ -104,14 +103,20 @@ class ContentStrategyAgent:
 
 
 class StoryEditAgent:
-    def run(self, task: AgentTaskInput, *, video_map: dict[str, Any], strategy: dict[str, Any]) -> AgentOutput:
+    def run(
+        self, task: AgentTaskInput, *, video_map: dict[str, Any], strategy: dict[str, Any]
+    ) -> AgentOutput:
         duration = float(video_map.get("video", {}).get("duration_seconds") or 0.0)
         payload = {
             "cuts": [
                 {"start": "00:00:00", "end": "00:00:15", "reason": "hook"},
             ],
             "keeps": [
-                {"start": "00:00:15", "end": f"00:{int(duration // 60):02d}:{int(duration % 60):02d}", "reason": "context"},
+                {
+                    "start": "00:00:15",
+                    "end": f"00:{int(duration // 60):02d}:{int(duration % 60):02d}",
+                    "reason": "context",
+                },
             ],
             "strategy": strategy,
         }
@@ -136,7 +141,9 @@ class StoryEditAgent:
 
 
 class SEOArchitectAgent:
-    def run(self, task: AgentTaskInput, *, video: dict[str, Any], strategy: dict[str, Any]) -> AgentOutput:
+    def run(
+        self, task: AgentTaskInput, *, video: dict[str, Any], strategy: dict[str, Any]
+    ) -> AgentOutput:
         base_title = video.get("title") or "YouTube Video"
         subject = _subject(video)
         title_candidates = [base_title, subject, f"{subject} | análise e destaques"]
@@ -173,7 +180,9 @@ class SEOArchitectAgent:
 
 
 class ThumbnailResearchAgent:
-    def run(self, task: AgentTaskInput, *, video: dict[str, Any], research: dict[str, Any]) -> AgentOutput:
+    def run(
+        self, task: AgentTaskInput, *, video: dict[str, Any], research: dict[str, Any]
+    ) -> AgentOutput:
         from src.application.services.thumbnail_pipeline import ThumbnailResearchService
 
         artifact = ThumbnailResearchService().build(
@@ -198,7 +207,9 @@ class ThumbnailResearchAgent:
 
 
 class ThumbnailConceptAgent:
-    def run(self, task: AgentTaskInput, *, video: dict[str, Any], research: dict[str, Any]) -> AgentOutput:
+    def run(
+        self, task: AgentTaskInput, *, video: dict[str, Any], research: dict[str, Any]
+    ) -> AgentOutput:
         from src.application.services.thumbnail_pipeline import ThumbnailConceptService
 
         artifact = ThumbnailConceptService().build(
@@ -267,7 +278,10 @@ class ThumbnailCandidateAgent:
 
 class ThumbnailEvaluationAgent:
     def run(self, task: AgentTaskInput, *, candidate: dict[str, Any], title: str) -> AgentOutput:
-        from src.application.services.thumbnail_pipeline import ThumbnailQualityGate, ThumbnailTitlePairService
+        from src.application.services.thumbnail_pipeline import (
+            ThumbnailQualityGate,
+            ThumbnailTitlePairService,
+        )
 
         pairing = candidate.get("title_thumbnail_pairing") or {}
         thumbnail_text = pairing.get("thumbnail")

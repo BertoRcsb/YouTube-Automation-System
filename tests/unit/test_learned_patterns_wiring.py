@@ -35,21 +35,42 @@ class TestBuildLearnSnapshots:
     def test_merges_only_persisted_rows_for_same_period(self, tmp_path):
         path = tmp_path / "analytics" / "vid2" / "snapshots.jsonl"
         path.parent.mkdir(parents=True)
-        path.write_text(json.dumps({
-            "video_id": "vid2", "period_start": "2026-01-01",
-            "period_end": "2026-01-28", "collected_at": "2026-01-29T00:00:00+00:00",
-            "ctr": 0.04, "avg_view_pct": 30,
-        }) + "\n" + json.dumps({
-            "video_id": "vid3", "period_start": "2025-12-01",
-            "period_end": "2025-12-28", "collected_at": "2025-12-29T00:00:00+00:00",
-            "ctr": 0.99, "avg_view_pct": 99,
-        }) + "\n", encoding="utf-8")
+        path.write_text(
+            json.dumps(
+                {
+                    "video_id": "vid2",
+                    "period_start": "2026-01-01",
+                    "period_end": "2026-01-28",
+                    "collected_at": "2026-01-29T00:00:00+00:00",
+                    "ctr": 0.04,
+                    "avg_view_pct": 30,
+                }
+            )
+            + "\n"
+            + json.dumps(
+                {
+                    "video_id": "vid3",
+                    "period_start": "2025-12-01",
+                    "period_end": "2025-12-28",
+                    "collected_at": "2025-12-29T00:00:00+00:00",
+                    "ctr": 0.99,
+                    "avg_view_pct": 99,
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
         current = {
-            "snapshots_detail": [{
-                "video_id": "vid1", "period_start": "2026-01-01",
-                "period_end": "2026-01-28", "collected_at": datetime.now(UTC),
-                "ctr": 0.05, "avg_view_pct": 40,
-            }]
+            "snapshots_detail": [
+                {
+                    "video_id": "vid1",
+                    "period_start": "2026-01-01",
+                    "period_end": "2026-01-28",
+                    "collected_at": datetime.now(UTC),
+                    "ctr": 0.05,
+                    "avg_view_pct": 40,
+                }
+            ]
         }
 
         rows = build_learn_snapshots(current, ["vid2"], str(tmp_path))
@@ -60,9 +81,12 @@ class TestBuildLearnSnapshots:
 def test_learned_patterns_persist_to_seo_ledger_and_are_retrieved(tmp_path, monkeypatch):
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
     result = {
-        "status": "OK", "sample_size": 5,
+        "status": "OK",
+        "sample_size": 5,
         "ctr_by_title_length": {"short": 0.07, "medium": 0.03},
-        "ctr_by_title_has_number": {}, "avg_view_pct_by_duration": {}, "top_tags": [],
+        "ctr_by_title_has_number": {},
+        "avg_view_pct_by_duration": {},
+        "top_tags": [],
     }
 
     save_learned_patterns(result, storage_path=str(tmp_path))

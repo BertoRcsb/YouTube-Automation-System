@@ -32,14 +32,19 @@ def shorts_edit_review(video_ids: tuple[str, ...]) -> None:
         youtube = await _build_youtube_client_async()
         analytics = YouTubeAnalyticsClient(youtube.credentials)
         return await inspect_ids(
-            youtube, analytics, channel_id=channel_id, video_ids=ids,
+            youtube,
+            analytics,
+            channel_id=channel_id,
+            video_ids=ids,
             today=datetime.now(ANALYTICS_TZ).date(),
         )
 
     try:
         result = asyncio.run(run())
     except Exception:
-        raise click.ClickException("Não foi possível verificar os IDs ou acessar o canal/Analytics.") from None
+        raise click.ClickException(
+            "Não foi possível verificar os IDs ou acessar o canal/Analytics."
+        ) from None
     click.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 

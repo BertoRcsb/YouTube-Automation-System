@@ -266,9 +266,7 @@ class TestTierComesFromProfileNotName:
         from src.infrastructure.ai.routing.profiles import ProviderTier
 
         guard = LLMBudgetGuard(policy=LLMBudgetPolicy(allow_paid_usage=False))
-        guard.authorize(
-            task="t", provider="gemini", estimated_usd=None, tier=ProviderTier.FREE
-        )
+        guard.authorize(task="t", provider="gemini", estimated_usd=None, tier=ProviderTier.FREE)
 
     def test_paid_tier_provider_blocked_with_paid_usage_disabled(self):
         from src.infrastructure.ai.routing.profiles import ProviderTier

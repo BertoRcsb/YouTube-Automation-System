@@ -38,9 +38,7 @@ class TestChooseModelCriticalDecisions:
 class TestChooseModelDelegatedTasks:
     """Delegated tasks use cheap model by default, escalate to capable on demand."""
 
-    def test_delegated_without_escalate_returns_cheap_model(
-        self, router: ModelRouter
-    ) -> None:
+    def test_delegated_without_escalate_returns_cheap_model(self, router: ModelRouter) -> None:
         """delegated without escalate returns cheap_model_id."""
         model = router.choose_model("delegated")
         assert model == "claude-haiku-4-5-20251001"
@@ -52,9 +50,7 @@ class TestChooseModelDelegatedTasks:
         model = router.choose_model("delegated", escalate=False)
         assert model == "claude-haiku-4-5-20251001"
 
-    def test_delegated_with_escalate_true_returns_capable_model(
-        self, router: ModelRouter
-    ) -> None:
+    def test_delegated_with_escalate_true_returns_capable_model(self, router: ModelRouter) -> None:
         """delegated with escalate=True returns capable_model_id."""
         model = router.choose_model("delegated", escalate=True)
         assert model == "claude-opus-20250514"

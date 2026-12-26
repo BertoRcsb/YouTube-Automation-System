@@ -64,6 +64,8 @@ def visual_profile(image_bytes: bytes) -> dict:
     palette = quant.getpalette() or []
     cores: list[str] = []
     for _count, index in sorted(quant.getcolors() or [], reverse=True)[:3]:
+        if not isinstance(index, int) or not 0 <= index * 3 <= len(palette) - 3:
+            raise ValueError("Invalid quantized palette index")
         r, g, b = palette[index * 3 : index * 3 + 3]
         cores.append(f"#{r:02x}{g:02x}{b:02x}")
 

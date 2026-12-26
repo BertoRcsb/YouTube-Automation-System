@@ -49,7 +49,13 @@ def _fold(phrase: str) -> str:
     )
 
 
-_YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
+_YOUTUBE_HOSTS = {
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+}
 
 
 def extract_video_id(target: str) -> str | None:
@@ -70,7 +76,8 @@ def extract_video_id(target: str) -> str | None:
     elif parts and parts[0] in {"shorts", "live", "embed", "v"} and len(parts) > 1:
         candidate = parts[1]
     elif parts == ["watch"]:
-        candidate = (parse_qs(parsed.query).get("v") or [None])[0]
+        ids = parse_qs(parsed.query).get("v", [])
+        candidate = ids[0] if ids else None
     return candidate if candidate and VIDEO_ID.fullmatch(candidate) else None
 
 
@@ -86,7 +93,7 @@ def _parse_video_ids(raw: str | None) -> list[str] | None:
     return ids
 
 
-_SCENARIO =re.compile(r"(?:o\s+)?cen[aá]rio\s+de\s+hoje\s+[eé]:?\s+(.+)", re.IGNORECASE)
+_SCENARIO = re.compile(r"(?:o\s+)?cen[aá]rio\s+de\s+hoje\s+[eé]:?\s+(.+)", re.IGNORECASE)
 
 SEGMENT_MIN_SECONDS = SHORT_MIN
 SEGMENT_MAX_SECONDS = SHORT_MAX
@@ -131,7 +138,9 @@ def parse_cuts(
     for raw in values:
         parts = [item for item in str(raw).split(",") if item.strip()]
         if not parts:
-            raise DailySessionError(f"Valor inválido em {label}: {raw!r}. Use HH:MM:SS-HH:MM:SS[,...].")
+            raise DailySessionError(
+                f"Valor inválido em {label}: {raw!r}. Use HH:MM:SS-HH:MM:SS[,...]."
+            )
         intervals = []
         for part in parts:
             if part.count("-") != 1:
@@ -185,14 +194,21 @@ def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
     original = " ".join(phrase.strip().rstrip(".!?").split())
     normalized = _fold(original)
     from src.application.services.live_priority_markers import parse_priority_command
+
     try:
         if parse_priority_command(phrase):
             return "priority_marker", (), {}
     except ValueError as exc:
         raise DailySessionError(str(exc)) from exc
-    live = re.fullmatch(r"(?:prepara|prepare|preparar) (?:a )?live(?: de hoje| sobre (.+))?", normalized)
+    live = re.fullmatch(
+        r"(?:prepara|prepare|preparar) (?:a )?live(?: de hoje| sobre (.+))?", normalized
+    )
     if live:
-        game = re.split(r"\s+sobre\s+", original, maxsplit=1, flags=re.IGNORECASE)[-1] if live[1] else None
+        game = (
+            re.split(r"\s+sobre\s+", original, maxsplit=1, flags=re.IGNORECASE)[-1]
+            if live[1]
+            else None
+        )
         return "prepare", (), {"game": game}
     preparations = {
         "os shorts": "shorts",
@@ -252,7 +268,7 @@ def parse_order(phrase: str) -> tuple[str, tuple[str, ...], dict]:
         if not re.fullmatch(r"[0-9a-f]{20}", _fold(target)):
             raise DailySessionError(
                 "Informe o ID de 20 caracteres do Short a ajustar: "
-                "ajustar texto do short <id> --titulo-short \"<gancho>\" --descricao \"<texto>\"."
+                'ajustar texto do short <id> --titulo-short "<gancho>" --descricao "<texto>".'
             )
         return "short_text", (), {"candidate_id": _fold(target)}
     if normalized in {"usar o vidiq para otimizacao maxima", "use o vidiq para otimizacao maxima"}:
@@ -376,10 +392,12 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
 )
 @click.option("--server", help="Servidor confirmado da live.")
 @click.option("--hook", help="Objetivo ou contexto confirmado da transmissão.")
-@click.option("--title", "live_title", help="Título exato da live, escolhido pelo dono (vale no lugar do título gerado).")
 @click.option(
-    "--cenario", "scenario", help="Cenário confirmado da live (vira fato na descrição)."
+    "--title",
+    "live_title",
+    help="Título exato da live, escolhido pelo dono (vale no lugar do título gerado).",
 )
+@click.option("--cenario", "scenario", help="Cenário confirmado da live (vira fato na descrição).")
 @click.option(
     "--primeira-linha",
     "primeira_linha",
@@ -433,13 +451,19 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
     help="Em `preparar a gameplay gigante`: 20–75 min (padrão 60); Berto semanal: 15–25 min.",
 )
 @click.option(
-    "--weekly-mode", type=click.Choice(["single", "split"]),
+    "--weekly-mode",
+    type=click.Choice(["single", "split"]),
     help="Canal Berto: compilação semanal fechada única ou dividida, conforme revisão.",
 )
-@click.option("--minimum-reviewed-seconds", type=click.IntRange(60, 900),
-              help="Canal Berto: minimo editorial revisado, sem preencher com cenas fracas.")
-@click.option("--quality-minimum-reason",
-              help="Justificativa editorial obrigatoria se o minimo for menor que 900 segundos.")
+@click.option(
+    "--minimum-reviewed-seconds",
+    type=click.IntRange(60, 900),
+    help="Canal Berto: minimo editorial revisado, sem preencher com cenas fracas.",
+)
+@click.option(
+    "--quality-minimum-reason",
+    help="Justificativa editorial obrigatoria se o minimo for menor que 900 segundos.",
+)
 @click.option(
     "--foco",
     "foco",
@@ -643,6 +667,7 @@ def daily(
     """
     occurred_at = datetime.now(UTC)
     from src.interfaces.cli import live_priority_commands as priority
+
     if not structlog.is_configured():
         structlog.configure(logger_factory=lambda *_: structlog.PrintLogger(file=sys.stderr))
     storage = Path(os.getenv("STORAGE_PATH", "storage")).resolve()
@@ -677,21 +702,27 @@ def daily(
         if shadow and action != "improve":
             raise DailySessionError("Use --sombra somente com `melhorar o canal`.")
         if confirm_limits and action != "standing_authorize":
-            raise DailySessionError("Use --confirmo-limites somente com `autorizar melhoria contínua`.")
+            raise DailySessionError(
+                "Use --confirmo-limites somente com `autorizar melhoria contínua`."
+            )
         if (evento or tipo_texto) and action not in {"text_variants", "short_text"}:
-            raise DailySessionError("Use --evento, --descricao e --tipo somente com `variar texto`.")
+            raise DailySessionError(
+                "Use --evento, --descricao e --tipo somente com `variar texto`."
+            )
         if descricao and action not in {"text_variants", "short_text"}:
-            raise DailySessionError("Use --evento, --descricao e --tipo somente com `variar texto`.")
+            raise DailySessionError(
+                "Use --evento, --descricao e --tipo somente com `variar texto`."
+            )
         if (evento or tipo_texto) and action == "short_text":
-            raise DailySessionError("Use somente --titulo-short e --descricao com `ajustar texto do short`.")
+            raise DailySessionError(
+                "Use somente --titulo-short e --descricao com `ajustar texto do short`."
+            )
         if action == "short_text" and not (short_title and descricao):
             raise DailySessionError(
                 "Informe --titulo-short e --descricao em `ajustar texto do short <id>`."
             )
         if so_titulo and action != "optimize_prepare":
-            raise DailySessionError(
-                "Use --so-titulo somente com `preparar otimização do vídeo`."
-            )
+            raise DailySessionError("Use --so-titulo somente com `preparar otimização do vídeo`.")
         if so_links and (action != "optimize_prepare" or so_titulo or texto_proprio or live_title):
             raise DailySessionError(
                 "Use --so-links só com `preparar otimização do vídeo`, sem --so-titulo, --title nem --texto-proprio."
@@ -727,7 +758,9 @@ def daily(
                 )
             )
             return
-        if (live_id and action not in {"finish", "activate", "start", "priority_marker"}) or (video_id and action != "trim"):
+        if (live_id and action not in {"finish", "activate", "start", "priority_marker"}) or (
+            video_id and action != "trim"
+        ):
             raise DailySessionError(
                 "Use --live-id para iniciar, marcar ou encerrar a live e --video-id na proposta de corte."
             )
@@ -735,18 +768,20 @@ def daily(
             raise DailySessionError("Use --so-encerrar somente com `live finalizada`.")
         if no_publish and action != "finish":
             raise DailySessionError("Use --no-publish somente com `live finalizada`.")
-        if segments and not (
-            action == "finish" or (action == "media" and "shorts" in formats)
-        ):
-            raise DailySessionError(
-                "Use --trecho com `live finalizada` ou `preparar os shorts`."
-            )
+        if segments and not (action == "finish" or (action == "media" and "shorts" in formats)):
+            raise DailySessionError("Use --trecho com `live finalizada` ou `preparar os shorts`.")
         if short_title and not segments and not gameplay_spec and action != "short_text":
             raise DailySessionError("Use --titulo-short junto com --trecho ou --gameplay.")
         if reopen and action not in {"media", "gigante"}:
-            raise DailySessionError("Use --reabrir somente com `preparar os shorts/cortes/gameplay`.")
-        if (minimum_reviewed_seconds is not None or quality_minimum_reason is not None) and action != "gigante":
-            raise DailySessionError("Use o minimo revisado somente com `preparar a gameplay gigante`.")
+            raise DailySessionError(
+                "Use --reabrir somente com `preparar os shorts/cortes/gameplay`."
+            )
+        if (
+            minimum_reviewed_seconds is not None or quality_minimum_reason is not None
+        ) and action != "gigante":
+            raise DailySessionError(
+                "Use o minimo revisado somente com `preparar a gameplay gigante`."
+            )
         if weekly_mode is not None and action != "gigante":
             raise DailySessionError("Use --weekly-mode somente com `preparar a gameplay gigante`.")
         if (partes or target_min is not None) and action != "gigante":
@@ -808,8 +843,15 @@ def daily(
             return
         if action == "optimize_prepare":
             result = _optimize_prepare(
-                store, channel, updates["video_id"], game, source, wait_seconds,
-                so_titulo=so_titulo, title=live_title, texto_proprio=texto_proprio,
+                store,
+                channel,
+                updates["video_id"],
+                game,
+                source,
+                wait_seconds,
+                so_titulo=so_titulo,
+                title=live_title,
+                texto_proprio=texto_proprio,
                 so_links=so_links,
             )
             _emit(result)
@@ -896,9 +938,16 @@ def daily(
                 ),
             }
         elif action == "gigante":
-            result = _gigante(store, partes, target_min, reopen, foco, weekly_mode=weekly_mode,
-                              minimum_reviewed_seconds=minimum_reviewed_seconds,
-                              quality_minimum_reason=quality_minimum_reason)
+            result = _gigante(
+                store,
+                partes,
+                target_min,
+                reopen,
+                foco,
+                weekly_mode=weekly_mode,
+                minimum_reviewed_seconds=minimum_reviewed_seconds,
+                quality_minimum_reason=quality_minimum_reason,
+            )
         elif action == "prepare":
             result = workflow.prepare(
                 session_id, context=updates, references=reference, sources=source
@@ -923,14 +972,19 @@ def daily(
                     )
             if not thumbnail and os.getenv("DAILY_ART_AI", "1") != "0":
                 result["art_auto"] = _auto_art(
-                    workflow, store, result["session_id"],
-                    mode=cover.thumbnail_mode, own_image=cover.thumbnail_own_image or None,
+                    workflow,
+                    store,
+                    result["session_id"],
+                    mode=cover.thumbnail_mode,
+                    own_image=cover.thumbnail_own_image or None,
                 )
                 _show_cover_prompt(result["art_auto"], store.directory(result["session_id"]))
                 if package := store.load(result["session_id"]).get("live_package"):
                     result["package"] = package
             if thumbnail:
-                thumbnail = _fit_cover(thumbnail, store.directory(result["session_id"]), "live", art_attestation)
+                thumbnail = _fit_cover(
+                    thumbnail, store.directory(result["session_id"]), "live", art_attestation
+                )
                 art = workflow.attach_art(
                     result["session_id"],
                     path=thumbnail,
@@ -974,7 +1028,10 @@ def daily(
                     key="owner_gameplay_opening",
                 )
             if action == "status":
-                result = {**store.load(selected), "priority_clock": priority.snapshot(store, selected)}
+                result = {
+                    **store.load(selected),
+                    "priority_clock": priority.snapshot(store, selected),
+                }
             elif action == "priority_marker":
                 result = priority.mark(store, selected, order, occurred_at, live_id)
             elif action == "start" and so_checar:
@@ -1034,7 +1091,9 @@ def daily(
                 if channel == BERTO_EDITORIAL_CHANNEL_ID and "shorts" in formats:
                     if tuple(formats) != ("shorts",):
                         raise DailySessionError("Prepare somente um Short diario nesta ordem.")
-                    result = prepare_one_daily_short(workflow, selected, sources=source, reopen=reopen)
+                    result = prepare_one_daily_short(
+                        workflow, selected, sources=source, reopen=reopen
+                    )
                 else:
                     result = workflow.prepare_media(
                         selected, kinds=formats, sources=source, required_studio=(), reopen=reopen
@@ -1046,8 +1105,18 @@ def daily(
                 if action == "start":
                     preflight = _start_check(store, selected, storage)
                     if preflight["status"] == "BLOQUEADO":
-                        _emit({"status": "NAO_INICIADA", "session_id": selected, "preflight": preflight})
-                        blocks = [item["detalhe"] for item in preflight["checks"] if item["status"] == "BLOQUEIO"]
+                        _emit(
+                            {
+                                "status": "NAO_INICIADA",
+                                "session_id": selected,
+                                "preflight": preflight,
+                            }
+                        )
+                        blocks = [
+                            item["detalhe"]
+                            for item in preflight["checks"]
+                            if item["status"] == "BLOQUEIO"
+                        ]
                         raise click.ClickException("Live não iniciada: " + " ".join(blocks))
                 clock = None
                 if action in {"activate", "start"}:
@@ -1072,8 +1141,14 @@ def daily(
                 elif privacy is None and publish_at is None:
                     from src.application.graphs.daily_graph import publish_in_slots
 
-                    scheduled = publish_in_slots(workflow, selected, publication, kinds=formats,
-                                                 wait_seconds=wait_seconds, candidate_id=candidate_id)
+                    scheduled = publish_in_slots(
+                        workflow,
+                        selected,
+                        publication,
+                        kinds=formats,
+                        wait_seconds=wait_seconds,
+                        candidate_id=candidate_id,
+                    )
                     result = {**scheduled["publish"], "slots": scheduled["slots"]}
                 else:
                     result = workflow.publish(
@@ -1188,9 +1263,15 @@ def _measure(storage: Path, channel: str) -> dict:
 
 
 def _gigante(
-    store: DailySessionStore, partes: str, target_min: int | None, reopen: bool,
-    focus: str = "intensidade", *, weekly_mode: str | None = None,
-    minimum_reviewed_seconds: int | None = None, quality_minimum_reason: str | None = None
+    store: DailySessionStore,
+    partes: str,
+    target_min: int | None,
+    reopen: bool,
+    focus: str = "intensidade",
+    *,
+    weekly_mode: str | None = None,
+    minimum_reviewed_seconds: int | None = None,
+    quality_minimum_reason: str | None = None,
 ) -> dict:
     """`preparar a gameplay gigante`: local compilation of every part; no remote write.
 
@@ -1208,13 +1289,24 @@ def _gigante(
 
     if store.channel_id == BERTO_CHANNEL:
         if target_min is not None and not 15 <= target_min <= 25:
-            raise DailySessionError("No compilado semanal, --alvo-min deve ficar entre 15 e 25 minutos.")
+            raise DailySessionError(
+                "No compilado semanal, --alvo-min deve ficar entre 15 e 25 minutos."
+            )
         return prepare_gameplay_gigante(
-            store, ids, target_minutes=target_min, reopen=reopen, focus=focus,
-            weekly_mode=weekly_mode or "single", minimum_reviewed_seconds=minimum_reviewed_seconds,
+            store,
+            ids,
+            target_minutes=target_min,
+            reopen=reopen,
+            focus=focus,
+            weekly_mode=weekly_mode or "single",
+            minimum_reviewed_seconds=minimum_reviewed_seconds,
             quality_minimum_reason=quality_minimum_reason,
         )
-    if weekly_mode is not None or minimum_reviewed_seconds is not None or quality_minimum_reason is not None:
+    if (
+        weekly_mode is not None
+        or minimum_reviewed_seconds is not None
+        or quality_minimum_reason is not None
+    ):
         raise DailySessionError("--weekly-mode é exclusivo do perfil Berto.")
     minutes = validate_target_minutes(target_min)
 
@@ -1226,7 +1318,9 @@ def _gigante(
             return bool(rows and channel.youtube_channel_id == store.channel_id)
 
         return fetch_own_vod(
-            live_id, session_dir, verify_owner=lambda target: asyncio.run(own(target)),
+            live_id,
+            session_dir,
+            verify_owner=lambda target: asyncio.run(own(target)),
             wait_seconds=0,
         )
 
@@ -1326,9 +1420,14 @@ def _auto_art(
             from src.infrastructure.youtube.thumbnail_fetch import fetch_official_thumbnail
 
             summary_path = directory / "research-summary.json"
-            own_history = read_json(summary_path).get("own_history", []) if summary_path.is_file() else []
+            own_history = (
+                read_json(summary_path).get("own_history", []) if summary_path.is_file() else []
+            )
             daily_thumbnail_ledger.seed_from_channel(
-                storage, own_history, fetch=fetch_official_thumbnail, hasher=dhash,
+                storage,
+                own_history,
+                fetch=fetch_official_thumbnail,
+                hasher=dhash,
                 is_live_title=is_live_title,
             )
         except Exception:  # seeding is best-effort memory
@@ -1339,13 +1438,19 @@ def _auto_art(
         # GPNVG-18 sheet) only go to Arma Reforger.
         game = str(context.get("game") or load_channel_profile().game)
         arma = daily_epic_prompt.resolve_universe(game) == daily_epic_prompt.ARMA_UNIVERSE
-        refs = [
-            path.read_bytes()
-            for path in sorted(Path("assets/thumbnail_references").glob("epic_*.png"))
-        ] if arma else []
+        refs = (
+            [
+                path.read_bytes()
+                for path in sorted(Path("assets/thumbnail_references").glob("epic_*.png"))
+            ]
+            if arma
+            else []
+        )
         nvg_refs = daily_epic_prompt.nvg_reference_images(storage) if arma else []
         # A live has no title: its hook, campaign and map name the scene (spec 018).
-        live_title = " ".join(str(context.get(k) or "") for k in ("hook", "campaign", "map")).strip()
+        live_title = " ".join(
+            str(context.get(k) or "") for k in ("hook", "campaign", "map")
+        ).strip()
         style = _channel_cover_style(game)
 
         async def run():
@@ -1365,11 +1470,19 @@ def _auto_art(
                 copy = {**copy, "cena": scene}
             if style == daily_epic_prompt.ESTUDO:
                 copy = _study_copy(
-                    copy, [context.get("title"), context.get("scenario"), context.get("map"), context.get("hook")],
+                    copy,
+                    [
+                        context.get("title"),
+                        context.get("scenario"),
+                        context.get("map"),
+                        context.get("hook"),
+                    ],
                     game,
                 )
             prompt = daily_epic_prompt.build_epic_prompt(
-                copy, context, with_reference=bool(refs) and mode == "ia_automatica",
+                copy,
+                context,
+                with_reference=bool(refs) and mode == "ia_automatica",
                 own_image=Path(own_image).name if own_image else None,
                 with_nvg_reference=bool(nvg_refs) and mode == "ia_automatica",
                 game=game,
@@ -1401,7 +1514,13 @@ def _auto_art(
             f"## Prompt\n\n{prompt}\n",
             encoding="utf-8",
         )
-        result = {**result, "prompt": prompt, "copy": copy, "copy_source": source, "copy_reason": reason}
+        result = {
+            **result,
+            "prompt": prompt,
+            "copy": copy,
+            "copy_source": source,
+            "copy_reason": reason,
+        }
         if style:
             # Spec 018 (T16): the live's package and attestation carry the style they were made in.
             result["style_version"] = style
@@ -1411,11 +1530,20 @@ def _auto_art(
             result["status"] = "PROMPT_PARA_COLAR"
             result["own_image"] = own_image
         entry = {
-            "key": f"generated:{session_id}", "source": "generated", "date": state["date"],
-            "session_id": session_id, "cena": copy["cena"], "clima": copy["clima"],
-            "linha1": copy["linha1"], "linha2": copy["linha2"], "linha3": copy["linha3"],
-            "layout": copy.get("layout"), "tipo": copy.get("tipo"), "arma": copy.get("arma"),
-            "prompt": prompt, "provider": None,
+            "key": f"generated:{session_id}",
+            "source": "generated",
+            "date": state["date"],
+            "session_id": session_id,
+            "cena": copy["cena"],
+            "clima": copy["clima"],
+            "linha1": copy["linha1"],
+            "linha2": copy["linha2"],
+            "linha3": copy["linha3"],
+            "layout": copy.get("layout"),
+            "tipo": copy.get("tipo"),
+            "arma": copy.get("arma"),
+            "prompt": prompt,
+            "provider": None,
         }
         if result["status"] == "GENERATED":
             workflow.attach_art(
@@ -1435,13 +1563,15 @@ def _auto_art(
         return {"status": "FALLBACK_PROMPT", "reasons": [f"{type(exc).__name__}: {str(exc)[:160]}"]}
 
 
-def _optimize(store, channel: str, video_id: str, game: str | None, sources, wait_seconds: int) -> dict:
+def _optimize(
+    store, channel: str, video_id: str, game: str | None, sources, wait_seconds: int
+) -> dict:
     """`otimizar o vídeo`: prepare from real content, then apply with readback (one order)."""
     _optimize_prepare(store, channel, video_id, game, sources, wait_seconds)
     return _optimize_apply(store, channel, video_id)
 
 
-def _optimize_workdir(store, video_id: str) -> Path:
+def _optimize_workdir(store: DailySessionStore, video_id: str) -> Path:
     return store.root.parent / "optimizations" / video_id
 
 
@@ -1488,7 +1618,9 @@ def _optimize_prepare(
         except (OSError, ValueError) as exc:
             raise DailySessionError(f"Não consegui ler o texto próprio: {exc}") from exc
         if not isinstance(own_text, dict):
-            raise DailySessionError("O texto próprio deve ser um JSON com title, description e tags.")
+            raise DailySessionError(
+                "O texto próprio deve ser um JSON com title, description e tags."
+            )
         prepared = daily_optimize.prepare_own_text(
             video_id, channel_id=channel, client=client, workdir=workdir, text=own_text
         )
@@ -1506,8 +1638,12 @@ def _optimize_prepare(
     else:
         details = asyncio.run(client.get_video_details(video_id))
         detected = game or (
-            (SeriesTemplates.load().match(f"{details.get('title', '')} {' '.join(details.get('tags') or [])}") or {})
-            .get("display_name")
+            (
+                SeriesTemplates.load().match(
+                    f"{details.get('title', '')} {' '.join(details.get('tags') or [])}"
+                )
+                or {}
+            ).get("display_name")
         )
         if not detected:
             raise DailySessionError("Jogo não identificado pelo título; informe --game.")
@@ -1517,7 +1653,12 @@ def _optimize_prepare(
                 from src.application.services.daily_research import collect_daily_research
 
                 return asyncio.run(
-                    collect_daily_research(client, channel_id=channel, game=detected, platform=load_channel_profile().platform)
+                    collect_daily_research(
+                        client,
+                        channel_id=channel,
+                        game=detected,
+                        platform=load_channel_profile().platform,
+                    )
                 )
             except Exception:  # research is best-effort evidence; content analysis is mandatory
                 return {}
@@ -1600,7 +1741,9 @@ def _optimize_apply(store, channel: str, video_id: str) -> dict:
         raise DailySessionError("A conta conectada pertence a outro canal.")
     latest_path = _optimize_workdir(store, video_id) / "latest.json"
     if not latest_path.is_file():
-        raise DailySessionError("Sem otimização preparada para este vídeo: prepare a otimização antes.")
+        raise DailySessionError(
+            "Sem otimização preparada para este vídeo: prepare a otimização antes."
+        )
     latest = json.loads(latest_path.read_text(encoding="utf-8"))
     package_path = Path(latest["package"])
     if not package_path.is_file() or _file_sha256(package_path) != latest.get("package_sha256"):
@@ -1647,7 +1790,12 @@ def _optimize_art(prepared: dict, game: str, workdir: Path) -> dict:
     headline = _title_hook(title, game) or title
     video_key = str(package.get("existing_video_id") or title)
     storage = Path(os.getenv("STORAGE_PATH", "storage")).resolve()
-    context = {"game": game, "platform": load_channel_profile().platform, "scenario": title, "hook": headline}
+    context = {
+        "game": game,
+        "platform": load_channel_profile().platform,
+        "scenario": title,
+        "hook": headline,
+    }
     # Spec 018 (T16): the channel's cover style, when the profile sets it (Arma Reforger only).
     style = _channel_cover_style(game)
     try:
@@ -1710,19 +1858,31 @@ def _optimize_art(prepared: dict, game: str, workdir: Path) -> dict:
         daily_thumbnail_ledger.record(
             storage,
             {
-                "key": f"generated:optimize:{video_key}", "source": "generated",
+                "key": f"generated:optimize:{video_key}",
+                "source": "generated",
                 "date": datetime.now(ZoneInfo("America/Sao_Paulo")).date().isoformat(),
-                "session_id": f"optimize:{video_key}", "cena": copy.get("cena"), "clima": copy.get("clima"),
-                "linha1": copy.get("linha1"), "linha2": copy.get("linha2"), "linha3": copy.get("linha3"),
-                "layout": copy.get("layout"), "tipo": copy.get("tipo"), "arma": copy.get("arma"),
-                "prompt": result.get("prompt"), "dhash": dhash(Image.open(result["path"])),
+                "session_id": f"optimize:{video_key}",
+                "cena": copy.get("cena"),
+                "clima": copy.get("clima"),
+                "linha1": copy.get("linha1"),
+                "linha2": copy.get("linha2"),
+                "linha3": copy.get("linha3"),
+                "layout": copy.get("layout"),
+                "tipo": copy.get("tipo"),
+                "arma": copy.get("arma"),
+                "prompt": result.get("prompt"),
+                "dhash": dhash(Image.open(result["path"])),
             },
             provider=result.get("provider"),
             image_sha256=result.get("sha256"),
             kind="video",
         )
-    package = {**package, "thumbnail_path": result["path"], "thumbnail_sha256": result["sha256"],
-               "thumbnail_policy": "custom"}
+    package = {
+        **package,
+        "thumbnail_path": result["path"],
+        "thumbnail_sha256": result["sha256"],
+        "thumbnail_policy": "custom",
+    }
     body = json.dumps(package, ensure_ascii=False, indent=2)
     path = workdir / f"package-{_hashlib.sha256(body.encode()).hexdigest()[:16]}.json"
     path.write_text(body, encoding="utf-8")

@@ -17,8 +17,6 @@ from __future__ import annotations
 import operator
 from typing import Annotated, TypedDict
 
-from pydantic import BaseModel, ConfigDict, Field
-
 
 class ArtifactRef(TypedDict):
     """Lean reference to an artifact in persistent storage.
@@ -94,7 +92,17 @@ class RunState(TypedDict, total=False):
     video_id: str
     youtube_video_id: str
     live_id: str | None  # For live streams, if applicable
+    game: str | None  # Optional game label for the live recording
     spec_hash: str  # Hash of input specification for dedup
+
+    # VOD preparation intent (local only; never grants publication).
+    final_privacy: str
+    optimization_level: str
+    title: str | None
+    from_step: str | None
+    skip_vidiq: bool
+    thumbnail_path: str | None
+    approval_verified: bool
 
     # State tracking
     current_state: str  # WorkflowState enum value (e.g., 'INGESTED', 'APPROVED')
@@ -116,6 +124,21 @@ class RunState(TypedDict, total=False):
     # straight to recording_brief when detection finds zero candidates,
     # since analyze() requires at least one marker.
     detected_marker_count: int | None
+
+    # Live graph outputs: LangGraph discards undeclared channels.
+    evidence_storyboard_path: str
+    evidence_storyboard_sha256: str
+    candidates_sha256: str
+    eligible_count: int
+    eligible_candidate_ids: list[str]
+    automated_review_path: str
+    review_decisions_sha256: str
+    reviewed_candidate_ids: list[str]
+    rendered_candidate_ids: list[str]
+    audited_candidate_ids: list[str]
+    ready_for_review_path: str
+    payload_sha256: str
+    recording_brief_path: str
 
     # Output artifacts (lean references only)
     artifact_refs: Annotated[list[ArtifactRef], operator.add]

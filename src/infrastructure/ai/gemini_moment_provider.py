@@ -20,8 +20,15 @@ from src.infrastructure.ai.gemini_providers import GeminiVisionProvider
 logger = structlog.get_logger(__name__)
 
 _MOMENT_TYPES = (
-    "ACTION", "SOCIAL_INTERACTION", "TACTICAL_DIALOGUE", "STORY_PROGRESS",
-    "TENSION", "SURPRISE", "PAYOFF", "INFORMATION", "FUNNY",
+    "ACTION",
+    "SOCIAL_INTERACTION",
+    "TACTICAL_DIALOGUE",
+    "STORY_PROGRESS",
+    "TENSION",
+    "SURPRISE",
+    "PAYOFF",
+    "INFORMATION",
+    "FUNNY",
 )
 _SIGNAL_TYPES = tuple(ValueSignal.ALL_SIGNALS.keys())
 
@@ -88,8 +95,12 @@ class GeminiMomentProvider:
         if not frame_samples:
             logger.warning("gemini_moment_provider_no_frames")
             return VideoAnalysisResult(
-                key_moments=[], pacing_issues=[], engagement_score=0.0,
-                recommendations=["No frames provided"], capability="PARTIAL", scenes=[],
+                key_moments=[],
+                pacing_issues=[],
+                engagement_score=0.0,
+                recommendations=["No frames provided"],
+                capability="PARTIAL",
+                scenes=[],
             )
 
         images: list[tuple[str, bytes]] = []
@@ -102,17 +113,28 @@ class GeminiMomentProvider:
 
         if not images:
             return VideoAnalysisResult(
-                key_moments=[], pacing_issues=[], engagement_score=0.0,
-                recommendations=["No readable frame files"], capability="PARTIAL", scenes=[],
+                key_moments=[],
+                pacing_issues=[],
+                engagement_score=0.0,
+                recommendations=["No readable frame files"],
+                capability="PARTIAL",
+                scenes=[],
             )
 
         if metadata.get("shorts_clip_review"):
-            verdict = await self._vision.analyze_images(images, _CLIP_REVIEW_PROMPT, max_tokens=3000)
+            verdict = await self._vision.analyze_images(
+                images, _CLIP_REVIEW_PROMPT, max_tokens=3000
+            )
             clips = (verdict or {}).get("clips", [])
             return VideoAnalysisResult(
-                key_moments=[], pacing_issues=[], engagement_score=0.0,
-                recommendations=[], capability="AVAILABLE" if verdict else "PARTIAL",
-                scenes=[clip for clip in clips if isinstance(clip, dict)] if isinstance(clips, list) else [],
+                key_moments=[],
+                pacing_issues=[],
+                engagement_score=0.0,
+                recommendations=[],
+                capability="AVAILABLE" if verdict else "PARTIAL",
+                scenes=[clip for clip in clips if isinstance(clip, dict)]
+                if isinstance(clips, list)
+                else [],
             )
 
         prompt = _PROMPT_TEMPLATE.format(
@@ -129,9 +151,12 @@ class GeminiMomentProvider:
         if not verdict:
             logger.warning("gemini_moment_provider_no_verdict")
             return VideoAnalysisResult(
-                key_moments=[], pacing_issues=[], engagement_score=0.0,
+                key_moments=[],
+                pacing_issues=[],
+                engagement_score=0.0,
                 recommendations=["Vision provider returned no verdict"],
-                capability="PARTIAL", scenes=[],
+                capability="PARTIAL",
+                scenes=[],
             )
 
         key_moments = []

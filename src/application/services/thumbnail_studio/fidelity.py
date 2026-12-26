@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -56,15 +55,17 @@ def _hsv_histogram_similarity(a: Image.Image, b: Image.Image) -> float:
 
 
 class FidelityGuard:
-    def __init__(self, judge: "VisionProvider | None" = None, *, min_score: float = 70.0):
+    def __init__(self, judge: VisionProvider | None = None, *, min_score: float = 70.0):
         self.judge = judge
         self.min_score = min_score
 
     async def check(
-        self, hero: "HeroImage", references: list[Image.Image], spec: "CandidateSpec"
+        self, hero: HeroImage, references: list[Image.Image], spec: CandidateSpec
     ) -> FidelityVerdict:
         if not references:
-            return FidelityVerdict(matches_video=True, fidelity_score=100.0, mismatches=[], source="local_fallback")
+            return FidelityVerdict(
+                matches_video=True, fidelity_score=100.0, mismatches=[], source="local_fallback"
+            )
 
         if self.judge is not None:
             try:

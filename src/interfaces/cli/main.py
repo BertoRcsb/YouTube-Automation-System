@@ -5,26 +5,30 @@ import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import click
 import structlog
 
+from src.application.services.optimization_flow import (
+    assert_approved_manifest_unchanged,
+    build_optimization_proposal,
+    changeset_approval_manifest_sha256,
+    changeset_dir,
+    compare_before_to_remote,
+    fetch_video_details,
+    load_exact_changeset,
+    load_latest_changeset,
+    verify_after_publish,
+    write_changeset,
+    write_snapshot,
+)
 from src.infrastructure.secrets import get_secret_provider
 from src.infrastructure.youtube.youtube_client import YouTubeClient
 from src.infrastructure.youtube.youtube_oauth import WRITE_SCOPE, YouTubeOAuthClient
-from src.application.services.optimization_flow import (
-    fetch_video_details,
-    write_snapshot,
-    build_optimization_proposal,
-    write_changeset,
-    load_latest_changeset,
-    load_exact_changeset,
-    changeset_approval_manifest_sha256,
-    assert_approved_manifest_unchanged,
-    compare_before_to_remote,
-    verify_after_publish,
-    changeset_dir,
-)
+
+if TYPE_CHECKING:
+    from src.application.workflow.universal_contracts import ReleaseManifest
 
 logger = structlog.get_logger(__name__)
 
@@ -306,7 +310,9 @@ async def _list_videos():
         raise ValueError("Authenticated channel does not expose uploads playlist")
 
     videos, _ = await youtube_client.list_channel_videos(channel.uploads_playlist_id)
-    enriched = await youtube_client.enrich_video_metadata([video.youtube_video_id for video in videos])
+    enriched = await youtube_client.enrich_video_metadata(
+        [video.youtube_video_id for video in videos]
+    )
     rows = []
     for index, video in enumerate(videos[:20], start=1):
         metadata = enriched.get(video.youtube_video_id)
@@ -424,7 +430,9 @@ def _find_client_secrets_path() -> str | None:
                 if name.endswith(".json") and "client_secret" in name
             )
         )
-    default_paths.extend([os.path.expanduser("~/Downloads/client_secret.json"), "client_secret.json"])
+    default_paths.extend(
+        [os.path.expanduser("~/Downloads/client_secret.json"), "client_secret.json"]
+    )
     for path in default_paths:
         if os.path.exists(path):
             return path
@@ -558,7 +566,10 @@ async def _publish_approved_metadata(
 
     _write_changeset_file(path, changeset)
 
-    if changeset.get("kind") == "vod" and changeset["state"] in ("VERIFIED", "VERIFIED_PARTIAL_DISTRIBUTION"):
+    if changeset.get("kind") == "vod" and changeset["state"] in (
+        "VERIFIED",
+        "VERIFIED_PARTIAL_DISTRIBUTION",
+    ):
         try:
             import shutil
 
@@ -633,7 +644,11 @@ def _mark_latest_changeset_failed(video_id: str, error: str) -> None:
             data = json.loads(path.read_text())
         except json.JSONDecodeError:
             continue
-        if data.get("video_id") == video_id and data.get("state") in {"APPROVED", "APPLYING", "APPLIED"}:
+        if data.get("video_id") == video_id and data.get("state") in {
+            "APPROVED",
+            "APPLYING",
+            "APPLIED",
+        }:
             candidates.append((path.stat().st_mtime, path, data))
     if not candidates:
         return
@@ -668,7 +683,13 @@ def _normalize_for_comparison(value, field_name: str):
         return _normalize_tags(value)
     if field_name in {"title", "description"}:
         return _normalize_text(value)
-    if field_name in {"category_id", "privacy_status", "published_at", "default_language", "default_audio_language"}:
+    if field_name in {
+        "category_id",
+        "privacy_status",
+        "published_at",
+        "default_language",
+        "default_audio_language",
+    }:
         return None if value is None else str(value)
     return value
 
@@ -959,11 +980,24 @@ def audit(video_id: str):
 
 @cli.command(name="upload-video")
 @click.argument("file_path", type=click.Path(exists=True, dir_okay=False))
-@click.option("--game", required=True, help="Game name used for SEO generation, e.g. 'Arma Reforger'")
-@click.option("--title", default=None, help="Explicit title; if omitted, one is generated from --game")
-@click.option("--description", default=None, help="Explicit description; if omitted, one is generated")
-@click.option("--tags", default=None, help="Comma-separated tags; if omitted, tags are generated from --game")
-@click.option("--thumbnail", default=None, type=click.Path(exists=True, dir_okay=False), help="Custom thumbnail image to set after upload")
+@click.option(
+    "--game", required=True, help="Game name used for SEO generation, e.g. 'Arma Reforger'"
+)
+@click.option(
+    "--title", default=None, help="Explicit title; if omitted, one is generated from --game"
+)
+@click.option(
+    "--description", default=None, help="Explicit description; if omitted, one is generated"
+)
+@click.option(
+    "--tags", default=None, help="Comma-separated tags; if omitted, tags are generated from --game"
+)
+@click.option(
+    "--thumbnail",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False),
+    help="Custom thumbnail image to set after upload",
+)
 @click.option("--privacy", default="public", type=click.Choice(["private", "unlisted", "public"]))
 @click.option("--category-id", default="20", help="YouTube category ID (20 = Gaming)")
 @click.option(
@@ -1014,9 +1048,7 @@ def upload_video(
         click.echo(f"CHANGESET: {result['changeset_path']}")
     except ActionRequiredWriteOAuthError:
         click.echo("ACTION_REQUIRED_WRITE_OAUTH", err=True)
-        click.echo(
-            "Re-run oauth with YOUTUBE_OAUTH_MODE=write to grant the write scope.", err=True
-        )
+        click.echo("Re-run oauth with YOUTUBE_OAUTH_MODE=write to grant the write scope.", err=True)
         sys.exit(1)
     except ActionRequiredWorkflowApprovalError:
         click.echo("ACTION_REQUIRED_WORKFLOW_APPROVAL", err=True)
@@ -1044,8 +1076,8 @@ async def _upload_video(
     if not workflow_run_id:
         raise ActionRequiredWorkflowApprovalError()
 
-    from src.interfaces.cli import workflow_commands
     from src.application.workflow.local_store import LocalRunStore
+    from src.interfaces.cli import workflow_commands
 
     approval = LocalRunStore().approval(workflow_run_id)
     if approval is None:
@@ -1155,7 +1187,7 @@ async def _upload_video(
     }
 
 
-def _load_approved_release(run_id: str, approval: dict) -> tuple[object, dict[str, str]]:
+def _load_approved_release(run_id: str, approval: dict) -> tuple["ReleaseManifest", dict[str, str]]:
     """Load and verify the exact immutable release approved for this run."""
     from src.application.workflow.release import ReleaseBuilder
     from src.application.workflow.universal_contracts import ReleaseManifest
@@ -1353,9 +1385,18 @@ def workflow_validate_spec(spec_path: str | None) -> None:
     """Validate the versioned workflow DAG without starting a run."""
     from src.application.workflow.spec_compiler import WorkflowSpecCompiler
 
-    path = Path(spec_path) if spec_path else Path(__file__).resolve().parents[3] / "config" / "workflows" / "youtube_max_v1.yaml"
+    path = (
+        Path(spec_path)
+        if spec_path
+        else Path(__file__).resolve().parents[3] / "config" / "workflows" / "youtube_max_v1.yaml"
+    )
     spec, spec_hash = WorkflowSpecCompiler().compile(path)
-    click.echo(json.dumps({"spec_id": spec["spec_id"], "version": spec["version"], "spec_hash": spec_hash}, indent=2))
+    click.echo(
+        json.dumps(
+            {"spec_id": spec["spec_id"], "version": spec["version"], "spec_hash": spec_hash},
+            indent=2,
+        )
+    )
 
 
 @cli.command("workflow-start")
@@ -1365,11 +1406,16 @@ def workflow_validate_spec(spec_path: str | None) -> None:
 @click.option("--skip-vidiq", is_flag=True, help="Skip optional external research providers.")
 @click.option("--run-id", default=None)
 @click.option("--store-root", default=".youtube-automation/runs", show_default=True)
-def workflow_start(input_path: str, mode: str, dry_run: bool, skip_vidiq: bool, run_id: str | None, store_root: str) -> None:
+def workflow_start(
+    input_path: str, mode: str, dry_run: bool, skip_vidiq: bool, run_id: str | None, store_root: str
+) -> None:
     """Start the universal workflow for a local media file."""
     from src.interfaces.cli.pipeline_commands import _run_prepare
 
-    effective_run_id = run_id or f"workflow-{hashlib.sha256(str(Path(input_path).resolve()).encode()).hexdigest()[:12]}"
+    effective_run_id = (
+        run_id
+        or f"workflow-{hashlib.sha256(str(Path(input_path).resolve()).encode()).hexdigest()[:12]}"
+    )
     # workflow-start is a local orchestrator entry point. The --dry-run flag
     # documents that no remote write is allowed; even without it this command
     # only prepares and stops at human review. Remote writes require approve-run
@@ -1418,35 +1464,34 @@ def workflow_local_status(run_id: str, store_root: str) -> None:
 def workflow_local_approve(run_id: str, approved_by: str, store_root: str) -> None:
     """Persist explicit human approval for a local release."""
     from src.application.workflow.local_store import LocalRunStore
+
     path = LocalRunStore(store_root).approve(run_id, approved_by)
     click.echo(json.dumps({"run_id": run_id, "status": "APPROVED", "approval_file": str(path)}))
 
 
+from src.interfaces.cli.daily_commands import register as _register_daily_commands  # noqa: E402
+from src.interfaces.cli.growth_commands import register as _register_growth_commands  # noqa: E402
+from src.interfaces.cli.live_commands import register as _register_live_commands  # noqa: E402
+from src.interfaces.cli.live_graph_commands import register as _register_live_graph_commands  # noqa: E402
+from src.interfaces.cli.live_session_commands import register as _register_live_session_commands  # noqa: E402
+from src.interfaces.cli.live_shorts_commands import register as _register_live_shorts_commands  # noqa: E402
 from src.interfaces.cli.media_commands import register as _register_media_commands  # noqa: E402
 from src.interfaces.cli.pipeline_commands import (  # noqa: E402
     register as _register_pipeline_commands,
 )
-from src.interfaces.cli.vidiq_commands import register as _register_vidiq_commands  # noqa: E402
-from src.interfaces.cli.growth_commands import register as _register_growth_commands  # noqa: E402
-from src.interfaces.cli.secrets_commands import register as _register_secrets_commands  # noqa: E402
-from src.interfaces.cli.storage_commands import register as _register_storage_commands  # noqa: E402
-from src.interfaces.cli.thumbnail_commands import register as _register_thumbnail_commands  # noqa: E402
-from src.interfaces.cli.live_commands import register as _register_live_commands  # noqa: E402
-from src.interfaces.cli.vod_commands import register as _register_vod_commands  # noqa: E402
-from src.interfaces.cli.short_batch_commands import register as _register_short_batch_commands  # noqa: E402
-from src.interfaces.cli.live_shorts_commands import register as _register_live_shorts_commands  # noqa: E402
-from src.interfaces.cli.live_graph_commands import register as _register_live_graph_commands  # noqa: E402
-from src.interfaces.cli.live_session_commands import register as _register_live_session_commands  # noqa: E402
-from src.interfaces.cli.daily_commands import register as _register_daily_commands  # noqa: E402
-from src.interfaces.cli.setup_commands import register as _register_setup_commands  # noqa: E402
-from src.interfaces.cli.shorts_edit_review_commands import (  # noqa: E402
-    register as _register_shorts_edit_review_commands,
-)
-
 from src.interfaces.cli.recorded_gameplay_commands import (  # noqa: E402
     register as _register_recorded_gameplay_commands,
 )
-
+from src.interfaces.cli.secrets_commands import register as _register_secrets_commands  # noqa: E402
+from src.interfaces.cli.setup_commands import register as _register_setup_commands  # noqa: E402
+from src.interfaces.cli.short_batch_commands import register as _register_short_batch_commands  # noqa: E402
+from src.interfaces.cli.shorts_edit_review_commands import (  # noqa: E402
+    register as _register_shorts_edit_review_commands,
+)
+from src.interfaces.cli.storage_commands import register as _register_storage_commands  # noqa: E402
+from src.interfaces.cli.thumbnail_commands import register as _register_thumbnail_commands  # noqa: E402
+from src.interfaces.cli.vidiq_commands import register as _register_vidiq_commands  # noqa: E402
+from src.interfaces.cli.vod_commands import register as _register_vod_commands  # noqa: E402
 from src.interfaces.cli.weekly_review_commands import register as _register_weekly_review_commands  # noqa: E402
 
 _register_media_commands(cli)

@@ -44,8 +44,12 @@ def fit_cover(path: Path, out_dir: Path, kind: str = "live") -> Path:
         with Image.open(path) as source:
             image = ImageOps.exif_transpose(source).convert("RGB")
     except (OSError, UnidentifiedImageError) as exc:
-        raise ValueError(f"Não consegui abrir a imagem {path.name}: use PNG, JPEG ou WebP.") from exc
-    fitted = ImageOps.fit(image, (width, height), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+        raise ValueError(
+            f"Não consegui abrir a imagem {path.name}: use PNG, JPEG ou WebP."
+        ) from exc
+    fitted = ImageOps.fit(
+        image, (width, height), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5)
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / f"{path.stem}-{width}x{height}.jpg"
     for quality in (92, 88, 84, 80, 75, 70, 60):

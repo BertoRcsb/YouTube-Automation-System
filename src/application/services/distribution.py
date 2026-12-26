@@ -24,7 +24,9 @@ class DistributionResult:
     overall_status: str = "SKIPPED"
 
 
-async def apply_distribution(youtube_client, video_id: str, distribution: dict | None) -> DistributionResult:
+async def apply_distribution(
+    youtube_client, video_id: str, distribution: dict | None
+) -> DistributionResult:
     """Apply each configured distribution action, isolating failures per-item.
 
     Comment-dedup note: YouTubeClient has no `list_own_comments`-equivalent
@@ -47,10 +49,15 @@ async def apply_distribution(youtube_client, video_id: str, distribution: dict |
                 None,
             )
             if match is None:
-                result.playlist = {"status": "ERROR", "reason": f"no playlist titled {playlist_title!r}"}
+                result.playlist = {
+                    "status": "ERROR",
+                    "reason": f"no playlist titled {playlist_title!r}",
+                }
                 attempted_error = True
             else:
-                result.playlist = await youtube_client.add_to_playlist(match["playlist_id"], video_id)
+                result.playlist = await youtube_client.add_to_playlist(
+                    match["playlist_id"], video_id
+                )
                 if result.playlist.get("status") == "ERROR":
                     attempted_error = True
         except Exception as exc:

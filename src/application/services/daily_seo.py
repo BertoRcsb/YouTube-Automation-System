@@ -29,9 +29,7 @@ def _profile(game: str) -> dict[str, Any]:
         return {}
 
 
-def bank_phrase(
-    *, event: str | None, key: str, kind: str, recent: Iterable[str] = ()
-) -> str:
+def bank_phrase(*, event: str | None, key: str, kind: str, recent: Iterable[str] = ()) -> str:
     """Pick a hand-written phrase from `natural_text.HUMAN_BANK` for the event.
 
     The start index comes from `key` (a stable id of the segment), so the same
@@ -76,7 +74,7 @@ def build_media_metadata(
     game = _clean_text(game)
     summary = _clean_text(moment.get("factual_summary"))
     rows = moment.get("transcript_evidence") or []
-    quotes = []
+    quotes: list[str] = []
     if isinstance(rows, list):
         for row in rows:
             if isinstance(row, dict):
@@ -115,7 +113,7 @@ def build_media_metadata(
         # Spec 006: niche Shorts carry the game as hashtags; the game's own one never drops.
         title = _utf8_limit(hook, YOUTUBE_TITLE_LIMIT - len(f" {title_tags[0]}".encode()))
         for tag in title_tags:
-            if len(f"{title} {tag}".encode("utf-8")) <= YOUTUBE_TITLE_LIMIT:
+            if len(f"{title} {tag}".encode()) <= YOUTUBE_TITLE_LIMIT:
                 title = f"{title} {tag}"
     else:
         # Spec 006: hook first, game last, as the niche leaders do.

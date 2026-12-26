@@ -4,7 +4,9 @@ from src.application.workflow.release import DryRunGuard, DryRunViolation, Relea
 
 
 def artifacts():
-    return {name: {"value": name} for name in ("video", "metadata", "thumbnail", "timeline", "evidence")}
+    return {
+        name: {"value": name} for name in ("video", "metadata", "thumbnail", "timeline", "evidence")
+    }
 
 
 def test_release_is_reproducible_and_detects_mutation():

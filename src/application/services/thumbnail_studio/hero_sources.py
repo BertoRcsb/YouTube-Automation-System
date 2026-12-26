@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import structlog
 from PIL import Image
@@ -40,7 +40,9 @@ class GenerationBudget:
     cost_used: float = 0.0
 
     def can_afford(self, n_images: int, cost: float) -> bool:
-        return (self.images_used + n_images) <= self.max_images and (self.cost_used + cost) <= self.max_cost_usd
+        return (self.images_used + n_images) <= self.max_images and (
+            self.cost_used + cost
+        ) <= self.max_cost_usd
 
     def spend(self, n_images: int, cost: float) -> None:
         self.images_used += n_images
@@ -50,7 +52,7 @@ class GenerationBudget:
 class FrameHeroSource:
     """CORE source: real frames from the video, always available if any frame extracts."""
 
-    async def produce(self, spec: "CandidateSpec", request: "StudioRequest") -> list["HeroImage"]:
+    async def produce(self, spec: CandidateSpec, request: StudioRequest) -> list[HeroImage]:
         candidates: list[tuple[float, str]] = []
         tmp_dir = Path(request.output_dir) / "_frames"
         tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -84,7 +86,9 @@ class FrameHeroSource:
         grade = GRADE_PRESETS.get(spec.hero.grading, GRADE_PRESETS["teal_orange"])
         try:
             crop_box = hud_safe_crop(src)
-            graded = build_background(src, crop_box, grade=grade, grain_seed=_seed_for(spec.concept_id))
+            graded = build_background(
+                src, crop_box, grade=grade, grain_seed=_seed_for(spec.concept_id)
+            )
         except Exception as exc:
             logger.warning("thumbnail_studio_frame_grade_failed", error=str(exc)[:200])
             graded = cover_resize(src, (1280, 720))
@@ -116,14 +120,14 @@ def _pick_timestamps(duration: float, key_moments: list[dict]) -> list[float]:
 
 
 class GeneratedHeroSource:
-    def __init__(self, providers: list["ImageGenerationProvider"], prompt_writer: "PromptWriter"):
+    def __init__(self, providers: list[ImageGenerationProvider], prompt_writer: PromptWriter):
         self.providers = providers
         self.prompt_writer = prompt_writer
         self._rr_index = 0
 
     async def produce(
-        self, spec: "CandidateSpec", request: "StudioRequest", *, budget: "GenerationBudget"
-    ) -> list["HeroImage"]:
+        self, spec: CandidateSpec, request: StudioRequest, *, budget: GenerationBudget
+    ) -> list[HeroImage]:
         if not self.providers or not budget.can_afford(1, 0.0):
             return []
         prompt, negative = await self.prompt_writer.hero_prompt(spec)
@@ -137,7 +141,9 @@ class GeneratedHeroSource:
                 est_cost = provider.estimate_cost_usd(1)
                 if not budget.can_afford(1, est_cost):
                     continue
-                images = await provider.generate(prompt, negative_prompt=negative, aspect_ratio="16:9")
+                images = await provider.generate(
+                    prompt, negative_prompt=negative, aspect_ratio="16:9"
+                )
                 if not images:
                     continue
                 generated = images[0]
@@ -164,18 +170,20 @@ class GeneratedHeroSource:
 
 
 class VidIQHeroSource:
-    def __init__(self, tools: "VidIQThumbnailTools | None"):
+    def __init__(self, tools: VidIQThumbnailTools | None):
         self.tools = tools
 
     async def produce(
-        self, spec: "CandidateSpec", request: "StudioRequest", *, budget: "GenerationBudget"
-    ) -> list["HeroImage"]:
+        self, spec: CandidateSpec, request: StudioRequest, *, budget: GenerationBudget
+    ) -> list[HeroImage]:
         if self.tools is None or not budget.can_afford(1, 0.0):
             return []
         try:
             prompt = f"{spec.hero.subject}, {', '.join(spec.hero.fx)}, {spec.hero.grading} grading"
-            generated = await self.tools.generate(job_key=f"{request.run_id}#vidiq_hero", prompt=prompt)
-            credits = float((generated.raw or {}).get("credits_used") or 0.0)
+            generated = await self.tools.generate(
+                job_key=f"{request.run_id}#vidiq_hero", prompt=prompt
+            )
+            credits_used = float((generated.raw or {}).get("credits_used") or 0.0)
             budget.spend(1, 0.0)
             pil_image = Image.open(io.BytesIO(generated.image_bytes)).convert("RGB")
             return [
@@ -184,7 +192,7 @@ class VidIQHeroSource:
                     source="vidiq",
                     source_timestamp=None,
                     cost_usd=0.0,
-                    vidiq_credits=credits,
+                    vidiq_credits=credits_used,
                     raw_bytes=generated.image_bytes,
                 )
             ]

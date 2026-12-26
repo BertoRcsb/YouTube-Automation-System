@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import os
-import structlog
 from pathlib import Path
-from typing import Any
+
+import structlog
 
 from src.application.ports.ai_provider import ValueSignal
 from src.application.services.knowledge_base import KnowledgeBase
@@ -99,37 +99,38 @@ class GeneratePlatformShortsUseCase:
                 and confidence >= confidence_threshold
                 and (not allowed_types or signal_type in allowed_types)
             ):
-                positive_signals.append({
-                    "seconds": seconds,
-                    "type": signal_type,
-                    "confidence": confidence,
-                    "description": signal.get("description", "") if isinstance(signal, dict) else getattr(signal, "description", ""),
-                })
+                positive_signals.append(
+                    {
+                        "seconds": seconds,
+                        "type": signal_type,
+                        "confidence": confidence,
+                        "description": signal.get("description", "")
+                        if isinstance(signal, dict)
+                        else getattr(signal, "description", ""),
+                    }
+                )
 
         # Sort by confidence descending
         positive_signals.sort(key=lambda s: s["confidence"], reverse=True)
 
-        clips = []
+        clips: list[dict] = []
 
         # Step 2: Try to use positive signals first
         if positive_signals:
-            clips = self._select_clips_from_signals(positive_signals, sweet_spot, max_clips, "value_signal")
+            clips = self._select_clips_from_signals(
+                positive_signals, sweet_spot, max_clips, "value_signal"
+            )
             return {"clips": clips, "reason": None}
 
         # Step 3: Fallback to key moments
         if key_moments:
-            allow_unclassified = bool(
-                selection_rules.get("allow_unclassified_key_moments", True)
-            )
+            allow_unclassified = bool(selection_rules.get("allow_unclassified_key_moments", True))
             key_moments_sorted = sorted(
                 (
                     m
                     for m in key_moments
                     if float(m.get("confidence", 0)) >= confidence_threshold
-                    and (
-                        allow_unclassified
-                        or str(m.get("type", "")).upper() in allowed_types
-                    )
+                    and (allow_unclassified or str(m.get("type", "")).upper() in allowed_types)
                 ),
                 key=lambda m: float(m.get("confidence", 0.0)),
                 reverse=True,
@@ -174,7 +175,7 @@ class GeneratePlatformShortsUseCase:
         Returns:
             List of clip dicts
         """
-        clips = []
+        clips: list[dict] = []
         duration = sweet_spot[0]
 
         for signal in signals:
@@ -197,14 +198,16 @@ class GeneratePlatformShortsUseCase:
                     break
 
             if not overlaps:
-                clips.append({
-                    "start": start,
-                    "end": end,
-                    "signal_type": signal_type,
-                    "confidence": confidence,
-                    "source": source,
-                    "description": signal.get("description", ""),
-                })
+                clips.append(
+                    {
+                        "start": start,
+                        "end": end,
+                        "signal_type": signal_type,
+                        "confidence": confidence,
+                        "source": source,
+                        "description": signal.get("description", ""),
+                    }
+                )
 
         return clips
 
@@ -252,15 +255,13 @@ class GeneratePlatformShortsUseCase:
                 }
             }
         """
-        result = {"platforms": {}}
+        result: dict[str, dict[str, dict]] = {"platforms": {}}
 
         value_signals = analysis.get("value_signals", [])
         key_moments = analysis.get("key_moments", [])
         editorial = self._editorial_rules()
         cta_options = editorial.get("cta", {}).get("options", [])
-        min_source_height = int(
-            editorial.get("quality", {}).get("minimum_real_source_height", 720)
-        )
+        min_source_height = int(editorial.get("quality", {}).get("minimum_real_source_height", 720))
 
         for platform in platforms:
             platform_result = self.select_moments(
@@ -276,7 +277,12 @@ class GeneratePlatformShortsUseCase:
                 for i, clip in enumerate(platform_result["clips"]):
                     try:
                         video_key = str(analysis.get("video_id") or Path(source_video_path).stem)
-                        output_dir = Path(os.getenv("STORAGE_PATH", "./storage")) / "shorts" / video_key / platform
+                        output_dir = (
+                            Path(os.getenv("STORAGE_PATH", "./storage"))
+                            / "shorts"
+                            / video_key
+                            / platform
+                        )
                         output_dir.mkdir(parents=True, exist_ok=True)
                         output_path = str(output_dir / f"clip_{i:02d}.mp4")
                         cta_text = (

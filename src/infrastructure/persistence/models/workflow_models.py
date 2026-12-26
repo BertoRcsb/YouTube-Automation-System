@@ -124,7 +124,9 @@ class WorkflowPublicationModel(Base):
     run_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     video_id: Mapped[str] = mapped_column(String(64), index=True)
     youtube_video_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    publication_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    publication_timestamp: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=datetime.utcnow
+    )
     title: Mapped[str] = mapped_column(String(512))
     description: Mapped[str] = mapped_column(Text)
     thumbnail: Mapped[str | None] = mapped_column(String(512), nullable=True)
@@ -214,4 +216,3 @@ class LLMBudgetLedgerModel(Base):
     usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     status: Mapped[str] = mapped_column(String(32), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
-

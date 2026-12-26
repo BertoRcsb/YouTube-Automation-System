@@ -21,22 +21,33 @@ class TranscriptAudit:
 def audit_transcript(payload: dict[str, Any], duration_ms: int) -> TranscriptAudit:
     """Fail-closed audit for ASR output before it can drive public metadata."""
     segments = payload.get("segments") or []
-    texts = [str(item.get("text", "")).strip().casefold() for item in segments if isinstance(item, dict)]
+    texts = [
+        str(item.get("text", "")).strip().casefold() for item in segments if isinstance(item, dict)
+    ]
     words = [word for text in texts for word in text.split() if word]
     token_counts = Counter(words)
-    unique_texts = len(set(text for text in texts if text))
+    unique_texts = len({text for text in texts if text})
     unique_words = len(set(words))
-    max_end_ms = max((int(float(item.get("end", 0)) * 1000) for item in segments if isinstance(item, dict)), default=0)
+    max_end_ms = max(
+        (int(float(item.get("end", 0)) * 1000) for item in segments if isinstance(item, dict)),
+        default=0,
+    )
     max_segment_duration_ms = max(
         (
             max(0, int((float(item.get("end", 0)) - float(item.get("start", 0))) * 1000))
-            for item in segments if isinstance(item, dict)
+            for item in segments
+            if isinstance(item, dict)
         ),
         default=0,
     )
     covered_ms = sum(
-        max(0, min(duration_ms, int(float(item.get("end", 0)) * 1000)) - max(0, int(float(item.get("start", 0)) * 1000)))
-        for item in segments if isinstance(item, dict)
+        max(
+            0,
+            min(duration_ms, int(float(item.get("end", 0)) * 1000))
+            - max(0, int(float(item.get("start", 0)) * 1000)),
+        )
+        for item in segments
+        if isinstance(item, dict)
     )
     coverage_ratio = min(1.0, covered_ms / duration_ms) if duration_ms else 0.0
     duplicate_ratio = 1.0 - (unique_texts / len(texts)) if texts else 1.0

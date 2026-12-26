@@ -1,8 +1,10 @@
 """Tests for TaskEnvelope and TaskResult contracts."""
 
-import pytest
-from datetime import datetime, timezone
+from dataclasses import FrozenInstanceError
+from datetime import UTC, datetime
 from uuid import UUID
+
+import pytest
 
 from src.domain.value_objects.task_envelope import (
     TaskContractError,
@@ -43,15 +45,15 @@ class TestTaskEnvelopeCreation:
 
     def test_created_at_auto_set_utc(self):
         """TaskEnvelope.created_at should default to now in UTC."""
-        before = datetime.now(timezone.utc)
+        before = datetime.now(UTC)
         env = TaskEnvelope(
             capability_required="thumbnail_fidelity_check",
             cost_ceiling=25.0,
             output_schema_name="ThumbnailValidation",
         )
-        after = datetime.now(timezone.utc)
+        after = datetime.now(UTC)
         assert before <= env.created_at <= after
-        assert env.created_at.tzinfo == timezone.utc
+        assert env.created_at.tzinfo == UTC
 
     def test_evidence_refs_default_empty_tuple(self):
         """TaskEnvelope without evidence_refs should default to empty tuple."""
@@ -72,7 +74,7 @@ class TestTaskEnvelopeCreation:
             output_schema_name="Result",
             task_id="task-003",
         )
-        with pytest.raises(Exception):  # FrozenInstanceError
+        with pytest.raises(FrozenInstanceError):  # FrozenInstanceError
             env.task_id = "new-id"
 
     def test_cost_ceiling_validation_positive(self):
@@ -146,7 +148,7 @@ class TestTaskResultCreation:
             model_used="model",
             cost_incurred=1.0,
         )
-        with pytest.raises(Exception):  # FrozenInstanceError
+        with pytest.raises(FrozenInstanceError):  # FrozenInstanceError
             result.status = "rejected"
 
     def test_cost_incurred_validation_non_negative(self):
@@ -372,11 +374,7 @@ class TestValidateTaskResult:
         )
 
         def complex_validator(payload):
-            return (
-                isinstance(payload, dict)
-                and "nested" in payload
-                and "metrics" in payload
-            )
+            return isinstance(payload, dict) and "nested" in payload and "metrics" in payload
 
         validators = {"ComplexSchema": complex_validator}
         validated = validate_task_result(envelope, result, validators)

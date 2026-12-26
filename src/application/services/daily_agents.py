@@ -29,7 +29,7 @@ _DEFAULT_DAILY_BUDGET_CENTS = 10.0
 
 # Three-tier model selection: cheap (default), medium (consolidation), premium (explicit only).
 # Each tier maps provider -> {model_id -> (input_rate_per_mtok, output_rate_per_mtok)}.
-_PUBLIC_MODEL_RATES = {
+_PUBLIC_MODEL_RATES: dict[str, dict[str, dict[str, tuple[float, float]]]] = {
     "codex": {
         "cheap": {"gpt-5-mini": (0.25, 2), "gpt-5-mini-2025-08-07": (0.25, 2)},
         "medium": {"gpt-4.1-mini": (0.40, 1.60)},
@@ -336,7 +336,7 @@ class DailyAgentExecutor:
                 ).hexdigest()
                 reservation, value = await self._reserve(adapter, key)
                 analysis = None
-                detail = {
+                detail: dict[str, object] = {
                     "provider": adapter.name,
                     "requested_model": adapter.model,
                     "effective_model": None,
@@ -354,7 +354,8 @@ class DailyAgentExecutor:
                         analysis = None
                 elif reservation == "prior_attempt":
                     detail = {**value, "prior_attempt": True}
-                    reason = detail["status"]
+                    prior_status = detail.get("status")
+                    reason = prior_status if isinstance(prior_status, str) else "prior_attempt"
                 elif reservation == "reserved":
                     reason, detail, analysis = await self._generate(adapter, task, prompt, detail)
                     if self.store is not None:
@@ -370,13 +371,16 @@ class DailyAgentExecutor:
                 attempts.append(f"{adapter.name}:{reason}")
                 details.append(detail)
                 if analysis is not None:
+                    effective_model = detail.get("effective_model")
                     return AgentResult(
                         task.task_id,
                         "VALIDATED",
                         analysis,
                         adapter.name,
                         tuple(attempts),
-                        detail["effective_model"] or adapter.model,
+                        effective_model
+                        if isinstance(effective_model, str) and effective_model
+                        else adapter.model,
                         tuple(details),
                     )
         return AgentResult(
@@ -446,11 +450,14 @@ class DailyAgentExecutor:
         )
         # Convert any exceptions to FALLBACK AgentResults to preserve isolation.
         return [
-            result if isinstance(result, AgentResult)
+            result
+            if isinstance(result, AgentResult)
             else AgentResult(
                 task_id=snapshots[i].task_id,
                 status="FALLBACK",
-                analysis=Analysis(findings=[], limitations=["Task execution failed; analysis unavailable."]),
+                analysis=Analysis(
+                    findings=[], limitations=["Task execution failed; analysis unavailable."]
+                ),
                 provider=None,
                 attempts=(f"execution_error:{type(result).__name__}",),
             )
@@ -522,16 +529,16 @@ async def _advisory_adapter(name: str, secrets: Any, *, tier: str = "cheap") -> 
         key = await secrets.get("anthropic_api_key")
         import anthropic
 
-        client = anthropic.AsyncAnthropic(
+        claude_client = anthropic.AsyncAnthropic(
             api_key=key, base_url="https://api.anthropic.com", max_retries=0, timeout=30
         )
-        return ClaudeAdapter(client, model, cost)
+        return ClaudeAdapter(claude_client, model, cost)
     if name == "gemini":
         key = await secrets.get("gemini_api_key")
         from google import genai
 
-        client = genai.Client(api_key=key)
-        return GeminiAdapter(client, model, cost)
+        gemini_client = genai.Client(api_key=key)
+        return GeminiAdapter(gemini_client, model, cost)
     raise ValueError(f"unsupported provider: {name}")
 
 
@@ -546,7 +553,7 @@ def _providers() -> list[str]:
 
 
 def _sources(prefix: str, rows: list[dict]) -> dict[str, str]:
-    sources = {}
+    sources: dict[str, str] = {}
     for row in rows:
         title = row.get("title")
         if not isinstance(title, str) or not title.strip() or _SECRET.search(title):
@@ -585,7 +592,8 @@ def _public_jobs(research: dict, kinds: tuple[str, ...] | None) -> list[Research
             examples = {}
             for prefix, rows in (("br", br), ("intl", international), ("history", public_history)):
                 similar = [
-                    row for row in rows
+                    row
+                    for row in rows
                     if (row.get("format_evidence") or {}).get("format") == market_format[kind]
                 ]
                 examples.update(_sources(prefix, similar[:3]))
@@ -726,7 +734,9 @@ async def enrich_market_analysis(
         budget_cents = _daily_budget_cents()
         store = DailyAdvisoryStore(root, budget_cents=budget_cents)
         secrets = get_secret_provider()
-        results, reserved, errors = await _run_profile(jobs, providers, secrets, store, tier="cheap")
+        results, reserved, errors = await _run_profile(
+            jobs, providers, secrets, store, tier="cheap"
+        )
         successful = [result for result in results if result.status == "VALIDATED"]
         status = (
             "VALIDATED"
@@ -792,7 +802,9 @@ async def probe_advisory_providers(root: Path) -> dict:
 
     async def probe(name: str) -> dict:
         try:
-            results, reserved, errors = await _run_profile([task], [name], secrets, store, tier="cheap")
+            results, reserved, errors = await _run_profile(
+                [task], [name], secrets, store, tier="cheap"
+            )
         except Exception as exc:
             results, reserved, errors = [], 0.0, {name: type(exc).__name__}
         if not results:

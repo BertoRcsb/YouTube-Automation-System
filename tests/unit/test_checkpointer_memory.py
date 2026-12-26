@@ -6,8 +6,8 @@ where Postgres may not be available.
 """
 
 import pytest
-
 from langgraph.checkpoint.memory import MemorySaver
+
 from src.infrastructure.persistence.langgraph_checkpointer import (
     build_checkpointer,
 )

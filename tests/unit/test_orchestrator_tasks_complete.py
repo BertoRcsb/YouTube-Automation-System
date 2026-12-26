@@ -325,7 +325,9 @@ class TestVideoIdentityResolution:
                 patch("src.interfaces.cli.tasks.AnalyzeVideoUseCase") as mock_use_case_cls,
             ):
                 mock_video_repo = AsyncMock()
-                mock_video_repo.find_by_youtube_id.return_value = MagicMock(id=MagicMock(value=internal_id))
+                mock_video_repo.find_by_youtube_id.return_value = MagicMock(
+                    id=MagicMock(value=internal_id)
+                )
                 mock_video_repo.find_by_id.return_value = MagicMock(source="youtube")
                 mock_video_repo_cls.return_value = mock_video_repo
 
@@ -372,11 +374,16 @@ class TestVideoIdentityResolution:
                 patch("src.interfaces.cli.tasks.GenerateSeoUseCase") as mock_use_case_cls,
             ):
                 mock_video_repo = AsyncMock()
-                mock_video_repo.find_by_youtube_id.return_value = MagicMock(id=MagicMock(value=internal_id))
+                mock_video_repo.find_by_youtube_id.return_value = MagicMock(
+                    id=MagicMock(value=internal_id)
+                )
                 mock_video_repo_cls.return_value = mock_video_repo
 
                 mock_use_case = AsyncMock()
-                mock_use_case.execute.return_value = {"video_id": youtube_id, "seo_id": str(uuid4())}
+                mock_use_case.execute.return_value = {
+                    "video_id": youtube_id,
+                    "seo_id": str(uuid4()),
+                }
                 mock_use_case_cls.return_value = mock_use_case
 
                 result = await _async_generate_seo(youtube_id)

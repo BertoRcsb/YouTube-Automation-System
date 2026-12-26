@@ -39,7 +39,7 @@ def split_tone(
     shadows = np.array(shadows_rgb, dtype=np.float32)
     highlights = np.array(highlights_rgb, dtype=np.float32)
     out = arr + shadow_mask * shadows * shadow_gain + highlight_mask * highlights * highlight_gain
-    return np.clip(out, 0.0, 1.0)
+    return np.asarray(np.clip(out, 0.0, 1.0))
 
 
 def vignette(
@@ -56,7 +56,7 @@ def vignette(
     cx, cy = w * center[0], h * center[1]
     d = np.sqrt(((xx - cx) / (w * 0.8)) ** 2 + ((yy - cy) / (h * 0.8)) ** 2)
     vig = np.clip(1.0 - (d**2) * strength, floor, 1.0)[..., None]
-    return arr * vig
+    return np.asarray(arr * vig)
 
 
 def film_grain(arr: np.ndarray, *, sigma: float = 5.0, seed: int = 7) -> np.ndarray:
@@ -65,7 +65,7 @@ def film_grain(arr: np.ndarray, *, sigma: float = 5.0, seed: int = 7) -> np.ndar
     h, w = arr.shape[0], arr.shape[1]
     rng = np.random.default_rng(seed)
     grain = rng.normal(0, sigma, (h, w, 1)).astype(np.float32)
-    return np.clip(arr + grain, 0, 255)
+    return np.asarray(np.clip(arr + grain, 0, 255))
 
 
 def enhance_pipeline(

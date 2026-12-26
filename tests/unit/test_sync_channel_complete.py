@@ -50,7 +50,9 @@ class TestSyncChannelUseCaseComplete:
         )
 
     @pytest.mark.asyncio
-    async def test_sync_new_channel_new_videos(self, youtube, channel_repo, video_repo, sample_channel):
+    async def test_sync_new_channel_new_videos(
+        self, youtube, channel_repo, video_repo, sample_channel
+    ):
         youtube.get_authenticated_channel.return_value = sample_channel
         youtube.list_channel_videos.return_value = (
             [
@@ -81,7 +83,9 @@ class TestSyncChannelUseCaseComplete:
         assert video_repo.bulk_upsert.await_count == 1
 
     @pytest.mark.asyncio
-    async def test_sync_idempotency_skips_existing(self, youtube, channel_repo, video_repo, sample_channel):
+    async def test_sync_idempotency_skips_existing(
+        self, youtube, channel_repo, video_repo, sample_channel
+    ):
         youtube.get_authenticated_channel.return_value = sample_channel
         youtube.list_channel_videos.return_value = (
             [StubVideoData("vid_001", "Video 1", "Desc 1")],
@@ -112,7 +116,9 @@ class TestSyncChannelUseCaseComplete:
         video_repo.bulk_upsert.assert_awaited_once_with([])
 
     @pytest.mark.asyncio
-    async def test_sync_updates_changed_video(self, youtube, channel_repo, video_repo, sample_channel):
+    async def test_sync_updates_changed_video(
+        self, youtube, channel_repo, video_repo, sample_channel
+    ):
         youtube.get_authenticated_channel.return_value = sample_channel
         youtube.list_channel_videos.return_value = (
             [StubVideoData("vid_001", "New Title", "New Desc")],
@@ -174,7 +180,9 @@ class TestSyncChannelUseCaseComplete:
             await use_case.execute()
 
     @pytest.mark.asyncio
-    async def test_sync_updates_existing_channel(self, youtube, channel_repo, video_repo, sample_channel):
+    async def test_sync_updates_existing_channel(
+        self, youtube, channel_repo, video_repo, sample_channel
+    ):
         youtube.get_authenticated_channel.return_value = StubChannelData(
             youtube_channel_id=sample_channel.youtube_channel_id,
             name="Updated Name",
@@ -201,7 +209,9 @@ class TestSyncChannelUseCaseComplete:
         assert existing_channel.description == "Updated description"
 
     @pytest.mark.asyncio
-    async def test_sync_bulk_upsert_fallback_to_save(self, youtube, channel_repo, video_repo, sample_channel):
+    async def test_sync_bulk_upsert_fallback_to_save(
+        self, youtube, channel_repo, video_repo, sample_channel
+    ):
         youtube.get_authenticated_channel.return_value = sample_channel
         youtube.list_channel_videos.return_value = (
             [StubVideoData("", "", "")],

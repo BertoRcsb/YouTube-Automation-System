@@ -90,7 +90,10 @@ class SyncChannelUseCase:
             playlist_videos = self._deduplicate_videos(playlist_videos)
             video_ids = [video.youtube_video_id for video in playlist_videos]
             metadata = await self.youtube_gateway.enrich_video_metadata(video_ids)
-            existing = {video.youtube_video_id: video for video in await self.video_repo.find_by_channel(channel.id)}
+            existing = {
+                video.youtube_video_id: video
+                for video in await self.video_repo.find_by_channel(channel.id)
+            }
 
             stats = SyncStats(videos_found=len(video_ids), pages_fetched=pages_fetched)
             upsert_videos: list[Video] = []
@@ -178,10 +181,16 @@ class SyncChannelUseCase:
         return unique
 
     def _merge_video_data(self, channel_id: UUID, basic_video, enriched_video) -> Video:
-        title = enriched_video.title if enriched_video and enriched_video.title else basic_video.title
+        title = (
+            enriched_video.title if enriched_video and enriched_video.title else basic_video.title
+        )
         if not title:
             title = f"Video {basic_video.youtube_video_id}"
-        description = enriched_video.description if enriched_video and enriched_video.description is not None else basic_video.description
+        description = (
+            enriched_video.description
+            if enriched_video and enriched_video.description is not None
+            else basic_video.description
+        )
         duration_seconds = enriched_video.duration_seconds if enriched_video else None
         privacy_status = getattr(enriched_video, "privacy_status", None) if enriched_video else None
         source = "youtube_private" if (privacy_status or "").lower() == "private" else "youtube"

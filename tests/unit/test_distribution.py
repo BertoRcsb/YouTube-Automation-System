@@ -11,8 +11,12 @@ pytestmark = pytest.mark.unit
 
 def _fake_client(**overrides):
     client = Mock()
-    client.list_playlists = AsyncMock(return_value=[{"playlist_id": "PL1", "title": "Arma Reforger PS5"}])
-    client.add_to_playlist = AsyncMock(return_value={"status": "ADDED", "playlist_id": "PL1", "video_id": "v1"})
+    client.list_playlists = AsyncMock(
+        return_value=[{"playlist_id": "PL1", "title": "Arma Reforger PS5"}]
+    )
+    client.add_to_playlist = AsyncMock(
+        return_value={"status": "ADDED", "playlist_id": "PL1", "video_id": "v1"}
+    )
     client.insert_comment = AsyncMock(return_value="comment-123")
     client.insert_caption = AsyncMock(return_value={"status": "INSERTED", "caption_id": "cap-1"})
     for key, value in overrides.items():
@@ -62,7 +66,9 @@ async def test_all_three_keys_succeed_applied():
 @pytest.mark.asyncio
 async def test_playlist_not_found_is_error_but_comment_still_applied_partial():
     client = _fake_client()
-    client.list_playlists = AsyncMock(return_value=[{"playlist_id": "PL1", "title": "Something Else"}])
+    client.list_playlists = AsyncMock(
+        return_value=[{"playlist_id": "PL1", "title": "Something Else"}]
+    )
     distribution = {"playlist_title": "Arma Reforger PS5", "comment_text": "gg"}
 
     result = await apply_distribution(client, "v1", distribution)

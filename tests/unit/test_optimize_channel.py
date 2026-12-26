@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -14,7 +12,7 @@ import pytest
 from src.application.use_cases.channel.optimize_channel import OptimizeChannelUseCase
 from src.domain.entities.video import Video
 from src.domain.value_objects.title import Title
-from tests.e2e import FakeYouTubeClient
+from tests.fakes.legacy_youtube import FakeYouTubeClient
 
 
 class FakeVideoRepo:
@@ -167,11 +165,13 @@ async def test_optimize_channel_generates_changesets(tmp_path, monkeypatch):
 
     # Setup repositories
     video_repo = FakeVideoRepo(videos)
-    metrics_repo = FakeMetricsRepo({
-        "vid1": {"ctr": 0.02, "avg_view_pct": 30, "impressions": 20000, "views": 900},
-        "vid2": {"ctr": 0.08, "avg_view_pct": 25, "impressions": 15000, "views": 800},
-        "vid3": {"ctr": 0.05, "avg_view_pct": 38, "impressions": 10000, "views": 700},
-    })
+    metrics_repo = FakeMetricsRepo(
+        {
+            "vid1": {"ctr": 0.02, "avg_view_pct": 30, "impressions": 20000, "views": 900},
+            "vid2": {"ctr": 0.08, "avg_view_pct": 25, "impressions": 15000, "views": 800},
+            "vid3": {"ctr": 0.05, "avg_view_pct": 38, "impressions": 10000, "views": 700},
+        }
+    )
 
     # Execute use case with limit=3
     use_case = OptimizeChannelUseCase(video_repo, metrics_repo)

@@ -1,64 +1,53 @@
-"""LangGraph checkpoint persistence with async Postgres or in-memory storage.
-
-Provides DSN conversion from SQLAlchemy format (postgresql+asyncpg://) to
-psycopg3 format (postgresql://), and builders for PostgresSaver (with async
-methods) or MemorySaver based on environment configuration.
-
-The LangGraph schema is isolated in its own Postgres schema to avoid
-conflicts with the SQLAlchemy ORM models and to preserve business audit
-trail separation (workflow_* tables vs. checkpoint blobs).
-"""
+"""LangGraph checkpoint persistence with asynchronous PostgreSQL or memory."""
 
 import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
-from urllib.parse import ParseResult, urlparse, urlunparse
+from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import MemorySaver
-from langgraph.checkpoint.postgres import PostgresSaver
-from psycopg_pool import AsyncConnectionPool
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from psycopg import AsyncConnection
+from psycopg.conninfo import conninfo_to_dict
+from psycopg.rows import dict_row
+
+# Serialize first-time schema and LangGraph migrations across worker processes.
+_MIGRATION_LOCK_ID = 6135782930775431
 
 
 def langgraph_dsn(database_url: str | None = None) -> str:
-    """Convert SQLAlchemy async URL to psycopg3 format and force langgraph schema.
+    """Convert SQLAlchemy's PostgreSQL URL to a validated libpq URI.
 
-    Args:
-        database_url: URL in format postgresql+asyncpg://user:pass@host:port/db
-                      or None to use DATABASE_URL env var.
-
-    Returns:
-        URL in psycopg3 format: postgresql://user:pass@host:port/db?search_path=langgraph
-
-    Raises:
-        ValueError: If URL is invalid or not PostgreSQL-based.
+    Preserve other connection options (such as SSL), then set the dedicated
+    schema as the only explicit search path through libpq's options parameter.
     """
     url_str = database_url or os.getenv(
         "DATABASE_URL",
         "postgresql+asyncpg://youtube:youtube@postgres:5432/youtube_automation",
     )
-
     parsed = urlparse(url_str)
-
-    # Validate URL scheme
     if parsed.scheme not in ("postgresql", "postgresql+asyncpg", "postgres", "postgres+asyncpg"):
         raise ValueError(
             f"Invalid database URL scheme '{parsed.scheme}'. "
             "Expected 'postgresql' or 'postgresql+asyncpg'."
         )
 
-    # Build psycopg3 URL
-    psycopg_scheme = "postgresql"
-    psycopg_parsed = ParseResult(
-        scheme=psycopg_scheme,
-        netloc=parsed.netloc,
-        path=parsed.path,
-        params="",
-        query="search_path=langgraph",
-        fragment="",
+    query = parse_qsl(parsed.query, keep_blank_values=True)
+    options = [value for key, value in query if key == "options"]
+    if len(options) > 1:
+        raise ValueError("Duplicate PostgreSQL options parameter")
+    query = [(key, value) for key, value in query if key != "options"]
+    # search_path is not itself a valid libpq connection option.
+    option = (
+        f"{options[0]} -csearch_path=langgraph".strip() if options else "-csearch_path=langgraph"
     )
-
-    return urlunparse(psycopg_parsed)
+    query.append(("options", option))
+    dsn = urlunparse(
+        parsed._replace(scheme="postgresql", query=urlencode(query, quote_via=quote), fragment="")
+    )
+    conninfo_to_dict(dsn)  # Validate against the driver, without connecting.
+    return dsn
 
 
 @asynccontextmanager
@@ -66,51 +55,30 @@ async def build_checkpointer(
     database_url: str | None = None,
     checkpointer_type: str | None = None,
 ) -> AsyncIterator[BaseCheckpointSaver]:
-    """Build and yield a checkpoint saver (Postgres or in-memory).
-
-    Reads WORKFLOW_CHECKPOINTER env var (default 'memory'):
-    - 'memory': Returns MemorySaver (no Postgres required, useful for tests)
-    - 'postgres': Returns PostgresSaver with AsyncConnectionPool,
-                   automatically calls .setup() to create internal tables
-
-    PostgresSaver has both sync (put, get) and async (aput, aget) methods.
-    When used with AsyncConnectionPool, the async methods should be preferred.
-
-    Args:
-        database_url: Override DATABASE_URL env var. If using postgres saver,
-                      will be converted from SQLAlchemy to psycopg3 format.
-        checkpointer_type: Override WORKFLOW_CHECKPOINTER env var.
-
-    Yields:
-        Initialized BaseCheckpointSaver instance (MemorySaver or PostgresSaver).
-
-    Example:
-        >>> async with build_checkpointer() as saver:
-        ...     # Use async methods with PostgresSaver
-        ...     await saver.aput(namespace, channel_id, values)
-        ...     checkpoint = await saver.aget(namespace, channel_id)
-    """
+    """Yield a real async saver; create isolated schema and tables before use."""
     saver_type = checkpointer_type or os.getenv("WORKFLOW_CHECKPOINTER", "memory")
 
     if saver_type == "memory":
-        # In-memory saver: no setup needed, works without Postgres
         yield MemorySaver()
     elif saver_type == "postgres":
-        # Postgres saver with async connection pool
         dsn = langgraph_dsn(database_url)
-        # Create AsyncConnectionPool
-        pool = AsyncConnectionPool(conninfo=dsn)
-        await pool.open()
-        try:
-            saver = PostgresSaver(conn=pool)
-            # Create internal LangGraph tables in 'langgraph' schema
-            saver.setup()
+        # These connection settings follow AsyncPostgresSaver.from_conn_string:
+        # concurrent index migrations need autocommit, and the saver reads dict rows.
+        async with await AsyncConnection.connect(
+            dsn, autocommit=True, prepare_threshold=0, row_factory=dict_row
+        ) as conn:
+            await conn.execute("SELECT pg_advisory_lock(%s)", (_MIGRATION_LOCK_ID,))
+            try:
+                cursor = await conn.execute("SELECT to_regnamespace('langgraph') AS schema_name")
+                row = await cursor.fetchone()
+                if row is None or row["schema_name"] is None:
+                    await conn.execute("CREATE SCHEMA langgraph")
+                saver = AsyncPostgresSaver(conn=conn)
+                await saver.setup()
+            finally:
+                await conn.execute("SELECT pg_advisory_unlock(%s)", (_MIGRATION_LOCK_ID,))
             yield saver
-        finally:
-            # Close the connection pool
-            await pool.close()
     else:
         raise ValueError(
-            f"Invalid WORKFLOW_CHECKPOINTER value: '{saver_type}'. "
-            "Use 'memory' or 'postgres'."
+            f"Invalid WORKFLOW_CHECKPOINTER value: '{saver_type}'. Use 'memory' or 'postgres'."
         )

@@ -14,11 +14,13 @@ PatternState = Literal["CANDIDATE", "VALIDATED", "DEMOTED", "INVALIDATED"]
 
 class InvalidStrongPatternError(ValueError):
     """Raised when StrongPattern constraints are violated."""
+
     pass
 
 
 class PatternPromotionError(ValueError):
     """Raised when pattern state promotion fails validation."""
+
     pass
 
 
@@ -73,10 +75,7 @@ class StrongPattern:
 
 
 def promote_to_validated(
-    pattern: StrongPattern,
-    *,
-    external_repetition_count: int,
-    own_publication_count: int
+    pattern: StrongPattern, *, external_repetition_count: int, own_publication_count: int
 ) -> StrongPattern:
     """
     Promote a CANDIDATE pattern to VALIDATED state.
@@ -111,11 +110,7 @@ def promote_to_validated(
     return replace(pattern, state="VALIDATED")
 
 
-def demote_or_invalidate(
-    pattern: StrongPattern,
-    *,
-    contradicted: bool
-) -> StrongPattern:
+def demote_or_invalidate(pattern: StrongPattern, *, contradicted: bool) -> StrongPattern:
     """
     Demote or invalidate a pattern when contradicted by evidence.
 
@@ -136,14 +131,17 @@ def demote_or_invalidate(
 
     if pattern.state == "VALIDATED":
         return replace(pattern, state="DEMOTED")
-    else:
-        # CANDIDATE, DEMOTED, or already INVALIDATED all become INVALIDATED
-        return replace(pattern, state="INVALIDATED")
+    # CANDIDATE, DEMOTED, or already INVALIDATED all become INVALIDATED
+    return replace(pattern, state="INVALIDATED")
 
 
-def evaluate_pattern_promotion(*, baseline: float | None, candidate: float | None,
-                               minimum_improvement: float = 0.10,
-                               maximum_regression: float = 0.05) -> bool:
+def evaluate_pattern_promotion(
+    *,
+    baseline: float | None,
+    candidate: float | None,
+    minimum_improvement: float = 0.10,
+    maximum_regression: float = 0.05,
+) -> bool:
     """Return whether a candidate is safe to promote.
 
     Missing observations never promote. A candidate needs at least +10% and

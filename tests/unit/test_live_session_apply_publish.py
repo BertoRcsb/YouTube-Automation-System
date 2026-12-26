@@ -11,6 +11,7 @@ real order_id minted by `live-session order` against the session's own
 channel and an unmodified package file. There is no longer any way for
 these two commands to build their own `MasterAuthorization`.
 """
+
 from __future__ import annotations
 
 import json
@@ -97,20 +98,31 @@ def runner():
     return CliRunner()
 
 
-def _make_session_at(tmp_path: Path, session_id: str, channel_id: str, target_state: SessionState, **updates):
+def _make_session_at(
+    tmp_path: Path, session_id: str, channel_id: str, target_state: SessionState, **updates
+):
     store = LiveSessionStore(root=tmp_path / "live_sessions")
     store.create(session_id=session_id, channel_id=channel_id, game="Arma Reforger")
     chain = {
         SessionState.READY_FOR_REVIEW: [SessionState.READY_FOR_REVIEW],
         SessionState.LIVE_DETECTED: [SessionState.READY_FOR_REVIEW, SessionState.LIVE_DETECTED],
-        SessionState.CLAIMED: [SessionState.READY_FOR_REVIEW, SessionState.LIVE_DETECTED, SessionState.CLAIMED],
+        SessionState.CLAIMED: [
+            SessionState.READY_FOR_REVIEW,
+            SessionState.LIVE_DETECTED,
+            SessionState.CLAIMED,
+        ],
         SessionState.APPLIED: [
-            SessionState.READY_FOR_REVIEW, SessionState.LIVE_DETECTED,
-            SessionState.CLAIMED, SessionState.APPLIED,
+            SessionState.READY_FOR_REVIEW,
+            SessionState.LIVE_DETECTED,
+            SessionState.CLAIMED,
+            SessionState.APPLIED,
         ],
         SessionState.VERIFIED: [
-            SessionState.READY_FOR_REVIEW, SessionState.LIVE_DETECTED,
-            SessionState.CLAIMED, SessionState.APPLIED, SessionState.VERIFIED,
+            SessionState.READY_FOR_REVIEW,
+            SessionState.LIVE_DETECTED,
+            SessionState.CLAIMED,
+            SessionState.APPLIED,
+            SessionState.VERIFIED,
         ],
     }
     for state in chain[target_state]:
@@ -138,7 +150,9 @@ def _register_order(tmp_path, runner, *, session_id, verb, package):
 def test_order_requires_existing_session(runner, tmp_path, monkeypatch):
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
     package_path = tmp_path / "package.json"
-    package_path.write_text(json.dumps({"live_video_id": "abc12345678", "title": "t", "description": "d"}))
+    package_path.write_text(
+        json.dumps({"live_video_id": "abc12345678", "title": "t", "description": "d"})
+    )
     result = runner.invoke(
         live_session_commands.live_session_order_cmd,
         ["--session-id", "missing", "--verb", "live-ativa", "--package", str(package_path)],
@@ -162,7 +176,10 @@ def test_order_binds_channel_from_session_not_caller(runner, tmp_path, monkeypat
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
     _make_session_at(tmp_path, "s1", "chan1", SessionState.READY_FOR_REVIEW)
     order_id = _register_order(
-        tmp_path, runner, session_id="s1", verb="live-ativa",
+        tmp_path,
+        runner,
+        session_id="s1",
+        verb="live-ativa",
         package={"live_video_id": "abc12345678", "title": "t", "description": "d"},
     )
     ledger = OrderLedger(root=tmp_path / "authority" / "orders")
@@ -200,7 +217,10 @@ def test_apply_requires_live_detected_state(runner, tmp_path, monkeypatch):
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
     _make_session_at(tmp_path, "s1", "chan1", SessionState.READY_FOR_REVIEW)
     order_id = _register_order(
-        tmp_path, runner, session_id="s1", verb="live-ativa",
+        tmp_path,
+        runner,
+        session_id="s1",
+        verb="live-ativa",
         package={"live_video_id": "abc12345678", "title": "t", "description": "d"},
     )
     result = runner.invoke(
@@ -224,16 +244,22 @@ def test_apply_rejects_package_modified_after_order_registered(runner, tmp_path,
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
     _make_session_at(tmp_path, "s1", "chan1", SessionState.LIVE_DETECTED)
     package_path = tmp_path / "pkg.json"
-    package_path.write_text(json.dumps({"live_video_id": "abc12345678", "title": "t", "description": "d"}))
+    package_path.write_text(
+        json.dumps({"live_video_id": "abc12345678", "title": "t", "description": "d"})
+    )
     result = runner.invoke(
         live_session_commands.live_session_order_cmd,
         ["--session-id", "s1", "--verb", "live-ativa", "--package", str(package_path)],
     )
     order_id = next(
-        line.removeprefix("order_id: ") for line in result.output.splitlines() if line.startswith("order_id: ")
+        line.removeprefix("order_id: ")
+        for line in result.output.splitlines()
+        if line.startswith("order_id: ")
     )
     # Owner reviewed one title; someone edits the file afterward.
-    package_path.write_text(json.dumps({"live_video_id": "abc12345678", "title": "TAMPERED", "description": "d"}))
+    package_path.write_text(
+        json.dumps({"live_video_id": "abc12345678", "title": "TAMPERED", "description": "d"})
+    )
 
     result = runner.invoke(
         live_session_commands.live_session_apply_cmd,
@@ -246,11 +272,16 @@ def test_apply_rejects_channel_mismatch(runner, tmp_path, monkeypatch):
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
     _make_session_at(tmp_path, "s1", "chan1", SessionState.LIVE_DETECTED)
     order_id = _register_order(
-        tmp_path, runner, session_id="s1", verb="live-ativa",
+        tmp_path,
+        runner,
+        session_id="s1",
+        verb="live-ativa",
         package={"live_video_id": "abc12345678", "title": "t", "description": "d"},
     )
     monkeypatch.setattr(
-        live_session_commands, "_build_youtube_client", lambda: FakeAsyncYouTubeClient("other_channel")
+        live_session_commands,
+        "_build_youtube_client",
+        lambda: FakeAsyncYouTubeClient("other_channel"),
     )
     result = runner.invoke(
         live_session_commands.live_session_apply_cmd,
@@ -266,11 +297,17 @@ def test_apply_succeeds_and_advances_to_verified(runner, tmp_path, monkeypatch):
     _make_session_at(tmp_path, "s1", "chan1", SessionState.LIVE_DETECTED)
     fake_client = FakeAsyncYouTubeClient("chan1")
     fake_client._videos["abc12345678"] = {
-        "title": "old", "description": "old", "tags": [], "privacy_status": "private",
+        "title": "old",
+        "description": "old",
+        "tags": [],
+        "privacy_status": "private",
     }
     monkeypatch.setattr(live_session_commands, "_build_youtube_client", lambda: fake_client)
     order_id = _register_order(
-        tmp_path, runner, session_id="s1", verb="live-ativa",
+        tmp_path,
+        runner,
+        session_id="s1",
+        verb="live-ativa",
         package={
             "live_video_id": "abc12345678",
             "title": "Nova live épica",
@@ -300,15 +337,23 @@ def test_apply_with_thumbnail_stages_and_sets_it(runner, tmp_path, monkeypatch):
     _make_session_at(tmp_path, "s1", "chan1", SessionState.LIVE_DETECTED)
     fake_client = FakeAsyncYouTubeClient("chan1")
     fake_client._videos["abc12345678"] = {
-        "title": "old", "description": "old", "tags": [], "privacy_status": "private",
+        "title": "old",
+        "description": "old",
+        "tags": [],
+        "privacy_status": "private",
     }
     monkeypatch.setattr(live_session_commands, "_build_youtube_client", lambda: fake_client)
     thumb = tmp_path / "thumb.jpg"
     thumb.write_bytes(b"fake-jpeg-bytes")
     order_id = _register_order(
-        tmp_path, runner, session_id="s1", verb="live-ativa",
+        tmp_path,
+        runner,
+        session_id="s1",
+        verb="live-ativa",
         package={
-            "live_video_id": "abc12345678", "title": "T", "description": "D",
+            "live_video_id": "abc12345678",
+            "title": "T",
+            "description": "D",
             "thumbnail_path": str(thumb),
         },
     )
@@ -326,17 +371,25 @@ def test_apply_cannot_reuse_a_finalized_order(runner, tmp_path, monkeypatch):
     _make_session_at(tmp_path, "s1", "chan1", SessionState.LIVE_DETECTED)
     fake_client = FakeAsyncYouTubeClient("chan1")
     fake_client._videos["abc12345678"] = {
-        "title": "old", "description": "old", "tags": [], "privacy_status": "private",
+        "title": "old",
+        "description": "old",
+        "tags": [],
+        "privacy_status": "private",
     }
     monkeypatch.setattr(live_session_commands, "_build_youtube_client", lambda: fake_client)
     order_id = _register_order(
-        tmp_path, runner, session_id="s1", verb="live-ativa",
+        tmp_path,
+        runner,
+        session_id="s1",
+        verb="live-ativa",
         package={"live_video_id": "abc12345678", "title": "T", "description": "D"},
     )
-    runner.invoke(
+    first = runner.invoke(
         live_session_commands.live_session_apply_cmd,
         ["--session-id", "s1", "--order-id", order_id, "--yes"],
     )
+    assert first.exit_code == 0, first.output
+    assert "state: VERIFIED" in first.output
 
     # Someone fast-forwards the session back to LIVE_DETECTED by hand and
     # tries to reuse the same, already-finalized order.
@@ -361,7 +414,10 @@ def test_publish_requires_verified_state(runner, tmp_path, monkeypatch):
     video = tmp_path / "short.mp4"
     video.write_bytes(b"fake-video-bytes")
     order_id = _register_order(
-        tmp_path, runner, session_id="s1", verb="publicar",
+        tmp_path,
+        runner,
+        session_id="s1",
+        verb="publicar",
         package={"video_path": str(video), "title": "T", "description": "D"},
     )
     result = runner.invoke(
@@ -379,8 +435,16 @@ def test_publish_succeeds_and_advances_to_published(runner, tmp_path, monkeypatc
     video = tmp_path / "short.mp4"
     video.write_bytes(b"fake-video-bytes")
     order_id = _register_order(
-        tmp_path, runner, session_id="s1", verb="publicar",
-        package={"video_path": str(video), "title": "Short épico", "description": "D", "tags": ["arma"]},
+        tmp_path,
+        runner,
+        session_id="s1",
+        verb="publicar",
+        package={
+            "video_path": str(video),
+            "title": "Short épico",
+            "description": "D",
+            "tags": ["arma"],
+        },
     )
 
     result = runner.invoke(
@@ -404,7 +468,10 @@ def test_publish_does_not_advance_when_processing_fails(runner, tmp_path, monkey
     video = tmp_path / "short.mp4"
     video.write_bytes(b"fake-video-bytes")
     order_id = _register_order(
-        tmp_path, runner, session_id="s1", verb="publicar",
+        tmp_path,
+        runner,
+        session_id="s1",
+        verb="publicar",
         package={"video_path": str(video), "title": "T", "description": "D"},
     )
 
@@ -425,7 +492,10 @@ def test_publish_rejects_order_registered_for_live_ativa(runner, tmp_path, monke
     video = tmp_path / "short.mp4"
     video.write_bytes(b"fake-video-bytes")
     wrong_order_id = _register_order(
-        tmp_path, runner, session_id="s1", verb="live-ativa",
+        tmp_path,
+        runner,
+        session_id="s1",
+        verb="live-ativa",
         package={"live_video_id": "abc12345678", "title": "T", "description": "D"},
     )
     result = runner.invoke(
@@ -440,11 +510,17 @@ def test_apply_attestation_file_persists_hash_locally(tmp_path, monkeypatch, run
     _make_session_at(tmp_path, "s1", "chan1", SessionState.LIVE_DETECTED)
     fake_client = FakeAsyncYouTubeClient("chan1")
     fake_client._videos["abc12345678"] = {
-        "title": "old", "description": "old", "tags": [], "privacy_status": "private",
+        "title": "old",
+        "description": "old",
+        "tags": [],
+        "privacy_status": "private",
     }
     monkeypatch.setattr(live_session_commands, "_build_youtube_client", lambda: fake_client)
     order_id = _register_order(
-        tmp_path, runner, session_id="s1", verb="live-ativa",
+        tmp_path,
+        runner,
+        session_id="s1",
+        verb="live-ativa",
         package={"live_video_id": "abc12345678", "title": "T", "description": "D"},
     )
 

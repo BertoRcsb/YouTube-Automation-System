@@ -5,9 +5,10 @@ Core principle: Only the Master writes accepted results to workflow state.
 This module provides validation only — no IO or state side effects.
 """
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Callable, Literal, Mapping
+from datetime import UTC, datetime
+from typing import Any, Literal
 from uuid import uuid4
 
 
@@ -36,7 +37,7 @@ class TaskEnvelope:
     output_schema_name: str = field()
     task_id: str = field(default_factory=lambda: str(uuid4()))
     evidence_refs: tuple[str, ...] = field(default_factory=tuple)
-    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def __post_init__(self):
         """Validate constraints."""
@@ -124,7 +125,7 @@ def validate_task_result(
                 cost_incurred=result.cost_incurred,
             )
 
-        if not validator(result.payload):
+        if result.payload is None or not validator(result.payload):
             return TaskResult(
                 task_id=result.task_id,
                 status="rejected",

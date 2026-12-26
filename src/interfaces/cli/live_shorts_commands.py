@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import os
 import re
 from collections.abc import Mapping
@@ -90,7 +91,8 @@ def _composition_inputs(
     if reviews_path.is_file():
         reviews = _load_json_object(reviews_path, label="visual review history")
         reviewed_ids = {
-            str(item.get("candidate_id")) for item in reviews.get("reviews", [])
+            str(item.get("candidate_id"))
+            for item in reviews.get("reviews", [])
             if isinstance(item, Mapping) and item.get("visual_reviewed") is True
         }
     candidates = []
@@ -221,7 +223,9 @@ def _as_candidate_records(value: Any, *, key: str) -> list[dict[str, Any]]:
     return normalized
 
 
-def _package_records(package: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _package_records(
+    package: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     if "reviews" not in package or "metadata" not in package:
         raise click.ClickException("Package must contain reviews and metadata")
     return (
@@ -414,11 +418,15 @@ def collect_command(ctx: click.Context, live_id: str, source: Path) -> None:
     try:
         pipeline = _make_pipeline(live_id)
         source_doc = pipeline.capture(source)
-        result = asyncio.run(node_detect_markers({
-            "live_id": live_id,
-            "source_path": source_doc["path"],
-            "workspace": str(pipeline.workspace.resolve()),
-        }))
+        result = asyncio.run(
+            node_detect_markers(
+                {
+                    "live_id": live_id,
+                    "source_path": source_doc["path"],
+                    "workspace": str(pipeline.workspace.resolve()),
+                }
+            )
+        )
         if result.get("detected_marker_count") == 0:
             _echo_json({"status": "NO_GROUNDED_MOMENTS", "live_id": live_id, "remote_writes": 0})
             return
@@ -438,16 +446,24 @@ def collect_command(ctx: click.Context, live_id: str, source: Path) -> None:
         eligible = sum(item["eligible"] for item in review["candidates"])
         if eligible:
             ctx.invoke(
-                build_command, live_id=live_id, scope="single-event", catalog_path=None,
-                transcript_path=None, max_outputs=2, execute=True,
+                build_command,
+                live_id=live_id,
+                scope="single-event",
+                catalog_path=None,
+                transcript_path=None,
+                max_outputs=2,
+                execute=True,
             )
             return
-        _echo_json({
-            "status": review["status"], "live_id": live_id,
-            "eligible_count": eligible,
-            "review_template": str((pipeline.workspace / "review_template.json").resolve()),
-            "remote_writes": 0,
-        })
+        _echo_json(
+            {
+                "status": review["status"],
+                "live_id": live_id,
+                "eligible_count": eligible,
+                "review_template": str((pipeline.workspace / "review_template.json").resolve()),
+                "remote_writes": 0,
+            }
+        )
     except Exception as exc:
         raise click.ClickException(str(exc)) from exc
 
@@ -531,9 +547,7 @@ def analyze_command(live_id: str, markers_path: Path, research_path: Path | None
                     1 for candidate in candidates if candidate.get("eligible") is True
                 ),
                 "candidates": str((pipeline.workspace / "candidates.json").resolve()),
-                "review_template": str(
-                    (pipeline.workspace / "review_template.json").resolve()
-                ),
+                "review_template": str((pipeline.workspace / "review_template.json").resolve()),
                 "remote_writes": 0,
             }
         )
@@ -567,7 +581,9 @@ def _render_result(result: Any) -> dict[str, Any]:
 
 @live_shorts_group.command(name="review")
 @click.argument("live_id")
-@click.option("--decisions", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True)
+@click.option(
+    "--decisions", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True
+)
 def review_command(live_id: str, decisions: Path) -> None:
     """Record structured human visual decisions for every candidate reviewed."""
     try:
@@ -577,7 +593,15 @@ def review_command(live_id: str, decisions: Path) -> None:
         if not isinstance(records, list):
             raise click.ClickException("visual review decisions must contain a reviews list")
         saved = pipeline.record_visual_review(records)
-        _echo_json({"live_id": live_id, "status": "VISUAL_REVIEW_RECORDED", "artifact": str((pipeline.workspace / "review_decisions.json").resolve()), "reviews": len(saved["reviews"]), "remote_writes": 0})
+        _echo_json(
+            {
+                "live_id": live_id,
+                "status": "VISUAL_REVIEW_RECORDED",
+                "artifact": str((pipeline.workspace / "review_decisions.json").resolve()),
+                "reviews": len(saved["reviews"]),
+                "remote_writes": 0,
+            }
+        )
     except click.ClickException:
         raise
     except Exception as exc:
@@ -609,8 +633,7 @@ def render_command(live_id: str, package_path: Path, execute: bool) -> None:
         for review in approved_reviews:
             if review.get("visual_reviewed") is not True:
                 raise click.ClickException(
-                    f"Approved candidate requires visual_reviewed=true: "
-                    f"{review['candidate_id']}"
+                    f"Approved candidate requires visual_reviewed=true: {review['candidate_id']}"
                 )
 
         pipeline = _make_pipeline(live_id)
@@ -641,10 +664,14 @@ def render_command(live_id: str, package_path: Path, execute: bool) -> None:
             if candidate is None:
                 raise click.ClickException(f"Unknown candidate in package: {candidate_id}")
             if candidate.get("eligible") is not True:
-                raise click.ClickException(f"Ineligible candidate cannot be rendered: {candidate_id}")
+                raise click.ClickException(
+                    f"Ineligible candidate cannot be rendered: {candidate_id}"
+                )
             item_metadata = metadata_by_id.get(candidate_id)
             if item_metadata is None:
-                raise click.ClickException(f"Metadata is missing for approved candidate: {candidate_id}")
+                raise click.ClickException(
+                    f"Metadata is missing for approved candidate: {candidate_id}"
+                )
             if str(item_metadata.get("layout_mode", "honest_graphic")) != "honest_graphic":
                 raise click.ClickException(
                     f"The channel requires layout_mode=honest_graphic: {candidate_id}"
@@ -667,9 +694,7 @@ def render_command(live_id: str, package_path: Path, execute: bool) -> None:
                     else None
                 ),
                 cta_text=(
-                    str(item_metadata["cta"])
-                    if item_metadata.get("cta") is not None
-                    else None
+                    str(item_metadata["cta"]) if item_metadata.get("cta") is not None else None
                 ),
             )
             rendered.append({"candidate_id": candidate_id, **_render_result(result)})
@@ -677,9 +702,19 @@ def render_command(live_id: str, package_path: Path, execute: bool) -> None:
             if execute:
                 probe = result.probe
                 if not isinstance(probe, Mapping):
-                    raise click.ClickException(f"Renderer did not return probe data: {candidate_id}")
-                width = int(probe["width"])
-                height = int(probe["height"])
+                    raise click.ClickException(
+                        f"Renderer did not return probe data: {candidate_id}"
+                    )
+                raw_width, raw_height = probe.get("width"), probe.get("height")
+                if (
+                    isinstance(raw_width, bool)
+                    or isinstance(raw_height, bool)
+                    or not isinstance(raw_width, (int, float, str))
+                    or not isinstance(raw_height, (int, float, str))
+                ):
+                    raise click.ClickException(f"Invalid rendered dimensions for {candidate_id}")
+                width = int(raw_width)
+                height = int(raw_height)
                 output_short_edge = min(width, height)
                 if width <= 0 or height <= width or abs((width / height) - (9 / 16)) > 0.01:
                     raise click.ClickException(
@@ -697,7 +732,12 @@ def render_command(live_id: str, package_path: Path, execute: bool) -> None:
                     )
                 if probe.get("has_audio") is not True:
                     raise click.ClickException(f"Rendered Short has no audio: {candidate_id}")
-                output_fps = float(probe["fps"])
+                raw_fps = probe.get("fps")
+                if isinstance(raw_fps, bool) or not isinstance(raw_fps, (int, float, str)):
+                    raise click.ClickException(f"Invalid rendered FPS for {candidate_id}")
+                output_fps = float(raw_fps)
+                if not math.isfinite(output_fps):
+                    raise click.ClickException(f"Invalid rendered FPS for {candidate_id}")
                 source_fps = float(source_probe.get("fps", output_fps))
                 expected_fps = min(source_fps, 60.0)
                 fps_tolerance = max(0.5, expected_fps * 0.01)
@@ -705,7 +745,14 @@ def render_command(live_id: str, package_path: Path, execute: bool) -> None:
                     raise click.ClickException(
                         f"Rendered FPS does not preserve the native cadence for {candidate_id}"
                     )
-                output_duration = float(probe["duration_seconds"])
+                raw_duration = probe.get("duration_seconds")
+                if isinstance(raw_duration, bool) or not isinstance(
+                    raw_duration, (int, float, str)
+                ):
+                    raise click.ClickException(f"Invalid rendered duration for {candidate_id}")
+                output_duration = float(raw_duration)
+                if not math.isfinite(output_duration):
+                    raise click.ClickException(f"Invalid rendered duration for {candidate_id}")
                 expected_duration = float(candidate["end"]) - float(candidate["start"])
                 if output_duration <= 0 or abs(output_duration - expected_duration) > 1.0:
                     raise click.ClickException(
@@ -717,7 +764,9 @@ def render_command(live_id: str, package_path: Path, execute: bool) -> None:
                 first_frame_verified = review.get("first_frame_hook_verified") is True
                 critical_hud_clear = review.get("critical_hud_clear") is True
                 native_audio_clear = review.get("native_audio_clear") is True
-                gameplay_height = round(width * int(source_probe["height"]) / int(source_probe["width"]))
+                gameplay_height = round(
+                    width * int(source_probe["height"]) / int(source_probe["width"])
+                )
                 gameplay_height -= gameplay_height % 2
                 generated_qc.append(
                     {
@@ -801,9 +850,7 @@ def audit_render_command(live_id: str, package_path: Path, render_qc_path: Path)
         pipeline = _make_pipeline(live_id)
         package = _load_json_object(package_path, label="review package")
         reviews, package_metadata = _package_records(package)
-        metadata_by_id = {
-            str(item["candidate_id"]): item for item in package_metadata
-        }
+        metadata_by_id = {str(item["candidate_id"]): item for item in package_metadata}
         reviews_by_id = {item["candidate_id"]: item for item in reviews}
         base_qc = _load_json_object(render_qc_path, label="render QC")
         qc_records = _as_candidate_records(base_qc.get("render_qc"), key="render_qc")
@@ -834,13 +881,9 @@ def audit_render_command(live_id: str, package_path: Path, render_qc_path: Path)
                 or str(item_metadata.get("hook_text") or "").strip()
                 or str(item_metadata.get("cta_text") or "").strip()
             )
-            hook_frames = next(
-                (item for item in comparisons if item.get("type") == "hook"), None
-            )
+            hook_frames = next((item for item in comparisons if item.get("type") == "hook"), None)
             if hook_frames is None:
-                raise click.ClickException(
-                    f"Missing hook comparison frames for {candidate_id}"
-                )
+                raise click.ClickException(f"Missing hook comparison frames for {candidate_id}")
             try:
                 sharpness = measure_sharpness(
                     hook_frames["source_frame_path"],
@@ -951,9 +994,12 @@ def recording_brief_command(
 
 
 def _short_or_unknown(row: Mapping[str, Any]) -> bool:
-    if type(row.get("is_short")) is bool:
-        return row["is_short"]
-    match = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?", str(row.get("duration", "")))
+    is_short = row.get("is_short")
+    if isinstance(is_short, bool):
+        return is_short
+    match = re.fullmatch(
+        r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?", str(row.get("duration", ""))
+    )
     if match is None:
         return True
     hours, minutes, seconds = (float(value or 0) for value in match.groups())
@@ -977,16 +1023,17 @@ def _short_or_unknown(row: Mapping[str, Any]) -> bool:
 )
 @click.option("--channel-snapshot", type=click.Path(exists=True, dir_okay=False, path_type=Path))
 def schedule_plan_command(
-    live_id: str, slots: tuple[str, ...], start_day: str | None, channel_snapshot: Path | None,
+    live_id: str,
+    slots: tuple[str, ...],
+    start_day: str | None,
+    channel_snapshot: Path | None,
 ) -> None:
     """Emit the scheduling changeset for Shorts already uploaded as private."""
 
     try:
         pipeline = _make_pipeline(live_id)
         workspace = pipeline.workspace
-        report = _load_json_object(
-            workspace / "ready_for_review.json", label="ready report"
-        )
+        report = _load_json_object(workspace / "ready_for_review.json", label="ready report")
         if report.get("status") != "READY_FOR_REVIEW":
             raise click.ClickException("report is not READY_FOR_REVIEW")
         approved = report.get("approved_candidates") or []
@@ -1002,7 +1049,9 @@ def schedule_plan_command(
         experimental = FIRST_DAY <= now.date() < END_DAY
         if experimental:
             if channel_snapshot is None:
-                raise click.ClickException("provide a current authenticated channel snapshot with --channel-snapshot")
+                raise click.ClickException(
+                    "provide a current authenticated channel snapshot with --channel-snapshot"
+                )
             snapshot = _load_json_object(channel_snapshot, label="channel snapshot")
             observed_at = datetime.fromisoformat(snapshot["observed_at"])
             if not timedelta(0) <= now - observed_at <= timedelta(hours=1):
@@ -1021,8 +1070,10 @@ def schedule_plan_command(
             occupied = [
                 datetime.fromisoformat(row["publish_at"] or row["published_at"])
                 for row in snapshot["recent_uploads"]
-                if _short_or_unknown(row) and (
-                    row.get("publish_at") or (row.get("privacy") == "public" and row.get("published_at"))
+                if _short_or_unknown(row)
+                and (
+                    row.get("publish_at")
+                    or (row.get("privacy") == "public" and row.get("published_at"))
                 )
             ]
             available = experiment_slots(now=now, occupied=occupied, start_day=first_day)
@@ -1039,9 +1090,7 @@ def schedule_plan_command(
                 label=f"private upload state for {candidate_id}",
             )
             if not str(state.get("video_id") or "").strip():
-                raise click.ClickException(
-                    f"missing uploaded video ID for {candidate_id}"
-                )
+                raise click.ClickException(f"missing uploaded video ID for {candidate_id}")
             if state.get("privacy_status") != "private":
                 raise click.ClickException(f"candidate is not private: {candidate_id}")
 
@@ -1064,9 +1113,7 @@ def schedule_plan_command(
                     "candidate_id": candidate_id,
                     "title": candidate["metadata"]["title"],
                     "publish_at_local": moment.isoformat(),
-                    "publish_at_utc": moment.astimezone(UTC)
-                    .isoformat()
-                    .replace("+00:00", "Z"),
+                    "publish_at_utc": moment.astimezone(UTC).isoformat().replace("+00:00", "Z"),
                 }
             )
 
@@ -1161,12 +1208,8 @@ def package_command(
         research = _load_json_object(
             workspace / "research_evidence.json", label="research snapshot"
         )
-        template = _load_json_object(
-            workspace / "review_template.json", label="review template"
-        )
-        eligible = [
-            item for item in candidates.get("candidates", []) if item.get("eligible")
-        ]
+        template = _load_json_object(workspace / "review_template.json", label="review template")
+        eligible = [item for item in candidates.get("candidates", []) if item.get("eligible")]
         if not eligible:
             raise click.ClickException("no eligible candidate to package")
         suggestions = {
@@ -1346,8 +1389,18 @@ def finalize_command(
 
 @live_shorts_group.command(name="compose")
 @click.argument("live_id")
-@click.option("--scope", type=click.Choice(["auto", "same-live", "catalog", "single-event"]), default="auto", show_default=True)
-@click.option("--catalog", "catalog_path", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None)
+@click.option(
+    "--scope",
+    type=click.Choice(["auto", "same-live", "catalog", "single-event"]),
+    default="auto",
+    show_default=True,
+)
+@click.option(
+    "--catalog",
+    "catalog_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+)
 @click.option("--max-outputs", type=click.IntRange(1, 3), default=3, show_default=True)
 def compose_command(live_id: str, scope: str, catalog_path: Path | None, max_outputs: int) -> None:
     """Create v3 single-event or montage compositions from observed candidates."""
@@ -1355,13 +1408,24 @@ def compose_command(live_id: str, scope: str, catalog_path: Path | None, max_out
         pipeline = _make_pipeline(live_id)
         sources, candidates = _composition_inputs(pipeline, catalog_path)
         document = ShortCompositionPlanner().compose(
-            live_id=live_id, sources=sources, candidates=candidates,
-            scope=scope, max_outputs=max_outputs,
+            live_id=live_id,
+            sources=sources,
+            candidates=candidates,
+            scope=scope,
+            max_outputs=max_outputs,
         )
         workspace = _v3_workspace(pipeline)
         target = workspace / "compositions.json"
         _write_json(target, document)
-        _echo_json({"live_id": live_id, "status": "COMPOSITIONS_READY", "composition_count": document["output_count"], "artifact": str(target.resolve()), "remote_writes": 0})
+        _echo_json(
+            {
+                "live_id": live_id,
+                "status": "COMPOSITIONS_READY",
+                "composition_count": document["output_count"],
+                "artifact": str(target.resolve()),
+                "remote_writes": 0,
+            }
+        )
     except click.ClickException:
         raise
     except Exception as exc:
@@ -1370,16 +1434,30 @@ def compose_command(live_id: str, scope: str, catalog_path: Path | None, max_out
 
 @live_shorts_group.command(name="copy-plan")
 @click.argument("live_id")
-@click.option("--composition", "composition_path", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True)
-@click.option("--transcript", "transcript_path", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None)
+@click.option(
+    "--composition",
+    "composition_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    required=True,
+)
+@click.option(
+    "--transcript",
+    "transcript_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+)
 def copy_plan_command(live_id: str, composition_path: Path, transcript_path: Path | None) -> None:
     """Generate and score contextual Portuguese copy for v3 compositions."""
     try:
         document = _load_json_object(composition_path, label="composition document")
-        compositions = document.get("compositions", [document] if document.get("composition_id") else [])
+        compositions = document.get(
+            "compositions", [document] if document.get("composition_id") else []
+        )
         if not isinstance(compositions, list) or not compositions:
             raise click.ClickException("composition document has no compositions")
-        transcript_doc = _load_json(transcript_path, label="word transcript") if transcript_path else []
+        transcript_doc = (
+            _load_json(transcript_path, label="word transcript") if transcript_path else []
+        )
         if isinstance(transcript_doc, Mapping):
             transcript = transcript_doc.get("words", [])
         else:
@@ -1388,13 +1466,29 @@ def copy_plan_command(live_id: str, composition_path: Path, transcript_path: Pat
             raise click.ClickException("transcript must be a list or contain words")
         editorial = _editorial_config()
         planner = ShortCopyPlanner(editorial["cta"]["bank"])
-        plans = [planner.plan(item, transcript=transcript, channel_context={"channel": editorial.get("channel")}) for item in compositions]
+        plans = [
+            planner.plan(
+                item, transcript=transcript, channel_context={"channel": editorial.get("channel")}
+            )
+            for item in compositions
+        ]
         pipeline = _make_pipeline(live_id)
         target = _v3_workspace(pipeline) / "copy_plans.json"
         payload = {"schema_version": 3, "live_id": live_id, "copy_plans": plans, "remote_writes": 0}
         _write_json(target, payload)
-        _write_json(_v3_workspace(pipeline) / "sticker_manifest.json", build_sticker_manifest(editorial["stickers"]))
-        _echo_json({"live_id": live_id, "status": "COPY_PLANS_READY", "copy_plan_count": len(plans), "artifact": str(target.resolve()), "remote_writes": 0})
+        _write_json(
+            _v3_workspace(pipeline) / "sticker_manifest.json",
+            build_sticker_manifest(editorial["stickers"]),
+        )
+        _echo_json(
+            {
+                "live_id": live_id,
+                "status": "COPY_PLANS_READY",
+                "copy_plan_count": len(plans),
+                "artifact": str(target.resolve()),
+                "remote_writes": 0,
+            }
+        )
     except click.ClickException:
         raise
     except Exception as exc:
@@ -1403,20 +1497,54 @@ def copy_plan_command(live_id: str, composition_path: Path, transcript_path: Pat
 
 @live_shorts_group.command(name="build")
 @click.argument("live_id")
-@click.option("--scope", type=click.Choice(["auto", "same-live", "catalog", "single-event"]), default="auto", show_default=True)
-@click.option("--catalog", "catalog_path", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None)
-@click.option("--transcript", "transcript_path", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None)
+@click.option(
+    "--scope",
+    type=click.Choice(["auto", "same-live", "catalog", "single-event"]),
+    default="auto",
+    show_default=True,
+)
+@click.option(
+    "--catalog",
+    "catalog_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+)
+@click.option(
+    "--transcript",
+    "transcript_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+)
 @click.option("--max-outputs", type=click.IntRange(1, 3), default=3, show_default=True)
 @click.option("--execute", is_flag=True, help="Render and verify local MP4 files; never upload.")
-def build_command(live_id: str, scope: str, catalog_path: Path | None, transcript_path: Path | None, max_outputs: int, execute: bool) -> None:
+def build_command(
+    live_id: str,
+    scope: str,
+    catalog_path: Path | None,
+    transcript_path: Path | None,
+    max_outputs: int,
+    execute: bool,
+) -> None:
     """Compose, write, render and locally gate up to three strong Shorts."""
     try:
         pipeline = _make_pipeline(live_id)
         sources, candidates = _composition_inputs(pipeline, catalog_path)
-        composition_doc = ShortCompositionPlanner().compose(live_id=live_id, sources=sources, candidates=candidates, scope=scope, max_outputs=max_outputs)
+        composition_doc = ShortCompositionPlanner().compose(
+            live_id=live_id,
+            sources=sources,
+            candidates=candidates,
+            scope=scope,
+            max_outputs=max_outputs,
+        )
         editorial = _editorial_config()
-        transcript_doc = _load_json(transcript_path, label="word transcript") if transcript_path else []
-        transcript = transcript_doc.get("words", []) if isinstance(transcript_doc, Mapping) else transcript_doc
+        transcript_doc = (
+            _load_json(transcript_path, label="word transcript") if transcript_path else []
+        )
+        transcript = (
+            transcript_doc.get("words", [])
+            if isinstance(transcript_doc, Mapping)
+            else transcript_doc
+        )
         copy_planner = ShortCopyPlanner(editorial["cta"]["bank"])
         renderer = _make_renderer()
         workspace = _v3_workspace(pipeline)
@@ -1426,8 +1554,10 @@ def build_command(live_id: str, scope: str, catalog_path: Path | None, transcrip
             copy_plan = copy_planner.plan(composition, transcript=transcript)
             copy_plans.append(copy_plan)
             result = renderer.render_composition(
-                composition, workspace / "renders" / f"{composition['composition_id']}.mp4",
-                overlays=copy_plan["overlays"], audio_censorship=copy_plan["audio_censorship"],
+                composition,
+                workspace / "renders" / f"{composition['composition_id']}.mp4",
+                overlays=copy_plan["overlays"],
+                audio_censorship=copy_plan["audio_censorship"],
                 dry_run=not execute,
             )
             render = _render_result(result)
@@ -1436,7 +1566,12 @@ def build_command(live_id: str, scope: str, catalog_path: Path | None, transcrip
                 for segment in composition["segments"]:
                     candidate = by_candidate[segment["candidate_id"]]
                     climax = next(
-                        (beat for beat in candidate.get("visual_beats", []) if beat["type"] == "climax"), None
+                        (
+                            beat
+                            for beat in candidate.get("visual_beats", [])
+                            if beat["type"] == "climax"
+                        ),
+                        None,
                     )
                     if climax:
                         media = Path(result.output_path)
@@ -1449,14 +1584,30 @@ def build_command(live_id: str, scope: str, catalog_path: Path | None, transcrip
                     offset += segment["duration_seconds"]
             renders.append(render)
         _write_json(workspace / "compositions.json", composition_doc)
-        _write_json(workspace / "copy_plans.json", {"schema_version": 3, "live_id": live_id, "copy_plans": copy_plans, "remote_writes": 0})
-        _write_json(workspace / "sticker_manifest.json", build_sticker_manifest(editorial["stickers"]))
+        _write_json(
+            workspace / "copy_plans.json",
+            {"schema_version": 3, "live_id": live_id, "copy_plans": copy_plans, "remote_writes": 0},
+        )
+        _write_json(
+            workspace / "sticker_manifest.json", build_sticker_manifest(editorial["stickers"])
+        )
         report = {
-            "schema_version": 3, "live_id": live_id,
-            "status": "READY_FOR_REVIEW" if execute and renders else ("LOCAL_DRY_RUN" if renders else "NO_STRONG_MATERIAL"),
-            "composition_count": len(composition_doc["compositions"]), "renders": renders,
-            "gates": {"human_approval_required": True, "duration_max_180": True, "source_minimum_720p": True, "no_upscale": True, "one_primary_cta": True},
-            "publication_authorized": False, "remote_writes": 0,
+            "schema_version": 3,
+            "live_id": live_id,
+            "status": "READY_FOR_REVIEW"
+            if execute and renders
+            else ("LOCAL_DRY_RUN" if renders else "NO_STRONG_MATERIAL"),
+            "composition_count": len(composition_doc["compositions"]),
+            "renders": renders,
+            "gates": {
+                "human_approval_required": True,
+                "duration_max_180": True,
+                "source_minimum_720p": True,
+                "no_upscale": True,
+                "one_primary_cta": True,
+            },
+            "publication_authorized": False,
+            "remote_writes": 0,
             "next_action": "human_review_of_exact_package_before_any_remote_write",
         }
         _write_json(workspace / "ready_for_review.json", report)

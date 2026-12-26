@@ -105,9 +105,7 @@ def test_descricao_natural_nao_gera_aviso_de_detector():
 def test_capitulos_de_fala_em_maioria_geram_aviso(tmp_path):
     chapters = tmp_path / "chapters.txt"
     chapters.write_text(
-        "00:00 Início\n"
-        "06:35 Fala: “Oi.”\n"
-        "12:54 Fala: “Tudo bem?”\n",
+        "00:00 Início\n06:35 Fala: “Oi.”\n12:54 Fala: “Tudo bem?”\n",
         encoding="utf-8",
     )
     state = _state(source_chapters={"status": "READY", "count": 3, "text_path": str(chapters)})
@@ -120,10 +118,7 @@ def test_capitulos_de_fala_em_maioria_geram_aviso(tmp_path):
 def test_capitulos_de_fala_em_minoria_nao_geram_aviso(tmp_path):
     chapters = tmp_path / "chapters.txt"
     chapters.write_text(
-        "00:00 Início\n"
-        "06:35 Fala: “Oi.”\n"
-        "12:54 Combate observado no jogo\n"
-        "19:00 Início\n",
+        "00:00 Início\n06:35 Fala: “Oi.”\n12:54 Combate observado no jogo\n19:00 Início\n",
         encoding="utf-8",
     )
     state = _state(source_chapters={"status": "READY", "count": 4, "text_path": str(chapters)})

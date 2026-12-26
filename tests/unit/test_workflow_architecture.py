@@ -59,4 +59,3 @@ async def test_upload_video_requires_approved_workflow_run():
             category_id="20",
             workflow_run_id=None,
         )
-

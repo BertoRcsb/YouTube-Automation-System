@@ -20,6 +20,7 @@ def _welcome() -> str:
     community = f", com a comunidade {profile.community}" if profile.community else ""
     return f"{host}A transmissão é em português do Brasil{community}. "
 
+
 TARGET_MIN_BYTES = 4_500
 CHANNEL_STREAMS_URL = "https://www.youtube.com/channel/{channel_id}/streams"
 
@@ -51,8 +52,14 @@ def pick_own_videos(own_history: Sequence[dict], game: str, *, limit: int = 6) -
             continue
         if tokens and not tokens.intersection(re.findall(r"[a-zà-ÿ0-9]+", title.casefold())):
             continue
-        pool.append({"video_id": video_id, "duration_seconds": float(duration), "title": title,
-                     "published_at": str(row.get("published_at") or "")})
+        pool.append(
+            {
+                "video_id": video_id,
+                "duration_seconds": float(duration),
+                "title": title,
+                "published_at": str(row.get("published_at") or ""),
+            }
+        )
     pool.sort(key=lambda r: r["duration_seconds"])
     if len(pool) <= limit:
         chosen = pool
@@ -110,10 +117,12 @@ def build_editorial_description(
     opening_line: str = "",
 ) -> str:
     where = " ".join(part for part in (display_game, f"no {platform}" if platform else "") if part)
-    facts = [f"Mapa confirmado: {map_name}." if map_name else "",
-             f"Campanha desta sessão: {campaign}." if campaign else "",
-             f"Modo confirmado: {mode}." if mode else "",
-             f"Servidor: {server}." if server else ""]
+    facts = [
+        f"Mapa confirmado: {map_name}." if map_name else "",
+        f"Campanha desta sessão: {campaign}." if campaign else "",
+        f"Modo confirmado: {mode}." if mode else "",
+        f"Servidor: {server}." if server else "",
+    ]
     opening = [opening_line or f"Vem acompanhar {where} ao vivo!"]
     if hook:
         opening.append(hook if hook.endswith(("?", "!", ".")) else hook + ".")
@@ -130,14 +139,16 @@ def build_editorial_description(
         if text:
             sections.append(("SOBRE ESTA LIVE" if index == 0 else "", text, False))
     if mode.casefold() == "pve" or not mode:
-        sections.append((
-            f"CURTE PVP? TESTA O NOSSO PVE{' HARDCORE' if mode else ''}",
-            "Se você curte PVP, vale testar o nosso PVE também: dificuldade e intensidade na "
-            "medida certa pra sentir adrenalina de verdade, sem abrir mão da emoção do PVP "
-            "quando bater a vontade. Aqui a comunidade joga por diversão, seja PVE ou PVP, e o "
-            "que importa é se divertir junto.",
-            True,
-        ))
+        sections.append(
+            (
+                f"CURTE PVP? TESTA O NOSSO PVE{' HARDCORE' if mode else ''}",
+                "Se você curte PVP, vale testar o nosso PVE também: dificuldade e intensidade na "
+                "medida certa pra sentir adrenalina de verdade, sem abrir mão da emoção do PVP "
+                "quando bater a vontade. Aqui a comunidade joga por diversão, seja PVE ou PVP, e o "
+                "que importa é se divertir junto.",
+                True,
+            )
+        )
     if own_videos:
         lines = [
             "Se você está chegando agora, dá para pegar o fio da história em tamanhos diferentes. "
@@ -149,42 +160,52 @@ def build_editorial_description(
                 f"https://www.youtube.com/watch?v={video['video_id']}"
             )
         sections.append(("DE ONDE A GENTE VEIO", "\n\n".join(lines), False))
-    sections.append((
-        "COMO A GENTE JOGA",
-        "O foco é jogar em equipe: rádio limpo, avanço combinado e conversa com o chat sobre "
-        "o que fazer a seguir. Errou o caminho, tomou emboscada ou perdeu o ponto de encontro? "
-        "Faz parte do jogo e vira assunto da live. O que aparece de melhor depois vira corte "
-        "e Short aqui no canal.",
-        True,
-    ))
-    sections.append((
-        "PRA QUEM ESTÁ CHEGANDO AGORA",
-        _welcome()
-        + "Pode chegar no meio da operação e perguntar onde a gente está: alguém do chat "
-        "responde. Se uma sigla do rádio passar rápido demais, escreve do jeito que você ouviu.",
-        True,
-    ))
-    if platform.casefold() in {"ps5", "playstation 5", "ps4"}:
-        sections.append((
-            "PRA QUEM JOGA NO PLAYSTATION",
-            "Você também joga no controle? Conta qual ajuste do seu console fez diferença: "
-            "zona morta do analógico, sensibilidade ou o tamanho das letras. Quem está "
-            "começando no console quer saber exatamente isso antes de entrar num servidor cheio.",
+    sections.append(
+        (
+            "COMO A GENTE JOGA",
+            "O foco é jogar em equipe: rádio limpo, avanço combinado e conversa com o chat sobre "
+            "o que fazer a seguir. Errou o caminho, tomou emboscada ou perdeu o ponto de encontro? "
+            "Faz parte do jogo e vira assunto da live. O que aparece de melhor depois vira corte "
+            "e Short aqui no canal.",
             True,
-        ))
-    sections.append((
-        "ASSISTINDO AO REPLAY?",
-        "Se teve um momento que você voltou pra ver de novo, deixa o minuto e uma frase nos "
-        "comentários. Quem abrir o replay depois clica no seu minuto e cai direto na cena que "
-        "você marcou, e isso ajuda a escolher o que vira corte e o que vira Short.",
-        True,
-    ))
-    sections.append((
-        f"MAIS DO {load_channel_profile().name.upper()}",
-        "A aba Ao vivo reúne as transmissões do canal: é por lá que você acha as outras noites "
-        "e salva o replay pra depois. " + CHANNEL_STREAMS_URL.format(channel_id=channel_id),
-        False,
-    ))
+        )
+    )
+    sections.append(
+        (
+            "PRA QUEM ESTÁ CHEGANDO AGORA",
+            _welcome()
+            + "Pode chegar no meio da operação e perguntar onde a gente está: alguém do chat "
+            "responde. Se uma sigla do rádio passar rápido demais, escreve do jeito que você ouviu.",
+            True,
+        )
+    )
+    if platform.casefold() in {"ps5", "playstation 5", "ps4"}:
+        sections.append(
+            (
+                "PRA QUEM JOGA NO PLAYSTATION",
+                "Você também joga no controle? Conta qual ajuste do seu console fez diferença: "
+                "zona morta do analógico, sensibilidade ou o tamanho das letras. Quem está "
+                "começando no console quer saber exatamente isso antes de entrar num servidor cheio.",
+                True,
+            )
+        )
+    sections.append(
+        (
+            "ASSISTINDO AO REPLAY?",
+            "Se teve um momento que você voltou pra ver de novo, deixa o minuto e uma frase nos "
+            "comentários. Quem abrir o replay depois clica no seu minuto e cai direto na cena que "
+            "você marcou, e isso ajuda a escolher o que vira corte e o que vira Short.",
+            True,
+        )
+    )
+    sections.append(
+        (
+            f"MAIS DO {load_channel_profile().name.upper()}",
+            "A aba Ao vivo reúne as transmissões do canal: é por lá que você acha as outras noites "
+            "e salva o replay pra depois. " + CHANNEL_STREAMS_URL.format(channel_id=channel_id),
+            False,
+        )
+    )
     if search_terms:
         sections.append(("PROCURANDO POR", ", ".join(search_terms) + ".", True))
 
@@ -199,7 +220,9 @@ def build_editorial_description(
     items = list(sections)
     text = render(items)
     limit_without_links = limit - _bytes(links_block()) - 2
-    while _bytes(text) > limit_without_links:  # drop whole optional paragraphs, never cut mid-sentence
+    while (
+        _bytes(text) > limit_without_links
+    ):  # drop whole optional paragraphs, never cut mid-sentence
         for position in range(len(items) - 1, -1, -1):
             if items[position][2]:
                 del items[position]

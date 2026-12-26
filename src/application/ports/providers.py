@@ -5,7 +5,9 @@ from typing import Any, Protocol
 
 
 class LLMProvider(Protocol):
-    async def generate(self, prompt: str, *, metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def generate(
+        self, prompt: str, *, metadata: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """Generate text from a prompt.
 
         Returns a dict shaped::

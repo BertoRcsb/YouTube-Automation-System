@@ -12,9 +12,10 @@ import json
 import re
 import textwrap
 import unicodedata
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, TypedDict
 
 from src.application.services.channel_profile import load_channel_profile
 
@@ -24,6 +25,14 @@ def _server_pattern() -> str:
     community = load_channel_profile().community.casefold().strip()
     names = ["servidor", *([re.escape(community)] if community else [])]
     return r"\b(" + "|".join(names) + r")\b"
+
+
+class _CopyDirection(TypedDict):
+    name: str
+    tone: str
+    hook: str
+    scores: dict[str, int]
+    total: int
 
 
 class CompositionGateError(ValueError):
@@ -75,11 +84,15 @@ class ShortCompositionPlanner:
             raise CompositionGateError("max_outputs must be between 1 and 3")
         source_by_live = {str(item["live_id"]): self._validate_source(item) for item in sources}
         eligible = [dict(item) for item in candidates if item.get("eligible") is True]
-        eligible.sort(key=lambda item: (
-            -float(item.get("weighted_score", {}).get("score", item.get("score", 0) * 100 / 30)),
-            item.get("rank", 0),
-            float(item["start"]),
-        ))
+        eligible.sort(
+            key=lambda item: (
+                -float(
+                    item.get("weighted_score", {}).get("score", item.get("score", 0) * 100 / 30)
+                ),
+                item.get("rank", 0),
+                float(item["start"]),
+            )
+        )
         alternatives: list[dict[str, Any]] = []
         compositions: list[dict[str, Any]] = []
 
@@ -92,7 +105,8 @@ class ShortCompositionPlanner:
 
         if scope != "single-event":
             same_live_groups = [
-                group for (group_live, theme), group in groups.items()
+                group
+                for (group_live, theme), group in groups.items()
                 if group_live == live_id and theme and len(group) >= 2
             ]
             same_live_groups.sort(key=lambda group: -sum(float(x.get("score", 0)) for x in group))
@@ -110,7 +124,9 @@ class ShortCompositionPlanner:
                 for theme, group in thematic.items():
                     if len({str(x.get("live_id") or live_id) for x in group}) < 2:
                         continue
-                    proposal = self._build_montage(group, source_by_live, f"cross_live_theme:{theme}")
+                    proposal = self._build_montage(
+                        group, source_by_live, f"cross_live_theme:{theme}"
+                    )
                     alternatives.append(proposal)
                     if proposal["eligible"] and len(compositions) < max_outputs:
                         compositions.append(proposal["composition"])
@@ -160,9 +176,14 @@ class ShortCompositionPlanner:
         return self._proposal("single_event", [segment], "strong event stands on its own")
 
     def _build_montage(
-        self, items: Sequence[Mapping[str, Any]], sources: Mapping[str, Mapping[str, Any]], reason: str
+        self,
+        items: Sequence[Mapping[str, Any]],
+        sources: Mapping[str, Mapping[str, Any]],
+        reason: str,
     ) -> dict[str, Any]:
-        ordered = sorted(items, key=lambda item: (str(item.get("live_id", "")), float(item["start"])))
+        ordered = sorted(
+            items, key=lambda item: (str(item.get("live_id", "")), float(item["start"]))
+        )
         roles = _roles_for_count(len(ordered))
         segments = [
             self._segment(item, sources[str(item.get("live_id"))], roles[index])
@@ -179,23 +200,37 @@ class ShortCompositionPlanner:
         summary = str(item.get("factual_summary", "")).strip()
         evidence = tuple(str(value) for value in item.get("visual_evidence_ids", []) if value)
         if end <= start or not summary or not evidence:
-            raise CompositionGateError("segment requires time range, factual reason and visual evidence")
+            raise CompositionGateError(
+                "segment requires time range, factual reason and visual evidence"
+            )
         probe = source["probe"]
         return CompositionSegment(
-            source_path=str(source["path"]), source_sha256=str(source["sha256"]),
-            live_id=str(item.get("live_id")), candidate_id=str(item["candidate_id"]),
-            source_start=start, source_end=end, narrative_role=role,
-            factual_justification=summary, visual_evidence_ids=evidence,
-            source_width=int(probe["width"]), source_height=int(probe["height"]),
+            source_path=str(source["path"]),
+            source_sha256=str(source["sha256"]),
+            live_id=str(item.get("live_id")),
+            candidate_id=str(item["candidate_id"]),
+            source_start=start,
+            source_end=end,
+            narrative_role=role,
+            factual_justification=summary,
+            visual_evidence_ids=evidence,
+            source_width=int(probe["width"]),
+            source_height=int(probe["height"]),
             source_fps=float(probe["fps"]),
         )
 
-    def _proposal(self, kind: str, segments: Sequence[CompositionSegment], reason: str) -> dict[str, Any]:
+    def _proposal(
+        self, kind: str, segments: Sequence[CompositionSegment], reason: str
+    ) -> dict[str, Any]:
         duration = round(sum(item.duration_seconds for item in segments), 3)
         ids = [item.candidate_id for item in segments]
         duplicate = len(ids) != len(set(ids))
         roles = [item.narrative_role for item in segments]
-        eligible = duration <= 180 and not duplicate and all(item.duration_seconds > 0 for item in segments)
+        eligible = (
+            duration <= 180
+            and not duplicate
+            and all(item.duration_seconds > 0 for item in segments)
+        )
         rejection_reasons: list[str] = []
         if duration > 180:
             rejection_reasons.append("DURATION_OVER_180_SECONDS")
@@ -208,23 +243,29 @@ class ShortCompositionPlanner:
         target_width -= target_width % 2
         composition_body = {
             "composition_type": kind,
-            "segments": [{**asdict(item), "duration_seconds": item.duration_seconds} for item in segments],
+            "segments": [
+                {**asdict(item), "duration_seconds": item.duration_seconds} for item in segments
+            ],
             "duration_seconds": duration,
             "output": {
-                "width": target_width, "height": target_width * 16 // 9,
+                "width": target_width,
+                "height": target_width * 16 // 9,
                 "fps": min(60.0, *(item.source_fps for item in segments)),
-                "layout_mode": "honest_graphic", "upscaled": False,
+                "layout_mode": "honest_graphic",
+                "upscaled": False,
             },
             "transition_plan": [
                 {"after_segment": index, "type": "cut", "duration_seconds": 0}
                 for index in range(len(segments) - 1)
             ],
             "audio_plan": {"native_audio": True, "music": "none_unless_rights_cleared"},
-            "effect_plan": [], "metadata": {},
+            "effect_plan": [],
+            "metadata": {},
         }
         composition_body["composition_id"] = f"composition-{_canonical_hash(composition_body)[:12]}"
         return {
-            "eligible": eligible, "reason": reason,
+            "eligible": eligible,
+            "reason": reason,
             "rejection_reasons": rejection_reasons,
             "composition": composition_body,
         }
@@ -253,39 +294,93 @@ class ShortCopyPlanner:
         subject = _natural_subject(facts[0])
         context = _context_for_facts(facts)
         cta = self._choose_cta(joined, tone)
-        directions = []
-        for name, candidate_tone in (("factual", tone), ("tension", "cinematic"), ("reaction", "humor")):
+        directions: list[_CopyDirection] = []
+        for name, candidate_tone in (
+            ("factual", tone),
+            ("tension", "cinematic"),
+            ("reaction", "humor"),
+        ):
             candidate_hook = _wrap_overlay(_hook_for_fact(subject, candidate_tone))
             score = {
                 "truth": 100 if _tokens(candidate_hook) & _tokens(" ".join(facts)) else 70,
-                "natural_portuguese": 92 if ": deixe seu like" not in candidate_hook.casefold() else 0,
+                "natural_portuguese": 92
+                if ": deixe seu like" not in candidate_hook.casefold()
+                else 0,
                 "narrative_clarity": 90 if len(candidate_hook) <= 64 else 60,
                 "tone_fit": 100 if candidate_tone == tone else 75,
                 "legibility": 100 if len(candidate_hook) <= 48 else 80,
                 "single_action": 100,
             }
-            directions.append({"name": name, "tone": candidate_tone, "hook": candidate_hook, "scores": score, "total": sum(score.values())})
+            directions.append(
+                {
+                    "name": name,
+                    "tone": candidate_tone,
+                    "hook": candidate_hook,
+                    "scores": score,
+                    "total": sum(score.values()),
+                }
+            )
         chosen = max(directions, key=lambda item: item["total"])
         overlays: list[dict[str, Any]] = [
-            {"kind": "hook", "text": chosen["hook"], "start": 0.0, "end": min(2.2, float(composition["duration_seconds"])), "zone": "top_safe", "evidence_ids": list(segments[0]["visual_evidence_ids"])},
+            {
+                "kind": "hook",
+                "text": chosen["hook"],
+                "start": 0.0,
+                "end": min(2.2, float(composition["duration_seconds"])),
+                "zone": "top_safe",
+                "evidence_ids": list(segments[0]["visual_evidence_ids"]),
+            },
         ]
         if context and len(segments) > 1:
-            overlays.append({"kind": "context", "text": context, "start": 2.2, "end": min(5.5, float(composition["duration_seconds"])), "zone": "top_safe", "evidence_ids": list(segments[0]["visual_evidence_ids"])})
+            overlays.append(
+                {
+                    "kind": "context",
+                    "text": context,
+                    "start": 2.2,
+                    "end": min(5.5, float(composition["duration_seconds"])),
+                    "zone": "top_safe",
+                    "evidence_ids": list(segments[0]["visual_evidence_ids"]),
+                }
+            )
         duration = float(composition["duration_seconds"])
-        overlays.append({"kind": "cta", "text": _wrap_overlay(cta["text"], width=30), "start": max(0, duration - 3), "end": duration, "zone": "lower_safe", "evidence_ids": []})
+        overlays.append(
+            {
+                "kind": "cta",
+                "text": _wrap_overlay(cta["text"], width=30),
+                "start": max(0, duration - 3),
+                "end": duration,
+                "zone": "lower_safe",
+                "evidence_ids": [],
+            }
+        )
         captions, censorship = _captions_and_censorship(transcript, duration)
         overlays.extend(captions)
         return {
-            "schema_version": 3, "composition_id": composition["composition_id"],
-            "alternatives": directions, "chosen_direction": chosen["name"], "tone": chosen["tone"],
-            "overlays": overlays, "cta": cta, "audio_censorship": censorship,
-            "rules": {"one_primary_action": True, "generic_copy_rejected": True, "invented_claims": False},
+            "schema_version": 3,
+            "composition_id": composition["composition_id"],
+            "alternatives": directions,
+            "chosen_direction": chosen["name"],
+            "tone": chosen["tone"],
+            "overlays": overlays,
+            "cta": cta,
+            "audio_censorship": censorship,
+            "rules": {
+                "one_primary_action": True,
+                "generic_copy_rejected": True,
+                "invented_claims": False,
+            },
             "remote_writes": 0,
         }
 
     def _choose_cta(self, context: str, tone: str) -> dict[str, Any]:
-        preferred = "scene_decision" if any(x in context for x in ("inimig", "entrada", "avanç", "risco")) else ("comments" if tone == "humor" else "subscription")
-        return next((item for item in self.cta_bank if item["group"] == preferred), self.cta_bank[0])
+        preferred = (
+            "scene_decision"
+            if any(x in context for x in ("inimig", "entrada", "avanç", "risco"))
+            else ("comments" if tone == "humor" else "subscription")
+        )
+        return next(
+            (item for item in self.cta_bank if item["group"] == preferred), self.cta_bank[0]
+        )
 
 
 def validate_cta_bank(items: Sequence[Mapping[str, Any]]) -> None:
@@ -300,10 +395,15 @@ def validate_cta_bank(items: Sequence[Mapping[str, Any]]) -> None:
         if normalized in seen:
             raise CompositionGateError(f"duplicate CTA: {text}")
         seen.add(normalized)
-        actions = re.findall(r"\b(inscreva|comente|deixe|venha|vem|entre|chega|assista|veja|confira|vote|avancaria|entraria|atacaria|esperaria|chamaria)\b", normalized)
+        actions = re.findall(
+            r"\b(inscreva|comente|deixe|venha|vem|entre|chega|assista|veja|confira|vote|avancaria|entraria|atacaria|esperaria|chamaria)\b",
+            normalized,
+        )
         # A binary in-scene question is one decision CTA even though it names two
         # alternatives. Other groups must contain one imperative action only.
-        valid_actions = bool(actions) if item.get("group") == "scene_decision" else len(actions) == 1
+        valid_actions = (
+            bool(actions) if item.get("group") == "scene_decision" else len(actions) == 1
+        )
         if not valid_actions:
             raise CompositionGateError(f"CTA must have exactly one primary action: {text}")
 
@@ -469,7 +569,7 @@ def select_cta(
     # e reprovaria no gate.
     resolved_topic = topic or DEFAULT_CTA_TOPIC
 
-    available_by_group: dict[str, list[tuple[dict[str, Any], str]]] = {}
+    available_by_group: dict[str, list[tuple[Mapping[str, Any], str]]] = {}
     for item in bank:
         template = str(item.get("text", "")).strip()
         if not template:
@@ -497,7 +597,9 @@ def select_cta(
     candidate_groups = list(available_by_group.keys())
     priority_groups = [g for g in preferred_groups if g in available_by_group]
     if priority_groups:
-        candidate_groups = priority_groups + [g for g in candidate_groups if g not in priority_groups]
+        candidate_groups = priority_groups + [
+            g for g in candidate_groups if g not in priority_groups
+        ]
 
     # Deterministic rotation: hash the candidate ID to get a stable offset
     # This ensures the same candidate always gets the same rotation offset
@@ -526,14 +628,31 @@ def build_sticker_manifest(config: Mapping[str, Any]) -> dict[str, Any]:
         text = str(raw.get("text", ""))
         if text not in STICKERS:
             raise CompositionGateError(f"unsupported sticker: {text}")
-        definition = {"text": text, "animation": str(raw.get("animation", "")), "license": license_id}
-        items.append({**definition, "sha256": _canonical_hash(definition), "safe_zone": str(config.get("safe_zone_policy"))})
+        definition = {
+            "text": text,
+            "animation": str(raw.get("animation", "")),
+            "license": license_id,
+        }
+        items.append(
+            {
+                **definition,
+                "sha256": _canonical_hash(definition),
+                "safe_zone": str(config.get("safe_zone_policy")),
+            }
+        )
     if {item["text"] for item in items} != STICKERS:
         raise CompositionGateError("sticker manifest must define the complete local set")
-    return {"schema_version": 3, "renderer": "local_drawtext", "items": items, "external_assets_allowed": False}
+    return {
+        "schema_version": 3,
+        "renderer": "local_drawtext",
+        "items": items,
+        "external_assets_allowed": False,
+    }
 
 
-def _captions_and_censorship(transcript: Sequence[Mapping[str, Any]], duration: float) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _captions_and_censorship(
+    transcript: Sequence[Mapping[str, Any]], duration: float
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     overlays, censorship = [], []
     profanity = re.compile(r"\b(porra|caralho|puta|foda|merda)\w*\b", re.IGNORECASE)
     for word in transcript:
@@ -544,10 +663,30 @@ def _captions_and_censorship(transcript: Sequence[Mapping[str, Any]], duration: 
             continue
         if profanity.search(text):
             censored = text[0] + "*" * max(2, len(text) - 1)
-            overlays.append({"kind": "caption", "text": censored, "start": start, "end": end, "zone": "caption_safe", "evidence_ids": [str(word.get("evidence_id", "transcript"))]})
-            censorship.append({"start": start, "end": min(end, start + 0.35), "mode": "bleep", "confirmed": True})
+            overlays.append(
+                {
+                    "kind": "caption",
+                    "text": censored,
+                    "start": start,
+                    "end": end,
+                    "zone": "caption_safe",
+                    "evidence_ids": [str(word.get("evidence_id", "transcript"))],
+                }
+            )
+            censorship.append(
+                {"start": start, "end": min(end, start + 0.35), "mode": "bleep", "confirmed": True}
+            )
         else:
-            overlays.append({"kind": "caption", "text": text, "start": start, "end": end, "zone": "caption_safe", "evidence_ids": [str(word.get("evidence_id", "transcript"))]})
+            overlays.append(
+                {
+                    "kind": "caption",
+                    "text": text,
+                    "start": start,
+                    "end": end,
+                    "zone": "caption_safe",
+                    "evidence_ids": [str(word.get("evidence_id", "transcript"))],
+                }
+            )
     return overlays, censorship
 
 
@@ -575,12 +714,24 @@ def _natural_subject(fact: str) -> str:
 def _hook_for_fact(fact: str, tone: str) -> str:
     normalized = _normalize(fact)
     location = next(
-        (value for value in ("fortaleza", "base", "bunker", "cidade", "ponte", "muralha", "entrada") if re.search(rf"\b{value}\b", normalized)),
+        (
+            value
+            for value in ("fortaleza", "base", "bunker", "cidade", "ponte", "muralha", "entrada")
+            if re.search(rf"\b{value}\b", normalized)
+        ),
         None,
     )
     if "inimig" in normalized and location:
-        article = "A" if location in {"fortaleza", "base", "cidade", "ponte", "muralha", "entrada"} else "O"
-        return f"{article} {location.upper()} NÃO ESTAVA VAZIA" if article == "A" else f"{article} {location.upper()} NÃO ESTAVA VAZIO"
+        article = (
+            "A"
+            if location in {"fortaleza", "base", "cidade", "ponte", "muralha", "entrada"}
+            else "O"
+        )
+        return (
+            f"{article} {location.upper()} NÃO ESTAVA VAZIA"
+            if article == "A"
+            else f"{article} {location.upper()} NÃO ESTAVA VAZIO"
+        )
     if tone == "tactical":
         return _truncate_words(f"DECISÃO SOB FOGO: {fact}", 64)
     if tone == "humor":
@@ -593,7 +744,9 @@ def _context_for_facts(facts: Sequence[str]) -> str:
 
 
 def _wrap_overlay(value: str, *, width: int = 28) -> str:
-    return "\n".join(textwrap.wrap(value, width=width, break_long_words=False, break_on_hyphens=False))
+    return "\n".join(
+        textwrap.wrap(value, width=width, break_long_words=False, break_on_hyphens=False)
+    )
 
 
 def _truncate_words(value: str, limit: int) -> str:
@@ -617,7 +770,9 @@ def _slug(value: str) -> str:
 
 
 def _canonical_hash(value: Any) -> str:
-    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 def _sha256_file(path: Path) -> str:

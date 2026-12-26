@@ -1,10 +1,11 @@
 """Tests for fidelity gate judgment."""
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from src.application.services.thumbnail_studio.fidelity_gate import (
     MIN_REFERENCE_SIMILARITY,
-    FidelityVerdict,
     GenericThemeRejectedError,
     MissingReferenceError,
     judge_fidelity,
@@ -130,7 +131,7 @@ class TestJudgeFidelity:
             has_real_reference=True,
             provider_honored_reference=True,
         )
-        with pytest.raises(Exception):  # frozen=True raises FrozenInstanceError
+        with pytest.raises(FrozenInstanceError):  # frozen=True raises FrozenInstanceError
             verdict.approved = False
 
 

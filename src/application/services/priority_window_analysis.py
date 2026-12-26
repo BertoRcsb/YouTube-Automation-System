@@ -3,6 +3,7 @@
 Caller must verify the complete VOD/source hash via windows_for_source and pass
 only its returned windows. No external vision calls, no source chapter claims.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -30,7 +31,9 @@ class _TranscriptSegment(TypedDict):
     text: str
 
 
-def merged_intervals(windows: list[dict], duration: float, live_id: str) -> list[tuple[float, float]]:
+def merged_intervals(
+    windows: list[dict], duration: float, live_id: str
+) -> list[tuple[float, float]]:
     """Union overlapping/touching marked spans; reject inconsistent evidence."""
     if not math.isfinite(duration) or duration <= 0 or not live_id:
         raise ValueError("Canonical timeline required")
@@ -59,13 +62,26 @@ def _run(args: list[str], timeout: float = 120) -> str:
 def _base(path: Path, start: float, length: float) -> list[str]:
     # Accurate seek is FFmpeg's default when decoding; input duration bounds
     # demuxing and output duration bounds samples. No -c copy / approximate GOP cut.
-    return ["ffmpeg", "-nostdin", "-hide_banner", "-y", "-ss", f"{start:.6f}",
-            "-t", f"{length:.6f}", "-i", str(path), "-t", f"{length:.6f}"]
+    return [
+        "ffmpeg",
+        "-nostdin",
+        "-hide_banner",
+        "-y",
+        "-ss",
+        f"{start:.6f}",
+        "-t",
+        f"{length:.6f}",
+        "-i",
+        str(path),
+        "-t",
+        f"{length:.6f}",
+    ]
 
 
 def _measure(path: Path, start: float, end: float, has_audio: bool) -> list[dict]:
     length = end - start
     buckets: dict[int, dict] = {}
+
     def parse(log: str, name: str, pattern: str, threshold: float) -> None:
         stamp = None
         for line in log.splitlines():
@@ -77,26 +93,50 @@ def _measure(path: Path, start: float, end: float, has_audio: bool) -> list[dict
                 value = float(match.group(1))
                 if value >= threshold:
                     index = int(stamp // 5)
-                    row = buckets.setdefault(index, {
-                        "start": start + index * 5,
-                        "end": min(end, start + (index + 1) * 5),
-                    })
+                    row = buckets.setdefault(
+                        index,
+                        {
+                            "start": start + index * 5,
+                            "end": min(end, start + (index + 1) * 5),
+                        },
+                    )
                     row[name] = max(row.get(name, value), value)
+
     base = _base(path, start, length)
     timeout = max(120, length * 4)
-    visual = _run(base + ["-map", "0:v:0", "-vf",
-        "fps=2,scale=160:-2,select='gte(scene,0.08)',metadata=print",
-        "-f", "null", "-"], timeout)
+    visual = _run(
+        base
+        + [
+            "-map",
+            "0:v:0",
+            "-vf",
+            "fps=2,scale=160:-2,select='gte(scene,0.08)',metadata=print",
+            "-f",
+            "null",
+            "-",
+        ],
+        timeout,
+    )
     parse(visual, "scene_score", r"lavfi.scene_score=([0-9.]+)", 0.08)
     if has_audio:
-        audio = _run(base + ["-map", "0:a:0", "-af",
-            "aresample=8000,asetnsamples=n=40000:p=0,astats=metadata=1:reset=1,ametadata=print",
-            "-f", "null", "-"], timeout)
+        audio = _run(
+            base
+            + [
+                "-map",
+                "0:a:0",
+                "-af",
+                "aresample=8000,asetnsamples=n=40000:p=0,astats=metadata=1:reset=1,ametadata=print",
+                "-f",
+                "null",
+                "-",
+            ],
+            timeout,
+        )
         parse(audio, "peak_db", r"lavfi.astats.Overall.Peak_level=(-?[0-9.]+)", -30)
         parse(audio, "audio_rms_db", r"lavfi.astats.Overall.RMS_level=(-?[0-9.]+)", -35)
     for row in buckets.values():
-        visual_score = max(0., min(1., row.get("scene_score", 0.) / .30))
-        audio_score = max(0., min(1., (row.get("audio_rms_db", -60.) + 60.) / 40.))
+        visual_score = max(0.0, min(1.0, row.get("scene_score", 0.0) / 0.30))
+        audio_score = max(0.0, min(1.0, (row.get("audio_rms_db", -60.0) + 60.0) / 40.0))
         basis = [k for k in ("scene_score", "audio_rms_db") if k in row]
         row["activity_score"] = round((visual_score + audio_score) / max(len(basis), 1), 3)
         row["activity_basis"] = basis
@@ -122,24 +162,41 @@ def analyze_priority_windows(source: dict, work_dir: Path, context: dict) -> dic
     path = Path(source["path"]).resolve()
     probe = FFProbeWrapper.probe_video(str(path))
     duration = float(probe.duration_seconds)
-    if abs(duration - float(source["duration_seconds"])) > .05:
+    if abs(duration - float(source["duration_seconds"])) > 0.05:
         return None
-    intervals = merged_intervals(context["priority_windows"], duration, str(context.get("live_id") or ""))
+    intervals = merged_intervals(
+        context["priority_windows"], duration, str(context.get("live_id") or "")
+    )
     # Clear source timestamp base is required for rebasing.
-    info = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
-        "format=start_time:stream=codec_type,start_time", "-of", "json", str(path)],
-        capture_output=True, text=True, timeout=30, check=True)
+    info = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=start_time:stream=codec_type,start_time",
+            "-of",
+            "json",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
     times = json.loads(info.stdout)
     format_start = float(times["format"]["start_time"])
-    if abs(format_start) > .05 or any(
-        abs(float(s["start_time"]) - format_start) > .05
-        for s in times["streams"] if s["codec_type"] in ("video", "audio")
+    if abs(format_start) > 0.05 or any(
+        abs(float(s["start_time"]) - format_start) > 0.05
+        for s in times["streams"]
+        if s["codec_type"] in ("video", "audio")
     ):
         return None
     language = str(context.get("language") or "pt").split("-")[0].lower()
     whisper_enabled = bool(context.get("enable_whisper", False))
-    key = hashlib.sha256(json.dumps([1, intervals, language, whisper_enabled],
-                                    sort_keys=True).encode()).hexdigest()
+    key = hashlib.sha256(
+        json.dumps([1, intervals, language, whisper_enabled], sort_keys=True).encode()
+    ).hexdigest()
     directory = Path(work_dir) / "analysis" / source["sha256"] / "priority" / key
     directory.mkdir(parents=True, exist_ok=True)
     cache = directory / "analysis.json"
@@ -147,8 +204,12 @@ def analyze_priority_windows(source: dict, work_dir: Path, context: dict) -> dic
         if cache.is_file():
             try:
                 raw = json.loads(cache.read_text(encoding="utf-8"))
-                if (isinstance(raw, dict) and raw.get("source_sha256") == source["sha256"]
-                        and raw.get("scope_key") == key and raw.get("analysis_scope") == "priority_windows"):
+                if (
+                    isinstance(raw, dict)
+                    and raw.get("source_sha256") == source["sha256"]
+                    and raw.get("scope_key") == key
+                    and raw.get("analysis_scope") == "priority_windows"
+                ):
                     return raw
             except (KeyError, ValueError, OSError):
                 pass
@@ -167,25 +228,46 @@ def analyze_priority_windows(source: dict, work_dir: Path, context: dict) -> dic
             for n in range(count):
                 timestamp = start + length * n / count
                 frame_path = region / f"frame_{n:04d}.jpg"
-                _run(_base(path, timestamp, min(end - timestamp, 1.0)) +
-                     ["-map", "0:v:0", "-frames:v", "1", "-vf", "scale=320:-1", str(frame_path)])
+                _run(
+                    _base(path, timestamp, min(end - timestamp, 1.0))
+                    + ["-map", "0:v:0", "-frames:v", "1", "-vf", "scale=320:-1", str(frame_path)]
+                )
                 if frame_path.is_file() and frame_path.stat().st_size:
-                    frames.append(FrameSample(str(frame_path), timestamp, probe.width, probe.height))
+                    frames.append(
+                        FrameSample(str(frame_path), timestamp, probe.width, probe.height)
+                    )
             activities.extend(_measure(path, start, end, probe.has_audio))
             if not whisper_enabled or not probe.has_audio:
                 statuses.append("UNAVAILABLE")
                 continue
             audio_path = region / "audio.wav"
             try:
-                _run(_base(path, start, length) + ["-map", "0:a:0", "-vn",
-                    "-af", "aresample=16000:async=1:first_pts=0",
-                    "-acodec", "pcm_s16le", str(audio_path)], max(120, length * 4))
-                whisper = WhisperTranscriptionService(model_size="small", device="cpu",
-                                                       compute_type="int8", language=language)
+                _run(
+                    _base(path, start, length)
+                    + [
+                        "-map",
+                        "0:a:0",
+                        "-vn",
+                        "-af",
+                        "aresample=16000:async=1:first_pts=0",
+                        "-acodec",
+                        "pcm_s16le",
+                        str(audio_path),
+                    ],
+                    max(120, length * 4),
+                )
+                whisper = WhisperTranscriptionService(
+                    model_size="small", device="cpu", compute_type="int8", language=language
+                )
                 result = whisper.transcribe(str(audio_path))
                 transcript_segments.extend(
-                    {"start": start + seg.start_seconds, "end": start + seg.end_seconds, "text": seg.text}
-                    for seg in result.segments if 0 <= seg.start_seconds < seg.end_seconds <= length
+                    {
+                        "start": start + seg.start_seconds,
+                        "end": start + seg.end_seconds,
+                        "text": seg.text,
+                    }
+                    for seg in result.segments
+                    if 0 <= seg.start_seconds < seg.end_seconds <= length
                 )
                 statuses.append("AVAILABLE" if result.full_text.strip() else "NO_SPEECH")
             except Exception as exc:
@@ -194,28 +276,53 @@ def analyze_priority_windows(source: dict, work_dir: Path, context: dict) -> dic
         if not frames:
             return None
         text = " ".join(row["text"] for row in transcript_segments)
-        visual = asyncio.run(LocalVisualAiProvider().analyze_video(
-            text, {"duration_seconds": duration}, {"frame_samples": frames}))
+        visual = asyncio.run(
+            LocalVisualAiProvider().analyze_video(
+                text, {"duration_seconds": duration}, {"frame_samples": frames}
+            )
+        )
         scopes = [{"start": start, "end": end} for start, end in intervals]
         # Local scene envelopes may straddle disjoint markers. Omit them rather
         # than extrapolating a frame score across unanalyzed time.
         scenes: list[dict] = []
         raw = {
-            "analysis_scope": "priority_windows", "analyzed_windows": scopes,
-            "source_sha256": source["sha256"], "scope_key": key,
-            "analysis_cache": str(cache), "probe": asdict(probe),
-            "transcript": text, "transcript_status": ("FAILED" if "FAILED" in statuses else
-                "AVAILABLE" if text else "NO_SPEECH" if "NO_SPEECH" in statuses else "UNAVAILABLE"),
+            "analysis_scope": "priority_windows",
+            "analyzed_windows": scopes,
+            "source_sha256": source["sha256"],
+            "scope_key": key,
+            "analysis_cache": str(cache),
+            "probe": asdict(probe),
+            "transcript": text,
+            "transcript_status": (
+                "FAILED"
+                if "FAILED" in statuses
+                else "AVAILABLE"
+                if text
+                else "NO_SPEECH"
+                if "NO_SPEECH" in statuses
+                else "UNAVAILABLE"
+            ),
             "transcript_error": ", ".join(transcript_errors) or None,
             "transcript_segments": transcript_segments,
-            "ai_analysis": {"key_moments": [
-                {"timestamp": {"milliseconds": m.timestamp.milliseconds}, "moment_type": m.moment_type,
-                 "description": m.description, "confidence": m.confidence} for m in visual.key_moments],
-                "value_signals": [], "scenes": scenes, "engagement_score": visual.engagement_score,
-                "capability": visual.capability},
+            "ai_analysis": {
+                "key_moments": [
+                    {
+                        "timestamp": {"milliseconds": m.timestamp.milliseconds},
+                        "moment_type": m.moment_type,
+                        "description": m.description,
+                        "confidence": m.confidence,
+                    }
+                    for m in visual.key_moments
+                ],
+                "value_signals": [],
+                "scenes": scenes,
+                "engagement_score": visual.engagement_score,
+                "capability": visual.capability,
+            },
             "frame_samples": [asdict(frame) for frame in frames],
             "coverage_seconds": [frame.timestamp_seconds for frame in frames],
-            "activity_windows": activities, "semantic_events": [],
+            "activity_windows": activities,
+            "semantic_events": [],
         }
         write_json_atomic(cache, raw)
         return raw

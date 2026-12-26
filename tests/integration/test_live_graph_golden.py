@@ -14,6 +14,9 @@ with the same arguments to ensure feature parity.
 import asyncio
 import hashlib
 import json
+
+# Import test utilities from unit tests
+import sys
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -24,32 +27,40 @@ from src.application.graphs.nodes.live_nodes import node_finalize
 from src.application.graphs.state import RunState
 from src.application.services.live_shorts_pipeline import LiveShortsPipeline
 
-# Import test utilities from unit tests
-import sys
 sys.path.insert(0, str(Path(__file__).parent.parent / "unit"))
 from test_live_shorts_pipeline import (
-    _pipeline,
-    _source,
     _markers,
+    _pipeline,
     _research,
+    _source,
 )
 
 pytestmark = pytest.mark.integration
 
 
-def _write_finalize_gate_artifacts(pipeline: LiveShortsPipeline, review_template: dict[str, Any]) -> None:
+def _write_finalize_gate_artifacts(
+    pipeline: LiveShortsPipeline, review_template: dict[str, Any]
+) -> None:
     decisions_path = pipeline.workspace / "review_decisions.json"
-    decisions_path.write_text(json.dumps({
-        "live_id": "live-001",
-        "reviews": [
-            {"candidate_id": candidate["candidate_id"], "approved": True}
-            for candidate in review_template["candidates"]
-        ],
-    }))
-    (pipeline.workspace / "render_qc.audited.v2.json").write_text(json.dumps({
-        "review_decisions_sha256": hashlib.sha256(decisions_path.read_bytes()).hexdigest(),
-        "render_qc": [],
-    }))
+    decisions_path.write_text(
+        json.dumps(
+            {
+                "live_id": "live-001",
+                "reviews": [
+                    {"candidate_id": candidate["candidate_id"], "approved": True}
+                    for candidate in review_template["candidates"]
+                ],
+            }
+        )
+    )
+    (pipeline.workspace / "render_qc.audited.v2.json").write_text(
+        json.dumps(
+            {
+                "review_decisions_sha256": hashlib.sha256(decisions_path.read_bytes()).hexdigest(),
+                "render_qc": [],
+            }
+        )
+    )
 
 
 @pytest.mark.integration
@@ -91,8 +102,12 @@ def test_live_graph_node_finalize_loads_optional_arguments(tmp_path: Path) -> No
     _write_finalize_gate_artifacts(pipeline, review_template)
 
     # Verify required files were created by analyze
-    assert (pipeline.workspace / "review_template.json").exists(), "analyze should create review_template.json"
-    assert (pipeline.workspace / "candidates.json").exists(), "analyze should create candidates.json"
+    assert (pipeline.workspace / "review_template.json").exists(), (
+        "analyze should create review_template.json"
+    )
+    assert (pipeline.workspace / "candidates.json").exists(), (
+        "analyze should create candidates.json"
+    )
 
     # Create mock review decisions and metadata (minimal valid data)
     eligible_candidates = [c for c in review_template["candidates"] if c["eligible"]]
@@ -102,24 +117,30 @@ def test_live_graph_node_finalize_loads_optional_arguments(tmp_path: Path) -> No
 
     for candidate in eligible_candidates[:1]:
         candidate_id = candidate["candidate_id"]
-        reviews.append({
-            "candidate_id": candidate_id,
-            "approved": True,
-            "visual_reviewed": True,
-            "source_full_playback_completed": True,
-            "storyboard_approved": True,
-            "visual_notes": "Approved",
-        })
-        metadata.append({
-            "candidate_id": candidate_id,
-            "title": "Test",
-            "description": "Test",
-            "cta": "Test",
-        })
-        render_qc.append({
-            "candidate_id": candidate_id,
-            "passed": True,
-        })
+        reviews.append(
+            {
+                "candidate_id": candidate_id,
+                "approved": True,
+                "visual_reviewed": True,
+                "source_full_playback_completed": True,
+                "storyboard_approved": True,
+                "visual_notes": "Approved",
+            }
+        )
+        metadata.append(
+            {
+                "candidate_id": candidate_id,
+                "title": "Test",
+                "description": "Test",
+                "cta": "Test",
+            }
+        )
+        render_qc.append(
+            {
+                "candidate_id": candidate_id,
+                "passed": True,
+            }
+        )
 
     # Create renders directory
     (pipeline.workspace / "renders").mkdir(parents=True, exist_ok=True)
@@ -129,11 +150,13 @@ def test_live_graph_node_finalize_loads_optional_arguments(tmp_path: Path) -> No
 
     # Create music license manifest
     music_manifest = {
-        "tracks": [{
-            "track_id": "test",
-            "license": "Test License",
-            "attribution_required": False,
-        }]
+        "tracks": [
+            {
+                "track_id": "test",
+                "license": "Test License",
+                "attribution_required": False,
+            }
+        ]
     }
     (pipeline.workspace / "music_license_manifest.json").write_text(json.dumps(music_manifest))
 

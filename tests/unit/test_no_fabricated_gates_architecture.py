@@ -47,6 +47,5 @@ def test_no_unconditional_or_true_in_src() -> None:
     assert not offenders, (
         "Found 'or True' in production code — this unconditionally short-circuits "
         "a boolean expression to True regardless of any real check, exactly the "
-        "'autoaprovação' bug class the plan prohibits in gates:\n"
-        + "\n".join(offenders)
+        "'autoaprovação' bug class the plan prohibits in gates:\n" + "\n".join(offenders)
     )

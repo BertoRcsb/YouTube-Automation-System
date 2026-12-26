@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from PIL import Image
 
-from src.infrastructure.imaging.metrics import image_metrics, mobile_legibility
+from src.infrastructure.imaging.metrics import image_metrics
 
 if TYPE_CHECKING:
     from src.application.ports.vision_provider import VisionProvider
@@ -42,8 +42,8 @@ def _jpeg_bytes(img: Image.Image) -> bytes:
 class Tournament:
     def __init__(
         self,
-        judge: "VisionProvider | None" = None,
-        vidiq_tools: "VidIQThumbnailTools | None" = None,
+        judge: VisionProvider | None = None,
+        vidiq_tools: VidIQThumbnailTools | None = None,
         *,
         weights: tuple[float, float, float] = (0.35, 0.40, 0.25),
     ):
@@ -72,10 +72,19 @@ class Tournament:
                 'Answer ONLY with JSON: {"clarity":0-10,"emotion":0-10,"mobile_legibility":0-10,'
                 '"title_match":0-10,"fidelity":0-10,"click_intent":0-10}'
             )
-            verdict = await self.judge.analyze_images([(label, _jpeg_bytes(image))], prompt, max_tokens=300)
+            verdict = await self.judge.analyze_images(
+                [(label, _jpeg_bytes(image))], prompt, max_tokens=300
+            )
             if not verdict:
                 return 50.0
-            fields = ("clarity", "emotion", "mobile_legibility", "title_match", "fidelity", "click_intent")
+            fields = (
+                "clarity",
+                "emotion",
+                "mobile_legibility",
+                "title_match",
+                "fidelity",
+                "click_intent",
+            )
             values = [float(verdict.get(f, 5)) for f in fields]
             return (sum(values) / len(values)) * 10.0
         except Exception as exc:
@@ -84,7 +93,7 @@ class Tournament:
 
     async def rank(
         self,
-        rendered: list[tuple["CandidateSpec", Image.Image, dict]],
+        rendered: list[tuple[CandidateSpec, Image.Image, dict]],
         title: str,
         references: list[Image.Image],
         *,

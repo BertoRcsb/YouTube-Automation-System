@@ -15,6 +15,7 @@ def _png(color, noise=False):
             for y in range(0, 720, 40):
                 image.putpixel((x, y), (255 - x % 255, y % 255, (x * y) % 255))
         from PIL import ImageDraw
+
         d = ImageDraw.Draw(image)
         d.ellipse((100, 100, 700, 600), fill=(250, 10, 10))
         d.rectangle((800, 50, 1200, 300), fill=(10, 10, 250))
@@ -37,17 +38,34 @@ class Provider:
         item = self.outputs.pop(0)
         if isinstance(item, Exception):
             raise item
-        return [GeneratedImage(
-            image_bytes=item, mime="image/png", provider="fake", model="fake", prompt=prompt,
-            negative_prompt=None, width=1280, height=720, cost_usd_estimate=None,
-        )]
+        return [
+            GeneratedImage(
+                image_bytes=item,
+                mime="image/png",
+                provider="fake",
+                model="fake",
+                prompt=prompt,
+                negative_prompt=None,
+                width=1280,
+                height=720,
+                cost_usd_estimate=None,
+            )
+        ]
 
 
 def _run(provider, tmp_path, recent=()):
-    return asyncio.run(generate_daily_art(
-        prompt="PROMPT", references=[b"r"], providers=[provider], recent_hashes=recent,
-        out_path=tmp_path / "art.jpg", headline="Guerra urbana", game_label="ARMA REFORGER PS5", live=True,
-    ))
+    return asyncio.run(
+        generate_daily_art(
+            prompt="PROMPT",
+            references=[b"r"],
+            providers=[provider],
+            recent_hashes=recent,
+            out_path=tmp_path / "art.jpg",
+            headline="Guerra urbana",
+            game_label="ARMA REFORGER PS5",
+            live=True,
+        )
+    )
 
 
 def test_variation_is_deterministic_varies_by_day_and_avoids_recent():
@@ -99,11 +117,20 @@ def test_crop_to_canvas_sizes():
 def test_epic_generation_marks_text_by_ai(tmp_path):
     from src.application.services.daily_art import crop_to_canvas
 
-    result = asyncio.run(generate_daily_art(
-        prompt="P", references=[], providers=[Provider([_png((200, 30, 30), noise=True)])],
-        recent_hashes=[], out_path=tmp_path / "art.jpg", headline="X", game_label="", live=True,
-        compose=crop_to_canvas, text_by_ai=True,
-    ))
+    result = asyncio.run(
+        generate_daily_art(
+            prompt="P",
+            references=[],
+            providers=[Provider([_png((200, 30, 30), noise=True)])],
+            recent_hashes=[],
+            out_path=tmp_path / "art.jpg",
+            headline="X",
+            game_label="",
+            live=True,
+            compose=crop_to_canvas,
+            text_by_ai=True,
+        )
+    )
     assert result["status"] == "GENERATED"
     assert result["attestation"]["official_logos_verified"] is False
     assert result["attestation"]["text_by_ai"] is True
@@ -115,14 +142,28 @@ def test_epic_generation_marks_text_by_ai(tmp_path):
 
 class _Outcome:
     def __init__(self, image_bytes, refined, reason=None):
-        self.image_bytes, self.refined, self.reason, self.metrics = image_bytes, refined, reason, {"hash_bits": 3}
+        self.image_bytes, self.refined, self.reason, self.metrics = (
+            image_bytes,
+            refined,
+            reason,
+            {"hash_bits": 3},
+        )
 
 
 def _run_refined(provider, tmp_path, refine):
-    return asyncio.run(generate_daily_art(
-        prompt="PROMPT", references=[], providers=[provider], recent_hashes=(),
-        out_path=tmp_path / "art.jpg", headline="Guerra urbana", game_label="", live=True, refine=refine,
-    ))
+    return asyncio.run(
+        generate_daily_art(
+            prompt="PROMPT",
+            references=[],
+            providers=[provider],
+            recent_hashes=(),
+            out_path=tmp_path / "art.jpg",
+            headline="Guerra urbana",
+            game_label="",
+            live=True,
+            refine=refine,
+        )
+    )
 
 
 def test_accepted_refinement_replaces_the_image_and_marks_the_provider(tmp_path):

@@ -139,7 +139,9 @@ def restore_regions(
     from PIL import ImageDraw
 
     base = Image.open(io.BytesIO(original)).convert("RGB")
-    refined = Image.open(io.BytesIO(candidate)).convert("RGB").resize(base.size, Image.LANCZOS)
+    refined = (
+        Image.open(io.BytesIO(candidate)).convert("RGB").resize(base.size, Image.Resampling.LANCZOS)
+    )
     mask = Image.new("L", base.size, 0)
     draw = ImageDraw.Draw(mask)
     width, height = base.size

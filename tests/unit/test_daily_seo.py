@@ -72,7 +72,9 @@ def test_cut_title_is_hook_then_game_and_short_title_ends_with_niche_hashtags():
     moment = {"factual_summary": "Travessia da ponte sob fogo"}
     cut, _, _ = build_media_metadata(game="Arma Reforger", moment=moment, research={}, kind="cuts")
     assert cut == "Travessia da ponte sob fogo | Arma Reforger"
-    short, _, _ = build_media_metadata(game="Arma Reforger", moment=moment, research={}, kind="shorts")
+    short, _, _ = build_media_metadata(
+        game="Arma Reforger", moment=moment, research={}, kind="shorts"
+    )
     assert short == "Travessia da ponte sob fogo #armareforger #gaming #milsim #ps5"
     long_moment = {"factual_summary": "Avanço lento pela estrada de terra até a base inimiga " * 3}
     long_short, _, _ = build_media_metadata(
@@ -127,7 +129,9 @@ def test_owner_hook_is_never_checked_or_replaced():
 def test_hook_choice_is_stable_per_segment_and_varies_across_segments():
     first = _short("Explosão observada no jogo", key="video-a|45")
     assert first == _short("Explosão observada no jogo", key="video-a|45")
-    hooks = {_short("Explosão observada no jogo", key=f"video-{i}")[0].split(" #")[0] for i in range(12)}
+    hooks = {
+        _short("Explosão observada no jogo", key=f"video-{i}")[0].split(" #")[0] for i in range(12)
+    }
     assert len(hooks) > 1
 
 

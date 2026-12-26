@@ -26,7 +26,9 @@ def test_resumable_upload_sends_the_file_and_returns_the_container(tmp_path):
     def handler(request):
         seen.append(request)
         if request.url.host == "graph.facebook.com":
-            return httpx.Response(200, json={"id": "c1", "uri": "https://rupload.facebook.com/x/c1"})
+            return httpx.Response(
+                200, json={"id": "c1", "uri": "https://rupload.facebook.com/x/c1"}
+            )
         return httpx.Response(200, json={"success": True})
 
     remote_id = _publisher(handler).publish(_item(tmp_path), None)

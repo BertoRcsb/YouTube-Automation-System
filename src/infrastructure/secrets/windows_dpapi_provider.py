@@ -143,9 +143,7 @@ class WindowsDpapiSecretProvider:
         request_b64 = base64.b64encode(
             json.dumps(request, separators=(",", ":")).encode("utf-8")
         ).decode("ascii")
-        encoded_script = base64.b64encode(_POWERSHELL_SCRIPT.encode("utf-16-le")).decode(
-            "ascii"
-        )
+        encoded_script = base64.b64encode(_POWERSHELL_SCRIPT.encode("utf-16-le")).decode("ascii")
 
         try:
             result = subprocess.run(

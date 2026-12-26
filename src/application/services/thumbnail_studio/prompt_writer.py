@@ -12,11 +12,11 @@ logger = structlog.get_logger(__name__)
 
 
 class PromptWriter:
-    def __init__(self, llm: "LLMProvider | None" = None):
+    def __init__(self, llm: LLMProvider | None = None):
         self.llm = llm
 
     async def hero_prompt(
-        self, spec: "CandidateSpec", *, reference_descriptions: list[str] | None = None
+        self, spec: CandidateSpec, *, reference_descriptions: list[str] | None = None
     ) -> tuple[str, str]:
         negative_prompt = spec.hero.negative
         fallback = self._fallback_prompt(spec, reference_descriptions)
@@ -47,9 +47,13 @@ class PromptWriter:
         return fallback, negative_prompt
 
     @staticmethod
-    def _fallback_prompt(spec: "CandidateSpec", reference_descriptions: list[str] | None) -> str:
+    def _fallback_prompt(spec: CandidateSpec, reference_descriptions: list[str] | None) -> str:
         fx = ", ".join(spec.hero.fx) if spec.hero.fx else "dramatic action elements"
-        pov_text = "first-person holosight view" if spec.hero.pov == "first_person_holosight" else "third-person cinematic view"
+        pov_text = (
+            "first-person holosight view"
+            if spec.hero.pov == "first_person_holosight"
+            else "third-person cinematic view"
+        )
         refs = f" Context: {'; '.join(reference_descriptions)}." if reference_descriptions else ""
         return (
             f"Photoreal cinematic {pov_text} of {spec.hero.subject}, surrounded by {fx}, "

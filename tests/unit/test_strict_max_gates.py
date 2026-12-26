@@ -7,8 +7,7 @@ from src.interfaces.cli.main import InvalidReleaseBindingError, _load_approved_r
 
 def test_repetitive_out_of_range_transcript_is_invalid():
     segments = [
-        {"start": index, "end": index + 1, "text": "tô pedindo repagodra"}
-        for index in range(20)
+        {"start": index, "end": index + 1, "text": "tô pedindo repagodra"} for index in range(20)
     ]
     segments[-1]["end"] = 1800
     audit = audit_transcript(
@@ -45,7 +44,7 @@ def test_timeline_must_be_ordered_and_cover_source():
 def test_release_hashes_file_bytes(tmp_path: Path):
     video = tmp_path / "video.bin"
     video.write_bytes(b"first")
-    artifacts = {name: video for name in ("video", "metadata", "thumbnail", "timeline", "evidence")}
+    artifacts = dict.fromkeys(("video", "metadata", "thumbnail", "timeline", "evidence"), video)
     builder = ReleaseBuilder("spec")
     release = builder.build("release", artifacts)
     video.write_bytes(b"changed")

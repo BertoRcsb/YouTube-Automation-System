@@ -18,16 +18,14 @@ import pytest
 import yaml
 
 from src.application.services.live_shorts_pipeline import _cta_topic
-from src.application.services.live_shorts_pipeline import _is_contextual_cta as GATE
+from src.application.services.live_shorts_pipeline import _is_contextual_cta as gate
 from src.application.services.short_composition import select_cta
 
 pytestmark = pytest.mark.unit
 
 
 def _bank() -> list[dict]:
-    cfg = yaml.safe_load(
-        Path("config/knowledge/shorts_editorial.yaml").read_text(encoding="utf-8")
-    )
+    cfg = yaml.safe_load(Path("config/knowledge/shorts_editorial.yaml").read_text(encoding="utf-8"))
     return cfg["cta"]["bank"]
 
 
@@ -55,12 +53,10 @@ def test_selected_cta_always_survives_publication_gate() -> None:
     rejected: list[tuple[str, str]] = []
 
     for candidate in _candidates():
-        cta = select_cta(
-            candidate=candidate, bank=bank, used=set(), topic=_cta_topic(candidate)
-        )
+        cta = select_cta(candidate=candidate, bank=bank, used=set(), topic=_cta_topic(candidate))
         if cta is None:
             continue  # UNAVAILABLE e um resultado legitimo
-        if not GATE(cta, candidate):
+        if not gate(cta, candidate):
             rejected.append((candidate["candidate_id"], cta))
 
     assert not rejected, (
@@ -80,6 +76,6 @@ def test_gate_and_selector_share_the_same_criterion() -> None:
         chosen = select_cta(candidate=candidate, bank=[item], used=set(), topic=topic)
         # O banco guarda modelos; select_cta devolve o texto ja preenchido.
         # Comparar o modelo cru com o gate seria comparar coisas diferentes.
-        if chosen is not None and not GATE(chosen, candidate):
+        if chosen is not None and not gate(chosen, candidate):
             divergent.append(chosen)
     assert not divergent, f"criterios divergentes para: {divergent}"

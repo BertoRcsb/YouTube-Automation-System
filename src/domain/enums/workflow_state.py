@@ -23,4 +23,3 @@ class WorkflowState(StrEnum):
     BLOCKED = "BLOCKED"
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
-

@@ -15,7 +15,9 @@ pytestmark = pytest.mark.unit
 
 def _load_cta_bank() -> list[dict]:
     """Load the real CTA bank from config."""
-    config = yaml.safe_load(Path("config/knowledge/shorts_editorial.yaml").read_text(encoding="utf-8"))
+    config = yaml.safe_load(
+        Path("config/knowledge/shorts_editorial.yaml").read_text(encoding="utf-8")
+    )
     return config["cta"]["bank"]
 
 
@@ -86,8 +88,9 @@ class TestSelectCtaBasics:
         # Select again; should be different (or None if no others)
         second_cta = _pick(candidate, bank, used)
         if second_cta is not None:
-            assert _normalize(second_cta) != _normalize(first_cta), \
+            assert _normalize(second_cta) != _normalize(first_cta), (
                 "Second CTA should differ when first is marked used"
+            )
 
     def test_select_cta_returns_none_when_all_used(self) -> None:
         """Returns None if all contextual CTAs are already used."""
@@ -121,8 +124,9 @@ class TestContextuality:
         candidate = _candidate(factual_summary="Inimigo visto na entrada da fortaleza")
         cta = _pick(candidate, bank)
         assert cta is not None, "Should find at least one CTA"
-        assert _passes_single_action_requirement(cta), \
+        assert _passes_single_action_requirement(cta), (
             f"CTA '{cta}' must have exactly one primary action"
+        )
 
     def test_selected_cta_is_always_valid(self) -> None:
         """When select_cta returns a CTA, it always passes single-action requirement."""
@@ -133,12 +137,13 @@ class TestContextuality:
         for i in range(10):
             candidate = _candidate(
                 candidate_id=f"test-{i}",
-                factual_summary=f"Realistic Arma Reforger scenario {i} with combat context"
+                factual_summary=f"Realistic Arma Reforger scenario {i} with combat context",
             )
             cta = _pick(candidate, bank)
             assert cta is not None, f"Should find CTA for candidate {i}"
-            assert _passes_single_action_requirement(cta), \
+            assert _passes_single_action_requirement(cta), (
                 f"CTA '{cta}' must pass single-action requirement for candidate {i}"
+            )
 
 
 class TestRotationAndPreference:
@@ -148,9 +153,7 @@ class TestRotationAndPreference:
         """When preferred_groups is specified and available, may prefer those groups."""
         bank = _load_cta_bank()
         # Use a realistic candidate
-        candidate = _candidate(
-            factual_summary="Inimigo na entrada da fortaleza com tensão extrema"
-        )
+        candidate = _candidate(factual_summary="Inimigo na entrada da fortaleza com tensão extrema")
 
         # Select with no preference
         cta_no_pref = _pick(candidate, bank)
@@ -173,7 +176,7 @@ class TestRotationAndPreference:
         candidates = [
             _candidate(
                 candidate_id=f"candidate-{i}",
-                factual_summary="Realista combat scenario com acao e tensao"
+                factual_summary="Realista combat scenario com acao e tensao",
             )
             for i in range(5)
         ]
@@ -185,8 +188,9 @@ class TestRotationAndPreference:
         # Verify determinism: calling again with same ID gives same result
         for candidate in candidates:
             cta_again = _pick(candidate, bank)
-            assert cta_again == selected_ctas[candidate["candidate_id"]], \
+            assert cta_again == selected_ctas[candidate["candidate_id"]], (
                 f"Selection changed for candidate {candidate['candidate_id']}"
+            )
             # Determinismo vale inclusive para None (UNAVAILABLE), que e um
             # resultado legitimo enquanto a decisao editorial estiver pendente.
 
@@ -230,8 +234,9 @@ class TestIntegrationWithPipeline:
         cta_suggestion = review_item["cta_suggestion"]
 
         # Should be a valid CTA from the bank (not UNAVAILABLE for realistic candidates)
-        assert cta_suggestion in _rendered_bank(bank, candidate), \
+        assert cta_suggestion in _rendered_bank(bank, candidate), (
             f"Suggestion '{cta_suggestion}' should be from bank, not marked UNAVAILABLE"
+        )
 
     def test_review_item_always_provides_cta_for_realistic_candidates(self) -> None:
         """_review_item provides CTA for realistic Arma Reforger candidates."""
@@ -312,17 +317,17 @@ class TestRealisticSuccessRate:
             _candidate(
                 candidate_id="realism-0",
                 event_type="intense_enemy_firefight",
-                factual_summary="Inimigo detectado e combate intenso se desenrola na entrada"
+                factual_summary="Inimigo detectado e combate intenso se desenrola na entrada",
             ),
             _candidate(
                 candidate_id="realism-sniper",
                 event_type="combat_sniper",
-                factual_summary="Sniper inimigo eliminado com tiro preciso sob tensão"
+                factual_summary="Sniper inimigo eliminado com tiro preciso sob tensão",
             ),
             _candidate(
                 candidate_id="realism-ambush",
                 event_type="ambush_near_death",
-                factual_summary="Emboscada quase fatal evitada com ação rápida e desfecho positivo"
+                factual_summary="Emboscada quase fatal evitada com ação rápida e desfecho positivo",
             ),
             _candidate(
                 candidate_id="realism-tactical",
@@ -334,7 +339,7 @@ class TestRealisticSuccessRate:
             _candidate(
                 candidate_id="realism-tension",
                 event_type="high_tension_contact",
-                factual_summary="Tensão e risco extremo durante infiltração tática"
+                factual_summary="Tensão e risco extremo durante infiltração tática",
             ),
             _candidate(
                 candidate_id="realism-funny",
@@ -376,6 +381,7 @@ class TestRealisticSuccessRate:
                 none_count += 1
 
         success_rate = 100 * (len(realistic_candidates) - none_count) / len(realistic_candidates)
-        assert success_rate >= 95, \
-            f"Success rate {success_rate:.1f}% is below 95% target. " \
+        assert success_rate >= 95, (
+            f"Success rate {success_rate:.1f}% is below 95% target. "
             f"Failed {none_count} out of {len(realistic_candidates)} candidates."
+        )

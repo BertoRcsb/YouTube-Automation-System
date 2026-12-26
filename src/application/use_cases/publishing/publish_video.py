@@ -344,8 +344,7 @@ class PublishVideoUseCase:
                 # ==============================================================
                 if draft.verification_status != "VERIFICATION_SUCCESS":
                     draft.verification_error = (
-                        "Pre-public verification blocked publication: "
-                        f"{draft.verification_status}"
+                        f"Pre-public verification blocked publication: {draft.verification_status}"
                     )
                     logger.error(
                         "pre_public_verification_blocked",

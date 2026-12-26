@@ -89,6 +89,8 @@ def key_looks_complete(name: str, value: str) -> bool:
         return True
     prefix, minimum = SECRET_KEY_FORMAT[name]
     return value.startswith(prefix) and len(value) >= minimum
+
+
 # Providers that authenticate outside the SecretProvider (CLI login).
 _KEYLESS_IMAGE_PROVIDERS = frozenset({"codex"})
 

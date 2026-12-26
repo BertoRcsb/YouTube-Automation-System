@@ -32,7 +32,9 @@ class FakeYouTubeGateway(YouTubeGatewayPort):
         """Return fake authenticated channel."""
         return self.channel
 
-    async def list_channel_videos(self, uploads_playlist_id: str) -> tuple[list[YouTubeVideoData], int]:
+    async def list_channel_videos(
+        self, uploads_playlist_id: str
+    ) -> tuple[list[YouTubeVideoData], int]:
         """Return fake list of videos (all videos in storage)."""
         videos = [
             YouTubeVideoData(
@@ -45,9 +47,7 @@ class FakeYouTubeGateway(YouTubeGatewayPort):
         ]
         return videos, 1
 
-    async def enrich_video_metadata(
-        self, video_ids: list[str]
-    ) -> dict[str, YouTubeVideoData]:
+    async def enrich_video_metadata(self, video_ids: list[str]) -> dict[str, YouTubeVideoData]:
         """Return enriched metadata for fake videos."""
         enriched = {}
         for vid_id in video_ids:
@@ -205,7 +205,9 @@ class FakeYouTubeGateway(YouTubeGatewayPort):
         """Clear all stored videos."""
         self.videos.clear()
 
-    def set_processing_status(self, video_id: str, processing_status: str, failure_reason: str | None = None) -> None:
+    def set_processing_status(
+        self, video_id: str, processing_status: str, failure_reason: str | None = None
+    ) -> None:
         """FIX 12: Override processing status for a video (for testing timeout/failure scenarios)."""
         self.processing_overrides[video_id] = {
             "processing_status": processing_status,

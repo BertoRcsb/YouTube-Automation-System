@@ -453,7 +453,8 @@ class YouTubeMaxOptimizer:
                 record["international_errors"] = section["international_errors"]
             variants = section.get("variants")
             if isinstance(variants, dict):
-                record["variants"] = {}
+                variant_records: dict[str, dict[str, str | int]] = {}
+                record["variants"] = variant_records
                 for name, variant in variants.items():
                     if not isinstance(variant, dict):
                         continue
@@ -464,7 +465,7 @@ class YouTubeMaxOptimizer:
                                 {key: {"variants": {name: variant}}}
                             )[0]
                         )
-                    record["variants"][name] = {
+                    variant_records[name] = {
                         "status": str(variant.get("status", "UNKNOWN")),
                         "item_count": count,
                     }
@@ -1036,6 +1037,7 @@ class YouTubeMaxOptimizer:
     def _collect_market_references(
         cls, research: dict[str, Any], kind: str
     ) -> list[dict[str, Any]]:
+        sources: tuple[tuple[str, str], ...]
         if kind == "trending":
             sources = (
                 ("trending_videos", "VIDIQ_TRENDING"),

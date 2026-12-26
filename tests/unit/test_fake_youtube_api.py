@@ -68,7 +68,7 @@ class TestFakeYouTubeApiIdempotency:
         )
         video_id_2 = api.insert_private_video(
             metadata={"title": "Test 2"},  # Different metadata
-            source_sha256=source_sha256,   # Same source
+            source_sha256=source_sha256,  # Same source
         )
 
         assert video_id_1 == video_id_2

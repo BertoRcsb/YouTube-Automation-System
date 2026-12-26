@@ -39,7 +39,9 @@ class DirectSocialPublisher:
                 params={"fields": "id,username", "access_token": self.tokens[network]},
             )
             if str(payload.get("id")) != str(account["id"]):
-                raise SocialPublishError("A conta do Instagram não corresponde ao perfil autorizado.")
+                raise SocialPublishError(
+                    "A conta do Instagram não corresponde ao perfil autorizado."
+                )
             self._assert_handle(network, account, payload.get("username"))
             return
         if network == "tiktok":
@@ -128,7 +130,9 @@ class DirectSocialPublisher:
 
     def _publish_tiktok(self, item: dict) -> str:
         if os.getenv("TIKTOK_PUBLIC_PUBLISHING_AUDITED", "").strip().lower() != "true":
-            raise TikTokAuditRequiredError("O app TikTok ainda não foi aprovado para posts públicos.")
+            raise TikTokAuditRequiredError(
+                "O app TikTok ainda não foi aprovado para posts públicos."
+            )
         source = Path(item["asset"])
         size = source.stat().st_size
         init = self._request(
@@ -160,7 +164,10 @@ class DirectSocialPublisher:
                 response = self.http.put(
                     upload_url,
                     content=stream,
-                    headers={"Content-Type": "video/mp4", "Content-Range": f"bytes 0-{size - 1}/{size}"},
+                    headers={
+                        "Content-Type": "video/mp4",
+                        "Content-Range": f"bytes 0-{size - 1}/{size}",
+                    },
                 )
             response.raise_for_status()
         except httpx.HTTPError as exc:
@@ -238,12 +245,16 @@ class DirectSocialPublisher:
         if not video_id:
             # Without the video ID we cannot verify the public destination.
             return {"status": "processing"}
-        video = self._request(
-            "POST",
-            "https://open.tiktokapis.com/v2/video/query/?fields=id,share_url,create_time,view_count,like_count,comment_count,share_count",
-            headers=self._tiktok_headers(),
-            json={"filters": {"video_ids": [video_id]}},
-        ).get("data", {}).get("videos", [{}])[0]
+        video = (
+            self._request(
+                "POST",
+                "https://open.tiktokapis.com/v2/video/query/?fields=id,share_url,create_time,view_count,like_count,comment_count,share_count",
+                headers=self._tiktok_headers(),
+                json={"filters": {"video_ids": [video_id]}},
+            )
+            .get("data", {})
+            .get("videos", [{}])[0]
+        )
         return {
             "status": "published",
             "externalLink": video.get("share_url"),
@@ -259,12 +270,17 @@ class DirectSocialPublisher:
         }
 
     def _tiktok_headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.tokens['tiktok']}", "Content-Type": "application/json"}
+        return {
+            "Authorization": f"Bearer {self.tokens['tiktok']}",
+            "Content-Type": "application/json",
+        }
 
     def _assert_handle(self, network: str, account: dict, actual: str | None) -> None:
         expected = account.get("handle", "").lstrip("@").casefold()
         if expected and actual and actual.lstrip("@").casefold() != expected:
-            raise SocialPublishError(f"Perfil {network} indisponível ou diferente do perfil autorizado.")
+            raise SocialPublishError(
+                f"Perfil {network} indisponível ou diferente do perfil autorizado."
+            )
 
     def _request(self, method: str, url: str, **kwargs) -> dict:
         try:
@@ -273,7 +289,11 @@ class DirectSocialPublisher:
             body = response.json()
         except (httpx.HTTPError, ValueError) as exc:
             raise SocialPublishError("Falha na comunicação com a API da rede social.") from exc
+        if not isinstance(body, dict):
+            raise SocialPublishError("Resposta da rede social não é um objeto JSON.")
         error = body.get("error", {})
+        if not isinstance(error, dict):
+            raise SocialPublishError("Resposta de erro da rede social inválida.")
         if error.get("code") not in {None, 0}:
             raise SocialPublishError(
                 "A API da rede social recusou a solicitação "

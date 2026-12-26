@@ -4,7 +4,6 @@ import pytest
 
 from src.application.services.research.cohort_pattern import (
     CohortVideoSample,
-    PatternClassification,
     CompetitorMetricNotPublicError,
     classify_pattern_repetition,
     reject_unavailable_competitor_metric,
@@ -73,7 +72,9 @@ class TestClassifyPatternRepetition:
             CohortVideoSample("ch2", "v4", "BR", "Arma Reforger", "PvP", "short", "views", 130),
             CohortVideoSample("ch3", "v5", "BR", "Arma Reforger", "PvP", "short", "views", 140),
         ]
-        result = classify_pattern_repetition(samples, market="BR", game="Arma Reforger", format="short")
+        result = classify_pattern_repetition(
+            samples, market="BR", game="Arma Reforger", format="short"
+        )
         assert result.status == "REPEATED"
         assert result.sample_size == 5
         assert result.distinct_channel_count == 3
@@ -89,7 +90,9 @@ class TestClassifyPatternRepetition:
             CohortVideoSample("ch3", "v5", "BR", "Arma Reforger", "PvP", "short", "views", 140),
             CohortVideoSample("ch4", "v6", "BR", "Arma Reforger", "PvP", "short", "views", 150),
         ]
-        result = classify_pattern_repetition(samples, market="BR", game="Arma Reforger", format="short")
+        result = classify_pattern_repetition(
+            samples, market="BR", game="Arma Reforger", format="short"
+        )
         assert result.status == "REPEATED"
         assert result.sample_size == 6
         assert result.distinct_channel_count == 4
@@ -102,7 +105,9 @@ class TestClassifyPatternRepetition:
             CohortVideoSample("ch2", "v3", "BR", "Arma Reforger", "PvP", "short", "views", 120),
             CohortVideoSample("ch3", "v4", "BR", "Arma Reforger", "PvP", "short", "views", 130),
         ]
-        result = classify_pattern_repetition(samples, market="BR", game="Arma Reforger", format="short")
+        result = classify_pattern_repetition(
+            samples, market="BR", game="Arma Reforger", format="short"
+        )
         assert result.status == "INSUFFICIENT_DATA"
         assert result.sample_size == 4
         assert result.distinct_channel_count == 3
@@ -116,7 +121,9 @@ class TestClassifyPatternRepetition:
             CohortVideoSample("ch2", "v4", "BR", "Arma Reforger", "PvP", "short", "views", 130),
             CohortVideoSample("ch2", "v5", "BR", "Arma Reforger", "PvP", "short", "views", 140),
         ]
-        result = classify_pattern_repetition(samples, market="BR", game="Arma Reforger", format="short")
+        result = classify_pattern_repetition(
+            samples, market="BR", game="Arma Reforger", format="short"
+        )
         assert result.status == "INSUFFICIENT_DATA"
         assert result.sample_size == 5
         assert result.distinct_channel_count == 2
@@ -141,7 +148,9 @@ class TestClassifyPatternRepetition:
             CohortVideoSample("ch4", "v6", "global", "Arma Reforger", "PvP", "short", "views", 150),
             CohortVideoSample("ch5", "v7", "global", "Arma Reforger", "PvP", "short", "views", 160),
         ]
-        result = classify_pattern_repetition(samples, market="BR", game="Arma Reforger", format="short")
+        result = classify_pattern_repetition(
+            samples, market="BR", game="Arma Reforger", format="short"
+        )
         assert result.status == "REPEATED"
         assert result.sample_size == 5  # Only BR samples counted
         assert result.distinct_channel_count == 3
@@ -159,7 +168,9 @@ class TestClassifyPatternRepetition:
             CohortVideoSample("ch4", "v6", "BR", "Gran Turismo 7", "PvP", "short", "views", 150),
             CohortVideoSample("ch5", "v7", "BR", "Gran Turismo 7", "PvP", "short", "views", 160),
         ]
-        result = classify_pattern_repetition(samples, market="BR", game="Arma Reforger", format="short")
+        result = classify_pattern_repetition(
+            samples, market="BR", game="Arma Reforger", format="short"
+        )
         assert result.status == "REPEATED"
         assert result.sample_size == 5
         assert result.distinct_channel_count == 3
@@ -177,7 +188,9 @@ class TestClassifyPatternRepetition:
             CohortVideoSample("ch4", "v6", "BR", "Arma Reforger", "PvP", "long", "views", 150),
             CohortVideoSample("ch5", "v7", "BR", "Arma Reforger", "PvP", "long", "views", 160),
         ]
-        result = classify_pattern_repetition(samples, market="BR", game="Arma Reforger", format="short")
+        result = classify_pattern_repetition(
+            samples, market="BR", game="Arma Reforger", format="short"
+        )
         assert result.status == "REPEATED"
         assert result.sample_size == 5
         assert result.distinct_channel_count == 3
@@ -192,13 +205,17 @@ class TestClassifyPatternRepetition:
             CohortVideoSample("ch2", "v2", "BR", "Arma Reforger", "PvP", "short", "views", 130),
             CohortVideoSample("ch3", "v4", "BR", "Arma Reforger", "PvP", "short", "views", 140),
         ]
-        result = classify_pattern_repetition(samples, market="BR", game="Arma Reforger", format="short")
+        result = classify_pattern_repetition(
+            samples, market="BR", game="Arma Reforger", format="short"
+        )
         assert result.supporting_video_ids == ("v1", "v2", "v3", "v4", "v5")
 
     def test_classification_result_is_frozen(self):
         """Verify that PatternClassification is frozen."""
         samples = []
-        result = classify_pattern_repetition(samples, market="BR", game="Arma Reforger", format="short")
+        result = classify_pattern_repetition(
+            samples, market="BR", game="Arma Reforger", format="short"
+        )
         with pytest.raises(AttributeError):
             result.status = "REPEATED"
 

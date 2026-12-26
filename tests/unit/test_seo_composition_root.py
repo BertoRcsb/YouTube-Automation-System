@@ -1,4 +1,5 @@
 """Test that production composition never uses MockSeoProvider."""
+
 import pytest
 
 from src.infrastructure.ai.mock_seo_provider import MockSeoProvider
@@ -58,9 +59,7 @@ class TestSeoCompositionRoot:
         """Verify real provider operates in METADATA_RECOVERY mode."""
         provider = MetadataRecoverySeoProvider()
 
-        assert hasattr(provider, "MODE"), (
-            "MetadataRecoverySeoProvider must declare MODE"
-        )
+        assert hasattr(provider, "MODE"), "MetadataRecoverySeoProvider must declare MODE"
         assert provider.MODE == "METADATA_RECOVERY", (
             f"Provider mode must be METADATA_RECOVERY, got {provider.MODE}"
         )

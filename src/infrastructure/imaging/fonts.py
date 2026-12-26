@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import Literal
 
@@ -24,10 +25,8 @@ def _try_ubuntu_condensed_bold(size: int) -> ImageFont.FreeTypeFont | None:
     font = _try_truetype(_UBUNTU_VARIABLE, size)
     if font is None:
         return None
-    try:
+    with contextlib.suppress(Exception):
         font.set_variation_by_name(b"Condensed Bold")
-    except Exception:
-        pass
     return font
 
 
@@ -40,10 +39,16 @@ class FontRegistry:
         self._resolved_ubuntu: dict[str, bool] = {}
 
     def _configured_path(self, role: str) -> str | None:
-        fonts_cfg = (self._identity_config.get("fonts") or {}) if isinstance(self._identity_config, dict) else {}
+        fonts_cfg = (
+            (self._identity_config.get("fonts") or {})
+            if isinstance(self._identity_config, dict)
+            else {}
+        )
         return fonts_cfg.get(role)
 
-    def load_font(self, role: Literal["display", "header"], size: int) -> ImageFont.FreeTypeFont:
+    def load_font(
+        self, role: Literal["display", "header"], size: int
+    ) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
         # Fast path: we already resolved a concrete file path for this role.
         if role in self._resolved_path:
             font = _try_truetype(self._resolved_path[role], size)
@@ -57,7 +62,9 @@ class FontRegistry:
         candidates: list[str] = []
         configured = self._configured_path(role)
         if configured:
-            candidates.append(str(_REPO_ROOT / configured) if not Path(configured).is_absolute() else configured)
+            candidates.append(
+                str(_REPO_ROOT / configured) if not Path(configured).is_absolute() else configured
+            )
 
         if role == "display":
             candidates += [

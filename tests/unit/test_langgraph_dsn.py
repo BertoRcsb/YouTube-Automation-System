@@ -1,87 +1,91 @@
-"""Test LangGraph DSN conversion from SQLAlchemy to psycopg3 format."""
+"""Exercise the actual libpq parser without opening a database connection."""
+
+import os
+import subprocess
+import sys
 
 import pytest
+from psycopg.conninfo import conninfo_to_dict
 
 from src.infrastructure.persistence.langgraph_checkpointer import langgraph_dsn
 
 
-class TestLangGraphDSNConversion:
-    """Test DSN conversion from SQLAlchemy async format to psycopg3."""
+@pytest.mark.parametrize(
+    "scheme", ["postgresql", "postgresql+asyncpg", "postgres", "postgres+asyncpg"]
+)
+def test_convert_postgresql_schemes(scheme):
+    dsn = langgraph_dsn(f"{scheme}://user:p%40ss@localhost:5432/testdb")
+    params = conninfo_to_dict(dsn)
+    assert dsn.startswith("postgresql://")
+    assert params["user"] == "user"
+    assert params["password"] == "p@ss"
+    assert params["host"] == "localhost"
+    assert params["port"] == "5432"
+    assert params["dbname"] == "testdb"
+    assert params["options"] == "-csearch_path=langgraph"
 
-    def test_convert_asyncpg_url_to_psycopg3(self):
-        """Convert postgresql+asyncpg:// URL to postgresql:// with search_path."""
-        input_url = "postgresql+asyncpg://user:pass@localhost:5432/testdb"
-        result = langgraph_dsn(input_url)
 
-        assert result.startswith("postgresql://")
-        assert "user:pass@localhost:5432/testdb" in result
-        assert "search_path=langgraph" in result
+def test_url_without_credentials():
+    params = conninfo_to_dict(langgraph_dsn("postgresql+asyncpg://localhost:5432/testdb"))
+    assert params["dbname"] == "testdb"
+    assert params["options"] == "-csearch_path=langgraph"
 
-    def test_already_psycopg3_url_remains_unchanged_but_gains_search_path(self):
-        """postgresql:// URL without search_path gains the search_path parameter."""
-        input_url = "postgresql://user:pass@localhost:5432/testdb"
-        result = langgraph_dsn(input_url)
 
-        assert result.startswith("postgresql://")
-        assert "user:pass@localhost:5432/testdb" in result
-        assert "search_path=langgraph" in result
-
-    def test_postgres_alias_converted_to_postgresql(self):
-        """postgres:// alias is converted to postgresql://."""
-        input_url = "postgres://user:pass@localhost:5432/testdb"
-        result = langgraph_dsn(input_url)
-
-        assert result.startswith("postgresql://")
-        assert "search_path=langgraph" in result
-
-    def test_postgres_asyncpg_alias_converted(self):
-        """postgres+asyncpg:// is converted to postgresql://."""
-        input_url = "postgres+asyncpg://user:pass@localhost:5432/testdb"
-        result = langgraph_dsn(input_url)
-
-        assert result.startswith("postgresql://")
-        assert "search_path=langgraph" in result
-
-    def test_url_with_special_chars_preserved(self):
-        """Special characters in password are preserved."""
-        input_url = "postgresql+asyncpg://user:p%40ss@localhost:5432/testdb"
-        result = langgraph_dsn(input_url)
-
-        assert "p%40ss" in result
-        assert "search_path=langgraph" in result
-
-    def test_url_without_credentials(self):
-        """URL without user/pass is handled."""
-        input_url = "postgresql+asyncpg://localhost:5432/testdb"
-        result = langgraph_dsn(input_url)
-
-        assert "localhost:5432/testdb" in result
-        assert "search_path=langgraph" in result
-
-    def test_invalid_scheme_raises_error(self):
-        """Non-PostgreSQL scheme raises ValueError."""
-        with pytest.raises(ValueError, match="Invalid database URL scheme"):
-            langgraph_dsn("mysql+aiomysql://localhost/testdb")
-
-    def test_invalid_url_scheme_mysql(self):
-        """MySQL URL raises appropriate error."""
-        with pytest.raises(ValueError, match="postgresql"):
-            langgraph_dsn("mysql://user:pass@localhost/testdb")
-
-    def test_none_database_url_uses_env_or_default(self, monkeypatch):
-        """When database_url is None, uses environment variable or default."""
-        # Test with no env var set (uses default)
-        monkeypatch.delenv("DATABASE_URL", raising=False)
-        result = langgraph_dsn(None)
-        assert "search_path=langgraph" in result
-        assert "youtube_automation" in result  # from default
-
-    def test_explicit_override_beats_env(self, monkeypatch):
-        """Explicit database_url parameter overrides env var."""
-        monkeypatch.setenv(
-            "DATABASE_URL",
-            "postgresql+asyncpg://old:old@old:5432/olddb",
+def test_preserves_transport_and_options():
+    params = conninfo_to_dict(
+        langgraph_dsn(
+            "postgresql://localhost/testdb?sslmode=require&options=-cstatement_timeout%3D5000"
         )
-        result = langgraph_dsn("postgresql+asyncpg://new:new@new:5432/newdb")
-        assert "new:new@new:5432/newdb" in result
-        assert "old" not in result
+    )
+    assert params["sslmode"] == "require"
+    assert params["options"] == "-cstatement_timeout=5000 -csearch_path=langgraph"
+
+
+@pytest.mark.parametrize("scheme", ["mysql", "mysql+aiomysql"])
+def test_invalid_scheme_raises_error(scheme):
+    with pytest.raises(ValueError, match="Invalid database URL scheme"):
+        langgraph_dsn(f"{scheme}://localhost/testdb")
+
+
+def test_duplicate_options_rejected():
+    with pytest.raises(ValueError, match="Duplicate PostgreSQL options"):
+        langgraph_dsn("postgresql://localhost/testdb?options=-cfoo%3D1&options=-cfoo%3D2")
+
+
+def test_none_database_url_uses_default_in_isolated_process():
+    env = {key: value for key, value in os.environ.items() if key != "DATABASE_URL"}
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from psycopg.conninfo import conninfo_to_dict;"
+            "from src.infrastructure.persistence.langgraph_checkpointer import langgraph_dsn;"
+            "d=conninfo_to_dict(langgraph_dsn());"
+            "assert d['dbname']=='youtube_automation';"
+            "assert d['options']=='-csearch_path=langgraph'",
+        ],
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_explicit_override_beats_env_in_isolated_process():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from psycopg.conninfo import conninfo_to_dict;"
+            "from src.infrastructure.persistence.langgraph_checkpointer import langgraph_dsn;"
+            "d=conninfo_to_dict(langgraph_dsn('postgresql://new:new@new:5432/newdb'));"
+            "assert d['dbname']=='newdb';"
+            "assert d['host']=='new'",
+        ],
+        env={**os.environ, "DATABASE_URL": "postgresql://old:old@old:5432/olddb"},
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr

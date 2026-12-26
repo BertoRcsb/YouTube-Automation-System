@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 
 @dataclass(slots=True)
@@ -16,8 +16,12 @@ class RateLimitLedger:
     Uses monotonic time (immune to clock adjustments) for deadline tracking.
     """
 
-    _cooldowns: dict[tuple[str, str], float] = field(default_factory=dict)  # (provider, kind) -> deadline
-    _attempt_counts: dict[tuple[str, str], int] = field(default_factory=dict)  # (provider, kind) -> count
+    _cooldowns: dict[tuple[str, str], float] = field(
+        default_factory=dict
+    )  # (provider, kind) -> deadline
+    _attempt_counts: dict[tuple[str, str], int] = field(
+        default_factory=dict
+    )  # (provider, kind) -> count
     now: Callable[[], float] = field(default_factory=lambda: time.monotonic)
 
     def mark_rate_limited(

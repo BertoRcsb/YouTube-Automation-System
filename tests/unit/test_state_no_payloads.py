@@ -18,10 +18,6 @@ video frames, or candidate lists that should be stored externally.
 import pytest
 
 from src.application.graphs.state import (
-    ApprovalRef,
-    ArtifactRef,
-    AuditEntry,
-    ProviderCall,
     RunState,
 )
 
@@ -50,8 +46,7 @@ def assert_state_is_lean(state: dict, max_string_size: int = 4096) -> None:
         """Recursively validate each value in the state."""
         if depth > 10:
             raise AssertionError(
-                f"State nesting depth exceeded at key '{key}'. "
-                "Consider flattening the structure."
+                f"State nesting depth exceeded at key '{key}'. Consider flattening the structure."
             )
 
         # None is always lean
@@ -67,16 +62,14 @@ def assert_state_is_lean(state: dict, max_string_size: int = 4096) -> None:
 
         # Strings: check size
         if isinstance(value, str):
-            if len(value) > max_string_size:
+            if (len(value) > max_string_size) and (
+                not any(marker in value for marker in ["sha256", "hash", "/", ".", "blob", "arn:"])
+            ):
                 # Give benefit of doubt to obvious hashes/paths
-                if not any(
-                    marker in value
-                    for marker in ["sha256", "hash", "/", ".", "blob", "arn:"]
-                ):
-                    raise AssertionError(
-                        f"State field '{key}' is a string of {len(value)} bytes. "
-                        "Likely a payload. Use path/hash reference instead."
-                    )
+                raise AssertionError(
+                    f"State field '{key}' is a string of {len(value)} bytes. "
+                    "Likely a payload. Use path/hash reference instead."
+                )
             return
 
         # Primitives

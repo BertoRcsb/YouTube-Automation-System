@@ -13,10 +13,11 @@ Key components:
 from __future__ import annotations
 
 import inspect
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from functools import wraps
-from typing import Any, Callable, TypeVar
+from typing import Any, TypeVar
 
 
 @dataclass(frozen=True)
@@ -30,19 +31,25 @@ class MasterAuthorization:
         owner_order_hash: Normalized hash of the OwnerOrder that authorized this action
         granted_at: UTC datetime when the Master granted this authorization
     """
+
     owner_order_hash: str
     granted_at: datetime
 
 
-class WriteBarrierViolation(RuntimeError):
+class WriteBarrierViolationError(RuntimeError):
     """Raised when a write operation is attempted without valid Master authorization."""
+
     pass
 
 
-F = TypeVar('F', bound=Callable[..., Any])
+# Backwards-compatible public exception alias.
+WriteBarrierViolation = WriteBarrierViolationError
 
 
-def require_master_authorization(fn: F) -> F:
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+def require_master_authorization[F: Callable[..., Any]](fn: F) -> F:
     """Decorator that enforces Master authorization for a function.
 
     The decorated function MUST have a parameter named 'authorization'
@@ -63,7 +70,7 @@ def require_master_authorization(fn: F) -> F:
     """
     # Fail-fast: check at decoration time that authorization param exists
     sig = inspect.signature(fn)
-    if 'authorization' not in sig.parameters:
+    if "authorization" not in sig.parameters:
         raise TypeError(
             f"Function {fn.__name__} missing required parameter 'authorization' "
             f"for @require_master_authorization decorator"
@@ -72,7 +79,7 @@ def require_master_authorization(fn: F) -> F:
     @wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         # Extract authorization from kwargs (most common pattern)
-        authorization = kwargs.get('authorization')
+        authorization = kwargs.get("authorization")
 
         # If not in kwargs, check if it's a positional arg by name
         # (This handles both explicit kwarg and positional arg patterns)
@@ -80,7 +87,7 @@ def require_master_authorization(fn: F) -> F:
             try:
                 bound = sig.bind(*args, **kwargs)
                 bound.apply_defaults()
-                authorization = bound.arguments.get('authorization')
+                authorization = bound.arguments.get("authorization")
             except TypeError:
                 authorization = None
 
@@ -121,7 +128,7 @@ def assert_no_unauthorized_write(callable_obj: Callable[..., Any]) -> None:
     Raises:
         WriteBarrierViolation: If the callable is not decorated with @require_master_authorization.
     """
-    if not hasattr(callable_obj, '__wrapped_by_write_barrier__'):
+    if not hasattr(callable_obj, "__wrapped_by_write_barrier__"):
         raise WriteBarrierViolation(
             f"Function {getattr(callable_obj, '__name__', repr(callable_obj))} "
             f"is not protected by @require_master_authorization decorator"

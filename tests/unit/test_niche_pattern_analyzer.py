@@ -1,7 +1,6 @@
 """Tests for niche_pattern_analyzer — simple pattern correlation analysis."""
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -24,7 +23,12 @@ class TestAnalyzeInsufficientData:
         videos = [
             {"video_id": "vid_1", "title": "Short", "tags": [], "duration_seconds": 300.0},
             {"video_id": "vid_2", "title": "Medium Title", "tags": [], "duration_seconds": 600.0},
-            {"video_id": "vid_3", "title": "Long Title Here", "tags": [], "duration_seconds": 900.0},
+            {
+                "video_id": "vid_3",
+                "title": "Long Title Here",
+                "tags": [],
+                "duration_seconds": 900.0,
+            },
         ]
 
         result = analyze(snapshots, videos)
@@ -51,20 +55,80 @@ class TestAnalyzeSyntheticCorrelations:
         # Construct 12 videos with known patterns
         videos = [
             # Short titles (<=40)
-            {"video_id": "v1", "title": "Best Tips", "tags": ["gaming", "tips", "guide"], "duration_seconds": 300.0},
-            {"video_id": "v2", "title": "Top 5 Hacks #1", "tags": ["gaming", "tips"], "duration_seconds": 420.0},
-            {"video_id": "v3", "title": "Gaming Guide", "tags": ["gaming", "guide"], "duration_seconds": 600.0},
-            {"video_id": "v4", "title": "Quick Wins #Shorts", "tags": ["gaming", "tips", "shorts"], "duration_seconds": 180.0},
-            {"video_id": "v5", "title": "How to Master the Game Basics", "tags": ["tutorial", "guide"], "duration_seconds": 900.0},
+            {
+                "video_id": "v1",
+                "title": "Best Tips",
+                "tags": ["gaming", "tips", "guide"],
+                "duration_seconds": 300.0,
+            },
+            {
+                "video_id": "v2",
+                "title": "Top 5 Hacks #1",
+                "tags": ["gaming", "tips"],
+                "duration_seconds": 420.0,
+            },
+            {
+                "video_id": "v3",
+                "title": "Gaming Guide",
+                "tags": ["gaming", "guide"],
+                "duration_seconds": 600.0,
+            },
+            {
+                "video_id": "v4",
+                "title": "Quick Wins #Shorts",
+                "tags": ["gaming", "tips", "shorts"],
+                "duration_seconds": 180.0,
+            },
+            {
+                "video_id": "v5",
+                "title": "How to Master the Game Basics",
+                "tags": ["tutorial", "guide"],
+                "duration_seconds": 900.0,
+            },
             # Medium titles (41-60)
-            {"video_id": "v6", "title": "Complete Guide to Advanced Gaming Strategies", "tags": ["tutorial", "guide", "strategy"], "duration_seconds": 1200.0},
-            {"video_id": "v7", "title": "Learn These 5 Essential Gaming Tips Today", "tags": ["gaming", "tips", "tutorial"], "duration_seconds": 1500.0},
-            {"video_id": "v8", "title": "The Ultimate Gaming Tutorial for Beginners 2024", "tags": ["tutorial", "guide", "beginner"], "duration_seconds": 1800.0},
+            {
+                "video_id": "v6",
+                "title": "Complete Guide to Advanced Gaming Strategies",
+                "tags": ["tutorial", "guide", "strategy"],
+                "duration_seconds": 1200.0,
+            },
+            {
+                "video_id": "v7",
+                "title": "Learn These 5 Essential Gaming Tips Today",
+                "tags": ["gaming", "tips", "tutorial"],
+                "duration_seconds": 1500.0,
+            },
+            {
+                "video_id": "v8",
+                "title": "The Ultimate Gaming Tutorial for Beginners 2024",
+                "tags": ["tutorial", "guide", "beginner"],
+                "duration_seconds": 1800.0,
+            },
             # Long titles (>60)
-            {"video_id": "v9", "title": "This is a Very Long Tutorial Title That Explains Everything in Detail About Gaming", "tags": ["tutorial"], "duration_seconds": 2400.0},
-            {"video_id": "v10", "title": "Understanding Advanced Game Mechanics: A Complete Step by Step Guide for Everyone", "tags": ["tutorial", "guide"], "duration_seconds": 2700.0},
-            {"video_id": "v11", "title": "Comprehensive Overview of All Gaming Modes and Features You Need to Know Before Playing", "tags": ["tutorial"], "duration_seconds": 3000.0},
-            {"video_id": "v12", "title": "Detailed Walkthrough of Game Systems Part 1: What You Must Know to Succeed in 2024", "tags": ["tutorial"], "duration_seconds": 2400.0},
+            {
+                "video_id": "v9",
+                "title": "This is a Very Long Tutorial Title That Explains Everything in Detail About Gaming",
+                "tags": ["tutorial"],
+                "duration_seconds": 2400.0,
+            },
+            {
+                "video_id": "v10",
+                "title": "Understanding Advanced Game Mechanics: A Complete Step by Step Guide for Everyone",
+                "tags": ["tutorial", "guide"],
+                "duration_seconds": 2700.0,
+            },
+            {
+                "video_id": "v11",
+                "title": "Comprehensive Overview of All Gaming Modes and Features You Need to Know Before Playing",
+                "tags": ["tutorial"],
+                "duration_seconds": 3000.0,
+            },
+            {
+                "video_id": "v12",
+                "title": "Detailed Walkthrough of Game Systems Part 1: What You Must Know to Succeed in 2024",
+                "tags": ["tutorial"],
+                "duration_seconds": 2400.0,
+            },
         ]
 
         # Construct snapshots with CTR values that correlate with title length
@@ -178,11 +242,26 @@ class TestAnalyzeIgnoresMissingDuration:
             {"video_id": "v5", "ctr": 0.07, "avg_view_pct": 55.0},
         ]
         videos = [
-            {"video_id": "v1", "title": "A", "tags": ["tag1"], "duration_seconds": 300.0},  # under_8min
+            {
+                "video_id": "v1",
+                "title": "A",
+                "tags": ["tag1"],
+                "duration_seconds": 300.0,
+            },  # under_8min
             {"video_id": "v2", "title": "B", "tags": ["tag2"]},  # No duration (ignored)
-            {"video_id": "v3", "title": "C", "tags": ["tag3"], "duration_seconds": 600.0},  # 8_to_20min
+            {
+                "video_id": "v3",
+                "title": "C",
+                "tags": ["tag3"],
+                "duration_seconds": 600.0,
+            },  # 8_to_20min
             {"video_id": "v4", "title": "D", "tags": ["tag4"]},  # No duration (ignored)
-            {"video_id": "v5", "title": "E", "tags": ["tag5"], "duration_seconds": 1500.0},  # over_20min
+            {
+                "video_id": "v5",
+                "title": "E",
+                "tags": ["tag5"],
+                "duration_seconds": 1500.0,
+            },  # over_20min
         ]
 
         result = analyze(snapshots, videos)
@@ -203,13 +282,15 @@ class TestAnalyzeIgnoresMissingDuration:
 
 def test_unavailable_metrics_are_excluded_instead_of_counted_as_zero():
     snapshots = [
-        {"video_id": f"v{i}", "ctr": 0.10 if i < 5 else None,
-         "avg_view_pct": 50.0 if i < 5 else None}
+        {
+            "video_id": f"v{i}",
+            "ctr": 0.10 if i < 5 else None,
+            "avg_view_pct": 50.0 if i < 5 else None,
+        }
         for i in range(6)
     ]
     videos = [
-        {"video_id": f"v{i}", "title": "Gaming title", "tags": [f"tag{i}"],
-         "duration_seconds": 600}
+        {"video_id": f"v{i}", "title": "Gaming title", "tags": [f"tag{i}"], "duration_seconds": 600}
         for i in range(6)
     ]
 
@@ -244,7 +325,7 @@ class TestSaveLearnedPatterns:
         assert output_file.exists()
 
         # Load and verify content
-        with open(output_file, "r") as f:
+        with open(output_file) as f:
             saved = json.load(f)
 
         assert saved["status"] == "OK"
@@ -282,7 +363,7 @@ class TestSaveLearnedPatterns:
         save_learned_patterns(result2, storage_path=storage_path)
 
         output_file = tmp_path / "knowledge" / "learned_patterns.json"
-        with open(output_file, "r") as f:
+        with open(output_file) as f:
             saved = json.load(f)
 
         assert saved["sample_size"] == 20

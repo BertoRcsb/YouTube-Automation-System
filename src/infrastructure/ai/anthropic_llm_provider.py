@@ -24,7 +24,9 @@ class AnthropicLLMProvider:
         self.secret_provider = secret_provider
         self.model = model or os.getenv("ANTHROPIC_TEXT_MODEL", DEFAULT_TEXT_MODEL)
 
-    async def generate(self, prompt: str, *, metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def generate(
+        self, prompt: str, *, metadata: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         import anthropic
 
         metadata = metadata or {}

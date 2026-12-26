@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, overload
 
 import yaml
 
@@ -213,6 +213,7 @@ def _hook_is_immediate(candidate: Mapping[str, Any]) -> bool:
         return 0 <= timestamp - start < 1
     return False
 
+
 _CONTEXT_STOP_WORDS = {
     "ainda",
     "aquela",
@@ -358,10 +359,15 @@ class LiveShortsPipeline:
         ledger_path = self.workspace.parent.parent.parent / "working" / "shorts_performance.json"
         ledger = self._read_json(ledger_path, required=False)
         preferred_event = (ledger or {}).get("experiment", {}).get("preferred_event_for_ties")
-        candidates.sort(key=lambda item: (
-            -item["weighted_score"]["score"], -item["score"],
-            item["event_type"] != preferred_event, item["start"], item["candidate_id"],
-        ))
+        candidates.sort(
+            key=lambda item: (
+                -item["weighted_score"]["score"],
+                -item["score"],
+                item["event_type"] != preferred_event,
+                item["start"],
+                item["candidate_id"],
+            )
+        )
         for rank, candidate in enumerate(candidates, start=1):
             candidate["rank"] = rank
 
@@ -427,13 +433,19 @@ class LiveShortsPipeline:
                 item["approved"] = False
             for field in ("source_full_playback_completed", "storyboard_approved"):
                 if field not in item or not isinstance(item[field], bool):
-                    raise PipelineGateError(f"Visual review requires boolean {field} for {candidate_id}")
+                    raise PipelineGateError(
+                        f"Visual review requires boolean {field} for {candidate_id}"
+                    )
             item.setdefault("visual_notes", "")
             item.setdefault("rejection_reasons", [])
             normalized.append(item)
         if not normalized:
             raise PipelineGateError("At least one visual review is required")
-        document = {"schema_version": self.SCHEMA_VERSION, "live_id": self.live_id, "reviews": normalized}
+        document = {
+            "schema_version": self.SCHEMA_VERSION,
+            "live_id": self.live_id,
+            "reviews": normalized,
+        }
         self._write_json(self.workspace / "review_decisions.json", document)
         return document
 
@@ -487,11 +499,15 @@ class LiveShortsPipeline:
             if candidate is None:
                 raise PipelineGateError(f"Unknown candidate in review: {candidate_id}")
             if review.get("rejection_reasons") and review.get("visual_reviewed") is True:
-                raise PipelineGateError(f"Rejected candidate cannot have visual_reviewed=true: {candidate_id}")
+                raise PipelineGateError(
+                    f"Rejected candidate cannot have visual_reviewed=true: {candidate_id}"
+                )
             if not review.get("approved", False):
                 continue
             if not candidate["eligible"]:
-                raise PipelineGateError(f"Rejected weak/slow candidate cannot be approved: {candidate_id}")
+                raise PipelineGateError(
+                    f"Rejected weak/slow candidate cannot be approved: {candidate_id}"
+                )
             if review.get("visual_reviewed") is not True:
                 raise PipelineGateError(f"Visual review is required for {candidate_id}")
             if review.get("source_full_playback_completed") is not True:
@@ -641,7 +657,9 @@ class LiveShortsPipeline:
         """
 
         candidate_document = self._read_json(self.workspace / "candidates.json", required=True)
-        eligible = [item for item in candidate_document.get("candidates", []) if item.get("eligible")]
+        eligible = [
+            item for item in candidate_document.get("candidates", []) if item.get("eligible")
+        ]
         if eligible:
             raise PipelineGateError("Recording brief is only available when no candidate passes v2")
         normalized_category = _slug(category)
@@ -657,9 +675,21 @@ class LiveShortsPipeline:
             ),
             shots=(
                 {"beat": "hook", "window_seconds": [0, 1.5], "result": "ação ou pergunta visível"},
-                {"beat": "escalation", "window_seconds": [1.5, 8], "result": "risco ou diferença cresce"},
-                {"beat": "climax", "window_seconds": [8, 18], "result": "teste, impacto ou habilidade acontece"},
-                {"beat": "payoff", "window_seconds": [18, 30], "result": "consequência inequívoca no quadro"},
+                {
+                    "beat": "escalation",
+                    "window_seconds": [1.5, 8],
+                    "result": "risco ou diferença cresce",
+                },
+                {
+                    "beat": "climax",
+                    "window_seconds": [8, 18],
+                    "result": "teste, impacto ou habilidade acontece",
+                },
+                {
+                    "beat": "payoff",
+                    "window_seconds": [18, 30],
+                    "result": "consequência inequívoca no quadro",
+                },
             ),
             on_screen_text=("Uma promessa factual curta", "Uma CTA contextual no final"),
             payoff="Mostrar o resultado dentro do gameplay, sem depender de narração ou título.",
@@ -697,7 +727,6 @@ class LiveShortsPipeline:
 
         event_type = _slug(marker.event_type)
         duration = round(marker.end - marker.start, 3)
-        intense_event = event_type in _INTENSE_EVENT_TYPES or "combat" in event_type
         explicitly_weak = event_type in _WEAK_EVENT_TYPES
         beats, beat_rejections = self._validate_visual_beats(marker, source)
         rubric, rubric_rejections = _validate_event_rubric(marker.event_rubric)
@@ -715,7 +744,7 @@ class LiveShortsPipeline:
             and all(hard_gates.values())
             and not rubric["rejection_reasons"]
         )
-        visual_arc_complete = _REQUIRED_VISUAL_BEATS <= beat_types
+        visual_arc_complete = beat_types >= _REQUIRED_VISUAL_BEATS
         starts_in_time = hook_delay is not None and -0.05 <= hook_delay <= 1.5
         eligible = (
             not explicitly_weak
@@ -742,10 +771,16 @@ class LiveShortsPipeline:
         rejection_reasons: list[str] = []
         observed_text = " ".join(
             [marker.factual_summary]
-            + [str(beat.get("observed_description", "")) for beat in marker.visual_beats
-               if beat.get("type") == "payoff"]
+            + [
+                str(beat.get("observed_description", ""))
+                for beat in marker.visual_beats
+                if beat.get("type") == "payoff"
+            ]
         ).casefold()
-        if any(term in observed_text for term in ("inventário", "inventory", "loadout", "menu de equipamento")):
+        if any(
+            term in observed_text
+            for term in ("inventário", "inventory", "loadout", "menu de equipamento")
+        ):
             rejection_reasons.append("PAYOFF_IN_INVENTORY_OR_LOADOUT")
             eligible = False
             score = 0
@@ -825,7 +860,9 @@ class LiveShortsPipeline:
                     frame_sha256=str(raw["frame_sha256"]).strip().lower(),
                 )
             except (KeyError, TypeError, ValueError) as exc:
-                raise PipelineGateError("Every visual beat requires type, timestamp, description, frame and hash") from exc
+                raise PipelineGateError(
+                    "Every visual beat requires type, timestamp, description, frame and hash"
+                ) from exc
             if beat.type in seen_types:
                 rejections.append(f"DUPLICATE_VISUAL_BEAT_{beat.type.upper()}")
             seen_types.add(beat.type)
@@ -967,13 +1004,11 @@ class LiveShortsPipeline:
             )
         if not _YOUTUBE_VIDEO_ID.fullmatch(related_video_id):
             raise PipelineGateError(
-                f"A valid 11-character related_video_id is required for "
-                f"{candidate['candidate_id']}"
+                f"A valid 11-character related_video_id is required for {candidate['candidate_id']}"
             )
         if layout_mode != "honest_graphic":
             raise PipelineGateError(
-                f"Channel Shorts require layout_mode=honest_graphic for "
-                f"{candidate['candidate_id']}"
+                f"Channel Shorts require layout_mode=honest_graphic for {candidate['candidate_id']}"
             )
         display_name = _game_display_name(candidate.get("game"))
         if display_name and title.casefold().startswith(display_name.casefold()):
@@ -995,15 +1030,13 @@ class LiveShortsPipeline:
             )
         normalized_tags = [tag.strip() for tag in tags if tag.strip()]
         if not normalized_tags:
-            raise PipelineGateError(
-                f"At least one tag is required for {candidate['candidate_id']}"
-            )
+            raise PipelineGateError(f"At least one tag is required for {candidate['candidate_id']}")
         # O YouTube conta a lista inteira, e tags com espaco viajam entre aspas,
         # custando dois caracteres a mais cada. Ignorar isso rende HTTP 400
         # invalidTags na hora do upload, depois do pacote ja estar aprovado.
-        tag_budget = sum(
-            len(tag) + (2 if " " in tag else 0) for tag in normalized_tags
-        ) + max(0, len(normalized_tags) - 1)
+        tag_budget = sum(len(tag) + (2 if " " in tag else 0) for tag in normalized_tags) + max(
+            0, len(normalized_tags) - 1
+        )
         if tag_budget > _TAG_LIST_MAX_CHARS:
             raise PipelineGateError(
                 f"Tag list uses {tag_budget} characters; YouTube allows "
@@ -1038,7 +1071,9 @@ class LiveShortsPipeline:
             raise PipelineGateError(f"SEO evidence is required for {candidate['candidate_id']}")
         primary_keyword = str(seo.get("primary_keyword", "")).strip()
         if not primary_keyword:
-            raise PipelineGateError(f"SEO primary keyword is required for {candidate['candidate_id']}")
+            raise PipelineGateError(
+                f"SEO primary keyword is required for {candidate['candidate_id']}"
+            )
         if not _keyword_is_supported(primary_keyword, candidate, research):
             raise PipelineGateError(
                 f"SEO primary keyword is not supported by facts or research for "
@@ -1099,7 +1134,9 @@ class LiveShortsPipeline:
         if age > timedelta(days=7):
             raise PipelineGateError("Research evidence is older than 7 days")
         if age < -timedelta(hours=24):
-            raise PipelineGateError("Research evidence captured_at is more than 24 hours in the future")
+            raise PipelineGateError(
+                "Research evidence captured_at is more than 24 hours in the future"
+            )
 
     def _validate_render_qc(
         self,
@@ -1119,7 +1156,9 @@ class LiveShortsPipeline:
         try:
             retained_fov = float(qc["retained_fov_percent"])
         except (KeyError, TypeError, ValueError) as exc:
-            raise PipelineGateError(f"Render QC requires retained_fov_percent for {candidate_id}") from exc
+            raise PipelineGateError(
+                f"Render QC requires retained_fov_percent for {candidate_id}"
+            ) from exc
         if abs(retained_fov - 100.0) > 0.01:
             raise PipelineGateError(f"Render must retain 100% field of view for {candidate_id}")
         if qc.get("source_sha256") != source["sha256"]:
@@ -1142,9 +1181,7 @@ class LiveShortsPipeline:
         # sobreposicao, os dois campos voltam a ser exigidos como entrada.
         overlay_text_applied = qc.get("overlay_text_applied")
         if overlay_text_applied is None:
-            raise PipelineGateError(
-                f"Render QC requires overlay_text_applied for {candidate_id}"
-            )
+            raise PipelineGateError(f"Render QC requires overlay_text_applied for {candidate_id}")
         if overlay_text_applied:
             for field in ("critical_hud_clear", "text_clear_of_critical_action"):
                 if qc.get(field) is not True:
@@ -1166,9 +1203,7 @@ class LiveShortsPipeline:
             )
         audio = qc.get("audio_measurement")
         if not isinstance(audio, Mapping):
-            raise PipelineGateError(
-                f"Render QC requires an audio_measurement for {candidate_id}"
-            )
+            raise PipelineGateError(f"Render QC requires an audio_measurement for {candidate_id}")
         if audio.get("acceptable") is not True:
             audio_reasons = audio.get("reasons") or ["unknown"]
             raise PipelineGateError(
@@ -1237,7 +1272,9 @@ class LiveShortsPipeline:
             raise PipelineGateError(f"Rendered short must be portrait 9:16 for {candidate_id}")
         aspect_ratio = width / height
         if abs(aspect_ratio - (9 / 16)) > 0.01:
-            raise PipelineGateError(f"Rendered short must use a 9:16 aspect ratio for {candidate_id}")
+            raise PipelineGateError(
+                f"Rendered short must use a 9:16 aspect ratio for {candidate_id}"
+            )
         if rect["x"] + rect["width"] > width or rect["y"] + rect["height"] > height:
             raise PipelineGateError(f"gameplay_rect exceeds render bounds for {candidate_id}")
         source_width = int(source["probe"]["width"])
@@ -1257,9 +1294,13 @@ class LiveShortsPipeline:
         expected_fps = min(source_fps, 60.0)
         fps_tolerance = max(0.5, expected_fps * 0.01)
         if fps <= 0 or fps > 60.0 + fps_tolerance:
-            raise PipelineGateError(f"Rendered FPS must be positive and capped at 60 for {candidate_id}")
+            raise PipelineGateError(
+                f"Rendered FPS must be positive and capped at 60 for {candidate_id}"
+            )
         if abs(fps - expected_fps) > fps_tolerance:
-            raise PipelineGateError(f"Rendered FPS does not preserve source cadence for {candidate_id}")
+            raise PipelineGateError(
+                f"Rendered FPS does not preserve source cadence for {candidate_id}"
+            )
 
         return {
             **dict(qc),
@@ -1394,6 +1435,18 @@ class LiveShortsPipeline:
         return manifest
 
     @staticmethod
+    @overload
+    def _read_json(path: Path, *, required: Literal[True]) -> dict[str, Any]: ...
+
+    @staticmethod
+    @overload
+    def _read_json(path: Path, *, required: Literal[False]) -> dict[str, Any] | None: ...
+
+    @staticmethod
+    @overload
+    def _read_json(path: Path, *, required: bool) -> dict[str, Any] | None: ...
+
+    @staticmethod
     def _read_json(path: Path, *, required: bool) -> dict[str, Any] | None:
         if not path.exists():
             if required:
@@ -1507,7 +1560,9 @@ def _load_markers(
                     threat=item["threat"],
                     payoff=item["payoff"],
                     humor=item["humor"],
-                    visual_beats=tuple(dict(beat) for beat in visual_beats if isinstance(beat, Mapping)),
+                    visual_beats=tuple(
+                        dict(beat) for beat in visual_beats if isinstance(beat, Mapping)
+                    ),
                     event_rubric=dict(event_rubric),
                 )
             )
@@ -1623,7 +1678,8 @@ def _normalize_research_snapshot(snapshot: Mapping[str, Any]) -> dict[str, Any]:
                 "visual_observation",
             }
             missing_comparable = [
-                field for field in sorted(required_comparable)
+                field
+                for field in sorted(required_comparable)
                 if source.get(field) is None or str(source.get(field, "")).strip() == ""
             ]
             if missing_comparable:
@@ -1657,9 +1713,7 @@ def _normalize_research_snapshot(snapshot: Mapping[str, Any]) -> dict[str, Any]:
     pattern_claims = snapshot.get("pattern_claims", [])
     if not isinstance(pattern_claims, list):
         raise PipelineGateError("pattern_claims must be a list")
-    sources_by_evidence = {
-        f"research:{source['id']}": source for source in normalized_sources
-    }
+    sources_by_evidence = {f"research:{source['id']}": source for source in normalized_sources}
     normalized_claims: list[dict[str, Any]] = []
     for claim in pattern_claims:
         if not isinstance(claim, Mapping):
@@ -1703,8 +1757,7 @@ def _records_by_candidate(
         collection: Any = value.get(collection_key)
         if collection is None and all(isinstance(item, Mapping) for item in value.values()):
             collection = [
-                {"candidate_id": candidate_id, **dict(item)}
-                for candidate_id, item in value.items()
+                {"candidate_id": candidate_id, **dict(item)} for candidate_id, item in value.items()
             ]
     else:
         collection = value
@@ -1738,9 +1791,7 @@ def _license_tracks(manifest: Mapping[str, Any] | None) -> dict[str, Mapping[str
     return result
 
 
-def _metric_is_evidenced(
-    metric: str, evidence_ids: set[str], research: Mapping[str, Any]
-) -> bool:
+def _metric_is_evidenced(metric: str, evidence_ids: set[str], research: Mapping[str, Any]) -> bool:
     sources = {f"research:{source['id']}": source for source in research.get("sources", [])}
     for evidence_id in evidence_ids:
         source = sources.get(evidence_id)
@@ -1822,8 +1873,6 @@ def _candidate_context_tokens(candidate: Mapping[str, Any]) -> set[str]:
     if candidate.get("payoff") is True:
         tokens.update({"desfecho", "acao"})
     return tokens
-
-
 
 
 def _string_list(value: Any) -> list[str]:

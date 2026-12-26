@@ -6,10 +6,8 @@ master_orchestrator._next_state and the next_state field in TASK_REGISTRY.
 
 from __future__ import annotations
 
-import pytest
-
 from src.application.orchestrators.master_orchestrator import YouTubeMasterOrchestrator
-from src.application.workflow.task_registry import TASK_REGISTRY, task_spec_for
+from src.application.workflow.task_registry import TASK_REGISTRY
 from src.domain.enums.workflow_state import WorkflowState
 
 

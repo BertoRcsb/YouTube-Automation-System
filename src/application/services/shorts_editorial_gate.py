@@ -1,4 +1,5 @@
 """Fail-closed Shorts publication gate; this is not a content classifier."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -31,7 +32,9 @@ def short_review_reasons(package: dict[str, Any]) -> list[str]:
         or rect["x"] + rect["width"] > 1080
         or rect["y"] + rect["height"] > 1920
     ):
-        reasons.append("Enquadramento nativo não comprovado ou letterbox severo; revisar região ativa.")
+        reasons.append(
+            "Enquadramento nativo não comprovado ou letterbox severo; revisar região ativa."
+        )
     if (
         not isinstance(source, (list, tuple))
         or len(source) != 2
@@ -45,10 +48,19 @@ def short_review_reasons(package: dict[str, Any]) -> list[str]:
         reasons.append("Fonte não comprova recorte vertical nativo 1080x1920 sem upscale.")
     review = report.get("short_editorial_review")
     if not isinstance(review, dict):
-        reasons.append("Revisão integral de início, contexto, desfecho, título e enquadramento ausente.")
+        reasons.append(
+            "Revisão integral de início, contexto, desfecho, título e enquadramento ausente."
+        )
         return reasons
-    for key in ("channel_id", "session_id", "candidate_id", "video_sha256",
-                "source_sha256", "title", "description"):
+    for key in (
+        "channel_id",
+        "session_id",
+        "candidate_id",
+        "video_sha256",
+        "source_sha256",
+        "title",
+        "description",
+    ):
         if not package.get(key) or review.get(key) != package.get(key):
             reasons.append("Revisão editorial não corresponde à versão exata do conteúdo.")
             break
@@ -57,7 +69,13 @@ def short_review_reasons(package: dict[str, Any]) -> list[str]:
         for key in ("opening_evidence", "context_evidence", "payoff_evidence")
     ):
         reasons.append("Não há evidência editorial confirmada de início, contexto e desfecho.")
-    for key in ("standalone", "factual_title", "native_crop", "mobile_legible", "no_severe_letterbox"):
+    for key in (
+        "standalone",
+        "factual_title",
+        "native_crop",
+        "mobile_legible",
+        "no_severe_letterbox",
+    ):
         if review.get(key) is not True:
             reasons.append(f"Revisão editorial não confirma {key}.")
     return reasons

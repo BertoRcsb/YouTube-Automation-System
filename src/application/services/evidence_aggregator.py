@@ -29,13 +29,21 @@ class EvidenceAggregator:
     def __init__(self, providers: CollectedEvidenceProviders):
         self.providers = providers
 
-    async def aggregate(self, video_id: str, *, requested_level: OptimizationLevel) -> EvidenceBundle:
+    async def aggregate(
+        self, video_id: str, *, requested_level: OptimizationLevel
+    ) -> EvidenceBundle:
         bundle = EvidenceBundle(video_id=video_id, requested_level=requested_level)
-        await self._collect(bundle, EvidenceSource.YOUTUBE_METADATA, self.providers.youtube_metadata)
-        await self._collect(bundle, EvidenceSource.YOUTUBE_ANALYTICS, self.providers.youtube_analytics)
+        await self._collect(
+            bundle, EvidenceSource.YOUTUBE_METADATA, self.providers.youtube_metadata
+        )
+        await self._collect(
+            bundle, EvidenceSource.YOUTUBE_ANALYTICS, self.providers.youtube_analytics
+        )
         await self._collect(bundle, EvidenceSource.CHANNEL_HISTORY, self.providers.channel_history)
         await self._collect(bundle, EvidenceSource.YOUTUBE_SEARCH, self.providers.youtube_search)
-        await self._collect(bundle, EvidenceSource.YOUTUBE_TRENDING, self.providers.youtube_trending)
+        await self._collect(
+            bundle, EvidenceSource.YOUTUBE_TRENDING, self.providers.youtube_trending
+        )
         await self._collect(bundle, EvidenceSource.WEB_TREND, self.providers.web_trend)
         await self._collect(bundle, EvidenceSource.VIDIQ_VIDEO_WATCH, self.providers.vidiq)
         await self._collect(bundle, EvidenceSource.LOCAL_VIDEO, self.providers.local_video)
@@ -45,9 +53,15 @@ class EvidenceAggregator:
             bundle.degradation_reason = "VIDIQ_UNAVAILABLE_OR_INSUFFICIENT"
         return bundle
 
-    async def _collect(self, bundle: EvidenceBundle, source: EvidenceSource, provider: Any | None) -> None:
+    async def _collect(
+        self, bundle: EvidenceBundle, source: EvidenceSource, provider: Any | None
+    ) -> None:
         if provider is None:
-            bundle.add(EvidenceRecord(source=source, status=EvidenceStatus.UNAVAILABLE, video_id=bundle.video_id))
+            bundle.add(
+                EvidenceRecord(
+                    source=source, status=EvidenceStatus.UNAVAILABLE, video_id=bundle.video_id
+                )
+            )
             return
         try:
             record = await provider.collect(bundle.video_id)
@@ -83,6 +97,8 @@ class EvidenceAggregator:
             return OptimizationLevel.MAX
         search = bundle.by_source(EvidenceSource.YOUTUBE_SEARCH)
         trending = bundle.by_source(EvidenceSource.YOUTUBE_TRENDING)
-        if any(record and record.status == EvidenceStatus.AVAILABLE for record in (search, trending)):
+        if any(
+            record and record.status == EvidenceStatus.AVAILABLE for record in (search, trending)
+        ):
             return OptimizationLevel.MULTI_SOURCE
         return OptimizationLevel.RECOVERY

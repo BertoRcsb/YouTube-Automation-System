@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,9 +61,7 @@ def validate_judgement(
     if not isinstance(raw_scores, Mapping):
         return ValidatedJudgement(
             scores={},
-            discarded={
-                "all": "scores must be an object"
-            },
+            discarded={"all": "scores must be an object"},
             provider=provider,
             model=model,
         )
@@ -84,7 +83,7 @@ def validate_judgement(
             discarded[dimension] = "cites_frame_sha256 must be string"
             continue
         if cites_frame_sha256 not in verified_frame_hashes:
-            discarded[dimension] = f"cites_frame_sha256 not in verified hashes"
+            discarded[dimension] = "cites_frame_sha256 not in verified hashes"
             continue
 
         # Validate observed: must be non-empty and different from factual_summary

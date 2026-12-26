@@ -29,7 +29,9 @@ class GeminiLLMProvider:
         self.secret_provider = secret_provider
         self.model = model or os.getenv("GEMINI_TEXT_MODEL", DEFAULT_TEXT_MODEL)
 
-    async def generate(self, prompt: str, *, metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def generate(
+        self, prompt: str, *, metadata: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         from google import genai
 
         metadata = metadata or {}
@@ -115,7 +117,10 @@ class GeminiVisionProvider:
         if start == -1 or end == -1:
             logger.info("gemini_vision_no_verdict", image_count=len(images))
             return {}
-        return json.loads(text[start : end + 1])
+        result = json.loads(text[start : end + 1])
+        if not isinstance(result, dict):
+            return {}
+        return result
 
     async def is_available(self) -> bool:
         try:
@@ -170,9 +175,12 @@ class GeminiImageProvider:
 
         results: list[GeneratedImage] = []
         for candidate in response.candidates or []:
-            for part in candidate.content.parts:
-                inline = getattr(part, "inline_data", None)
-                if inline is None:
+            content = candidate.content
+            if content is None:
+                continue
+            for part in content.parts or []:
+                inline = part.inline_data
+                if inline is None or not isinstance(inline.data, bytes) or not inline.data:
                     continue
                 results.append(
                     GeneratedImage(

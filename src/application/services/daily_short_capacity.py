@@ -1,6 +1,7 @@
 """Spec 033: durable local Short selection quota per account and BRT day.
 A local claim is not remote reconciliation or authorization to publish.
 """
+
 import hashlib
 from copy import deepcopy
 from datetime import UTC, datetime
@@ -28,19 +29,30 @@ def _blocked(session_id, reason):
 
 
 def _shorts(session):
-    return {key: row for key, row in (session.get("candidates") or {}).items()
-            if row.get("kind") == "shorts"}
+    return {
+        key: row
+        for key, row in (session.get("candidates") or {}).items()
+        if row.get("kind") == "shorts"
+    }
 
 
 def _remote(row):
     result = row.get("result") or {}
     release = row.get("release") or {}
-    return bool(row.get("order_id") or row.get("existing_video_id") or row.get("video_id")
-                or result.get("video_id") or release.get("video_id")
-                or any(record.get("status") in {"VERIFIED", "PUBLISHED", "SCHEDULED", "PRIVATE",
-                                                     "PENDING_PROCESSING"}
-                       for record in (row, result, release))
-                or release.get("publish_at") or result.get("publish_at"))
+    return bool(
+        row.get("order_id")
+        or row.get("existing_video_id")
+        or row.get("video_id")
+        or result.get("video_id")
+        or release.get("video_id")
+        or any(
+            record.get("status")
+            in {"VERIFIED", "PUBLISHED", "SCHEDULED", "PRIVATE", "PENDING_PROCESSING"}
+            for record in (row, result, release)
+        )
+        or release.get("publish_at")
+        or result.get("publish_at")
+    )
 
 
 def _owner_segments(session):
@@ -73,8 +85,14 @@ def _queue_days(row):
     receipts = [record.get("receipt") or {} for record in (row, release, result)]
     dates = set()
     for record in (row, release, result, *receipts):
-        for key in ("publish_at", "published_at", "scheduled_publish_at_utc", "verified_at",
-                    "receipt_at", "released_at"):
+        for key in (
+            "publish_at",
+            "published_at",
+            "scheduled_publish_at_utc",
+            "verified_at",
+            "receipt_at",
+            "released_at",
+        ):
             if record.get(key):
                 dates.add(_day(record[key]))
     for receipt in receipts:
@@ -132,9 +150,16 @@ def prepare_one_daily_short(workflow, session_id, *, sources=(), reopen=False, n
                 return _blocked(session_id, "RESERVA_REQUER_RECONCILIACAO")
             if key:
                 row = existing.get(key)
-                if set(existing) != {key} or not row or _remote(row) or _artifact(store, session_id, row) != {
-                    "video_path": claim.get("video_path"), "video_sha256": claim.get("video_sha256")
-                }:
+                if (
+                    set(existing) != {key}
+                    or not row
+                    or _remote(row)
+                    or _artifact(store, session_id, row)
+                    != {
+                        "video_path": claim.get("video_path"),
+                        "video_sha256": claim.get("video_sha256"),
+                    }
+                ):
                     return _blocked(session_id, "RESERVA_REQUER_RECONCILIACAO")
                 changed = owner_segments != claim.get("owner_segments")
                 review = row.get("report", {}).get("status", "REVIEW_REQUIRED")
@@ -160,8 +185,12 @@ def prepare_one_daily_short(workflow, session_id, *, sources=(), reopen=False, n
             for prior in claims.values():
                 candidate_id = prior.get("candidate_id")
                 previous_session = sessions_by_id.get(prior["session_id"])
-                if (prior.get("uncertain") or not candidate_id or previous_session is None
-                        or candidate_id not in _shorts(previous_session)):
+                if (
+                    prior.get("uncertain")
+                    or not candidate_id
+                    or previous_session is None
+                    or candidate_id not in _shorts(previous_session)
+                ):
                     return _blocked(session_id, "RESERVA_REQUER_RECONCILIACAO")
             for other in others:
                 if other.get("session_id") == session_id:
@@ -179,9 +208,13 @@ def prepare_one_daily_short(workflow, session_id, *, sources=(), reopen=False, n
                     # Known local claims are dated by selection (not by end of the live).
                     if _remote(row):
                         return _blocked(session_id, "FILA_LOCAL_REQUER_RECONCILIACAO")
-                    known_days = [d for d, c in claims.items()
-                                  if c["session_id"] == other.get("session_id")
-                                  and c.get("candidate_id") == key and not c.get("uncertain")]
+                    known_days = [
+                        d
+                        for d, c in claims.items()
+                        if c["session_id"] == other.get("session_id")
+                        and c.get("candidate_id") == key
+                        and not c.get("uncertain")
+                    ]
                     if not known_days:
                         return _blocked(session_id, "FILA_LOCAL_REQUER_RECONCILIACAO")
                     if day in known_days:
@@ -189,8 +222,12 @@ def prepare_one_daily_short(workflow, session_id, *, sources=(), reopen=False, n
             claim = claims[day] = {"session_id": session_id, "claimed_at": stamp.isoformat()}
             write_json_atomic(path, ledger)
         result = workflow.prepare_media(
-            session_id, kinds=("shorts",), sources=sources, required_studio=(),
-            shorts_limit=1, **({"reopen": True} if reopen else {}),
+            session_id,
+            kinds=("shorts",),
+            sources=sources,
+            required_studio=(),
+            shorts_limit=1,
+            **({"reopen": True} if reopen else {}),
         )
         outcome = (result.get("formats") or {}).get("shorts") or {}
         selected = outcome.get("candidates") or []
@@ -212,7 +249,9 @@ def prepare_one_daily_short(workflow, session_id, *, sources=(), reopen=False, n
             row = remaining.get(key)
             artifact = _artifact(store, session_id, row) if row and not _remote(row) else None
             if set(remaining) == {key} and artifact:
-                claim.update(candidate_id=key, owner_segments=owner_segments, result=result, **artifact)
+                claim.update(
+                    candidate_id=key, owner_segments=owner_segments, result=result, **artifact
+                )
                 claim.pop("uncertain", None)
                 write_json_atomic(path, ledger)
             else:

@@ -25,12 +25,17 @@ def _brt(value):
 def test_staggered_one_short_per_day_and_long_formats():
     out = assign_slots(
         ["shorts", "shorts", "shorts", "cuts", "gameplay"],
-        live_day=LIVE_DAY, now=NOW, schedule=SCHEDULE,
+        live_day=LIVE_DAY,
+        now=NOW,
+        schedule=SCHEDULE,
     )
     days = [(kind, _brt(when).strftime("%d %H:%M")) for _, kind, when in out]
     assert days == [
-        ("shorts", "02 20:00"), ("shorts", "03 20:00"), ("shorts", "04 20:00"),
-        ("cuts", "02 12:00"), ("gameplay", "03 12:00"),
+        ("shorts", "02 20:00"),
+        ("shorts", "03 20:00"),
+        ("shorts", "04 20:00"),
+        ("cuts", "02 12:00"),
+        ("gameplay", "03 12:00"),
     ]
 
 
@@ -60,16 +65,21 @@ def test_two_shorts_per_day_and_long_formats_at_five_pm():
     )
     days = [(kind, _brt(when).strftime("%d %H:%M")) for _, kind, when in out]
     assert days == [
-        ("shorts", "02 12:00"), ("shorts", "02 20:00"),
-        ("shorts", "03 12:00"), ("shorts", "03 20:00"),
+        ("shorts", "02 12:00"),
+        ("shorts", "02 20:00"),
+        ("shorts", "03 12:00"),
+        ("shorts", "03 20:00"),
         ("shorts", "04 12:00"),
-        ("cuts", "02 17:00"), ("gameplay", "03 17:00"),
+        ("cuts", "02 17:00"),
+        ("gameplay", "03 17:00"),
     ]
 
 
 def test_taken_noon_moves_to_same_day_evening():
     taken = [datetime(2026, 12, 2, 15, 0, tzinfo=UTC)]  # 12:00 BRT on the 2nd
-    out = assign_slots(["shorts", "shorts"], live_day=LIVE_DAY, taken=taken, now=NOW, schedule=MULTI)
+    out = assign_slots(
+        ["shorts", "shorts"], live_day=LIVE_DAY, taken=taken, now=NOW, schedule=MULTI
+    )
     assert [_brt(w).strftime("%d %H:%M") for _, _, w in out] == ["02 20:00", "03 12:00"]
 
 

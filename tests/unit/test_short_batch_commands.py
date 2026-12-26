@@ -14,14 +14,14 @@ from src.interfaces.cli.short_batch_commands import short_batch_group
 def test_review_command_success(mock_validate):
     """Test batch review command outputs batch info on success."""
     mock_batch = MagicMock()
-    mock_batch.batch_id = 'batch_001'
+    mock_batch.batch_id = "batch_001"
     mock_batch.items = [MagicMock(publish_at="2026-11-02T12:00:00-03:00")] * 30
     mock_batch.reserves = [None] * 10
     mock_validate.return_value = mock_batch
 
     with tempfile.TemporaryDirectory() as tmpdir:
         manifest_path = Path(tmpdir) / "manifest.json"
-        manifest_path.write_text('{}')
+        manifest_path.write_text("{}")
 
         runner = CliRunner()
         result = runner.invoke(short_batch_group, ["review", str(manifest_path)])
@@ -39,7 +39,7 @@ def test_review_command_rejects_invalid_manifest(mock_validate):
 
     with tempfile.TemporaryDirectory() as tmpdir:
         manifest_path = Path(tmpdir) / "manifest.json"
-        manifest_path.write_text('{}')
+        manifest_path.write_text("{}")
 
         runner = CliRunner()
         result = runner.invoke(short_batch_group, ["review", str(manifest_path)])
@@ -58,16 +58,14 @@ def test_approve_command_success(mock_validate, mock_write_approval):
 
     with tempfile.TemporaryDirectory() as tmpdir:
         manifest_path = Path(tmpdir) / "manifest.json"
-        manifest_path.write_text('{}')
+        manifest_path.write_text("{}")
 
         runner = CliRunner()
         result = runner.invoke(
-            short_batch_group,
-            ["approve", str(manifest_path), "--approved-by", "test_user"]
+            short_batch_group, ["approve", str(manifest_path), "--approved-by", "test_user"]
         )
 
         assert result.exit_code == 0, f"Command failed: {result.output}"
         assert "APPROVED" in result.output
         # Check that write_approval was called with the right arguments
         assert mock_write_approval.called
-

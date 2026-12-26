@@ -166,7 +166,9 @@ class VerifyRemotePublicationUseCase:
             logger.error("critical_verification_failure", video_id=video_id, error=str(e))
             # Critical failure - attempt rollback
             rollback_result = await self._attempt_rollback(video_id)
-            raise RemoteVerificationError(f"Verification failed: {e}, rollback: {rollback_result}") from e
+            raise RemoteVerificationError(
+                f"Verification failed: {e}, rollback: {rollback_result}"
+            ) from e
         except Exception as e:
             logger.error("unexpected_verification_error", video_id=video_id, error=str(e))
             raise RemoteVerificationError(f"Unexpected error during verification: {e}") from e

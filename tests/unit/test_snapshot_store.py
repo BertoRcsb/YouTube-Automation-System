@@ -30,14 +30,19 @@ def test_append_snapshot_preserves_existing_ts():
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
-        path = append_snapshot(tmp_path, "vid1", {"ts": "2024-01-01T00:00:00+00:00", "views": 1}, source="data_api")
+        path = append_snapshot(
+            tmp_path, "vid1", {"ts": "2024-01-01T00:00:00+00:00", "views": 1}, source="data_api"
+        )
         row = json.loads(path.read_text(encoding="utf-8").strip())
         assert row["ts"] == "2024-01-01T00:00:00+00:00"
 
 
 def test_append_snapshot_derives_ts_from_collected_at(tmp_path):
     path = append_snapshot(
-        tmp_path, "vid1", {"collected_at": "2024-02-02T00:00:00+00:00", "views": 5}, source="analytics_api"
+        tmp_path,
+        "vid1",
+        {"collected_at": "2024-02-02T00:00:00+00:00", "views": 5},
+        source="analytics_api",
     )
     row = json.loads(path.read_text(encoding="utf-8").strip())
     assert row["ts"] == "2024-02-02T00:00:00+00:00"
@@ -54,7 +59,12 @@ def test_read_snapshots_mixed_v1_v2_and_does_not_mutate_file(tmp_path):
     snapshots_file = out_dir / "snapshots.jsonl"
 
     v1_row = {"collected_at": "2024-01-01T00:00:00+00:00", "views": 1}
-    v2_row = {"ts": "2024-01-02T00:00:00+00:00", "views": 2, "schema_version": 2, "source": "analytics_api"}
+    v2_row = {
+        "ts": "2024-01-02T00:00:00+00:00",
+        "views": 2,
+        "schema_version": 2,
+        "source": "analytics_api",
+    }
 
     content = json.dumps(v1_row) + "\n" + json.dumps(v2_row) + "\n"
     snapshots_file.write_text(content, encoding="utf-8")
@@ -78,13 +88,21 @@ def test_read_snapshots_skips_malformed_lines(tmp_path):
     out_dir.mkdir(parents=True)
     snapshots_file = out_dir / "snapshots.jsonl"
 
-    valid_row_1 = {"ts": "2024-01-01T00:00:00+00:00", "views": 1, "schema_version": 2, "source": "data_api"}
-    valid_row_2 = {"ts": "2024-01-03T00:00:00+00:00", "views": 3, "schema_version": 2, "source": "data_api"}
+    valid_row_1 = {
+        "ts": "2024-01-01T00:00:00+00:00",
+        "views": 1,
+        "schema_version": 2,
+        "source": "data_api",
+    }
+    valid_row_2 = {
+        "ts": "2024-01-03T00:00:00+00:00",
+        "views": 3,
+        "schema_version": 2,
+        "source": "data_api",
+    }
 
     content = (
-        json.dumps(valid_row_1) + "\n"
-        + "{not valid json!!\n"
-        + json.dumps(valid_row_2) + "\n"
+        json.dumps(valid_row_1) + "\n" + "{not valid json!!\n" + json.dumps(valid_row_2) + "\n"
     )
     snapshots_file.write_text(content, encoding="utf-8")
 

@@ -1,8 +1,13 @@
 """Auto-apply the `api` marker to every test collected under tests/api."""
 
+from pathlib import Path
+
 import pytest
 
 
+@pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    test_root = Path(__file__).resolve().parent
     for item in items:
-        item.add_marker(pytest.mark.api)
+        if item.path.resolve().is_relative_to(test_root):
+            item.add_marker(pytest.mark.api)

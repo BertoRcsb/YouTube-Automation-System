@@ -63,7 +63,10 @@ def test_origins_defines_flow_commands_and_remote_write_gates() -> None:
 
     assert "`prepara a live`, `status` e `\\S` nunca autorizam escrita remota" in origins
     assert "Somente a ordem explícita `live ativa`" in origins
-    assert "publicação exige autorização exata dos itens preparados, revisão integral e gates verificados" in origins
+    assert (
+        "publicação exige autorização exata dos itens preparados, revisão integral e gates verificados"
+        in origins
+    )
     assert "são apenas locais com `--no-publish`" in origins
     assert "O registro de ordem não substitui revisão humana." in origins
     assert "aprovações humanas separadas de upload privado e publicação" in origins

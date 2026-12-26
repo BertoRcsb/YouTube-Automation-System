@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from unittest import mock
 
+import httpx
 import pytest
 
 from src.application.services.retry_policy import RetryCategory
@@ -54,8 +55,11 @@ class TestErrorClassifierRateLimit:
         except ImportError:
             pytest.skip("openai not installed")
 
-        response = mock.Mock()
-        response.status_code = 429
+        response = httpx.Response(
+            429,
+            request=httpx.Request("POST", "https://example.invalid/v1/chat/completions"),
+            json={},
+        )
         exc = openai.RateLimitError("rate limited", response=response, body={})
         result = classify(exc, provider="openai")
 
@@ -137,9 +141,11 @@ class TestErrorClassifierTransient:
         except ImportError:
             pytest.skip("openai not installed")
 
-        response = mock.Mock()
-        response.status_code = 502
-        response.headers = {}
+        response = httpx.Response(
+            502,
+            request=httpx.Request("POST", "https://example.invalid/v1/chat/completions"),
+            json={},
+        )
         exc = openai.APIStatusError("server error", response=response, body={})
         result = classify(exc, provider="openai")
 
@@ -200,9 +206,11 @@ class TestErrorClassifierPermanent:
         except ImportError:
             pytest.skip("openai not installed")
 
-        response = mock.Mock()
-        response.status_code = 401
-        response.headers = {}
+        response = httpx.Response(
+            401,
+            request=httpx.Request("POST", "https://example.invalid/v1/chat/completions"),
+            json={},
+        )
         exc = openai.AuthenticationError("invalid api key", response=response, body={})
         result = classify(exc, provider="openai")
 

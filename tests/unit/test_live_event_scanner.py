@@ -5,8 +5,8 @@ No FFmpeg execution required for unit tests.
 """
 
 import pytest
+
 from src.application.services.live_event_scanner import (
-    CandidateWindow,
     EnergySample,
     energy_curve,
     max_idle_run,
@@ -65,8 +65,7 @@ class TestEnergyCurve:
     def test_energy_curve_order_preserved(self):
         """Energy curve has same length and ordering as input samples."""
         samples = [
-            EnergySample(t=float(i), audio_rms=0.5, motion=0.3, scene_cut=False)
-            for i in range(10)
+            EnergySample(t=float(i), audio_rms=0.5, motion=0.3, scene_cut=False) for i in range(10)
         ]
         curve = energy_curve(samples)
 
@@ -128,7 +127,9 @@ class TestMaxIdleRun:
         samples = [
             EnergySample(t=0.0, audio_rms=0.0, motion=0.0, scene_cut=False),  # idle
             EnergySample(t=1.0, audio_rms=0.0, motion=0.0, scene_cut=False),  # idle
-            EnergySample(t=2.0, audio_rms=0.0, motion=0.0, scene_cut=False),  # idle (outside window)
+            EnergySample(
+                t=2.0, audio_rms=0.0, motion=0.0, scene_cut=False
+            ),  # idle (outside window)
         ]
         result = max_idle_run(samples, 0.0, 2.0, idle_threshold=0.15)
         # Window is [0, 2), so includes samples at 0.0 and 1.0
@@ -170,8 +171,7 @@ class TestProposeWindows:
     def test_propose_windows_respects_min_duration(self):
         """Proposed windows must be at least min_dur when enough samples exist."""
         samples = [
-            EnergySample(t=float(i), audio_rms=0.1, motion=0.1, scene_cut=False)
-            for i in range(50)
+            EnergySample(t=float(i), audio_rms=0.1, motion=0.1, scene_cut=False) for i in range(50)
         ]
         # Add a high-energy peak in the middle
         for i in range(10, 15):
@@ -267,7 +267,7 @@ class TestProposeWindows:
             window = result[0]
             assert window.start >= 0.0
             assert window.end > window.start
-            assert 0.0 <= window.peak_t
+            assert window.peak_t >= 0.0
             assert 0.0 <= window.audio_rms_mean <= 1.0
             assert 0.0 <= window.motion_mean <= 1.0
             assert window.scene_cuts >= 0
@@ -321,6 +321,7 @@ class TestScanWithFakeRunner:
         # In practice, this would be: samples = scan("/real/video.mp4", audio_runner=..., motion_runner=...)
         # For now, just verify the function accepts the parameters
         import inspect
+
         sig = inspect.signature(scan)
         assert "audio_runner" in sig.parameters
         assert "motion_runner" in sig.parameters

@@ -12,8 +12,9 @@ that is T10. This module only establishes the Master's own authorized path.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping
+from typing import Any
 
 from src.application.services.authority.order_ledger import OrderLedger, OrderLedgerError
 from src.application.services.model_router import DecisionKind, ModelRouter
@@ -58,16 +59,12 @@ class MasterOrchestrator:
         `next_live_once` order can only be accepted once per orchestrator.
         """
         if order.is_next_live_once() and self._consumed_next_live_once:
-            raise OrderAlreadyConsumedError(
-                "next_live_once order already consumed by this Master"
-            )
+            raise OrderAlreadyConsumedError("next_live_once order already consumed by this Master")
 
         _, order_hash = normalize_and_hash(order)
         record, _ = self.order_ledger.load_package(order_id)
         if record["owner_order_hash"] != order_hash:
-            raise OrderLedgerError(
-                f"order {order_id} does not match the persisted owner order"
-            )
+            raise OrderLedgerError(f"order {order_id} does not match the persisted owner order")
         authorization = self.order_ledger.authorization_for(order_id)
         operation_by_owner_operation = {
             "metadata": "update_metadata",
@@ -84,9 +81,7 @@ class MasterOrchestrator:
             None,
         )
         if ledger_operation is None:
-            raise OrderLedgerError(
-                f"order {order_id} has no operation recognized by OrderLedger"
-            )
+            raise OrderLedgerError(f"order {order_id} has no operation recognized by OrderLedger")
         self.order_ledger.check(
             authorization, channel_id=order.channel_id, operation=ledger_operation
         )
@@ -99,9 +94,7 @@ class MasterOrchestrator:
         """Delegate to the ModelRouter for which model to use."""
         return self.model_router.choose_model(decision_kind, escalate=escalate)
 
-    def validate_subagent_result(
-        self, envelope: TaskEnvelope, result: TaskResult
-    ) -> TaskResult:
+    def validate_subagent_result(self, envelope: TaskEnvelope, result: TaskResult) -> TaskResult:
         """Validate a subagent's TaskResult against its TaskEnvelope.
 
         Escalates (logs) automatically when the result is rejected, matching
@@ -132,7 +125,5 @@ class MasterOrchestrator:
         if result.status != "accepted":
             raise ValueError("only accepted results may be committed to state")
         if authorization.owner_order_hash != self._active_order_hash:
-            raise OrderAlreadyConsumedError(
-                "authorization does not match the active OwnerOrder"
-            )
+            raise OrderAlreadyConsumedError("authorization does not match the active OwnerOrder")
         state_sink(result)

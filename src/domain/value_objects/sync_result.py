@@ -45,7 +45,5 @@ class SyncResult:
             "success": self.success,
             "started_at": self.started_at.isoformat(),
             "finished_at": self.finished_at.isoformat(),
-            "duration_seconds": (
-                self.finished_at - self.started_at
-            ).total_seconds(),
+            "duration_seconds": (self.finished_at - self.started_at).total_seconds(),
         }

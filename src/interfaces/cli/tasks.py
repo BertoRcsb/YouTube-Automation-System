@@ -167,7 +167,9 @@ async def vidiq_analysis_task(
         logger.debug("local_analyzer_init_failed", error=str(exc))
 
     pipeline = VidIQAnalysisPipeline(
-        client, provider, store,
+        client,
+        provider,
+        store,
         local_content_analyzer=local_content_analyzer,
         local_asset_resolver=LocalVideoAssetResolver(storage_path),
         storage_path=storage_path,
@@ -198,9 +200,7 @@ async def generate_seo_task(video_id: str) -> dict:
         raise
 
 
-async def _resolve_internal_video_id(
-    video_repo: VideoRepositoryImpl, video_id: str
-) -> UUID:
+async def _resolve_internal_video_id(video_repo: VideoRepositoryImpl, video_id: str) -> UUID:
     """Resolve a video identifier to the internal UUID.
 
     The system has two distinct identifiers:
@@ -218,9 +218,7 @@ async def _resolve_internal_video_id(
     youtube_video_id = video_id
     video = await video_repo.find_by_youtube_id(youtube_video_id)
     if video is None:
-        raise VideoNotFoundError(
-            f"No video found with YouTube ID '{youtube_video_id}'"
-        )
+        raise VideoNotFoundError(f"No video found with YouTube ID '{youtube_video_id}'")
     internal_video_id = video.id.value
     logger.info(
         "video_id_resolved",

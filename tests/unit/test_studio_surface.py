@@ -7,6 +7,7 @@ the bundled `.ps1` scripts' selectors actually match the live Studio DOM.
 That can only be confirmed by running them against a real, active Studio
 tab (see the module docstrings for what was and wasn't re-verified).
 """
+
 from __future__ import annotations
 
 import json
@@ -40,7 +41,9 @@ class _FakeBridge:
 
 
 def test_read_shorts_tab_parses_json():
-    rows = [{"title": "A", "display_duration": "0:07", "privacy": "Privado", "restriction_cell": "—"}]
+    rows = [
+        {"title": "A", "display_duration": "0:07", "privacy": "Privado", "restriction_cell": "—"}
+    ]
     bridge = _FakeBridge(response=json.dumps(rows))
     surface = StudioSurface(bridge)
 
@@ -87,24 +90,30 @@ def test_set_game_title_requires_exact_confirmation_phrase():
 
 def test_set_game_title_raises_when_studio_does_not_confirm_save():
     bridge = _FakeBridge(
-        response=json.dumps({"video_id": "abc12345678", "set_game_title": "Arma Reforger", "confirmed_saved": False})
+        response=json.dumps(
+            {"video_id": "abc12345678", "set_game_title": "Arma Reforger", "confirmed_saved": False}
+        )
     )
     surface = StudioSurface(bridge)
     with pytest.raises(StudioSurfaceError, match="did not confirm the save"):
         surface.set_game_title(
-            "abc12345678", "Arma Reforger",
+            "abc12345678",
+            "Arma Reforger",
             human_confirmation="SET_GAME_TITLE abc12345678 Arma Reforger",
         )
 
 
 def test_set_game_title_succeeds_and_passes_save_flag():
     bridge = _FakeBridge(
-        response=json.dumps({"video_id": "abc12345678", "set_game_title": "Gran Turismo 7", "confirmed_saved": True})
+        response=json.dumps(
+            {"video_id": "abc12345678", "set_game_title": "Gran Turismo 7", "confirmed_saved": True}
+        )
     )
     surface = StudioSurface(bridge)
 
     result = surface.set_game_title(
-        "abc12345678", "Gran Turismo 7",
+        "abc12345678",
+        "Gran Turismo 7",
         human_confirmation="SET_GAME_TITLE abc12345678 Gran Turismo 7",
     )
 

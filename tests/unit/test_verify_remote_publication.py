@@ -150,9 +150,21 @@ class TestVerifyRemotePublicationUseCase:
 
         # Mock get_video_status (called 3 times)
         youtube_client_mock.get_video_status.side_effect = [
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
-            {"privacy_status": "public", "upload_status": "processed", "processing_status": "succeeded"},
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
+            {
+                "privacy_status": "public",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
         ]
 
         youtube_client_mock.update_video_privacy.return_value = {"id": video_id}
@@ -168,7 +180,9 @@ class TestVerifyRemotePublicationUseCase:
 
         assert result["status"] == "VERIFICATION_BLOCKED_MISMATCH"
         assert len(result["metadata_mismatches"]) > 0
-        title_mismatch = next((m for m in result["metadata_mismatches"] if m["field"] == "title"), None)
+        title_mismatch = next(
+            (m for m in result["metadata_mismatches"] if m["field"] == "title"), None
+        )
         assert title_mismatch is not None
         assert title_mismatch["expected"] == expected_title
         assert title_mismatch["actual"] == actual_title
@@ -213,9 +227,21 @@ class TestVerifyRemotePublicationUseCase:
         ]
 
         youtube_client_mock.get_video_status.side_effect = [
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
-            {"privacy_status": "public", "upload_status": "processed", "processing_status": "succeeded"},
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
+            {
+                "privacy_status": "public",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
         ]
 
         youtube_client_mock.update_video_privacy.return_value = {"id": video_id}
@@ -230,7 +256,9 @@ class TestVerifyRemotePublicationUseCase:
         )
 
         assert result["status"] == "VERIFICATION_BLOCKED_MISMATCH"
-        tags_mismatch = next((m for m in result["metadata_mismatches"] if m["field"] == "tags"), None)
+        tags_mismatch = next(
+            (m for m in result["metadata_mismatches"] if m["field"] == "tags"), None
+        )
         assert tags_mismatch is not None
         assert "arma" in tags_mismatch["missing"]
         assert "competitive" in tags_mismatch["missing"]
@@ -279,9 +307,21 @@ class TestVerifyRemotePublicationUseCase:
         ]
 
         youtube_client_mock.get_video_status.side_effect = [
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
-            {"privacy_status": "public", "upload_status": "processed", "processing_status": "succeeded"},
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
+            {
+                "privacy_status": "public",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
         ]
 
         youtube_client_mock.update_video_privacy.return_value = {"id": video_id}
@@ -350,7 +390,11 @@ class TestVerifyRemotePublicationUseCase:
                 "upload_status": "processed",
                 "processing_status": "processing",
             },
-            {"privacy_status": "public", "upload_status": "processed", "processing_status": "processing"},
+            {
+                "privacy_status": "public",
+                "upload_status": "processed",
+                "processing_status": "processing",
+            },
         ]
 
         youtube_client_mock.update_video_privacy.return_value = {"id": video_id}
@@ -373,7 +417,9 @@ class TestVerifyRemotePublicationUseCase:
     # ========================================================================
 
     @pytest.mark.asyncio
-    async def test_verify_privacy_failure_triggers_rollback_success(self, use_case, youtube_client_mock):
+    async def test_verify_privacy_failure_triggers_rollback_success(
+        self, use_case, youtube_client_mock
+    ):
         """Test that privacy verification failure triggers rollback."""
         video_id = "test_video_006"
 
@@ -402,10 +448,22 @@ class TestVerifyRemotePublicationUseCase:
         ]
 
         youtube_client_mock.get_video_status.side_effect = [
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
             # After rollback attempt
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
         ]
 
         # Update fails to apply
@@ -446,9 +504,17 @@ class TestVerifyRemotePublicationUseCase:
         }
 
         youtube_client_mock.get_video_status.side_effect = [
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
             # Rollback status
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
         ]
 
         # Update fails
@@ -538,9 +604,21 @@ class TestVerifyRemotePublicationUseCase:
         ]
 
         youtube_client_mock.get_video_status.side_effect = [
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
-            {"privacy_status": "public", "upload_status": "processed", "processing_status": "succeeded"},
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
+            {
+                "privacy_status": "public",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
         ]
 
         youtube_client_mock.update_video_privacy.return_value = {"id": video_id}
@@ -591,9 +669,21 @@ class TestVerifyRemotePublicationUseCase:
         ]
 
         youtube_client_mock.get_video_status.side_effect = [
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
-            {"privacy_status": "public", "upload_status": "processed", "processing_status": "succeeded"},
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
+            {
+                "privacy_status": "public",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
         ]
 
         youtube_client_mock.update_video_privacy.return_value = {"id": video_id}
@@ -716,11 +806,27 @@ class TestVerifyRemotePublicationUseCase:
         ]
 
         youtube_client_mock.get_video_status.side_effect = [
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
             # Status check performed by _attempt_rollback() to confirm rollback
-            {"privacy_status": "private", "upload_status": "processed", "processing_status": "succeeded"},
+            {
+                "privacy_status": "private",
+                "upload_status": "processed",
+                "processing_status": "succeeded",
+            },
         ]
 
         # update_video_privacy does NOT raise — it just silently fails to take
@@ -748,4 +854,7 @@ class TestVerifyRemotePublicationUseCase:
         # private.
         assert youtube_client_mock.update_video_privacy.call_count == 2
         rollback_call = youtube_client_mock.update_video_privacy.call_args_list[-1]
-        assert rollback_call.args[1] == "private" or rollback_call.kwargs.get("privacy_status") == "private"
+        assert (
+            rollback_call.args[1] == "private"
+            or rollback_call.kwargs.get("privacy_status") == "private"
+        )

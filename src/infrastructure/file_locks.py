@@ -7,12 +7,13 @@ the lock file. Both lock a dedicated lock file, never the data file itself.
 from __future__ import annotations
 
 import os
+import sys
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import IO
 
-if os.name == "nt":  # pragma: no cover - exercised on the Windows CI job
+if sys.platform == "win32":  # pragma: no cover - exercised on the Windows CI job
     import msvcrt
 
     def _acquire(handle: IO, *, blocking: bool) -> None:
@@ -30,10 +31,8 @@ if os.name == "nt":  # pragma: no cover - exercised on the Windows CI job
 
     def _release(handle: IO) -> None:
         handle.seek(0)
-        try:
+        with suppress(OSError):
             msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-        except OSError:
-            pass
 
 else:
     import fcntl

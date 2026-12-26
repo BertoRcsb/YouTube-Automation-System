@@ -41,9 +41,7 @@ class UnclassifiedArtifactError(ValueError):
     pass
 
 
-def classify_artifact(
-    *, logical_name: str, path: str | None = None
-) -> ArtifactCategory:
+def classify_artifact(*, logical_name: str, path: str | None = None) -> ArtifactCategory:
     """
     Classify an artifact as DURABLE or TRANSIENT.
 

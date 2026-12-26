@@ -30,7 +30,9 @@ class OpenAILLMProvider:
         self.secret_provider = secret_provider
         self.model = model or os.getenv("OPENAI_TEXT_MODEL", DEFAULT_TEXT_MODEL)
 
-    async def generate(self, prompt: str, *, metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def generate(
+        self, prompt: str, *, metadata: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         import openai
 
         metadata = metadata or {}
@@ -113,16 +115,21 @@ class OpenAIVisionProvider:
         api_key = await self.secret_provider.get("openai_api_key")
         client = openai.AsyncOpenAI(api_key=api_key)
 
-        content: list[dict[str, Any]] = []
+        from openai.types.chat import ChatCompletionContentPartParam, ChatCompletionUserMessageParam
+
+        content: list[ChatCompletionContentPartParam] = []
         for label, data in images:
             content.append({"type": "text", "text": label})
             b64 = base64.standard_b64encode(data).decode()
-            content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
+            content.append(
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}
+            )
         content.append({"type": "text", "text": prompt})
 
+        user_message: ChatCompletionUserMessageParam = {"role": "user", "content": content}
         completion = await client.chat.completions.create(
             model=self.model,
-            messages=[{"role": "user", "content": content}],
+            messages=[user_message],
             max_tokens=max_tokens,
         )
         text = completion.choices[0].message.content or ""
@@ -131,7 +138,10 @@ class OpenAIVisionProvider:
         if start == -1 or end == -1:
             logger.info("openai_vision_no_verdict", image_count=len(images))
             return {}
-        return json.loads(text[start : end + 1])
+        result = json.loads(text[start : end + 1])
+        if not isinstance(result, dict):
+            return {}
+        return result
 
     async def is_available(self) -> bool:
         try:
@@ -184,8 +194,13 @@ class OpenAIImageProvider:
         )
 
         results: list[GeneratedImage] = []
+        if response.data is None:
+            raise ValueError("OpenAI image response contained no image data")
         for item in response.data:
-            raw_bytes = base64.standard_b64decode(item.b64_json)
+            encoded = item.b64_json
+            if not isinstance(encoded, str) or not encoded:
+                raise ValueError("OpenAI image response contained no base64 image")
+            raw_bytes = base64.b64decode(encoded, validate=True)
             img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
             cropped = _center_crop_16_9(img)
             buf = io.BytesIO()
@@ -229,7 +244,7 @@ class OpenAIImageProvider:
         return True
 
 
-def _center_crop_16_9(img: "Any") -> "Any":
+def _center_crop_16_9(img: Any) -> Any:
     width, height = img.size
     target_ratio = 16 / 9
     current_ratio = width / height

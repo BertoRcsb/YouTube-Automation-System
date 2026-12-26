@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import ceil, floor
 from pathlib import Path
 from typing import Literal
 
@@ -44,13 +45,10 @@ def draw_header(
     total_w = sum(widths) + space_w * max(0, len(words) - 1)
 
     canvas_w, canvas_h = out.size
-    if pos == "top-left":
-        x = margin
-    else:
-        x = canvas_w - margin - total_w
+    x: float = margin if pos == "top-left" else canvas_w - margin - total_w
     y = margin
 
-    for word, w_width in zip(words, widths):
+    for word, w_width in zip(words, widths, strict=False):
         color = accent_rgb if word.strip(".,:;!?").lower() == accent_lower else (255, 255, 255)
         draw.text((x, y), word, font=font, fill=color, stroke_width=stroke, stroke_fill=(0, 0, 0))
         x += w_width + space_w
@@ -85,7 +83,7 @@ def header_box(
     canvas_w, _canvas_h = canvas_size
     x = margin if pos == "top-left" else canvas_w - margin - total_w
     y = margin
-    return Box(left=x, top=y, right=x + total_w, bottom=y + size + stroke * 2)
+    return Box(left=floor(x), top=y, right=ceil(x + total_w), bottom=y + size + stroke * 2)
 
 
 def load_badge(name: Literal["no_ps5", "4k_ps5"]) -> Image.Image:

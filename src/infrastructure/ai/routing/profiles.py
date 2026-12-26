@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from os import environ
-from typing import Optional
 
 
 class ProviderTier(StrEnum):
@@ -42,7 +42,7 @@ class ProviderProfile:
     daily_request_cap: int | None
 
 
-def _tier_for(provider: str, env: dict, *, default: ProviderTier) -> ProviderTier:
+def _tier_for(provider: str, env: Mapping[str, str], *, default: ProviderTier) -> ProviderTier:
     """Resolve o tier de um provider a partir de LLM_TIER_<PROVIDER>.
 
     O tier nao e propriedade do modelo, e da CONTA: a mesma chave Gemini pode
@@ -55,7 +55,7 @@ def _tier_for(provider: str, env: dict, *, default: ProviderTier) -> ProviderTie
     return default
 
 
-def load_profiles(env: Optional[dict] = None) -> dict[tuple[str, str], ProviderProfile]:
+def load_profiles(env: Mapping[str, str] | None = None) -> dict[tuple[str, str], ProviderProfile]:
     """Load provider profiles from environment variables.
 
     Environment variables follow the pattern:

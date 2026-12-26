@@ -158,7 +158,9 @@ class YouTubeRemoteWriteApi:
                 file_path,
                 str(metadata.get("title", "")),
                 str(metadata.get("description", "")),
-                [metadata["staging_tag"]] if metadata.get("staging_tag") else list(metadata.get("tags", [])),
+                [metadata["staging_tag"]]
+                if metadata.get("staging_tag")
+                else list(metadata.get("tags", [])),
                 category_id=str(metadata.get("category_id", "20")),
                 privacy_status="private",
                 default_language=metadata.get("default_language"),
@@ -171,14 +173,21 @@ class YouTubeRemoteWriteApi:
 
     def find_private_upload(self, marker: str, source_sha256: str) -> str | None:
         """Reconcile a lost insert response against the authenticated uploads playlist."""
-        async def lookup():
+
+        async def lookup() -> list[str]:
             channel = await self.client.get_authenticated_channel()
             if channel.youtube_channel_id != self.channel_id or not channel.uploads_playlist_id:
                 raise ValueError("Unexpected channel while reconciling a private upload")
             rows, _ = await self.client.list_channel_videos(channel.uploads_playlist_id)
             videos = await self.client.enrich_video_metadata([row.youtube_video_id for row in rows])
-            return [key for key, row in videos.items()
-                    if row.privacy_status == "private" and marker in (row.tags or [])]
+            return [
+                key
+                for key, row in videos.items()
+                if isinstance(key, str)
+                and key
+                and row.privacy_status == "private"
+                and marker in (row.tags or [])
+            ]
 
         matches = asyncio.run(lookup())
         if len(matches) != 1:
@@ -204,7 +213,8 @@ class YouTubeRemoteWriteApi:
             "source_sha256": attested.get("source_sha256"),
             "thumbnail_sha256": attested.get("thumbnail_sha256"),
             "thumbnail_remote_urls": sorted(
-                value.get("url") for value in (resource.get("thumbnails") or {}).values()
+                value.get("url")
+                for value in (resource.get("thumbnails") or {}).values()
                 if value.get("url")
             ),
             "thumbnail_set_remote_urls": attested.get("thumbnail_set_remote_urls", []),
@@ -236,19 +246,23 @@ class YouTubeRemoteWriteApi:
         # description for an active broadcast (tags and other video-only
         # fields are unaffected and already applied by the call above).
         try:
-            broadcasts = asyncio.run(
-                self.client.list_live_broadcasts(broadcast_id=video_id)
-            )
+            broadcasts = asyncio.run(self.client.list_live_broadcasts(broadcast_id=video_id))
         except Exception:
             broadcasts = []
         active = next(
-            (b for b in broadcasts if b.get("life_cycle_status") in {"live", "liveStarting", "testing"}),
+            (
+                b
+                for b in broadcasts
+                if b.get("life_cycle_status") in {"live", "liveStarting", "testing"}
+            ),
             None,
         )
         if active is not None:
             asyncio.run(
                 self.client.update_live_broadcast_snippet(
-                    video_id, title=title, description=description,
+                    video_id,
+                    title=title,
+                    description=description,
                 )
             )
 
@@ -334,12 +348,15 @@ class YouTubeRemoteWriteApi:
                     thumbnails.items(),
                     key=lambda pair: pair[0] != "shortsAspectRatio" or not portrait,
                 )
-                urls = list(dict.fromkeys(
-                    str(item.get("url"))
-                    for _key, item in ordered
-                    if isinstance(item, dict) and item.get("url")
-                    and is_official_thumbnail_url(str(item["url"]))
-                ))
+                urls = list(
+                    dict.fromkeys(
+                        str(item.get("url"))
+                        for _key, item in ordered
+                        if isinstance(item, dict)
+                        and item.get("url")
+                        and is_official_thumbnail_url(str(item["url"]))
+                    )
+                )
                 for url in urls[:2]:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0 or fetch_count >= _THUMBNAIL_VERIFY_MAX_FETCHES:

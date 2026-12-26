@@ -1,6 +1,5 @@
 """Tests for ensemble min mode in fallback.py."""
 
-import asyncio
 from typing import Any
 
 import pytest

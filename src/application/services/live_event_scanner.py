@@ -8,9 +8,9 @@ Zero dependencies on models or network. If ffmpeg is unavailable, an explicit er
 
 import shutil
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 import structlog
 
@@ -27,6 +27,7 @@ class EnergySample:
         motion: Normalized frame-to-frame histogram difference (0..1).
         scene_cut: True if scene cut detected at this sample.
     """
+
     t: float
     audio_rms: float
     motion: float
@@ -46,6 +47,7 @@ class CandidateWindow:
         scene_cuts: Count of scene cuts within the window.
         max_idle_run: Longest consecutive idle (low-energy) period within the window.
     """
+
     start: float
     end: float
     peak_t: float
@@ -105,24 +107,25 @@ def scan(
     scene_cuts = _detect_scene_cuts(video_path, fps_sample)
 
     # Align all data by timestamp
-    samples = _align_samples(duration, fps_sample, audio_data, motion_data, scene_cuts)
-
-    return samples
+    return _align_samples(duration, fps_sample, audio_data, motion_data, scene_cuts)
 
 
 def _get_video_duration(video_path: str) -> float:
     """Get video duration using ffprobe or ffmpeg."""
     try:
         from src.infrastructure.video.ffprobe import FFProbeWrapper
+
         result = FFProbeWrapper.probe_video(video_path)
         return result.duration_seconds
     except Exception:
         # Fallback: use ffmpeg to get duration
         cmd = [
-            "ffmpeg", "-i", video_path,
+            "ffmpeg",
+            "-i",
+            video_path,
         ]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-        stderr = result.stderr
+        ffmpeg_result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        stderr = ffmpeg_result.stderr
         for line in stderr.split("\n"):
             if "Duration:" in line:
                 # Parse "Duration: HH:MM:SS.ms"
@@ -148,16 +151,20 @@ def _extract_audio_rms(
 
     # Use ffmpeg astats filter
     import tempfile
-    import json
 
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
         out_file = f.name
 
     try:
         cmd = [
-            "ffmpeg", "-i", video_path,
-            "-af", f"astats=metadata=1,ametadata=print:key=Parsed",
-            "-f", "null", "-",
+            "ffmpeg",
+            "-i",
+            video_path,
+            "-af",
+            "astats=metadata=1,ametadata=print:key=Parsed",
+            "-f",
+            "null",
+            "-",
         ]
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
 
@@ -167,17 +174,16 @@ def _extract_audio_rms(
 
         current_time = 0.0
         for line in lines:
-            if "[Parsed_astats" in line and "RMS_level" in line:
+            if ("[Parsed_astats" in line and "RMS_level" in line) and ("RMS_level=" in line):
                 # Extract RMS value: format is like "[Parsed_astats...] RMS_level=-40.123456"
-                if "RMS_level=" in line:
-                    try:
-                        rms_db = float(line.split("RMS_level=")[1].split()[0])
-                        # Convert dB to 0..1 range: -60dB -> 0, 0dB -> 1
-                        rms_normalized = max(0.0, min(1.0, (rms_db + 60) / 60))
-                        rms_data[current_time] = rms_normalized
-                        current_time += 1.0 / fps_sample
-                    except (ValueError, IndexError):
-                        pass
+                try:
+                    rms_db = float(line.split("RMS_level=")[1].split()[0])
+                    # Convert dB to 0..1 range: -60dB -> 0, 0dB -> 1
+                    rms_normalized = max(0.0, min(1.0, (rms_db + 60) / 60))
+                    rms_data[current_time] = rms_normalized
+                    current_time += 1.0 / fps_sample
+                except (ValueError, IndexError):
+                    pass
 
         return rms_data if rms_data else _generate_dummy_rms(fps_sample)
 
@@ -207,7 +213,6 @@ def _extract_motion(
 
     try:
         import tempfile
-        import json
 
         with tempfile.TemporaryDirectory() as tmpdir:
             frame_pattern = str(Path(tmpdir) / "frame_%04d.jpg")
@@ -215,8 +220,11 @@ def _extract_motion(
             # Extract frames at the given sample rate
             fps = fps_sample
             cmd = [
-                "ffmpeg", "-i", video_path,
-                "-vf", f"fps={fps},scale=320:-1",
+                "ffmpeg",
+                "-i",
+                video_path,
+                "-vf",
+                f"fps={fps},scale=320:-1",
                 frame_pattern,
             ]
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
@@ -234,7 +242,6 @@ def _extract_motion(
 
             try:
                 import cv2
-                import numpy as np
             except ImportError:
                 logger.warning("cv2_not_available_using_fallback")
                 return _generate_dummy_motion(len(frame_files), fps_sample)
@@ -259,7 +266,9 @@ def _extract_motion(
                     logger.warning(f"frame_processing_error: {e}")
                     continue
 
-            return motion_data if motion_data else _generate_dummy_motion(len(frame_files), fps_sample)
+            return (
+                motion_data if motion_data else _generate_dummy_motion(len(frame_files), fps_sample)
+            )
 
     except Exception as e:
         logger.warning("motion_extraction_error", error=str(e))
@@ -278,9 +287,14 @@ def _detect_scene_cuts(
     try:
         # Use ffmpeg select filter with a scene cut threshold
         cmd = [
-            "ffmpeg", "-i", video_path,
-            "-vf", "fps=1,select='gt(scene,0.4)',metadata=print:file=-",
-            "-f", "null", "-",
+            "ffmpeg",
+            "-i",
+            video_path,
+            "-vf",
+            "fps=1,select='gt(scene,0.4)',metadata=print:file=-",
+            "-f",
+            "null",
+            "-",
         ]
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
 
@@ -351,9 +365,11 @@ def _align_samples(
                 motion = motion_data[nearest_times[0]]
 
         # Check for scene cut
-        scene_cut = any(abs(ct - t) < 0.5 for ct in scene_cuts.keys()) if scene_cuts else False
+        scene_cut = any(abs(ct - t) < 0.5 for ct in scene_cuts) if scene_cuts else False
 
-        samples.append(EnergySample(t=round(t, 2), audio_rms=audio_rms, motion=motion, scene_cut=scene_cut))
+        samples.append(
+            EnergySample(t=round(t, 2), audio_rms=audio_rms, motion=motion, scene_cut=scene_cut)
+        )
 
     return samples
 
@@ -424,7 +440,7 @@ def max_idle_run(
     max_run = 0.0
     current_run_start = None
 
-    for i, sample in enumerate(window_samples):
+    for _i, sample in enumerate(window_samples):
         energy = sample_energy(sample)
 
         if energy < idle_threshold:
@@ -499,7 +515,7 @@ def propose_windows(
 
     # Expand peaks into windows
     windows = []
-    for peak_t, peak_energy, peak_idx in peaks:
+    for peak_t, _peak_energy, peak_idx in peaks:
         # Find the actual index of the peak in samples
         left_idx = peak_idx
         right_idx = peak_idx
@@ -564,7 +580,7 @@ def propose_windows(
 
     # Merge overlapping windows
     windows.sort(key=lambda w: w.start)
-    merged = []
+    merged: list[CandidateWindow] = []
 
     for w in windows:
         if merged and w.start < merged[-1].end:

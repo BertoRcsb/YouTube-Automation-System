@@ -34,8 +34,12 @@ class AnalysisRepositoryImpl:
             hashtags=analysis.hashtags,
             seo_score=analysis.seo_score.value if analysis.seo_score is not None else None,
             recommendations=analysis.recommendations,
-            created_at=analysis.created_at.replace(tzinfo=None) if analysis.created_at.tzinfo else analysis.created_at,
-            updated_at=analysis.updated_at.replace(tzinfo=None) if analysis.updated_at.tzinfo else analysis.updated_at,
+            created_at=analysis.created_at.replace(tzinfo=None)
+            if analysis.created_at.tzinfo
+            else analysis.created_at,
+            updated_at=analysis.updated_at.replace(tzinfo=None)
+            if analysis.updated_at.tzinfo
+            else analysis.updated_at,
         )
         result = cast(Any, self.session).add(model)
         if inspect.isawaitable(result):
@@ -63,8 +67,12 @@ class AnalysisRepositoryImpl:
             id=plan.id,
             video_id=plan.video_id,
             segments_data=segments_data,
-            created_at=plan.created_at.replace(tzinfo=None) if plan.created_at.tzinfo else plan.created_at,
-            updated_at=plan.updated_at.replace(tzinfo=None) if plan.updated_at.tzinfo else plan.updated_at,
+            created_at=plan.created_at.replace(tzinfo=None)
+            if plan.created_at.tzinfo
+            else plan.created_at,
+            updated_at=plan.updated_at.replace(tzinfo=None)
+            if plan.updated_at.tzinfo
+            else plan.updated_at,
         )
         result = cast(Any, self.session).add(model)
         if inspect.isawaitable(result):
@@ -88,7 +96,9 @@ class AnalysisRepositoryImpl:
             height=asset.height,
             codec_video=asset.codec_video,
             codec_audio=asset.codec_audio,
-            created_at=asset.created_at.replace(tzinfo=None) if asset.created_at.tzinfo else asset.created_at,
+            created_at=asset.created_at.replace(tzinfo=None)
+            if asset.created_at.tzinfo
+            else asset.created_at,
         )
         result = cast(Any, self.session).add(model)
         if inspect.isawaitable(result):

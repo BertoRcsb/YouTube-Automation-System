@@ -23,4 +23,3 @@ class VidIQEvidence:
     payload: dict[str, Any] = field(default_factory=dict)
     confidence: float | None = None
     cost_credits: float | None = None
-

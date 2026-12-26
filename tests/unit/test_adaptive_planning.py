@@ -3,7 +3,7 @@ from src.application.workflow.universal_contracts import ContentFormat, ContentP
 
 
 def probe(**overrides):
-    values = dict(duration_ms=1_000_000, width=1920, height=1080, fps=30, has_audio=True)
+    values = {"duration_ms": 1_000_000, "width": 1920, "height": 1080, "fps": 30, "has_audio": True}
     values.update(overrides)
     return MediaProbe(**values)
 
@@ -27,8 +27,10 @@ def test_speech_density_changes_window_without_niche_rules():
 
 def test_capability_plan_fails_closed_for_missing_required_capability():
     profile = ContentProfile(
-        labels=(ContentFormat.TUTORIAL,), confidence=0.8,
-        justification="steps detected", speech_detected=True,
+        labels=(ContentFormat.TUTORIAL,),
+        confidence=0.8,
+        justification="steps detected",
+        speech_detected=True,
     )
     plan = build_capability_plan(profile, {"media_probe", "visual_analysis", "transcription"})
     assert "dependency_analysis" in plan.unavailable_required
@@ -36,8 +38,9 @@ def test_capability_plan_fails_closed_for_missing_required_capability():
 
 
 def test_content_without_speech_does_not_require_transcription():
-    profile = ContentProfile(labels=(ContentFormat.GENERAL,), confidence=0.4,
-                             justification="insufficient signals")
+    profile = ContentProfile(
+        labels=(ContentFormat.GENERAL,), confidence=0.4, justification="insufficient signals"
+    )
     plan = build_capability_plan(profile, {"media_probe", "visual_analysis"})
     assert "transcription" in plan.not_applicable
     assert plan.can_run

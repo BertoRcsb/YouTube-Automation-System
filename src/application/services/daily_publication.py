@@ -70,7 +70,8 @@ def _started_after_preparation(started: datetime, state: dict) -> bool:
     except ValueError:
         created_at = None
     if created_at is None or created_at.tzinfo is None:
-        return started.astimezone(SAO_PAULO).date().isoformat() == state["date"]
+        date = state["date"]
+        return isinstance(date, str) and started.astimezone(SAO_PAULO).date().isoformat() == date
     return started >= created_at - PREPARATION_LEAD
 
 
@@ -285,6 +286,8 @@ class DailyPublication:
         record, raw = self.ledger.load_package(order_id)
         if record.get("finalized_at") and state.get("live_order") == order_id:
             prior = state.get("live_result", {})
+            if not isinstance(prior, dict):
+                raise ValueError("stored live result must be an object")
             if prior.get("status") == "VERIFIED":
                 return prior
         package = json.loads(raw)
@@ -315,7 +318,9 @@ class DailyPublication:
                     eligible.append(row)
             if len(eligible) > 1:
                 # Multiple active broadcasts on this session date - ambiguous, don't guess
-                ambiguous_live_ids = [str(row.get("broadcast_id")) for row in eligible if row.get("broadcast_id")]
+                ambiguous_live_ids = [
+                    str(row.get("broadcast_id")) for row in eligible if row.get("broadcast_id")
+                ]
                 break
             if eligible:
                 break
@@ -548,10 +553,15 @@ class DailyPublication:
 
         if package.get("thumbnail_only"):
             thumb = PublicationIntent(
-                record["owner_order_hash"], state["channel_id"], state["live_id"],
-                str(package["candidate_id"]), "set_thumbnail", (expected_hash or video_id,),
+                record["owner_order_hash"],
+                state["channel_id"],
+                state["live_id"],
+                str(package["candidate_id"]),
+                "set_thumbnail",
+                (expected_hash or video_id,),
                 thumbnail_sha256=package.get("thumbnail_sha256"),
-                thumbnail_path=package.get("thumbnail_path"), order_id=order_id,
+                thumbnail_path=package.get("thumbnail_path"),
+                order_id=order_id,
             )
             gateway.seed_existing_video(thumb, video_id=video_id)
             receipt = gateway.apply(thumb, authorization=auth)
@@ -594,7 +604,11 @@ class DailyPublication:
         if visibility_intent is not None:
             gateway.seed_existing_video(visibility_intent, video_id=video_id)
             if not gateway.apply(visibility_intent, authorization=auth).readback_matches:
-                return {"status": "PENDING", "video_id": video_id, "reason": "REMOTE_VISIBILITY_MISMATCH"}
+                return {
+                    "status": "PENDING",
+                    "video_id": video_id,
+                    "reason": "REMOTE_VISIBILITY_MISMATCH",
+                }
         if package.get("thumbnail_policy") == "custom":
             thumb = PublicationIntent(
                 record["owner_order_hash"],
@@ -609,14 +623,22 @@ class DailyPublication:
             )
             gateway.seed_existing_video(thumb, video_id=video_id)
             if not gateway.apply(thumb, authorization=auth).readback_matches:
-                return {"status": "PENDING", "video_id": video_id, "reason": "REMOTE_THUMBNAIL_MISMATCH"}
+                return {
+                    "status": "PENDING",
+                    "video_id": video_id,
+                    "reason": "REMOTE_THUMBNAIL_MISMATCH",
+                }
         after = api.get_video(video_id)
         if publish_at:
             visible = self._visibility_matches(after, package)
         else:
             visible = after.get("privacy_status") == package.get("final_privacy", "private")
         if not visible:
-            return {"status": "PENDING", "video_id": video_id, "reason": "REMOTE_VISIBILITY_MISMATCH"}
+            return {
+                "status": "PENDING",
+                "video_id": video_id,
+                "reason": "REMOTE_VISIBILITY_MISMATCH",
+            }
         result = {
             "status": expected_status,
             "video_id": video_id,
@@ -632,7 +654,9 @@ class DailyPublication:
         self.ledger.finalize(order_id)
         return result
 
-    def apply_optimization(self, *, order_id: str, state: dict[str, Any], video_id: str) -> dict[str, Any]:
+    def apply_optimization(
+        self, *, order_id: str, state: dict[str, Any], video_id: str
+    ) -> dict[str, Any]:
         """Apply a reviewed metadata package to one existing owned video (any privacy).
 
         Visibility is never touched. Snapshot, ledger authorization, readback and
@@ -852,6 +876,8 @@ class DailyPublication:
                 .get(str(package.get("candidate_id")), {})
                 .get("result", {})
             )
+            if not isinstance(prior, dict):
+                raise ValueError("stored candidate result must be an object")
             if prior.get("status") in {"VERIFIED", "PUBLISHED", "SCHEDULED"}:
                 return prior
         if record["channel_id"] != state["channel_id"] or record["target"] != str(
@@ -901,7 +927,9 @@ class DailyPublication:
         start_day = start.astimezone(SAO_PAULO).date()
         session_day = date.fromisoformat(state["date"])
         try:
-            created_raw = datetime.fromisoformat(str(state.get("created_at")).replace("Z", "+00:00"))
+            created_raw = datetime.fromisoformat(
+                str(state.get("created_at")).replace("Z", "+00:00")
+            )
         except ValueError:
             created_raw = None
         if created_raw is not None and created_raw.tzinfo is None:
@@ -1017,12 +1045,16 @@ class DailyPublication:
                     error = None if applied else SHORT_COVER_NOT_APPLIED
                 except Exception as exc:  # API refusal (e.g. 403 on unverified channels)
                     applied, error = False, " ".join(f"{type(exc).__name__}: {exc}".split())[:300]
-                short_cover = {"applied": True} if applied else {
-                    "applied": False,
-                    "error": error,
-                    "manual_task": "Definir a capa do Short no YouTube Studio "
-                    f"(https://studio.youtube.com/video/{video_id}/edit) com {package['thumbnail_path']}.",
-                }
+                short_cover = (
+                    {"applied": True}
+                    if applied
+                    else {
+                        "applied": False,
+                        "error": error,
+                        "manual_task": "Definir a capa do Short no YouTube Studio "
+                        f"(https://studio.youtube.com/video/{video_id}/edit) com {package['thumbnail_path']}.",
+                    }
+                )
             elif not gateway.apply(thumb, authorization=auth).readback_matches:
                 return {"status": "PENDING", "video_id": video_id}
         studio_results = []
@@ -1134,6 +1166,8 @@ class DailyPublication:
             auth, channel_id=state["channel_id"], operation="studio_extras", target=video_id
         )
         prior_result = row["result"]
+        if not isinstance(prior_result, dict):
+            raise ValueError("stored Studio result must be an object")
         verified = {
             step["operation"]: step
             for step in prior_result.get("studio", [])

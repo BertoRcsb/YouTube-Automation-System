@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -27,10 +28,8 @@ from src.application.services.live_moment_detection import (
 )
 from src.domain.value_objects.timestamp import Timestamp
 
-import sys
-
 sys.path.insert(0, str(Path(__file__).parent))
-from test_live_shorts_pipeline import _pipeline, _source, _research  # noqa: E402
+from test_live_shorts_pipeline import _pipeline, _research, _source  # noqa: E402
 
 pytestmark = pytest.mark.unit
 
@@ -64,8 +63,12 @@ def test_ground_key_moments_drops_low_confidence_and_ungrounded() -> None:
     frames = [GroundedFrame(timestamp_seconds=10.0, path=Path("f1.jpg"), sha256="a" * 64)]
     moments = [
         KeyMoment(Timestamp(10_000), "ACTION", "real kill", confidence=0.9),  # grounded
-        KeyMoment(Timestamp(10_500), "ACTION", "low confidence", confidence=0.1),  # dropped: confidence
-        KeyMoment(Timestamp(90_000), "ACTION", "no nearby frame", confidence=0.9),  # dropped: no frame
+        KeyMoment(
+            Timestamp(10_500), "ACTION", "low confidence", confidence=0.1
+        ),  # dropped: confidence
+        KeyMoment(
+            Timestamp(90_000), "ACTION", "no nearby frame", confidence=0.9
+        ),  # dropped: no frame
     ]
     grounded = ground_key_moments(moments, frames, tolerance_seconds=5.0, min_confidence=0.5)
     assert len(grounded) == 1
@@ -160,7 +163,9 @@ def test_coarse_marker_without_payoff_is_ineligible(tmp_path: Path) -> None:
     pipeline.capture(source_path)
 
     anchor = GroundedFrame(timestamp_seconds=20.0, path=tmp_path / "anchor.jpg", sha256="e" * 64)
-    moment = KeyMoment(Timestamp(20_000), "ACTION", "flanked and eliminated the squad", confidence=0.9)
+    moment = KeyMoment(
+        Timestamp(20_000), "ACTION", "flanked and eliminated the squad", confidence=0.9
+    )
     marker = build_candidate_marker(
         moment=moment,
         anchor_frame=anchor,

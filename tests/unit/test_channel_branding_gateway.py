@@ -62,7 +62,11 @@ class FakeChannelApi:
 
     def restore_channel_branding(self, channel_id, *, keywords_raw, description, default_language):
         self.restores.append(
-            {"keywords_raw": keywords_raw, "description": description, "default_language": default_language}
+            {
+                "keywords_raw": keywords_raw,
+                "description": description,
+                "default_language": default_language,
+            }
         )
         if self.mode == "restore_raises":
             raise RuntimeError("restore exploded")
@@ -81,7 +85,11 @@ class FakeChannelApi:
 
     def update_channel_branding(self, channel_id, *, keywords, description, default_language):
         self.writes.append(
-            {"keywords": list(keywords), "description": description, "default_language": default_language}
+            {
+                "keywords": list(keywords),
+                "description": description,
+                "default_language": default_language,
+            }
         )
         if self.mode == "stale_reads":
             return  # the server applied it, but reads keep showing the old state
@@ -111,15 +119,15 @@ def _auth(h: str = "deadbeef") -> MasterAuthorization:
 
 
 def _intent(channel: str = CHANNEL, payload: dict | None = None, **kw) -> PublicationIntent:
-    base = dict(
-        owner_order_hash="deadbeef",
-        channel_id=channel,
-        source_id=channel,
-        candidate_id=channel,
-        operation="update_channel_branding",
-        source_hashes=("a" * 64,),
-        metadata_payload=payload or dict(NEW),
-    )
+    base = {
+        "owner_order_hash": "deadbeef",
+        "channel_id": channel,
+        "source_id": channel,
+        "candidate_id": channel,
+        "operation": "update_channel_branding",
+        "source_hashes": ("a" * 64,),
+        "metadata_payload": payload or dict(NEW),
+    }
     base.update(kw)
     return PublicationIntent(**base)
 
@@ -156,7 +164,11 @@ def test_branding_rolls_back_when_readback_diverges():
     receipt = _gateway(api).apply(_intent(), authorization=_auth())
     assert receipt.readback_matches is False and receipt.processing_status == "failed"
     assert len(api.writes) == 1 and len(api.restores) == 1
-    assert api.restores[0] == {"keywords_raw": "", "description": "texto antigo", "default_language": "en"}
+    assert api.restores[0] == {
+        "keywords_raw": "",
+        "description": "texto antigo",
+        "default_language": "en",
+    }
     assert api.state["description"] == "texto antigo"
     assert api.state["trailer"] == "TRAILER12345"
 
@@ -265,7 +277,9 @@ def _register(ledger, tmp_path, operations):
         issued_at=datetime.now(UTC),
     )
     return ledger.register(
-        "o1", order, package_path=str(package),
+        "o1",
+        order,
+        package_path=str(package),
         payload_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
     )
 
@@ -273,7 +287,9 @@ def _register(ledger, tmp_path, operations):
 def test_channel_branding_order_authorizes_only_the_new_operation(tmp_path):
     ledger = OrderLedger(root=tmp_path / "orders")
     auth = _register(ledger, tmp_path, {"channel_branding"})
-    assert ledger.check(auth, channel_id=CHANNEL, operation="update_channel_branding", target=CHANNEL)
+    assert ledger.check(
+        auth, channel_id=CHANNEL, operation="update_channel_branding", target=CHANNEL
+    )
     with pytest.raises(OrderLedgerError):
         ledger.check(auth, channel_id=CHANNEL, operation="update_metadata", target=CHANNEL)
 

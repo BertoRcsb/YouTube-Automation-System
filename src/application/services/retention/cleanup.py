@@ -7,7 +7,6 @@ and remove only transient files, while preserving durable artifacts.
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 from src.application.services.retention.artifact_classifier import (
     UnclassifiedArtifactError,
@@ -25,9 +24,7 @@ class CleanupReport:
     skipped_unclassified: tuple[str, ...]
 
 
-def sweep_run_directory(
-    run_dir: str | Path, *, dry_run: bool = False
-) -> CleanupReport:
+def sweep_run_directory(run_dir: str | Path, *, dry_run: bool = False) -> CleanupReport:
     """
     Sweep a run directory and remove transient artifacts.
 
@@ -64,9 +61,7 @@ def sweep_run_directory(
 
         try:
             # Pass only the filename to avoid directory structure affecting classification
-            classification = classify_artifact(
-                logical_name=logical_name, path=file_path.name
-            )
+            classification = classify_artifact(logical_name=logical_name, path=file_path.name)
 
             if classification == "TRANSIENT":
                 deleted.append(relative_path)

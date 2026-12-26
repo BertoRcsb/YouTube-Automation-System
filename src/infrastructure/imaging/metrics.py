@@ -39,22 +39,18 @@ def image_metrics(img: Image.Image) -> dict:
     }
 
 
-def mobile_legibility(img: Image.Image, text_mask: Image.Image, *, size: tuple[int, int] = (320, 180)) -> dict:
+def mobile_legibility(
+    img: Image.Image, text_mask: Image.Image, *, size: tuple[int, int] = (320, 180)
+) -> dict:
     """Mean luminance inside vs outside the text mask, at a mobile thumbnail-list scale."""
-    small_img = img.convert("L").resize(size, Image.LANCZOS)
-    small_mask = text_mask.resize(size, Image.NEAREST)
+    small_img = img.convert("L").resize(size, Image.Resampling.LANCZOS)
+    small_mask = text_mask.resize(size, Image.Resampling.NEAREST)
 
     arr = np.asarray(small_img).astype(np.float32)
     mask_arr = np.asarray(small_mask).astype(np.float32) > 127
 
-    if mask_arr.any():
-        inside = float(arr[mask_arr].mean())
-    else:
-        inside = 0.0
-    if (~mask_arr).any():
-        outside = float(arr[~mask_arr].mean())
-    else:
-        outside = 0.0
+    inside = float(arr[mask_arr].mean()) if mask_arr.any() else 0.0
+    outside = float(arr[~mask_arr].mean()) if (~mask_arr).any() else 0.0
 
     delta = abs(inside - outside)
     return {
@@ -68,11 +64,13 @@ def mobile_legibility(img: Image.Image, text_mask: Image.Image, *, size: tuple[i
 def dhash(image: Image.Image, hash_size: int = 16) -> int:
     """Perceptual difference-hash, matching pipeline_commands.py's _perceptual_dhash algorithm."""
     resized = image.convert("L").resize((hash_size + 1, hash_size), Image.Resampling.LANCZOS)
-    pixels = resized.load()
+    pixels = resized.tobytes()  # L mode: one byte per pixel, row-major.
+    stride = hash_size + 1
     value = 0
     for row in range(hash_size):
         for column in range(hash_size):
-            value = (value << 1) | int(pixels[column, row] > pixels[column + 1, row])
+            offset = row * stride + column
+            value = (value << 1) | int(pixels[offset] > pixels[offset + 1])
     return value
 
 

@@ -67,7 +67,10 @@ async def _run_cli(
     except asyncio.CancelledError:
         proc.kill()
         raise
-    return stdout, proc.returncode
+    returncode = proc.returncode
+    if returncode is None:
+        raise CliTextError(f"{label} terminou sem código de saída confirmado")
+    return stdout, returncode
 
 
 def _with_system(prompt: str, metadata: dict[str, Any]) -> str:

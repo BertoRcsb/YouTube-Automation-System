@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 import structlog
 from googleapiclient.discovery import build
@@ -25,9 +25,7 @@ class YouTubeAnalyticsClient(AnalyticsPort):
         self.credentials = credentials
         self._service = build("youtubeAnalytics", "v2", credentials=credentials)
 
-    async def get_video_metrics(
-        self, video_ids: list[str], start: date, end: date
-    ) -> list[dict]:
+    async def get_video_metrics(self, video_ids: list[str], start: date, end: date) -> list[dict]:
         """
         Fetch video metrics (views, watch time, retention, engagement).
 
@@ -46,17 +44,21 @@ class YouTubeAnalyticsClient(AnalyticsPort):
         Raises:
             Exception: If API call fails (exceptions propagate)
         """
-        response = self._service.reports().query(
-            ids="channel==MINE",
-            startDate=start.isoformat(),
-            endDate=end.isoformat(),
-            dimensions="video",
-            filters="video==" + ",".join(video_ids),
-            metrics=(
-                "views,estimatedMinutesWatched,averageViewDuration,"
-                "averageViewPercentage,subscribersGained,likes,comments,shares"
-            ),
-        ).execute()
+        response = (
+            self._service.reports()
+            .query(
+                ids="channel==MINE",
+                startDate=start.isoformat(),
+                endDate=end.isoformat(),
+                dimensions="video",
+                filters="video==" + ",".join(video_ids),
+                metrics=(
+                    "views,estimatedMinutesWatched,averageViewDuration,"
+                    "averageViewPercentage,subscribersGained,likes,comments,shares"
+                ),
+            )
+            .execute()
+        )
 
         # Map column headers to row values
         column_headers = [col["name"] for col in response.get("columnHeaders", [])]
@@ -64,25 +66,31 @@ class YouTubeAnalyticsClient(AnalyticsPort):
 
         result = []
         for row in rows:
-            row_dict = dict(zip(column_headers, row))
+            row_dict = dict(zip(column_headers, row, strict=False))
             result.append(row_dict)
 
         return result
 
     async def get_short_social_metrics(self, video_id: str, start: date, end: date) -> dict:
         """Return early retention and sharing evidence for a confirmed Short."""
-        response = self._service.reports().query(
-            ids="channel==MINE",
-            startDate=start.isoformat(),
-            endDate=end.isoformat(),
-            dimensions="video",
-            filters=f"video=={video_id};creatorContentType==shorts",
-            metrics="views,engagedViews,averageViewDuration,averageViewPercentage,shares",
-        ).execute()
+        response = (
+            self._service.reports()
+            .query(
+                ids="channel==MINE",
+                startDate=start.isoformat(),
+                endDate=end.isoformat(),
+                dimensions="video",
+                filters=f"video=={video_id};creatorContentType==shorts",
+                metrics="views,engagedViews,averageViewDuration,averageViewPercentage,shares",
+            )
+            .execute()
+        )
         rows = response.get("rows") or []
         if not rows:
             return {}
-        return dict(zip((column["name"] for column in response["columnHeaders"]), rows[0], strict=True))
+        return dict(
+            zip((column["name"] for column in response["columnHeaders"]), rows[0], strict=True)
+        )
 
     async def get_top_shorts(self, start: date, end: date, *, max_results: int = 50) -> list[dict]:
         """Rank the channel's own Shorts by views in the period (best first).
@@ -90,16 +98,20 @@ class YouTubeAnalyticsClient(AnalyticsPort):
         Uses the official ``creatorContentType==shorts`` classification, not a duration
         guess. The API caps ``maxResults`` at 200 for this dimension.
         """
-        response = self._service.reports().query(
-            ids="channel==MINE",
-            startDate=start.isoformat(),
-            endDate=end.isoformat(),
-            dimensions="video",
-            filters="creatorContentType==shorts",
-            metrics="views,averageViewDuration,averageViewPercentage",
-            sort="-views",
-            maxResults=max(1, min(int(max_results), 200)),
-        ).execute()
+        response = (
+            self._service.reports()
+            .query(
+                ids="channel==MINE",
+                startDate=start.isoformat(),
+                endDate=end.isoformat(),
+                dimensions="video",
+                filters="creatorContentType==shorts",
+                metrics="views,averageViewDuration,averageViewPercentage",
+                sort="-views",
+                maxResults=max(1, min(int(max_results), 200)),
+            )
+            .execute()
+        )
         headers = [column["name"] for column in response.get("columnHeaders", [])]
         return [dict(zip(headers, row, strict=True)) for row in response.get("rows") or []]
 
@@ -119,16 +131,22 @@ class YouTubeAnalyticsClient(AnalyticsPort):
         Raises:
             Exception: If API call fails (exceptions propagate)
         """
-        response = self._service.reports().query(
-            ids="channel==MINE",
-            startDate=start.isoformat(),
-            endDate=end.isoformat(),
-            metrics="views,estimatedMinutesWatched,subscribersGained,subscribersLost",
-        ).execute()
+        response = (
+            self._service.reports()
+            .query(
+                ids="channel==MINE",
+                startDate=start.isoformat(),
+                endDate=end.isoformat(),
+                metrics="views,estimatedMinutesWatched,subscribersGained,subscribersLost",
+            )
+            .execute()
+        )
         rows = response.get("rows") or []
         if not rows:
             return {}
-        return dict(zip((column["name"] for column in response["columnHeaders"]), rows[0], strict=True))
+        return dict(
+            zip((column["name"] for column in response["columnHeaders"]), rows[0], strict=True)
+        )
 
     async def get_search_terms(
         self, start: date, end: date, *, max_results: int = 25
@@ -147,23 +165,27 @@ class YouTubeAnalyticsClient(AnalyticsPort):
         Raises:
             Exception: If API call fails (exceptions propagate)
         """
-        response = self._service.reports().query(
-            ids="channel==MINE",
-            startDate=start.isoformat(),
-            endDate=end.isoformat(),
-            dimensions="insightTrafficSourceDetail",
-            filters="insightTrafficSourceType==YT_SEARCH",
-            metrics="views",
-            sort="-views",
-            maxResults=max_results,
-        ).execute()
+        response = (
+            self._service.reports()
+            .query(
+                ids="channel==MINE",
+                startDate=start.isoformat(),
+                endDate=end.isoformat(),
+                dimensions="insightTrafficSourceDetail",
+                filters="insightTrafficSourceType==YT_SEARCH",
+                metrics="views",
+                sort="-views",
+                maxResults=max_results,
+            )
+            .execute()
+        )
 
         column_headers = [col["name"] for col in response.get("columnHeaders", [])]
         rows = response.get("rows", [])
 
         result = []
         for row in rows:
-            row_dict = dict(zip(column_headers, row))
+            row_dict = dict(zip(column_headers, row, strict=False))
             result.append(row_dict)
 
         return result
@@ -182,21 +204,25 @@ class YouTubeAnalyticsClient(AnalyticsPort):
         Raises:
             Exception: If API call fails (exceptions propagate)
         """
-        response = self._service.reports().query(
-            ids="channel==MINE",
-            startDate=start.isoformat(),
-            endDate=end.isoformat(),
-            dimensions="insightTrafficSourceType",
-            metrics="views,estimatedMinutesWatched",
-            sort="-views",
-        ).execute()
+        response = (
+            self._service.reports()
+            .query(
+                ids="channel==MINE",
+                startDate=start.isoformat(),
+                endDate=end.isoformat(),
+                dimensions="insightTrafficSourceType",
+                metrics="views,estimatedMinutesWatched",
+                sort="-views",
+            )
+            .execute()
+        )
 
         column_headers = [col["name"] for col in response.get("columnHeaders", [])]
         rows = response.get("rows", [])
 
         result = []
         for row in rows:
-            row_dict = dict(zip(column_headers, row))
+            row_dict = dict(zip(column_headers, row, strict=False))
             result.append(row_dict)
 
         return result
@@ -215,21 +241,25 @@ class YouTubeAnalyticsClient(AnalyticsPort):
         Raises:
             Exception: If API call fails (exceptions propagate)
         """
-        response = self._service.reports().query(
-            ids="channel==MINE",
-            startDate=start.isoformat(),
-            endDate=end.isoformat(),
-            dimensions="deviceType",
-            metrics="views",
-            sort="-views",
-        ).execute()
+        response = (
+            self._service.reports()
+            .query(
+                ids="channel==MINE",
+                startDate=start.isoformat(),
+                endDate=end.isoformat(),
+                dimensions="deviceType",
+                metrics="views",
+                sort="-views",
+            )
+            .execute()
+        )
 
         column_headers = [col["name"] for col in response.get("columnHeaders", [])]
         rows = response.get("rows", [])
 
         result = []
         for row in rows:
-            row_dict = dict(zip(column_headers, row))
+            row_dict = dict(zip(column_headers, row, strict=False))
             result.append(row_dict)
 
         return result
@@ -254,9 +284,7 @@ class YouTubeAnalyticsClient(AnalyticsPort):
         """
         return await self.get_video_metrics(video_ids, start, end)
 
-    async def get_traffic_sources(
-        self, video_id: str, start: date, end: date
-    ) -> dict:
+    async def get_traffic_sources(self, video_id: str, start: date, end: date) -> dict:
         """
         Fetch traffic sources for a video.
 
@@ -271,14 +299,18 @@ class YouTubeAnalyticsClient(AnalyticsPort):
         Raises:
             Exception: If API call fails (exceptions propagate)
         """
-        response = self._service.reports().query(
-            ids="channel==MINE",
-            startDate=start.isoformat(),
-            endDate=end.isoformat(),
-            dimensions="insightTrafficSourceType",
-            filters="video==" + video_id,
-            metrics="views",
-        ).execute()
+        response = (
+            self._service.reports()
+            .query(
+                ids="channel==MINE",
+                startDate=start.isoformat(),
+                endDate=end.isoformat(),
+                dimensions="insightTrafficSourceType",
+                filters="video==" + video_id,
+                metrics="views",
+            )
+            .execute()
+        )
 
         # Map column headers to row values
         column_headers = [col["name"] for col in response.get("columnHeaders", [])]
@@ -286,7 +318,7 @@ class YouTubeAnalyticsClient(AnalyticsPort):
 
         result_rows = []
         for row in rows:
-            row_dict = dict(zip(column_headers, row))
+            row_dict = dict(zip(column_headers, row, strict=False))
             result_rows.append(row_dict)
 
         return {"video_id": video_id, "rows": result_rows}
@@ -308,14 +340,18 @@ class YouTubeAnalyticsClient(AnalyticsPort):
         end_date = date.today()
         start_date = end_date - timedelta(days=90)
 
-        response = self._service.reports().query(
-            ids="channel==MINE",
-            startDate=start_date.isoformat(),
-            endDate=end_date.isoformat(),
-            dimensions="elapsedVideoTimeRatio",
-            filters="video==" + video_id,
-            metrics="audienceWatchRatio",
-        ).execute()
+        response = (
+            self._service.reports()
+            .query(
+                ids="channel==MINE",
+                startDate=start_date.isoformat(),
+                endDate=end_date.isoformat(),
+                dimensions="elapsedVideoTimeRatio",
+                filters="video==" + video_id,
+                metrics="audienceWatchRatio",
+            )
+            .execute()
+        )
 
         # Map column headers to row values
         column_headers = [col["name"] for col in response.get("columnHeaders", [])]
@@ -323,7 +359,7 @@ class YouTubeAnalyticsClient(AnalyticsPort):
 
         result = []
         for row in rows:
-            row_dict = dict(zip(column_headers, row))
+            row_dict = dict(zip(column_headers, row, strict=False))
             result.append(row_dict)
 
         return result

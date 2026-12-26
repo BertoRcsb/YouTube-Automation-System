@@ -18,7 +18,9 @@ class FallbackLLM:
     def __init__(self, providers: list[LLMProvider]):
         self.providers = providers
 
-    async def generate(self, prompt: str, *, metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def generate(
+        self, prompt: str, *, metadata: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         if not self.providers:
             raise ValueError("no providers configured")
 
@@ -27,7 +29,11 @@ class FallbackLLM:
             try:
                 return await provider.generate(prompt, metadata=metadata)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("fallback_llm_provider_failed", provider=getattr(provider, "name", repr(provider)), error=str(exc))
+                logger.warning(
+                    "fallback_llm_provider_failed",
+                    provider=getattr(provider, "name", repr(provider)),
+                    error=str(exc),
+                )
                 last_exception = exc
         assert last_exception is not None
         raise last_exception
@@ -36,7 +42,9 @@ class FallbackLLM:
 class EnsembleVisionJudge:
     """Query one or more VisionProviders and either return the first verdict or merge numeric fields."""
 
-    def __init__(self, providers: list[VisionProvider], mode: Literal["first", "all", "min"] = "first"):
+    def __init__(
+        self, providers: list[VisionProvider], mode: Literal["first", "all", "min"] = "first"
+    ):
         self.providers = providers
         self.mode = mode
 
@@ -56,7 +64,11 @@ class EnsembleVisionJudge:
             try:
                 verdict = await provider.analyze_images(images, prompt, max_tokens=max_tokens)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("ensemble_vision_provider_failed", provider=getattr(provider, "name", repr(provider)), error=str(exc))
+                logger.warning(
+                    "ensemble_vision_provider_failed",
+                    provider=getattr(provider, "name", repr(provider)),
+                    error=str(exc),
+                )
                 continue
             if verdict:
                 return verdict
@@ -70,7 +82,11 @@ class EnsembleVisionJudge:
             try:
                 verdict = await provider.analyze_images(images, prompt, max_tokens=max_tokens)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("ensemble_vision_provider_failed", provider=getattr(provider, "name", repr(provider)), error=str(exc))
+                logger.warning(
+                    "ensemble_vision_provider_failed",
+                    provider=getattr(provider, "name", repr(provider)),
+                    error=str(exc),
+                )
                 continue
             if verdict:
                 verdicts.append(verdict)
@@ -81,7 +97,13 @@ class EnsembleVisionJudge:
         merged: dict[str, Any] = dict(verdicts[0])
         for key, first_value in verdicts[0].items():
             if isinstance(first_value, (int, float)) and not isinstance(first_value, bool):
-                values = [v[key] for v in verdicts if key in v and isinstance(v[key], (int, float)) and not isinstance(v[key], bool)]
+                values = [
+                    v[key]
+                    for v in verdicts
+                    if key in v
+                    and isinstance(v[key], (int, float))
+                    and not isinstance(v[key], bool)
+                ]
                 if len(values) == len(verdicts):
                     merged[key] = sum(values) / len(values)
         return merged
@@ -95,7 +117,11 @@ class EnsembleVisionJudge:
             try:
                 verdict = await provider.analyze_images(images, prompt, max_tokens=max_tokens)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("ensemble_vision_provider_failed", provider=getattr(provider, "name", repr(provider)), error=str(exc))
+                logger.warning(
+                    "ensemble_vision_provider_failed",
+                    provider=getattr(provider, "name", repr(provider)),
+                    error=str(exc),
+                )
                 continue
             if verdict:
                 verdicts.append(verdict)
@@ -106,7 +132,13 @@ class EnsembleVisionJudge:
         merged: dict[str, Any] = dict(verdicts[0])
         for key, first_value in verdicts[0].items():
             if isinstance(first_value, (int, float)) and not isinstance(first_value, bool):
-                values = [v[key] for v in verdicts if key in v and isinstance(v[key], (int, float)) and not isinstance(v[key], bool)]
+                values = [
+                    v[key]
+                    for v in verdicts
+                    if key in v
+                    and isinstance(v[key], (int, float))
+                    and not isinstance(v[key], bool)
+                ]
                 if len(values) == len(verdicts):
                     merged[key] = min(values)
         return merged

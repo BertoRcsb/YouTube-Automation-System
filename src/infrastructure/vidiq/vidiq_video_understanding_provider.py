@@ -63,7 +63,9 @@ class VidIQVideoUnderstandingProvider(VideoUnderstandingProvider):
         self.poll_interval = poll_interval_seconds or client.settings.job_poll_interval_seconds
         self.poll_timeout = poll_timeout_seconds or client.settings.job_poll_timeout_seconds
 
-    async def analyze_video(self, video_id: str, *, private: bool = False) -> VideoUnderstandingResult:
+    async def analyze_video(
+        self, video_id: str, *, private: bool = False
+    ) -> VideoUnderstandingResult:
         capabilities = await self._ensure_tools()
         if not capabilities.is_available("video_watch"):
             raise ProviderCapabilityError("VIDEO_WATCH_UNAVAILABLE")
@@ -102,13 +104,17 @@ class VidIQVideoUnderstandingProvider(VideoUnderstandingProvider):
         if record is not None and record.credits:
             self.guard.restore(tool_name, record.credits)
         if record is not None and record.status == "COMPLETED" and record.result is not None:
-            logger.info("vidiq_video_watch_reused", youtube_video_id=video_id, job_id=record.provider_job_id)
+            logger.info(
+                "vidiq_video_watch_reused", youtube_video_id=video_id, job_id=record.provider_job_id
+            )
             watch_payload: dict[str, Any] = record.result
         else:
             if record is None:
                 # New paid submit: requires credit authorization.
                 self.guard.authorize(tool_name, cost)
-                parsed = await self.client.call_tool(tool_name, self._video_arguments(tool_name, video_id))
+                parsed = await self.client.call_tool(
+                    tool_name, self._video_arguments(tool_name, video_id)
+                )
                 self._raise_if_private(parsed, private)
                 job_id = self._extract_job_id(parsed.data)
                 record = self.job_store.record_submission(
@@ -158,7 +164,9 @@ class VidIQVideoUnderstandingProvider(VideoUnderstandingProvider):
         if cost:
             self.guard.authorize(tool_name, cost)
         try:
-            parsed = await self.client.call_tool(tool_name, self._video_arguments(tool_name, video_id))
+            parsed = await self.client.call_tool(
+                tool_name, self._video_arguments(tool_name, video_id)
+            )
         except Exception as exc:
             logger.warning("vidiq_transcript_failed", youtube_video_id=video_id, error=str(exc))
             return None
@@ -269,7 +277,7 @@ class VidIQVideoUnderstandingProvider(VideoUnderstandingProvider):
             if tool_name is None:
                 sections[capability] = {"status": "UNAVAILABLE"}
                 continue
-            variant_results: dict[str, Any] = {}
+            variant_results: dict[str, dict[str, Any]] = {}
             for market, desired_args in variants:
                 if any(value is None for value in desired_args.values()):
                     variant_results[market] = {
@@ -305,7 +313,9 @@ class VidIQVideoUnderstandingProvider(VideoUnderstandingProvider):
                     variant_results[market] = {"status": "FAILED", "error": str(exc)}
 
             available = [v for v in variant_results.values() if v.get("status") == "AVAILABLE"]
-            primary = available[0] if available else next(iter(variant_results.values()), {})
+            primary: dict[str, Any] = (
+                available[0] if available else next(iter(variant_results.values()), {})
+            )
             sections[capability] = {
                 "status": "AVAILABLE" if available else "FAILED",
                 "tool": tool_name,
@@ -433,9 +443,7 @@ class VidIQVideoUnderstandingProvider(VideoUnderstandingProvider):
             if isinstance(spec, dict) and "default" in spec:
                 args[key] = spec["default"]
                 continue
-            raise ProviderCapabilityError(
-                f"VIDIQ_SCHEMA_ARGUMENT_REQUIRED: {tool_name}.{key}"
-            )
+            raise ProviderCapabilityError(f"VIDIQ_SCHEMA_ARGUMENT_REQUIRED: {tool_name}.{key}")
         return args
 
     def _schema_properties(self, tool_name: str) -> dict[str, Any]:

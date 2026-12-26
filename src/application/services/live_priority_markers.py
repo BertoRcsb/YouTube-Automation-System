@@ -4,6 +4,7 @@ Callers must authenticate the owner and confirm exact YouTube live identity and
 actualStartTime/actualEndTime using a trusted platform readback. Preparation
 only arms a session; it cannot substitute for a confirmed start.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -20,10 +21,27 @@ from src.application.services.learning.ledger_store import write_json_atomic
 CHANNEL_ID = re.compile(r"UC[A-Za-z0-9_-]{22}")
 MAX_MINUTES = 120
 FORMATS = ("shorts", "cortes", "gameplay")
-NUMBER_WORDS = {"um": 1, "dois": 2, "tres": 3, "quatro": 4, "cinco": 5,
-                "seis": 6, "sete": 7, "oito": 8, "nove": 9, "dez": 10,
-                "onze": 11, "doze": 12, "treze": 13, "catorze": 14, "quatorze": 14,
-                "quinze": 15, "vinte": 20, "trinta": 30, "sessenta": 60}
+NUMBER_WORDS = {
+    "um": 1,
+    "dois": 2,
+    "tres": 3,
+    "quatro": 4,
+    "cinco": 5,
+    "seis": 6,
+    "sete": 7,
+    "oito": 8,
+    "nove": 9,
+    "dez": 10,
+    "onze": 11,
+    "doze": 12,
+    "treze": 13,
+    "catorze": 14,
+    "quatorze": 14,
+    "quinze": 15,
+    "vinte": 20,
+    "trinta": 30,
+    "sessenta": 60,
+}
 COMMAND = re.compile(
     r"(?:os )?ultimos? (?P<n>[0-9]{1,3}|[a-z]+) minutos?"
     r"(?: (?:foram |foi |estao |esta |ficaram )?(?:muito )?(?:bons?|otimos?|excelentes?|legais?))?"
@@ -39,8 +57,9 @@ class PriorityIntent:
 
 def parse_priority_command(text: str) -> PriorityIntent | None:
     """Recognize only complete, explicit minute commands, never quotations."""
-    normalized = "".join(c for c in unicodedata.normalize("NFKD", text.casefold())
-                         if not unicodedata.combining(c))
+    normalized = "".join(
+        c for c in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(c)
+    )
     normalized = " ".join(normalized.strip().rstrip(".!").split())
     match = COMMAND.fullmatch(normalized)
     if not match:
@@ -49,8 +68,14 @@ def parse_priority_command(text: str) -> PriorityIntent | None:
     minutes = int(number) if number.isdigit() else NUMBER_WORDS.get(number, 0)
     if not 1 <= minutes <= MAX_MINUTES:
         raise ValueError(f"Intervalo deve ter entre 1 e {MAX_MINUTES} minutos.")
-    targets = {"short": "shorts", "shorts": "shorts", "corte": "cortes", "cortes": "cortes",
-               "gameplay": "gameplay", "gameplays": "gameplay"}
+    targets = {
+        "short": "shorts",
+        "shorts": "shorts",
+        "corte": "cortes",
+        "cortes": "cortes",
+        "gameplay": "gameplay",
+        "gameplays": "gameplay",
+    }
     target = targets.get(match["target"])
     return PriorityIntent(minutes, (target,) if target else FORMATS)
 
@@ -85,18 +110,28 @@ class LivePriorityMarkers:
     def _check_paths(self) -> None:
         if self.directory.is_symlink() or self.directory.resolve().parent != self.root:
             raise ValueError("Diretorio de marcadores fora do armazenamento autorizado.")
-        if any(p.is_symlink() or p.resolve().parent != self.directory.resolve()
-               for p in (self.path, self.lock_path)):
+        if any(
+            p.is_symlink() or p.resolve().parent != self.directory.resolve()
+            for p in (self.path, self.lock_path)
+        ):
             raise ValueError("Arquivo de marcadores fora do armazenamento autorizado.")
 
     def _load(self) -> dict:
         self._check_paths()
         if not self.path.exists():
-            return {"version": 1, "channel_id": self.channel_id, "armed_session": None,
-                    "active_live": None, "lives": {}}
+            return {
+                "version": 1,
+                "channel_id": self.channel_id,
+                "armed_session": None,
+                "active_live": None,
+                "lives": {},
+            }
         state = read_json(self.path)
-        if (state.get("version") != 1 or state.get("channel_id") != self.channel_id
-                or not isinstance(state.get("lives"), dict)):
+        if (
+            state.get("version") != 1
+            or state.get("channel_id") != self.channel_id
+            or not isinstance(state.get("lives"), dict)
+        ):
             raise ValueError("Ledger de marcadores invalido.")
         return state
 
@@ -116,14 +151,23 @@ class LivePriorityMarkers:
                     return  # Safe retry of preparation for the already-confirmed live.
                 raise ValueError("Sessao ja vinculada; prepare uma nova sessao para outra live.")
             active = state["active_live"]
-            if (active and not state["lives"][active].get("actual_end_utc")
-                    and state["lives"][active]["session_id"] != session_id):
+            if (
+                active
+                and not state["lives"][active].get("actual_end_utc")
+                and state["lives"][active]["session_id"] != session_id
+            ):
                 raise ValueError("Live anterior ainda nao encerrada com evidencia.")
             state["armed_session"] = session_id
             self._save(state)
 
-    def confirm_start(self, session_id: str, live_id: str, actual_start_utc: str | datetime,
-                      *, observed_at: str | datetime | None = None) -> dict:
+    def confirm_start(
+        self,
+        session_id: str,
+        live_id: str,
+        actual_start_utc: str | datetime,
+        *,
+        observed_at: str | datetime | None = None,
+    ) -> dict:
         _validate_id(SESSION_ID, session_id)
         _validate_id(VIDEO_ID, live_id)
         start = _instant(actual_start_utc)
@@ -135,7 +179,11 @@ class LivePriorityMarkers:
             state = self._load()
             prior = state["lives"].get(live_id)
             if prior is not None:
-                if not isinstance(prior, dict) or prior.get("session_id") != session_id or prior["actual_start_utc"] != _stamp(start):
+                if (
+                    not isinstance(prior, dict)
+                    or prior.get("session_id") != session_id
+                    or prior["actual_start_utc"] != _stamp(start)
+                ):
                     raise ValueError("Identidade ou inicio da live diverge da evidencia anterior.")
                 return prior
             if any(row["session_id"] == session_id for row in state["lives"].values()):
@@ -147,9 +195,13 @@ class LivePriorityMarkers:
                 end = state["lives"][active].get("actual_end_utc")
                 if not end or start < _instant(end):
                     raise ValueError("Nova live cruza live anterior nao reconciliada.")
-            row: dict[str, Any] = {"live_id": live_id, "session_id": session_id,
-                   "actual_start_utc": _stamp(start), "actual_end_utc": None,
-                   "markers": {}}
+            row: dict[str, Any] = {
+                "live_id": live_id,
+                "session_id": session_id,
+                "actual_start_utc": _stamp(start),
+                "actual_end_utc": None,
+                "markers": {},
+            }
             state["lives"][live_id] = row
             state["active_live"] = live_id
             self._save(state)
@@ -160,13 +212,22 @@ class LivePriorityMarkers:
         _validate_id(SESSION_ID, session_id)
         _validate_id(VIDEO_ID, live_id)
         row = state["lives"].get(live_id)
-        if (not isinstance(row, dict) or row.get("session_id") != session_id
-                or row.get("live_id") != live_id):
+        if (
+            not isinstance(row, dict)
+            or row.get("session_id") != session_id
+            or row.get("live_id") != live_id
+        ):
             raise ValueError("Live/sessao exata nao confirmada.")
         return row
 
-    def confirm_end(self, session_id: str, live_id: str, actual_end_utc: str | datetime,
-                    *, observed_at: str | datetime | None = None) -> dict:
+    def confirm_end(
+        self,
+        session_id: str,
+        live_id: str,
+        actual_end_utc: str | datetime,
+        *,
+        observed_at: str | datetime | None = None,
+    ) -> dict:
         end = _instant(actual_end_utc)
         observed = _instant(observed_at) if observed_at is not None else datetime.now(UTC)
         if end > observed:
@@ -183,8 +244,16 @@ class LivePriorityMarkers:
             self._save(state)
             return row
 
-    def mark(self, session_id: str, live_id: str, text: str, occurred_at: str | datetime,
-             *, event_id: str | None = None, observed_at: str | datetime | None = None) -> dict:
+    def mark(
+        self,
+        session_id: str,
+        live_id: str,
+        text: str,
+        occurred_at: str | datetime,
+        *,
+        event_id: str | None = None,
+        observed_at: str | datetime | None = None,
+    ) -> dict:
         """Record an exact event time, not the time an agent processed the command."""
         intent = parse_priority_command(text)
         if not intent:
@@ -193,8 +262,9 @@ class LivePriorityMarkers:
         observed = _instant(observed_at) if observed_at is not None else datetime.now(UTC)
         if occurred > observed:
             raise ValueError("Ocorrencia do comando no futuro.")
-        if event_id is not None and (not isinstance(event_id, str) or not event_id.strip()
-                                     or len(event_id) > 512):
+        if event_id is not None and (
+            not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 512
+        ):
             raise ValueError("ID de evento invalido.")
         self._check_paths()
         with file_lock(self.lock_path):
@@ -202,14 +272,21 @@ class LivePriorityMarkers:
             row = self._live(state, session_id, live_id)
             # An immutable event ID survives retries; absent an ID use exact UTC,
             # numeric interval and target set. Conflicting retries fail closed.
-            event_key = event_id if event_id is not None else (
-                f"{_stamp(occurred)}:{intent.minutes}:{','.join(intent.formats)}")
+            event_key = (
+                event_id
+                if event_id is not None
+                else (f"{_stamp(occurred)}:{intent.minutes}:{','.join(intent.formats)}")
+            )
             marker_id = hashlib.sha256(
-                f"{self.channel_id}:{live_id}:{'event' if event_id else 'timestamp'}:{event_key}"
-                .encode()).hexdigest()
-            marker = {"marker_id": marker_id, "occurred_at_utc": _stamp(occurred),
-                      "minutes": intent.minutes, "formats": list(intent.formats),
-                      "priority": "OWNER_DISCOVERY_ONLY"}
+                f"{self.channel_id}:{live_id}:{'event' if event_id else 'timestamp'}:{event_key}".encode()
+            ).hexdigest()
+            marker = {
+                "marker_id": marker_id,
+                "occurred_at_utc": _stamp(occurred),
+                "minutes": intent.minutes,
+                "formats": list(intent.formats),
+                "priority": "OWNER_DISCOVERY_ONLY",
+            }
             prior = row["markers"].get(marker_id)
             if prior is not None:
                 if prior != marker:
@@ -235,10 +312,15 @@ class LivePriorityMarkers:
         end = min(occurred, _instant(row["actual_end_utc"])) if row["actual_end_utc"] else occurred
         if end <= start:
             return None
-        return {**marker, "session_id": row["session_id"], "live_id": row["live_id"],
-                "start_utc": _stamp(start), "end_utc": _stamp(end),
-                "start_seconds": (start - live_start).total_seconds(),
-                "end_seconds": (end - live_start).total_seconds()}
+        return {
+            **marker,
+            "session_id": row["session_id"],
+            "live_id": row["live_id"],
+            "start_utc": _stamp(start),
+            "end_utc": _stamp(end),
+            "start_seconds": (start - live_start).total_seconds(),
+            "end_seconds": (end - live_start).total_seconds(),
+        }
 
     def clock(self, session_id: str, live_id: str, at: str | datetime) -> dict:
         """Global live elapsed time plus auxiliary elapsed since latest prior mark."""
@@ -252,11 +334,16 @@ class LivePriorityMarkers:
             instant = min(stamp, end)
             if instant < start:
                 raise ValueError("Relogio antes do inicio confirmado.")
-            previous = [_instant(m["occurred_at_utc"]) for m in row["markers"].values()
-                        if start < _instant(m["occurred_at_utc"]) <= instant]
+            previous = [
+                _instant(m["occurred_at_utc"])
+                for m in row["markers"].values()
+                if start < _instant(m["occurred_at_utc"]) <= instant
+            ]
             latest = max(previous, default=start)
-            return {"live_elapsed_seconds": (instant - start).total_seconds(),
-                    "since_last_marker_seconds": (instant - latest).total_seconds()}
+            return {
+                "live_elapsed_seconds": (instant - start).total_seconds(),
+                "since_last_marker_seconds": (instant - latest).total_seconds(),
+            }
 
     def windows(self, session_id: str, live_id: str, format: str | None = None) -> list[dict]:  # noqa: A002 - preserve public keyword
         """Ordered owner hints; consumers still must verify narrative and technical gates."""
@@ -266,10 +353,15 @@ class LivePriorityMarkers:
         with file_lock(self.lock_path):
             state = self._load()
             row = self._live(state, session_id, live_id)
-            windows = [self._window(row, marker) for marker in row["markers"].values()
-                       if format is None or format in marker["formats"]]
-            return sorted((w for w in windows if w is not None),
-                          key=lambda w: (w["start_seconds"], w["end_seconds"], w["marker_id"]))
+            windows = [
+                self._window(row, marker)
+                for marker in row["markers"].values()
+                if format is None or format in marker["formats"]
+            ]
+            return sorted(
+                (w for w in windows if w is not None),
+                key=lambda w: (w["start_seconds"], w["end_seconds"], w["marker_id"]),
+            )
 
     def binding(self, session_id: str) -> dict:
         """Report only the exact armed/confirmed session, with no guessed live."""
@@ -295,17 +387,27 @@ def windows_for_source(root: Path, state: dict, source: dict, format: str) -> li
         _validate_id(VIDEO_ID, live_id)
         _validate_id(SESSION_ID, session_id)
         _validate_id(CHANNEL_ID, channel_id)
-        if (proof["live_id"] != live_id or proof["sha256"] != source["sha256"]
-                or proof["channel_id"] != channel_id or proof["receipt_schema"] != 1
-                or proof["origin"] != "own_channel_vod"
-                or not re.fullmatch(r"[a-f0-9]{64}", source["sha256"])):
+        if (
+            proof["live_id"] != live_id
+            or proof["sha256"] != source["sha256"]
+            or proof["channel_id"] != channel_id
+            or proof["receipt_schema"] != 1
+            or proof["origin"] != "own_channel_vod"
+            or not re.fullmatch(r"[a-f0-9]{64}", source["sha256"])
+        ):
             return []
         # Persisted identity alone (especially from a previous release) is not
         # provenance. Revalidate the exact session file and acquisition receipt.
         from src.application.services.daily_vod import read_vod_receipt
 
-        exact = Path(root).resolve() / "live_sessions" / session_id / "source" / f"live-{live_id}.mp4"
-        if exact.is_symlink() or exact.resolve() != exact or Path(source["path"]).resolve() != exact:
+        exact = (
+            Path(root).resolve() / "live_sessions" / session_id / "source" / f"live-{live_id}.mp4"
+        )
+        if (
+            exact.is_symlink()
+            or exact.resolve() != exact
+            or Path(source["path"]).resolve() != exact
+        ):
             return []
         receipt = read_vod_receipt(exact, live_id, channel_id)
         if not receipt or receipt["sha256"] != source["sha256"]:
@@ -315,12 +417,17 @@ def windows_for_source(root: Path, state: dict, source: dict, format: str) -> li
         if binding.get("live_id") != live_id or not binding.get("actual_end_utc"):
             return []
         duration = float(source["duration_seconds"])
-        elapsed = (_instant(binding["actual_end_utc"]) - _instant(binding["actual_start_utc"])).total_seconds()
+        elapsed = (
+            _instant(binding["actual_end_utc"]) - _instant(binding["actual_start_utc"])
+        ).total_seconds()
         if not duration > 0 or abs(duration - elapsed) > 2.0:
             return []
         target = "cortes" if format == "cuts" else format
-        return [row for row in ledger.windows(state["session_id"], live_id, target)
-                if row["end_seconds"] <= duration]
+        return [
+            row
+            for row in ledger.windows(state["session_id"], live_id, target)
+            if row["end_seconds"] <= duration
+        ]
     except (KeyError, TypeError, ValueError, OSError, RuntimeError):
         return []
 

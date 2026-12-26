@@ -3,6 +3,7 @@
 Generated inputs are laboratory media, never evidence of gameplay or external
 publication. Run without repository conftest to avoid the legacy test doubles.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -32,7 +33,10 @@ def _digest(path: Path) -> str:
 
 
 def _run(
-    args: list[str], root: Path, *, success: bool = True,
+    args: list[str],
+    root: Path,
+    *,
+    success: bool = True,
     env_overrides: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     # Isolate both data and credentials: do not inherit user tokens or .env,
@@ -42,6 +46,7 @@ def _run(
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(home),
+        "USERPROFILE": str(home),
         "XDG_CONFIG_HOME": str(home / "config"),
         "XDG_DATA_HOME": str(home / "data"),
         "PYTHONPATH": str(ROOT),
@@ -55,7 +60,12 @@ def _run(
         env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     env.update(env_overrides or {})
     result = subprocess.run(
-        args, cwd=root, env=env, capture_output=True, text=True, timeout=300,
+        args,
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
         check=False,
     )
     if success:
@@ -68,7 +78,8 @@ def _run(
 def _media(root: Path, *args: str, success: bool = True) -> subprocess.CompletedProcess[str]:
     return _run(
         [sys.executable, "-m", "src.interfaces.cli.media_commands", *args],
-        root, success=success,
+        root,
+        success=success,
     )
 
 
@@ -81,11 +92,32 @@ def _binary(name: str) -> str:
 def _recording(root: Path, size: str = "1080x1920") -> Path:
     path = root / "source.mp4"
     _run(
-        [_binary("ffmpeg"), "-nostdin", "-v", "error",
-         "-f", "lavfi", "-i", f"color=c=cyan:s={size}:r=12:d=4",
-         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4",
-         "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast",
-         "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path)],
+        [
+            _binary("ffmpeg"),
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=c=cyan:s={size}:r=12:d=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=4",
+            "-c:v",
+            "libx264",
+            "-threads",
+            "2",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(path),
+        ],
         root,
     )
     return path
@@ -95,14 +127,28 @@ def test_real_cli_ingestion_preserves_source_and_deduplicates(tmp_path):
     source = _recording(tmp_path)
     source_hash = _digest(source)
     original_mtime = source.stat().st_mtime_ns
-    first = json.loads(_media(
-        tmp_path, "ingest", str(source), "--source-kind", "ps5_export",
-        "--settle-seconds", "0",
-    ).stdout)
-    repeated = json.loads(_media(
-        tmp_path, "ingest", str(source), "--source-kind", "ps5_export",
-        "--settle-seconds", "0",
-    ).stdout)
+    first = json.loads(
+        _media(
+            tmp_path,
+            "ingest",
+            str(source),
+            "--source-kind",
+            "ps5_export",
+            "--settle-seconds",
+            "0",
+        ).stdout
+    )
+    repeated = json.loads(
+        _media(
+            tmp_path,
+            "ingest",
+            str(source),
+            "--source-kind",
+            "ps5_export",
+            "--settle-seconds",
+            "0",
+        ).stdout
+    )
     asset, manifest_path = Path(first["asset_path"]), Path(first["manifest_path"])
     manifest = json.loads(manifest_path.read_text())
     assert first["duplicate"] is False
@@ -136,18 +182,35 @@ def test_real_cli_rejects_corrupt_media_without_copying(tmp_path):
 def test_real_native_render_decodes_ingested_bytes_and_blocks_overwrite(tmp_path):
     source = _recording(tmp_path)
     original = _digest(source)
-    imported = json.loads(_media(
-        tmp_path, "ingest", str(source), "--settle-seconds", "0",
-    ).stdout)
+    imported = json.loads(
+        _media(
+            tmp_path,
+            "ingest",
+            str(source),
+            "--settle-seconds",
+            "0",
+        ).stdout
+    )
     asset = Path(imported["asset_path"])
     output = tmp_path / "native-draft.mp4"
     source_probe = FFProbeWrapper.probe_video(str(asset))
     segments = [{"start": 0.5, "end": 1.5}, {"start": 2.5, "end": 3.5}]
     report = render_narrative_short(asset, output, segments, source_probe)
-    probe = json.loads(_run(
-        [_binary("ffprobe"), "-v", "error", "-show_streams", "-show_format",
-         "-of", "json", str(output)], tmp_path,
-    ).stdout)
+    probe = json.loads(
+        _run(
+            [
+                _binary("ffprobe"),
+                "-v",
+                "error",
+                "-show_streams",
+                "-show_format",
+                "-of",
+                "json",
+                str(output),
+            ],
+            tmp_path,
+        ).stdout
+    )
     streams = {stream["codec_type"]: stream for stream in probe["streams"]}
     video = streams["video"]
     assert (video["width"], video["height"], video["sample_aspect_ratio"]) == (1080, 1920, "1:1")
@@ -155,8 +218,27 @@ def test_real_native_render_decodes_ingested_bytes_and_blocks_overwrite(tmp_path
     assert "audio" in streams
     assert float(probe["format"]["duration"]) == pytest.approx(2, abs=0.15)
     # Independent full decode, not a status flag or a mocked probe.
-    _run([_binary("ffmpeg"), "-nostdin", "-v", "error", "-xerror", "-threads", "2",
-          "-i", str(output), "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"], tmp_path)
+    _run(
+        [
+            _binary("ffmpeg"),
+            "-nostdin",
+            "-v",
+            "error",
+            "-xerror",
+            "-threads",
+            "2",
+            "-i",
+            str(output),
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0",
+            "-f",
+            "null",
+            "-",
+        ],
+        tmp_path,
+    )
     assert report["decoded_full"] and report["active_bounds_samples"] > 0
     assert report["source_crop"] == {"x": 0, "y": 0, "width": 1080, "height": 1920}
     assert report["upscaled"] is False and report["published"] is False
@@ -176,11 +258,12 @@ def test_real_native_gate_rejects_720p_without_output(tmp_path):
     output = tmp_path / "unsupported.mp4"
     with pytest.raises(NarrativeRenderError, match="native 1080x1920"):
         render_narrative_short(
-            source, output, [{"start": 0, "end": 1}],
+            source,
+            output,
+            [{"start": 0, "end": 1}],
             FFProbeWrapper.probe_video(str(source)),
         )
     assert not output.exists()
-
 
 
 @pytest.mark.parametrize(
@@ -202,8 +285,14 @@ def test_real_cli_publication_guard_blocks_without_changing_session(tmp_path, op
     # secrets cannot be loaded even by older python-dotenv versions.
     result = _run(
         [
-            sys.executable, "-c", "from src.interfaces.cli.main import cli; cli()",
-            "daily", "publicar", "--session-id", session_id, *options,
+            sys.executable,
+            "-c",
+            "from src.interfaces.cli.main import cli; cli()",
+            "daily",
+            "publicar",
+            "--session-id",
+            session_id,
+            *options,
         ],
         tmp_path,
         success=False,

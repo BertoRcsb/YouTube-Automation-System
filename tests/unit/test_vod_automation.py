@@ -12,17 +12,17 @@ pytestmark = pytest.mark.unit
 
 
 def _order(**overrides) -> OwnerOrder:
-    base = dict(
-        channel_id="UC_test",
-        target="video123",
-        operations=frozenset({"research", "metadata", "publish"}),
-        selection_policy="all_strong",
-        schedule_slots=("12:00",),
-        cost_policy="standard",
-        algorithm_versions={"vod": "v1"},
-        issued_at=datetime.now(UTC),
-        include_vod=True,
-    )
+    base = {
+        "channel_id": "UC_test",
+        "target": "video123",
+        "operations": frozenset({"research", "metadata", "publish"}),
+        "selection_policy": "all_strong",
+        "schedule_slots": ("12:00",),
+        "cost_policy": "standard",
+        "algorithm_versions": {"vod": "v1"},
+        "issued_at": datetime.now(UTC),
+        "include_vod": True,
+    }
     base.update(overrides)
     return OwnerOrder(**base)
 

@@ -7,8 +7,6 @@ commands for live LangGraph checkpoint tables.
 
 from unittest.mock import Mock
 
-import pytest
-
 
 def include_object(obj, name, type_, reflected, compare_to):
     """Filter objects to exclude from migration autogenerate.
@@ -17,9 +15,7 @@ def include_object(obj, name, type_, reflected, compare_to):
     for testing without needing to import from alembic/env.py directly.
     """
     # Exclude entire langgraph schema from autogenerate
-    if hasattr(obj, "schema") and obj.schema == "langgraph":
-        return False
-    return True
+    return not (hasattr(obj, "schema") and obj.schema == "langgraph")
 
 
 class TestAlembicLangGraphSchemaExclusion:

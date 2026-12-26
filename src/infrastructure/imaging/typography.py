@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
@@ -51,7 +51,10 @@ class TextBox:
 
 def _vgrad(top: tuple[int, int, int], bottom: tuple[int, int, int], h: int, w: int) -> np.ndarray:
     g = np.linspace(0, 1, h)[:, None]
-    col = np.array(top)[None, None, :] * (1 - g[..., None]) + np.array(bottom)[None, None, :] * g[..., None]
+    col = (
+        np.array(top)[None, None, :] * (1 - g[..., None])
+        + np.array(bottom)[None, None, :] * g[..., None]
+    )
     return np.repeat(col, w, axis=1)
 
 
@@ -59,7 +62,7 @@ def layered_title(
     canvas: Image.Image,
     words: list[WordSpec],
     *,
-    font: ImageFont.FreeTypeFont,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
     size: int = 168,
     x0: int | None = None,
     y0: int = 40,
@@ -77,12 +80,9 @@ def layered_title(
     bboxes = [d0.textbbox((0, 0), word.text, font=font, stroke_width=sw) for word in words]
     total_w = sum(bb[2] - bb[0] for bb in bboxes)
 
-    if x0 is None:
-        start_x = (w - total_w) // 2
-    else:
-        start_x = x0
+    start_x = (w - total_w) // 2 if x0 is None else x0
 
-    xs: list[int] = []
+    xs: list[float] = []
     x = start_x
     for bb in bboxes:
         xs.append(x)
@@ -96,7 +96,7 @@ def layered_title(
 
     full_mask = Image.new("L", (w, h), 0)
     per_word_interior: list[Image.Image] = []
-    for word, wx in zip(words, xs):
+    for word, wx in zip(words, xs, strict=False):
         ImageDraw.Draw(full_mask).text(
             (wx, y0), word.text, font=font, fill=255, stroke_width=sw, stroke_fill=255
         )
@@ -128,10 +128,10 @@ def layered_title(
 
     # 4) gradient fill per word (interior only)
     base_arr = np.asarray(out).astype(np.float32)
-    for word, im_mask in zip(words, per_word_interior):
+    for word, im_mask in zip(words, per_word_interior, strict=False):
         g = _vgrad(word.gradient[0], word.gradient[1], h, w)
-        m = np.asarray(im_mask).astype(np.float32) / 255.0
-        base_arr = base_arr * (1 - m[..., None]) + g * m[..., None]
+        mask_array = np.asarray(im_mask).astype(np.float32) / 255.0
+        base_arr = base_arr * (1 - mask_array[..., None]) + g * mask_array[..., None]
     out = Image.fromarray(np.clip(base_arr, 0, 255).astype(np.uint8))
 
     # 5) bevel highlight band, confined to top ~32% of glyph bbox and interior union
@@ -153,7 +153,7 @@ def layered_title(
 
 def fit_size(
     words: list[WordSpec],
-    font_loader: Callable[[int], ImageFont.FreeTypeFont],
+    font_loader: Callable[[int], ImageFont.FreeTypeFont | ImageFont.ImageFont],
     max_width: int,
     max_height: int,
     *,

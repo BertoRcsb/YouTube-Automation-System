@@ -15,16 +15,16 @@ from uuid import UUID
 
 import click
 
-from src.infrastructure.secrets import get_secret_provider
-from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
-from src.infrastructure.youtube.youtube_analytics_client import YouTubeAnalyticsClient
-from src.infrastructure.persistence.repositories.video_repository_impl import (
-    VideoRepositoryImpl,
-)
+from src.application.use_cases.analytics.collect_analytics import CollectMetricsUseCase
 from src.infrastructure.persistence.repositories.metrics_repository_impl import (
     MetricsRepositoryImpl,
 )
-from src.application.use_cases.analytics.collect_analytics import CollectMetricsUseCase
+from src.infrastructure.persistence.repositories.video_repository_impl import (
+    VideoRepositoryImpl,
+)
+from src.infrastructure.secrets import get_secret_provider
+from src.infrastructure.youtube.youtube_analytics_client import YouTubeAnalyticsClient
+from src.infrastructure.youtube.youtube_oauth import YouTubeOAuthClient
 
 
 def _async_database_url(db_url: str) -> str:
@@ -191,7 +191,9 @@ def build_learn_snapshots(
             video_id = row.get("video_id")
             if video_id and row_period in period:
                 current = by_video.get(video_id)
-                if current is None or str(row.get("collected_at", "")) > str(current.get("collected_at", "")):
+                if current is None or str(row.get("collected_at", "")) > str(
+                    current.get("collected_at", "")
+                ):
                     by_video[video_id] = row
     return list(by_video.values())
 
@@ -244,15 +246,15 @@ async def _metrics_report(worst_n: int | None, video_id: str | None) -> None:
             # If --worst N is specified, filter and sort
             if worst_n is not None:
                 # Sort by CTR ascending (worst first) and take the first worst_n
-                sorted_videos = sorted(
-                    latest.items(), key=lambda x: x[1].get("ctr", 0.0)
-                )
+                sorted_videos = sorted(latest.items(), key=lambda x: x[1].get("ctr", 0.0))
                 selected = sorted_videos[:worst_n]
             else:
                 selected = list(latest.items())
 
             # Print table
-            click.echo(f"{'Video ID':<20} {'Views':>10} {'Impressions':>12} {'CTR':>8} {'Avg View %':>12} {'Collected At':<20}")
+            click.echo(
+                f"{'Video ID':<20} {'Views':>10} {'Impressions':>12} {'CTR':>8} {'Avg View %':>12} {'Collected At':<20}"
+            )
             click.echo("-" * 82)
 
             for vid, metrics in selected:
@@ -278,6 +280,7 @@ async def _optimize_channel(
 ) -> dict:
     """Internal async implementation for channel optimization."""
     from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
     from src.application.use_cases.channel.optimize_channel import OptimizeChannelUseCase
 
     # Get OAuth credentials (needed for fetch_video_details)
@@ -379,8 +382,11 @@ def generate_shorts_command(video_id: str, platforms: str, max_clips: int, execu
 async def _generate_shorts(video_id: str, platforms: str, max_clips: int, execute: bool) -> dict:
     """Internal async implementation for generating shorts."""
     from pathlib import Path
-    from src.application.use_cases.shorts.generate_platform_shorts import GeneratePlatformShortsUseCase
+
     from src.application.services.shorts_packager import ShortsPackager
+    from src.application.use_cases.shorts.generate_platform_shorts import (
+        GeneratePlatformShortsUseCase,
+    )
 
     storage_path = os.getenv("STORAGE_PATH", "./storage")
     state_file = Path(storage_path) / "pipeline_runs" / video_id / "state.json"
@@ -461,9 +467,10 @@ async def _review_batch(batch_id: str) -> None:
 async def _apply_batch(batch_id: str, throttle_s: float) -> None:
     """Internal async implementation for applying a batch of changesets."""
     from pathlib import Path
+
     from src.application.services.optimization_flow import (
-        load_latest_changeset,
         compare_before_to_remote,
+        load_latest_changeset,
         verify_after_publish,
     )
     from src.infrastructure.youtube.youtube_client import YouTubeClient
@@ -495,6 +502,7 @@ async def _apply_batch(batch_id: str, throttle_s: float) -> None:
         return
 
     from src.application.services.publication.legacy_write_gate import reject_legacy_remote_write
+
     reject_legacy_remote_write("batch metadata")
 
     # Get OAuth credentials and YouTube client

@@ -1,18 +1,19 @@
 """Tests for ledger_store persistence and promotion decision recording."""
+
 import json
 from pathlib import Path
 
 import pytest
 
-from src.application.services.learning.ledgers import LEDGER_NAMES, PromotionDecision
 from src.application.services.learning.ledger_store import (
     ensure_all_ledgers_exist,
     ledger_path,
     load_ledger,
     record_candidate_result,
-    save_ledger,
     record_observation,
+    save_ledger,
 )
+from src.application.services.learning.ledgers import LEDGER_NAMES
 
 
 class TestLedgerPath:
@@ -66,7 +67,7 @@ class TestLoadLedger:
 
         path = ledger_path(name, base_dir=tmp_path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, 'w') as f:
+        with open(path, "w") as f:
             json.dump(test_data, f)
 
         result = load_ledger(name, base_dir=tmp_path)
@@ -84,7 +85,7 @@ class TestSaveLedger:
         path = save_ledger(name, test_data, base_dir=tmp_path)
 
         assert path.exists()
-        with open(path, 'r') as f:
+        with open(path) as f:
             saved_data = json.load(f)
         assert saved_data == test_data
 
@@ -105,7 +106,7 @@ class TestSaveLedger:
 
         path = save_ledger(name, test_data, base_dir=tmp_path)
 
-        with open(path, 'r') as f:
+        with open(path) as f:
             content = f.read()
 
         # Check that keys are sorted
@@ -118,7 +119,7 @@ class TestSaveLedger:
         name = LEDGER_NAMES[0]
         test_data = {
             "video1": {"metric": 95.5, "promoted_from": None},
-            "video2": {"metric": 87.3, "promoted_from": 85.0}
+            "video2": {"metric": 87.3, "promoted_from": 85.0},
         }
 
         save_ledger(name, test_data, base_dir=tmp_path)
@@ -127,13 +128,23 @@ class TestSaveLedger:
         assert loaded_data == test_data
 
     def test_observation_is_deduplicated_and_keeps_null_with_provenance(self, tmp_path):
-        args = dict(value=None, source="youtube_analytics", evidence_id="evidence-1",
-                    observed_at="2026-11-20T12:00:00+00:00", base_dir=tmp_path)
+        args = {
+            "value": None,
+            "source": "youtube_analytics",
+            "evidence_id": "evidence-1",
+            "observed_at": "2026-11-20T12:00:00+00:00",
+            "base_dir": tmp_path,
+        }
         assert record_observation("video_performance", "video:ctr", **args) is True
         assert record_observation("video_performance", "video:ctr", **args) is False
         item = load_ledger("video_performance", base_dir=tmp_path)["video:ctr"]["observations"][0]
-        assert item == {"value": None, "source": "youtube_analytics", "evidence_id": "evidence-1",
-                        "observed_at": "2026-11-20T12:00:00+00:00", "dimensions": {}}
+        assert item == {
+            "value": None,
+            "source": "youtube_analytics",
+            "evidence_id": "evidence-1",
+            "observed_at": "2026-11-20T12:00:00+00:00",
+            "dimensions": {},
+        }
 
     def test_atomic_save_leaves_no_temporary_file(self, tmp_path):
         path = save_ledger(LEDGER_NAMES[0], {"observed": {"value": 3}}, base_dir=tmp_path)
@@ -161,8 +172,12 @@ class TestSaveLedger:
     def test_rejects_non_numeric_or_non_finite_observation(self, tmp_path, value):
         with pytest.raises(ValueError, match="finite number or None"):
             record_observation(
-                "video_performance", "sample", value=value, source="test",
-                evidence_id="bad-value", base_dir=tmp_path,
+                "video_performance",
+                "sample",
+                value=value,
+                source="test",
+                evidence_id="bad-value",
+                base_dir=tmp_path,
             )
 
 
@@ -177,7 +192,7 @@ class TestEnsureAllLedgersExist:
         assert len(paths) == len(LEDGER_NAMES)
         for path in paths:
             assert path.exists()
-            with open(path, 'r') as f:
+            with open(path) as f:
                 data = json.load(f)
             assert data == {}
 
@@ -229,12 +244,7 @@ class TestRecordCandidateResult:
         name = LEDGER_NAMES[0]
         key = "test_key"
 
-        decision = record_candidate_result(
-            name,
-            key,
-            None,
-            base_dir=tmp_path
-        )
+        decision = record_candidate_result(name, key, None, base_dir=tmp_path)
 
         assert decision.promoted is False
         assert decision.reason == "IMMATURE_OR_UNAVAILABLE"
@@ -248,12 +258,7 @@ class TestRecordCandidateResult:
         name = LEDGER_NAMES[0]
         key = "test_key"
 
-        decision = record_candidate_result(
-            name,
-            key,
-            95.0,
-            base_dir=tmp_path
-        )
+        decision = record_candidate_result(name, key, 95.0, base_dir=tmp_path)
 
         assert decision.promoted is False
         # evaluate_promotion returns IMMATURE_OR_UNAVAILABLE when baseline is None
@@ -274,11 +279,7 @@ class TestRecordCandidateResult:
         save_ledger(name, {key: {"metric": baseline}}, base_dir=tmp_path)
 
         decision = record_candidate_result(
-            name,
-            key,
-            candidate,
-            base_dir=tmp_path,
-            min_improvement=0.10
+            name, key, candidate, base_dir=tmp_path, min_improvement=0.10
         )
 
         assert decision.promoted is True
@@ -301,11 +302,7 @@ class TestRecordCandidateResult:
         save_ledger(name, {key: {"metric": baseline}}, base_dir=tmp_path)
 
         decision = record_candidate_result(
-            name,
-            key,
-            candidate,
-            base_dir=tmp_path,
-            min_improvement=0.10
+            name, key, candidate, base_dir=tmp_path, min_improvement=0.10
         )
 
         assert decision.promoted is False
@@ -326,11 +323,7 @@ class TestRecordCandidateResult:
         save_ledger(name, {key: {"metric": baseline}}, base_dir=tmp_path)
 
         decision = record_candidate_result(
-            name,
-            key,
-            candidate,
-            base_dir=tmp_path,
-            max_regression=0.05
+            name, key, candidate, base_dir=tmp_path, max_regression=0.05
         )
 
         assert decision.promoted is False
@@ -357,7 +350,7 @@ class TestRecordCandidateResult:
             candidate,
             base_dir=tmp_path,
             max_regression=0.05,
-            min_improvement=0.10  # Won't meet this threshold
+            min_improvement=0.10,  # Won't meet this threshold
         )
 
         # Should be rejected due to improvement threshold, not regression
@@ -380,7 +373,7 @@ class TestRecordCandidateResult:
             key,
             candidate,
             base_dir=tmp_path,
-            min_improvement=0.05  # 5% threshold, candidate is 3%
+            min_improvement=0.05,  # 5% threshold, candidate is 3%
         )
 
         assert decision.promoted is False
@@ -392,7 +385,7 @@ class TestRecordCandidateResult:
             key,
             candidate,
             base_dir=tmp_path,
-            min_improvement=0.02  # 2% threshold, candidate is 3%
+            min_improvement=0.02,  # 2% threshold, candidate is 3%
         )
 
         assert decision.promoted is True
@@ -404,10 +397,7 @@ class TestRecordCandidateResult:
         key2 = "key2"
 
         # Set up ledger with two baselines
-        initial_data = {
-            key1: {"metric": 100.0},
-            key2: {"metric": 200.0}
-        }
+        initial_data = {key1: {"metric": 100.0}, key2: {"metric": 200.0}}
         save_ledger(name, initial_data, base_dir=tmp_path)
 
         # Promote one key
@@ -415,7 +405,7 @@ class TestRecordCandidateResult:
             name,
             key1,
             112.0,  # 12% improvement
-            base_dir=tmp_path
+            base_dir=tmp_path,
         )
 
         assert decision1.promoted is True
@@ -435,12 +425,7 @@ class TestRecordCandidateResult:
         # Set baseline to zero
         save_ledger(name, {key: {"metric": baseline}}, base_dir=tmp_path)
 
-        decision = record_candidate_result(
-            name,
-            key,
-            candidate,
-            base_dir=tmp_path
-        )
+        decision = record_candidate_result(name, key, candidate, base_dir=tmp_path)
 
         # When baseline is 0, evaluate_promotion should handle it specially
         assert decision.promoted is True

@@ -39,8 +39,7 @@ def get_secret_provider() -> SecretProvider:
         )
 
     raise ValueError(
-        f"Unknown secret provider: {name!r}. Supported values: "
-        "'keyring', 'windows-dpapi'."
+        f"Unknown secret provider: {name!r}. Supported values: 'keyring', 'windows-dpapi'."
     )
 
 

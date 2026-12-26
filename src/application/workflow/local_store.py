@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -24,7 +24,10 @@ class LocalRunStore:
         path = self.root / f"{run_id}.json"
         if not path.exists():
             raise FileNotFoundError(f"local run not found: {run_id}")
-        return json.loads(path.read_text())
+        document = json.loads(path.read_text())
+        if not isinstance(document, dict):
+            raise ValueError(f"local run must contain a JSON object: {run_id}")
+        return document
 
     def approve(self, run_id: str, approved_by: str) -> Path:
         """Persist an explicit human approval for a local release."""
@@ -45,12 +48,26 @@ class LocalRunStore:
             json.dumps(binding, sort_keys=True, separators=(",", ":"), default=str).encode()
         ).hexdigest()
         path = self.root / f"{run_id}.approval.json"
-        path.write_text(json.dumps({**binding, "binding_hash": binding_hash, "approved_by": approved_by,
-                                    "approved_at": datetime.now(UTC).isoformat(),
-                                    "status": "APPROVED"},
-                                   indent=2, ensure_ascii=False))
+        path.write_text(
+            json.dumps(
+                {
+                    **binding,
+                    "binding_hash": binding_hash,
+                    "approved_by": approved_by,
+                    "approved_at": datetime.now(UTC).isoformat(),
+                    "status": "APPROVED",
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
         return path
 
     def approval(self, run_id: str) -> dict[str, Any] | None:
         path = self.root / f"{run_id}.approval.json"
-        return json.loads(path.read_text()) if path.exists() else None
+        if not path.exists():
+            return None
+        document = json.loads(path.read_text())
+        if not isinstance(document, dict):
+            raise ValueError(f"local approval must contain a JSON object: {run_id}")
+        return document

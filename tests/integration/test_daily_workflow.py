@@ -152,7 +152,10 @@ def test_daily_smoke_with_real_recording(tmp_path):
     # file. The reference channel rejects mixed Short/long-form commands, and
     # publishing still requires a separate external approval and reconciliation.
     mixed = _local_cli(
-        tmp_path, "preparar os shorts, os cortes e a gameplay", "--session-id", "real-recording-smoke",
+        tmp_path,
+        "preparar os shorts, os cortes e a gameplay",
+        "--session-id",
+        "real-recording-smoke",
     )
     assert mixed.exit_code != 0, mixed.output
     assert "somente um Short diario" in mixed.stderr
@@ -391,7 +394,10 @@ def test_finish_seals_research_and_missing_source_blocks_batch(tmp_path):
     assert store.load("batch-session")["phase"] == "LIVE_FINISHED"
 
     batch = workflow.prepare_media(
-        "batch-session", kinds=("shorts", "cuts"), sources=(), required_studio=(),
+        "batch-session",
+        kinds=("shorts", "cuts"),
+        sources=(),
+        required_studio=(),
     )
     assert batch["status"] == "AGUARDANDO_MÍDIA_ORIGINAL_OU_EXPORTAÇÃO"
     assert store.load("batch-session")["candidates"] == {}
@@ -403,13 +409,19 @@ def test_scenario_becomes_description_fact_and_segments_are_recorded(tmp_path, m
     _install_research(monkeypatch)
 
     result = _invoke(
-        "preparar a live", "--session-id", "scenario-session", "--map", "Nova York",
-        "--cenario", "Guerra urbana em Manhattan, tomando o porto",
+        "preparar a live",
+        "--session-id",
+        "scenario-session",
+        "--map",
+        "Nova York",
+        "--cenario",
+        "Guerra urbana em Manhattan, tomando o porto",
     )
     assert result.exit_code == 0, result.output
     package = read_json(Path(_payload(result)["package"]))
-    assert "O cenário de hoje: Guerra urbana em Manhattan, tomando o porto." in (
-        package["metadata"]["description"]
+    assert (
+        "O cenário de hoje: Guerra urbana em Manhattan, tomando o porto."
+        in (package["metadata"]["description"])
     )
     assert package["context"]["scenario"] == "Guerra urbana em Manhattan, tomando o porto"
 
@@ -459,8 +471,14 @@ def _ended_session(monkeypatch, tmp_path: Path, session_id: str) -> DailySession
     """Prepared session ended with its local source and the source live bound."""
     store, source = _prepared_session(monkeypatch, tmp_path, session_id)
     finish = _invoke(
-        "live finalizou", "--so-encerrar", "--session-id", session_id,
-        "--live-id", LIVE_ID, "--source", str(source),
+        "live finalizou",
+        "--so-encerrar",
+        "--session-id",
+        session_id,
+        "--live-id",
+        LIVE_ID,
+        "--source",
+        str(source),
     )
     assert finish.exit_code == 0, finish.output
     return store
@@ -523,8 +541,11 @@ def test_stale_slot_is_never_reused_and_reference_scheduler_is_blocked(tmp_path)
     store = _local_session(tmp_path, "stale-session")
     with pytest.raises(DailySessionError, match="inventario remoto"):
         publish_in_slots(
-            DailyWorkflow(store, None, None), "stale-session", None,
-            kinds=("shorts",), wait_seconds=0,
+            DailyWorkflow(store, None, None),
+            "stale-session",
+            None,
+            kinds=("shorts",),
+            wait_seconds=0,
         )
 
 
@@ -538,8 +559,11 @@ def test_generic_profile_scheduler_without_candidates_stays_local(tmp_path):
     workflow = DailyWorkflow(store, None, None)
     workflow.finish("generic-session", sources=(), live_id=LIVE_ID)
     result = publish_in_slots(
-        workflow, "generic-session", None,
-        kinds=("shorts", "cuts", "gameplay"), wait_seconds=0,
+        workflow,
+        "generic-session",
+        None,
+        kinds=("shorts", "cuts", "gameplay"),
+        wait_seconds=0,
     )
     assert result["slots"] == {}
     assert result["publish"]["status"] == "SEM_CANDIDATOS_ELEGÍVEIS"

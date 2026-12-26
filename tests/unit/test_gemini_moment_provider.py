@@ -31,10 +31,20 @@ def test_parses_valid_verdict_into_key_moments_and_signals(tmp_path) -> None:
     vision = _FakeVision(
         {
             "key_moments": [
-                {"timestamp_seconds": 12.0, "moment_type": "action", "description": "kill", "confidence": 0.8}
+                {
+                    "timestamp_seconds": 12.0,
+                    "moment_type": "action",
+                    "description": "kill",
+                    "confidence": 0.8,
+                }
             ],
             "value_signals": [
-                {"timestamp_seconds": 12.0, "signal_type": "action", "confidence": 0.8, "description": "combat"}
+                {
+                    "timestamp_seconds": 12.0,
+                    "signal_type": "action",
+                    "confidence": 0.8,
+                    "description": "combat",
+                }
             ],
         }
     )
@@ -56,7 +66,18 @@ def test_parses_valid_verdict_into_key_moments_and_signals(tmp_path) -> None:
 def test_invalid_moment_type_is_dropped_not_fabricated(tmp_path) -> None:
     frame = tmp_path / "f1.jpg"
     frame.write_bytes(b"fake-frame")
-    vision = _FakeVision({"key_moments": [{"timestamp_seconds": 1.0, "moment_type": "NOT_REAL", "description": "x", "confidence": 0.9}]})
+    vision = _FakeVision(
+        {
+            "key_moments": [
+                {
+                    "timestamp_seconds": 1.0,
+                    "moment_type": "NOT_REAL",
+                    "description": "x",
+                    "confidence": 0.9,
+                }
+            ]
+        }
+    )
     provider = GeminiMomentProvider(vision)
     result = asyncio.run(
         provider.analyze_video(
@@ -71,7 +92,9 @@ def test_missing_frame_file_is_skipped(tmp_path) -> None:
     provider = GeminiMomentProvider(vision)
     result = asyncio.run(
         provider.analyze_video(
-            "t", {}, {"frame_samples": [{"path": str(tmp_path / "missing.jpg"), "timestamp_seconds": 1.0}]}
+            "t",
+            {},
+            {"frame_samples": [{"path": str(tmp_path / "missing.jpg"), "timestamp_seconds": 1.0}]},
         )
     )
     assert result.key_moments == []

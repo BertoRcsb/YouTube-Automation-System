@@ -240,10 +240,14 @@ def test_instagram_reel_uses_the_private_signed_url():
 def test_rejected_item_keeps_the_destination_error():
     from src.infrastructure.social.direct import SocialPublishError
 
-    plain = SocialPublishError("A API da rede social recusou a solicitação (código 36003): vídeo longo demais")
+    plain = SocialPublishError(
+        "A API da rede social recusou a solicitação (código 36003): vídeo longo demais"
+    )
     assert "36003" in social_publication._publish_error_detail(plain)
 
-    response = SimpleNamespace(status_code=400, text='{"error":{"message":"Upload falhou","code":2207026}}')
+    response = SimpleNamespace(
+        status_code=400, text='{"error":{"message":"Upload falhou","code":2207026}}'
+    )
     chained = SocialPublishError("Falha na comunicação com a API da rede social.")
     cause = RuntimeError("falha de rede")
     cause.response = response
@@ -307,7 +311,6 @@ def test_scheduler_keeps_the_limit_for_shorts_that_are_in_the_inventory(setup):
     assert publisher.publish_calls.count("instagram") == social_publication.MAX_SEND_ATTEMPTS + 1
 
 
-
 def _berto_instagram(workflow, publisher):
     from src.application.services.instagram_cadence import BERTO_CHANNEL
 
@@ -333,11 +336,24 @@ def test_berto_complete_inventory_persists_two_daily_slots_and_dedupes(setup):
     _berto_instagram(workflow, publisher)
     old = NOW - timedelta(days=1)
     existing = ReelReservation("media:prior", "instagram", old, "prior")
-    workflow._save({"items": {}, "archived": [{
-        "key": "prior:instagram:instagram", "network": "instagram", "account": "instagram",
-        "status": "SUPERSEDED", "previous_status": "PUBLISHED", "video_id": "prior",
-        "remote_id": "media:prior", "published_at": old.isoformat(), "due_at": old.isoformat(),
-    }]})
+    workflow._save(
+        {
+            "items": {},
+            "archived": [
+                {
+                    "key": "prior:instagram:instagram",
+                    "network": "instagram",
+                    "account": "instagram",
+                    "status": "SUPERSEDED",
+                    "previous_status": "PUBLISHED",
+                    "video_id": "prior",
+                    "remote_id": "media:prior",
+                    "published_at": old.isoformat(),
+                    "due_at": old.isoformat(),
+                }
+            ],
+        }
+    )
     publisher.instagram_inventory = lambda account, now: InstagramInventory(
         account["id"], now, True, True, True, True, (existing,)
     )
@@ -347,7 +363,9 @@ def test_berto_complete_inventory_persists_two_daily_slots_and_dedupes(setup):
         review["items"].append(dict(review["items"][0], video_id=vid))
     result = workflow.run(inventory, review, publish=True)
     assert not publisher.publish_calls
-    days = [social_publication.instant(row["due_at"]).astimezone(BRT).date() for row in result["items"]]
+    days = [
+        social_publication.instant(row["due_at"]).astimezone(BRT).date() for row in result["items"]
+    ]
     assert len(days) == 4 and days.count(days[0]) == 2
     assert len(workflow._state()["items"]) == 4
     workflow.run(inventory, review, publish=True)
@@ -383,7 +401,11 @@ def _berto_ticking_clock(setup):
     old, publisher, delivery, inventory, review = setup
     now = [NOW]
     workflow = social_publication.SocialPublication(
-        old.root.parent, publisher, delivery, old.accounts, clock=lambda: now[0],
+        old.root.parent,
+        publisher,
+        delivery,
+        old.accounts,
+        clock=lambda: now[0],
     )
     _berto_instagram(workflow, publisher)
     publisher.instagram_inventory = lambda account, observed: InstagramInventory(

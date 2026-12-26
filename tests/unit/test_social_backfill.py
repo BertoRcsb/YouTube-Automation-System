@@ -192,12 +192,16 @@ def test_rejects_720p_vertical(tmp_path):
     with pytest.raises(social_backfill.BackfillError):
         social_backfill.download_short(
             {"video_id": "low00000000", "duration": 30},
-            tmp_path, downloader=FakeDownloader(), probe=_probe(width=720, height=1280),
+            tmp_path,
+            downloader=FakeDownloader(),
+            probe=_probe(width=720, height=1280),
         )
 
 
 def test_one_failed_download_does_not_stop_the_batch(tmp_path):
-    ranked = [{"video_id": v, "duration": 30} for v in ("aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc")]
+    ranked = [
+        {"video_id": v, "duration": 30} for v in ("aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc")
+    ]
     result = social_backfill.prepare_batch(
         ranked, tmp_path, downloader=FakeDownloader(fail={"bbbbbbbbbbb"}), probe=_probe()
     )
@@ -236,8 +240,12 @@ async def test_registry_feeds_inventory_but_never_the_default_inventory(tmp_path
         downloader=FakeDownloader(),
         probe=_probe(),
     )
-    social_backfill.prepare_batch([{"video_id": "ok1aaaaaaaa", "duration": 30}], storage,
-                                  downloader=FakeDownloader(), probe=_probe())
+    social_backfill.prepare_batch(
+        [{"video_id": "ok1aaaaaaaa", "duration": 30}],
+        storage,
+        downloader=FakeDownloader(),
+        probe=_probe(),
+    )
     store = SimpleNamespace(root=storage / "live_sessions", channel_id=CHANNEL, all=lambda: [])
     youtube = FakeYoutube({"ok1aaaaaaaa": _detail(duration_seconds=30)})
 
@@ -349,13 +357,21 @@ def batch(tmp_path, monkeypatch):
 
     def workflow(now=NOW):
         return social_publication.SocialPublication(
-            storage, publisher, None, ACCOUNTS, destination={"provider": "direct-official-api"},
+            storage,
+            publisher,
+            None,
+            ACCOUNTS,
+            destination={"provider": "direct-official-api"},
             now=now,
         )
 
     return SimpleNamespace(
-        storage=storage, inventory=inventory, review={"items": rows}, publisher=publisher,
-        workflow=workflow, lengths=lengths,
+        storage=storage,
+        inventory=inventory,
+        review={"items": rows},
+        publisher=publisher,
+        workflow=workflow,
+        lengths=lengths,
     )
 
 
@@ -368,7 +384,12 @@ def test_batch_schedules_two_reels_per_day_on_instagram_only(batch):
     items = [i for i in result["items"] if i["video_id"] != "old00000000"]
     assert [i["video_id"] for i in items] == VIDEOS[:6]
     assert [_brt(i["due_at"]) for i in items] == [
-        "08 19:00", "09 12:00", "09 19:00", "10 12:00", "10 19:00", "11 12:00",
+        "08 19:00",
+        "09 12:00",
+        "09 19:00",
+        "10 12:00",
+        "10 19:00",
+        "11 12:00",
     ]
     assert {i["network"] for i in items} == {"instagram"}
     assert {i["status"] for i in items} == {"SCHEDULED"}
@@ -383,11 +404,13 @@ def test_batch_schedules_two_reels_per_day_on_instagram_only(batch):
 
 
 def test_batch_respects_max_items_and_does_not_repeat_a_registered_short(batch):
-    batch.workflow().run(batch.inventory, batch.review, publish=True,
-                         backfill={**POLICY, "max_items": 2})
+    batch.workflow().run(
+        batch.inventory, batch.review, publish=True, backfill={**POLICY, "max_items": 2}
+    )
     assert len([k for k in _state(batch) if not k.startswith("old")]) == 2
-    batch.workflow().run(batch.inventory, batch.review, publish=True,
-                         backfill={**POLICY, "max_items": 2})
+    batch.workflow().run(
+        batch.inventory, batch.review, publish=True, backfill={**POLICY, "max_items": 2}
+    )
     # The two already registered are skipped; two new ones follow.
     assert len([k for k in _state(batch) if not k.startswith("old")]) == 4
 
@@ -414,8 +437,9 @@ def test_clip_over_the_direct_upload_limit_is_refused_before_any_state_change(ba
 def test_unreviewed_clips_are_not_scheduled(batch):
     batch.review["items"][0]["audio_authorized"] = False
     batch.review["items"][1]["reviewed_sha256"] = "stale"
-    batch.workflow().run(batch.inventory, batch.review, publish=True,
-                         backfill={**POLICY, "max_items": 3})
+    batch.workflow().run(
+        batch.inventory, batch.review, publish=True, backfill={**POLICY, "max_items": 3}
+    )
     scheduled = {i["video_id"] for i in _state(batch).values()}
     assert VIDEOS[0] not in scheduled and VIDEOS[1] not in scheduled
     assert {VIDEOS[2], VIDEOS[3], VIDEOS[4]} <= scheduled
@@ -423,8 +447,11 @@ def test_unreviewed_clips_are_not_scheduled(batch):
 
 def test_batch_requires_the_instagram_profile(batch, tmp_path):
     workflow = social_publication.SocialPublication(
-        batch.storage, batch.publisher, None,
-        {"tiktok": {"id": "tt", "handle": "x"}}, now=NOW,
+        batch.storage,
+        batch.publisher,
+        None,
+        {"tiktok": {"id": "tt", "handle": "x"}},
+        now=NOW,
     )
     batch.publisher.verify_profile = lambda *_: None
     with pytest.raises(ValueError, match="Instagram"):
@@ -467,9 +494,10 @@ def test_cli_routes_the_batch_orders(monkeypatch, tmp_path):
     review.write_text("{}")
     runner = CliRunner()
     assert runner.invoke(daily, ["preparar lote nas redes", "--quantidade", "5"]).exit_code == 0
-    assert runner.invoke(
-        daily, ["publicar lote nas redes", "--social-review", str(review)]
-    ).exit_code == 0
+    assert (
+        runner.invoke(daily, ["publicar lote nas redes", "--social-review", str(review)]).exit_code
+        == 0
+    )
     assert calls == [
         ("social_backfill_prepare", None, 5),
         ("social_backfill_publish", review, None),
@@ -480,8 +508,9 @@ def test_cli_routes_the_batch_orders(monkeypatch, tmp_path):
 
 
 def test_cancel_archives_only_unsent_batch_items_and_allows_rescheduling(batch):
-    batch.workflow().run(batch.inventory, batch.review, publish=True,
-                         backfill={**POLICY, "max_items": 2})
+    batch.workflow().run(
+        batch.inventory, batch.review, publish=True, backfill={**POLICY, "max_items": 2}
+    )
     state_path = batch.storage / "social_shorts" / "state.json"
     state = json.loads(state_path.read_text())
     sent = f"{VIDEOS[0]}:instagram:ig-1"
@@ -497,8 +526,9 @@ def test_cancel_archives_only_unsent_batch_items_and_allows_rescheduling(batch):
     assert after["archived"][0]["video_id"] == VIDEOS[1]
 
     # The cancelled Short can be reviewed and scheduled again.
-    batch.workflow().run(batch.inventory, batch.review, publish=True,
-                         backfill={**POLICY, "max_items": 3})
+    batch.workflow().run(
+        batch.inventory, batch.review, publish=True, backfill={**POLICY, "max_items": 3}
+    )
     assert f"{VIDEOS[1]}:instagram:ig-1" in json.loads(state_path.read_text())["items"]
 
 
@@ -507,8 +537,9 @@ def test_cancel_order_is_recognised():
 
 
 def test_republish_now_archives_published_posts_and_publishes_everything(batch):
-    batch.workflow().run(batch.inventory, batch.review, publish=True,
-                         backfill={**POLICY, "max_items": 2})
+    batch.workflow().run(
+        batch.inventory, batch.review, publish=True, backfill={**POLICY, "max_items": 2}
+    )
     later = datetime(2026, 12, 9, 16, 0, tzinfo=UTC)
     batch.workflow(later).run({}, None, publish=True)  # both are published now
     assert batch.publisher.published == VIDEOS[:2]
@@ -529,21 +560,27 @@ def test_republish_now_archives_published_posts_and_publishes_everything(batch):
 
 
 def test_republish_is_refused_while_a_send_is_in_progress(batch):
-    batch.workflow().run(batch.inventory, batch.review, publish=True,
-                         backfill={**POLICY, "max_items": 1})
+    batch.workflow().run(
+        batch.inventory, batch.review, publish=True, backfill={**POLICY, "max_items": 1}
+    )
     state_path = batch.storage / "social_shorts" / "state.json"
     state = json.loads(state_path.read_text())
     key = f"{VIDEOS[0]}:instagram:ig-1"
     state["items"][key]["status"] = "SUBMITTED"
     write_json(state_path, state)
     with pytest.raises(ValueError, match="envio em andamento"):
-        batch.workflow().run(batch.inventory, batch.review, publish=True,
-                             backfill={**POLICY, "republish": True, "immediate": True})
+        batch.workflow().run(
+            batch.inventory,
+            batch.review,
+            publish=True,
+            backfill={**POLICY, "republish": True, "immediate": True},
+        )
     assert json.loads(state_path.read_text())["items"][key]["status"] == "SUBMITTED"
 
 
 def test_a_clip_already_trimmed_passes_even_if_youtube_reports_a_longer_original(batch):
     batch.inventory[VIDEOS[0]]["duration"] = 43  # the YouTube original; the file is 30 s
-    batch.workflow().run(batch.inventory, batch.review, publish=True,
-                         backfill={**POLICY, "max_items": 1})
+    batch.workflow().run(
+        batch.inventory, batch.review, publish=True, backfill={**POLICY, "max_items": 1}
+    )
     assert f"{VIDEOS[0]}:instagram:ig-1" in _state(batch)

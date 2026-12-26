@@ -173,8 +173,12 @@ class SearchProvider:
         """
         try:
             return await self.search_strict(
-                query, region=region, language=language, max_results=max_results,
-                order=order, video_duration=video_duration,
+                query,
+                region=region,
+                language=language,
+                max_results=max_results,
+                order=order,
+                video_duration=video_duration,
             )
         except Exception as exc:
             logger.warning("search_provider_error", error=str(exc)[:200], query=query)
@@ -196,9 +200,14 @@ class SearchProvider:
         by the owner; this method moves its blocking request off the event loop.
         """
         request = self.client.service.search().list(
-            part="snippet", q=query, type="video", order=order,
-            regionCode=region or "BR", relevanceLanguage=language,
-            maxResults=max(1, min(max_results, 50)), videoDuration=video_duration,
+            part="snippet",
+            q=query,
+            type="video",
+            order=order,
+            regionCode=region or "BR",
+            relevanceLanguage=language,
+            maxResults=max(1, min(max_results, 50)),
+            videoDuration=video_duration,
         )
         response = await asyncio.to_thread(request.execute)
         return [
@@ -208,7 +217,10 @@ class SearchProvider:
                 "channel": item.get("snippet", {}).get("channelTitle"),
                 "channel_id": item.get("snippet", {}).get("channelId"),
                 "published_at": item.get("snippet", {}).get("publishedAt"),
-                "thumbnail": item.get("snippet", {}).get("thumbnails", {}).get("default", {}).get("url"),
+                "thumbnail": item.get("snippet", {})
+                .get("thumbnails", {})
+                .get("default", {})
+                .get("url"),
                 "live_broadcast_content": item.get("snippet", {}).get("liveBroadcastContent"),
             }
             for item in response.get("items", [])

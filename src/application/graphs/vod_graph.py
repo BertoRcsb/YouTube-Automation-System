@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
 
 from src.application.graphs.nodes.vod_nodes import (
     node_ingest,
@@ -30,7 +31,9 @@ from src.application.graphs.nodes.vod_nodes import (
 from src.application.graphs.state import RunState
 
 
-def build_prepare_graph(checkpointer: BaseCheckpointSaver) -> StateGraph:
+def build_prepare_graph(
+    checkpointer: BaseCheckpointSaver,
+) -> CompiledStateGraph[RunState, None, RunState, RunState]:
     """Build the VOD preparation graph.
 
     Flow:
@@ -49,7 +52,7 @@ def build_prepare_graph(checkpointer: BaseCheckpointSaver) -> StateGraph:
     Returns:
         Compiled StateGraph ready for ainvoke
     """
-    graph = StateGraph(RunState)
+    graph: StateGraph[RunState, None, RunState, RunState] = StateGraph(RunState)
 
     # Add all nodes
     graph.add_node("ingest", node_ingest)
@@ -61,25 +64,38 @@ def build_prepare_graph(checkpointer: BaseCheckpointSaver) -> StateGraph:
 
     # Define edges
     graph.add_edge(START, "ingest")
-    graph.add_edge("ingest", "prepare_all")
+    graph.add_conditional_edges(
+        "ingest",
+        lambda state: "blocked" if state.get("blockers") else "prepare",
+        {"blocked": END, "prepare": "prepare_all"},
+    )
 
     # Parallel edges: research and seo both follow prepare_all
     # (In this phase, they're stubs because work is done in prepare_all.
     #  Future phases will enable true parallelization.)
-    graph.add_edge("prepare_all", "research")
-    graph.add_edge("prepare_all", "seo")
+    graph.add_conditional_edges(
+        "prepare_all",
+        lambda state: ["blocked"] if state.get("blockers") else ["research", "seo"],
+        {"blocked": END, "research": "research", "seo": "seo"},
+    )
 
     # Both research and seo converge to quality_gate
     graph.add_edge("research", "quality_gate")
     graph.add_edge("seo", "quality_gate")
 
-    graph.add_edge("quality_gate", "ready_for_review")
+    graph.add_conditional_edges(
+        "quality_gate",
+        lambda state: "blocked" if state.get("blockers") else "ready",
+        {"blocked": END, "ready": "ready_for_review"},
+    )
     graph.add_edge("ready_for_review", END)
 
     return graph.compile(checkpointer=checkpointer)
 
 
-def build_publish_graph(checkpointer: BaseCheckpointSaver) -> StateGraph:
+def build_publish_graph(
+    checkpointer: BaseCheckpointSaver,
+) -> CompiledStateGraph[RunState, None, RunState, RunState]:
     """Build the VOD publishing graph.
 
     Flow:
@@ -99,7 +115,7 @@ def build_publish_graph(checkpointer: BaseCheckpointSaver) -> StateGraph:
     Returns:
         Compiled StateGraph ready for ainvoke
     """
-    graph = StateGraph(RunState)
+    graph: StateGraph[RunState, None, RunState, RunState] = StateGraph(RunState)
 
     # Add nodes
     graph.add_node("verify_approval", node_verify_approval)
@@ -107,7 +123,15 @@ def build_publish_graph(checkpointer: BaseCheckpointSaver) -> StateGraph:
 
     # Define edges
     graph.add_edge(START, "verify_approval")
-    graph.add_edge("verify_approval", "remote")
+    graph.add_conditional_edges(
+        "verify_approval",
+        lambda state: (
+            "remote"
+            if state.get("approval_verified") is True and not state.get("blockers")
+            else "blocked"
+        ),
+        {"remote": "remote", "blocked": END},
+    )
     graph.add_edge("remote", END)
 
     return graph.compile(checkpointer=checkpointer)

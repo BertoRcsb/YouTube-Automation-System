@@ -38,13 +38,9 @@ def _session_age(state: dict, today: date) -> dict:
     delta = (today - session_day).days
     if abs(delta) > 1:
         if delta > 0:
-            detalhe = (
-                f"a sessão é de {delta} dias atrás; use --session-id da live de hoje."
-            )
+            detalhe = f"a sessão é de {delta} dias atrás; use --session-id da live de hoje."
         else:
-            detalhe = (
-                f"a sessão é de {-delta} dias no futuro; use --session-id da live de hoje."
-            )
+            detalhe = f"a sessão é de {-delta} dias no futuro; use --session-id da live de hoje."
         return _check("idade_da_sessao", "BLOQUEIO", detalhe)
     return _check("idade_da_sessao", "OK", f"sessão de {session_day.isoformat()}.")
 

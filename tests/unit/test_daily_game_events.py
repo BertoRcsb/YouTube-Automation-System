@@ -200,7 +200,9 @@ class TestQwenCapabilityDetection:
     @patch("os.getenv")
     @patch("shutil.which")
     @patch("pathlib.Path.is_file")
-    def test_from_environment_unavailable_when_binary_missing(self, mock_is_file, mock_which, mock_getenv):
+    def test_from_environment_unavailable_when_binary_missing(
+        self, mock_is_file, mock_which, mock_getenv
+    ):
         """from_environment() returns None when binary is not found."""
         mock_getenv.return_value = ""
         mock_which.return_value = None
@@ -210,7 +212,9 @@ class TestQwenCapabilityDetection:
     @patch("os.getenv")
     @patch("shutil.which")
     @patch("pathlib.Path.is_file")
-    def test_from_environment_unavailable_when_model_missing(self, mock_is_file, mock_which, mock_getenv):
+    def test_from_environment_unavailable_when_model_missing(
+        self, mock_is_file, mock_which, mock_getenv
+    ):
         """from_environment() returns None when model file doesn't exist."""
         mock_getenv.side_effect = lambda key, default="": {
             "DAILY_QWEN_BIN": "llama-mtmd-cli",
@@ -393,11 +397,12 @@ class TestPerWindowCaching:
             "end": 60.0,
         }
 
-        with patch(
-            "src.application.services.daily_game_events.QwenCpu.from_environment"
-        ) as mock_engine_cls, patch(
-            "src.application.services.daily_game_events.inspect_game_window"
-        ) as mock_inspect:
+        with (
+            patch(
+                "src.application.services.daily_game_events.QwenCpu.from_environment"
+            ) as mock_engine_cls,
+            patch("src.application.services.daily_game_events.inspect_game_window") as mock_inspect,
+        ):
             mock_engine = MagicMock()
             mock_engine.identity.return_value = [
                 ("binary", 1000, 123),
@@ -429,6 +434,9 @@ class TestPerWindowCaching:
             mock_inspect.side_effect = [successful_result]  # Window 2 now succeeds
             result3 = analyze_game_events(source, analysis, tmp_path, {})
             assert result3["status"] == "ANALYZED"  # All windows analyzed now
-            assert all(w.get("status") in {"CORROBORATED", "AUDIOVISUAL_ACTIVITY"} for w in result3["windows"])
+            assert all(
+                w.get("status") in {"CORROBORATED", "AUDIOVISUAL_ACTIVITY"}
+                for w in result3["windows"]
+            )
             # Again, only one call for window 2 (window 1 reused from cache)
             assert mock_inspect.call_count == call_count_after_first + 2

@@ -14,13 +14,22 @@ async def test_short_social_metrics_uses_official_lowercase_filter():
         service = MagicMock()
         build.return_value = service
         query = service.reports.return_value.query
-        columns = ["video", "views", "engagedViews", "averageViewDuration", "averageViewPercentage", "shares"]
+        columns = [
+            "video",
+            "views",
+            "engagedViews",
+            "averageViewDuration",
+            "averageViewPercentage",
+            "shares",
+        ]
         query.return_value.execute.return_value = {
             "columnHeaders": [{"name": column} for column in columns],
             "rows": [["short123456", 100, 50, 15, 75, 0]],
         }
         client = YouTubeAnalyticsClient(MagicMock())
-        metrics = await client.get_short_social_metrics("short123456", date(2026, 12, 1), date(2026, 12, 8))
+        metrics = await client.get_short_social_metrics(
+            "short123456", date(2026, 12, 1), date(2026, 12, 8)
+        )
         assert query.call_args.kwargs == {
             "ids": "channel==MINE",
             "startDate": "2026-12-01",
@@ -31,4 +40,9 @@ async def test_short_social_metrics_uses_official_lowercase_filter():
         }
         assert metrics == dict(zip(columns, ["short123456", 100, 50, 15, 75, 0], strict=True))
         query.return_value.execute.return_value = {"rows": []}
-        assert await client.get_short_social_metrics("short123456", date(2026, 12, 1), date(2026, 12, 8)) == {}
+        assert (
+            await client.get_short_social_metrics(
+                "short123456", date(2026, 12, 1), date(2026, 12, 8)
+            )
+            == {}
+        )

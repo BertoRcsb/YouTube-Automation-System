@@ -76,7 +76,9 @@ class TestAnalyzeVideoUseCase:
     def _local_content_result(self, sample_analysis, duration_seconds=1800.0):
         """Build a LocalContentAnalysisResult-shaped mock."""
         return MagicMock(
-            probe_result=MagicMock(duration_seconds=duration_seconds, width=1920, height=1080, fps=60),
+            probe_result=MagicMock(
+                duration_seconds=duration_seconds, width=1920, height=1080, fps=60
+            ),
             ai_analysis=sample_analysis,
             frame_paths=[f"frame_{i}.png" for i in range(10)],
             transcript="transcript text",
@@ -113,12 +115,15 @@ class TestAnalyzeVideoUseCase:
         """Test successful video analysis."""
         mocks["video_repo"].find_by_id.return_value = sample_video
 
-        with patch(
-            "src.application.services.local_content_analysis.run_local_content_analysis",
-            new=AsyncMock(return_value=self._local_content_result(sample_analysis)),
-        ), patch(
-            "src.application.use_cases.video.analyze_video.VideoAnalysisService"
-        ) as mock_service:
+        with (
+            patch(
+                "src.application.services.local_content_analysis.run_local_content_analysis",
+                new=AsyncMock(return_value=self._local_content_result(sample_analysis)),
+            ),
+            patch(
+                "src.application.use_cases.video.analyze_video.VideoAnalysisService"
+            ) as mock_service,
+        ):
             mock_service.create_edit_plan_from_analysis.return_value = sample_edit_plan
             mock_service.get_cut_duration.return_value = 150.0
             mock_service.get_keep_duration.return_value = 1650.0
@@ -232,12 +237,15 @@ class TestAnalyzeVideoUseCase:
         mocks["video_repo"].find_by_id.return_value = sample_video
         mocks["analysis_repo"].save_edit_plan.side_effect = Exception("DB error")
 
-        with patch(
-            "src.application.services.local_content_analysis.run_local_content_analysis",
-            new=AsyncMock(return_value=self._local_content_result(sample_analysis)),
-        ), patch(
-            "src.application.use_cases.video.analyze_video.VideoAnalysisService"
-        ) as mock_service:
+        with (
+            patch(
+                "src.application.services.local_content_analysis.run_local_content_analysis",
+                new=AsyncMock(return_value=self._local_content_result(sample_analysis)),
+            ),
+            patch(
+                "src.application.use_cases.video.analyze_video.VideoAnalysisService"
+            ) as mock_service,
+        ):
             mock_service.create_edit_plan_from_analysis.return_value = sample_edit_plan
             mock_service.get_cut_duration.return_value = 150.0
             mock_service.get_keep_duration.return_value = 1650.0
@@ -264,12 +272,15 @@ class TestAnalyzeVideoUseCase:
         mocks["video_repo"].find_by_id.return_value = sample_video
 
         mock_run = AsyncMock(return_value=self._local_content_result(sample_analysis))
-        with patch(
-            "src.application.services.local_content_analysis.run_local_content_analysis",
-            new=mock_run,
-        ), patch(
-            "src.application.use_cases.video.analyze_video.VideoAnalysisService"
-        ) as mock_service:
+        with (
+            patch(
+                "src.application.services.local_content_analysis.run_local_content_analysis",
+                new=mock_run,
+            ),
+            patch(
+                "src.application.use_cases.video.analyze_video.VideoAnalysisService"
+            ) as mock_service,
+        ):
             mock_service.create_edit_plan_from_analysis.return_value = sample_edit_plan
             mock_service.get_cut_duration.return_value = 150.0
             mock_service.get_keep_duration.return_value = 1650.0
@@ -297,12 +308,15 @@ class TestAnalyzeVideoUseCase:
         """Test that compression ratio is calculated correctly."""
         mocks["video_repo"].find_by_id.return_value = sample_video
 
-        with patch(
-            "src.application.services.local_content_analysis.run_local_content_analysis",
-            new=AsyncMock(return_value=self._local_content_result(sample_analysis)),
-        ), patch(
-            "src.application.use_cases.video.analyze_video.VideoAnalysisService"
-        ) as mock_service:
+        with (
+            patch(
+                "src.application.services.local_content_analysis.run_local_content_analysis",
+                new=AsyncMock(return_value=self._local_content_result(sample_analysis)),
+            ),
+            patch(
+                "src.application.use_cases.video.analyze_video.VideoAnalysisService"
+            ) as mock_service,
+        ):
             mock_service.create_edit_plan_from_analysis.return_value = sample_edit_plan
             # 300 seconds cut, 1500 seconds kept = 300/1800 = 0.1667 cut, 0.8333 compression
             mock_service.get_cut_duration.return_value = 300.0
@@ -332,12 +346,15 @@ class TestAnalyzeVideoUseCase:
         """Test analysis returns all required fields."""
         mocks["video_repo"].find_by_id.return_value = sample_video
 
-        with patch(
-            "src.application.services.local_content_analysis.run_local_content_analysis",
-            new=AsyncMock(return_value=self._local_content_result(sample_analysis)),
-        ), patch(
-            "src.application.use_cases.video.analyze_video.VideoAnalysisService"
-        ) as mock_service:
+        with (
+            patch(
+                "src.application.services.local_content_analysis.run_local_content_analysis",
+                new=AsyncMock(return_value=self._local_content_result(sample_analysis)),
+            ),
+            patch(
+                "src.application.use_cases.video.analyze_video.VideoAnalysisService"
+            ) as mock_service,
+        ):
             mock_service.create_edit_plan_from_analysis.return_value = sample_edit_plan
             mock_service.get_cut_duration.return_value = 150.0
             mock_service.get_keep_duration.return_value = 1650.0
@@ -382,12 +399,15 @@ class TestAnalyzeVideoUseCase:
 
         content_result = self._local_content_result(sample_analysis)
         mock_run = AsyncMock(return_value=content_result)
-        with patch(
-            "src.application.services.local_content_analysis.run_local_content_analysis",
-            new=mock_run,
-        ), patch(
-            "src.application.use_cases.video.analyze_video.VideoAnalysisService"
-        ) as mock_service:
+        with (
+            patch(
+                "src.application.services.local_content_analysis.run_local_content_analysis",
+                new=mock_run,
+            ),
+            patch(
+                "src.application.use_cases.video.analyze_video.VideoAnalysisService"
+            ) as mock_service,
+        ):
             mock_service.create_edit_plan_from_analysis.return_value = sample_edit_plan
             mock_service.get_cut_duration.return_value = 150.0
             mock_service.get_keep_duration.return_value = 1650.0
@@ -419,12 +439,15 @@ class TestAnalyzeVideoUseCase:
 
         content_result = self._local_content_result(sample_analysis)
         mock_run = AsyncMock(return_value=content_result)
-        with patch(
-            "src.application.services.local_content_analysis.run_local_content_analysis",
-            new=mock_run,
-        ), patch(
-            "src.application.use_cases.video.analyze_video.VideoAnalysisService"
-        ) as mock_service:
+        with (
+            patch(
+                "src.application.services.local_content_analysis.run_local_content_analysis",
+                new=mock_run,
+            ),
+            patch(
+                "src.application.use_cases.video.analyze_video.VideoAnalysisService"
+            ) as mock_service,
+        ):
             mock_service.create_edit_plan_from_analysis.return_value = sample_edit_plan
             mock_service.get_cut_duration.return_value = 150.0
             mock_service.get_keep_duration.return_value = 1650.0
@@ -459,12 +482,15 @@ class TestAnalyzeVideoUseCase:
         mocks["video_repo"].find_by_id.return_value = sample_video
 
         mock_run = AsyncMock(return_value=self._local_content_result(sample_analysis))
-        with patch(
-            "src.application.services.local_content_analysis.run_local_content_analysis",
-            new=mock_run,
-        ), patch(
-            "src.application.use_cases.video.analyze_video.VideoAnalysisService"
-        ) as mock_service:
+        with (
+            patch(
+                "src.application.services.local_content_analysis.run_local_content_analysis",
+                new=mock_run,
+            ),
+            patch(
+                "src.application.use_cases.video.analyze_video.VideoAnalysisService"
+            ) as mock_service,
+        ):
             mock_service.create_edit_plan_from_analysis.return_value = sample_edit_plan
             mock_service.get_cut_duration.return_value = 150.0
             mock_service.get_keep_duration.return_value = 1650.0

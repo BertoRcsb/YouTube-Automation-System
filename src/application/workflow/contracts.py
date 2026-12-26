@@ -216,4 +216,3 @@ class WorkflowRunRecord(BaseModel):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     completed_at: datetime | None = None
     context: dict[str, Any] = Field(default_factory=dict)
-

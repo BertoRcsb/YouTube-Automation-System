@@ -28,8 +28,13 @@ class MetricsRepositoryImpl:
         # nullable evidence in the use case's JSONL snapshot and insert only
         # rows whose persisted numeric columns were actually observed.
         required_metrics = (
-            "views", "impressions", "ctr", "avg_view_duration_s",
-            "avg_view_pct", "watch_time_min", "subs_gained",
+            "views",
+            "impressions",
+            "ctr",
+            "avg_view_duration_s",
+            "avg_view_pct",
+            "watch_time_min",
+            "subs_gained",
         )
         for snapshot_data in snapshots:
             if any(snapshot_data.get(field) is None for field in required_metrics):
@@ -72,7 +77,9 @@ class MetricsRepositoryImpl:
         """
         result = await self.session.execute(
             select(VideoMetricSnapshotModel)
-            .order_by(VideoMetricSnapshotModel.video_id, desc(VideoMetricSnapshotModel.collected_at))
+            .order_by(
+                VideoMetricSnapshotModel.video_id, desc(VideoMetricSnapshotModel.collected_at)
+            )
             .distinct(VideoMetricSnapshotModel.video_id)
         )
 
