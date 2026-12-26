@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Capture and cleanup require the Linux kernel (including WSL), not native
+# Windows shells. Refuse before touching storage or starting any subprocess.
+if [[ "$(uname -s)" != Linux ]]; then
+    printf '%s\n' 'Live capture scripts require Linux/WSL; native Windows is unsupported' >&2
+    exit 1
+fi
+
 # Wait for the next native PS5 live, archive it at the best available quality,
 # then collect and rank local Shorts evidence for editorial review. The
 # post-capture command performs no YouTube write and intentionally does not

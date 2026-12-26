@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Capture and cleanup require the Linux kernel (including WSL), not native
+# Windows shells. Refuse before touching storage or starting any subprocess.
+if [[ "$(uname -s)" != Linux ]]; then
+    printf '%s\n' 'Live capture scripts require Linux/WSL; native Windows is unsupported' >&2
+    exit 1
+fi
+
 # Live monitor supervisor: manages yt-dlp capture with automatic restart,
 # exponential backoff, and pre-flight cleanup of orphaned fragments and
 # old failed attempts. Uses flock to prevent concurrent instances.

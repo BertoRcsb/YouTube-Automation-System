@@ -1,5 +1,6 @@
 """Tests for RenderVideoUseCase and related rendering workflow."""
 
+import os
 import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -9,6 +10,7 @@ import pytest
 
 from src.application.use_cases.video.render_video import (
     EditPlanNotFoundError,
+    RenderVideoError,
     RenderVideoUseCase,
 )
 from src.domain.entities.edit_plan import EditPlan, EditSegment, SegmentType
@@ -22,6 +24,30 @@ def temp_output_dir():
     """Create a temporary directory for test output."""
     with tempfile.TemporaryDirectory() as tmpdir:
         yield tmpdir
+
+
+async def _assert_native_render_refusal(use_case, video_id, input_video, output_dir, repo):
+    """Native Windows must refuse delivery without mutating originals or stored assets."""
+    prior = input_video.read_bytes()
+    output_base = output_dir / str(video_id)
+    output_base.mkdir(parents=True)
+    destination = output_base / "final.mp4"
+    destination.write_bytes(prior)
+    work = output_base / "work"
+    work.mkdir()
+    cache = work / "existing-cache.bin"
+    cache.write_bytes(b"verified previous cache")
+    with pytest.raises(
+        RenderVideoError,
+        match="Rendering failed: resumable rendering requires Linux/WSL; native Windows is unsupported",
+    ):
+        await use_case.execute(video_id=video_id, input_file=str(input_video))
+    assert input_video.read_bytes() == prior
+    assert destination.read_bytes() == prior
+    assert cache.read_bytes() == b"verified previous cache"
+    assert set(work.iterdir()) == {cache}
+    assert set(output_base.iterdir()) == {destination, work}
+    repo.save_rendered_video_asset.assert_not_called()
 
 
 class TestRenderVideoUseCase:
@@ -60,6 +86,11 @@ class TestRenderVideoUseCase:
         # Execute: Render video
         output_dir = Path(temp_output_dir) / "rendered"
         use_case = RenderVideoUseCase(mock_repo, output_dir=str(output_dir))
+        if os.name == "nt":
+            await _assert_native_render_refusal(
+                use_case, video_id, input_video, output_dir, mock_repo
+            )
+            return
         result = await use_case.execute(
             video_id=video_id,
             input_file=str(input_video),
@@ -97,6 +128,11 @@ class TestRenderVideoUseCase:
 
         output_dir = Path(temp_output_dir) / "rendered"
         use_case = RenderVideoUseCase(mock_repo, output_dir=str(output_dir))
+        if os.name == "nt":
+            await _assert_native_render_refusal(
+                use_case, video_id, input_video, output_dir, mock_repo
+            )
+            return
         result = await use_case.execute(
             video_id=video_id,
             input_file=str(input_video),
@@ -159,6 +195,11 @@ class TestRenderVideoUseCase:
 
         output_dir = Path(temp_output_dir) / "rendered"
         use_case = RenderVideoUseCase(mock_repo, output_dir=str(output_dir))
+        if os.name == "nt":
+            await _assert_native_render_refusal(
+                use_case, video_id, input_video, output_dir, mock_repo
+            )
+            return
         result = await use_case.execute(
             video_id=video_id,
             input_file=str(input_video),
@@ -202,6 +243,11 @@ class TestRenderVideoUseCase:
 
         output_dir = Path(temp_output_dir) / "rendered"
         use_case = RenderVideoUseCase(mock_repo, output_dir=str(output_dir))
+        if os.name == "nt":
+            await _assert_native_render_refusal(
+                use_case, video_id, input_video, output_dir, mock_repo
+            )
+            return
         result = await use_case.execute(
             video_id=video_id,
             input_file=str(input_video),

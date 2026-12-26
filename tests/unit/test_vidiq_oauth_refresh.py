@@ -426,16 +426,23 @@ class TestRenewalLock:
         holder = await asyncio.create_subprocess_exec(
             sys.executable,
             "-c",
-            "import fcntl, sys, time\n"
-            "handle = open(sys.argv[1], 'a')\n"
-            "fcntl.flock(handle, fcntl.LOCK_EX)\n"
-            "print('locked', flush=True)\n"
-            "time.sleep(30)\n",
+            "import sys, time\n"
+            "from src.infrastructure.file_locks import locked\n"
+            "with open(sys.argv[1], 'a') as handle, locked(handle):\n"
+            "    print('locked', flush=True)\n"
+            "    time.sleep(30)\n",
             str(lock_file),
             stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
         )
         try:
-            assert (await holder.stdout.readline()).strip() == b"locked"
+            ready = await asyncio.wait_for(holder.stdout.readline(), timeout=15)
+            if ready.strip() != b"locked":
+                _, stderr = await asyncio.wait_for(holder.communicate(), timeout=5)
+                pytest.fail(
+                    f"Lock holder failed ({holder.returncode}): {stderr.decode(errors='replace')}"
+                )
+
             secrets = _secrets(obtained_at=_expired())
             untouched = secrets.data[TOKENS_KEY]
             endpoint = TokenEndpoint()
@@ -448,8 +455,9 @@ class TestRenewalLock:
             assert endpoint.requests == []
             assert secrets.data[TOKENS_KEY] == untouched
         finally:
-            holder.kill()
-            await holder.wait()
+            if holder.returncode is None:
+                holder.kill()
+            await asyncio.wait_for(holder.wait(), timeout=5)
 
         # Once the other process is gone the renewal goes through.
         assert await _refresh(secrets, endpoint) == "REFRESHED"

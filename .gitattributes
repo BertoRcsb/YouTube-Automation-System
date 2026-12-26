@@ -1,0 +1,2 @@
+scripts/live_monitor_supervisor.sh text eol=lf
+scripts/monitor_channel_live.sh text eol=lf

@@ -74,6 +74,12 @@ def render_short_command(
 @click.option("--background", is_flag=True)
 def render_plan_command(job: str, background: bool) -> None:
     """Render an ordered local edit plan from a JSON file."""
+    # Fail synchronously before a native Windows background launch can
+    # return success while its unsupported worker fails asynchronously.
+    if os.name == "nt":
+        raise click.ClickException(
+            "resumable rendering requires Linux/WSL; native Windows is unsupported"
+        )
     from src.infrastructure.video.render import RenderOptions, render_edit_plan
 
     job_path = Path(job).resolve()

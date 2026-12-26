@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -72,7 +73,39 @@ def do_render(source, tmp_path, **kwargs):
     )
 
 
+def _assert_native_render_refusal(source, tmp_path):
+    """Native render requests must leave original delivery and cache untouched."""
+    original = source.read_bytes()
+    destination = tmp_path / "final.mp4"
+    destination.write_bytes(original)
+    work = tmp_path / "work"
+    work.mkdir()
+    cache = work / "existing-cache.bin"
+    cache.write_bytes(b"verified previous cache")
+    with pytest.raises(
+        render.RenderError,
+        match="resumable rendering requires Linux/WSL; native Windows is unsupported",
+    ):
+        do_render(source, tmp_path)
+    assert source.read_bytes() == original
+    assert destination.read_bytes() == original
+    assert cache.read_bytes() == b"verified previous cache"
+    assert set(work.iterdir()) == {cache}
+    assert render.render_status(str(work))["status"] == "PENDING"
+    assert not (tmp_path / "global.lock").exists()
+
+
+def _native_source_fixture(tmp_path):
+    path = tmp_path / "source.mp4"
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "priority_window_audio.mp4"
+    path.write_bytes(fixture.read_bytes())
+    return path
+
+
 def test_order_short_range_audio_and_real_delivery(source, tmp_path):
+    if os.name == "nt":
+        _assert_native_render_refusal(source, tmp_path)
+        return
     output = do_render(source, tmp_path)
     state = render.render_status(str(tmp_path / "work"))
     assert state["status"] == "DONE"
@@ -120,6 +153,9 @@ def test_order_short_range_audio_and_real_delivery(source, tmp_path):
 
 
 def test_interruption_preserves_destination_and_resumes_blocks(source, tmp_path):
+    if os.name == "nt":
+        _assert_native_render_refusal(source, tmp_path)
+        return
     destination = tmp_path / "final.mp4"
     previous_delivery = source.read_bytes()
     destination.write_bytes(previous_delivery)
@@ -185,6 +221,9 @@ render.render_edit_plan(
 
 
 def test_corrupt_block_is_not_reused(source, tmp_path):
+    if os.name == "nt":
+        _assert_native_render_refusal(source, tmp_path)
+        return
     do_render(source, tmp_path)
     first = next((tmp_path / "work" / "blocks").glob("*/block-0000.mkv"))
     first.write_bytes(b"damaged")
@@ -195,6 +234,9 @@ def test_corrupt_block_is_not_reused(source, tmp_path):
 
 
 def test_cache_identity_includes_order(source, tmp_path):
+    if os.name == "nt":
+        _assert_native_render_refusal(source, tmp_path)
+        return
     do_render(source, tmp_path)
     previous = render.render_status(str(tmp_path / "work"))["fingerprint"]
     render.render_edit_plan(
@@ -208,6 +250,7 @@ def test_cache_identity_includes_order(source, tmp_path):
 
 
 def test_missing_binary_is_immediate_clear_failure(source, tmp_path):
+    original = source.read_bytes()
     script = """
 import sys
 from src.infrastructure.video import render
@@ -233,12 +276,26 @@ except render.RenderError as exc:
         timeout=15,
     )
     assert result.returncode == 1
+    if os.name == "nt":
+        assert result.stdout.strip() == (
+            "resumable rendering requires Linux/WSL; native Windows is unsupported"
+        )
+        assert source.read_bytes() == original
+        assert render.render_status(str(tmp_path / "work"))["status"] == "PENDING"
+        assert not (tmp_path / "work").exists()
+        assert not (tmp_path / "final.mp4").exists()
+        return
     assert "ffmpeg unavailable" in result.stdout
     assert render.render_status(str(tmp_path / "work"))["status"] == "FAILED"
     assert not (tmp_path / "final.mp4").exists()
 
 
 def test_repeated_heartbeat_does_not_hide_stall(tmp_path):
+    # POSIX pipe polling and process-group signals are only valid on the
+    # supported worker platform. Native Windows exercises public refusal.
+    if os.name == "nt":
+        _assert_native_render_refusal(_native_source_fixture(tmp_path), tmp_path)
+        return
     script = "import time\nwhile True:\n print('out_time_us=0\\nframe=0\\nprogress=continue',flush=True)\n time.sleep(.02)"
     started = time.monotonic()
     with pytest.raises(RenderStalledError, match="No progress"):
@@ -253,18 +310,25 @@ def test_repeated_heartbeat_does_not_hide_stall(tmp_path):
 
 
 def test_dead_pid_is_reported_as_interrupted(tmp_path):
-    render.atomic_json(
-        tmp_path / "render-state.json",
-        {
-            "status": "RUNNING",
-            "pid": 999999999,
-            "process_identity": "dead",
-        },
-    )
+    state_path = tmp_path / "render-state.json"
+    state = {
+        "status": "RUNNING",
+        "pid": 999999999,
+        "process_identity": "dead",
+    }
+    if os.name == "nt":
+        # Read a real persisted state from a copied Linux/WSL workspace.
+        # Native Windows does not run the worker that writes this state.
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+    else:
+        render.atomic_json(state_path, state)
     assert render.render_status(str(tmp_path))["status"] == "INTERRUPTED"
 
 
 def test_same_work_directory_cannot_run_twice(source, tmp_path):
+    if os.name == "nt":
+        _assert_native_render_refusal(source, tmp_path)
+        return
     work = tmp_path / "work"
     work.mkdir()
     with (
@@ -280,16 +344,36 @@ def test_background_cli_reaches_verified_done(source, tmp_path):
     from src.interfaces.cli.media_commands import media_group
 
     job = tmp_path / "job.json"
-    render.atomic_json(
-        job,
-        {
-            "source": str(source),
-            "output": str(tmp_path / "background.mp4"),
-            "work_dir": str(tmp_path / "bg-work"),
-            "segments": [[2, 3], [0, 0.5]],
-            "options": {"threads": 1},
-        },
-    )
+    destination = tmp_path / "background.mp4"
+    work = tmp_path / "bg-work"
+    data = {
+        "source": str(source),
+        "output": str(destination),
+        "work_dir": str(work),
+        "segments": [[2, 3], [0, 0.5]],
+        "options": {"threads": 1},
+    }
+    if os.name == "nt":
+        original = source.read_bytes()
+        destination.write_bytes(original)
+        work.mkdir()
+        cache = work / "existing-cache.bin"
+        cache.write_bytes(b"verified previous cache")
+        job.write_text(json.dumps(data), encoding="utf-8")
+        job_before = job.read_bytes()
+        result = CliRunner().invoke(media_group, ["render-plan", str(job), "--background"])
+        assert result.exit_code == 1, result.output
+        assert (
+            "resumable rendering requires Linux/WSL; native Windows is unsupported" in result.output
+        )
+        assert source.read_bytes() == original
+        assert destination.read_bytes() == original
+        assert cache.read_bytes() == b"verified previous cache"
+        assert job.read_bytes() == job_before
+        assert set(work.iterdir()) == {cache}
+        assert render.render_status(str(work))["status"] == "PENDING"
+        return
+    render.atomic_json(job, data)
     result = CliRunner().invoke(media_group, ["render-plan", str(job), "--background"])
     assert result.exit_code == 0, result.output
     started = time.monotonic()
@@ -304,6 +388,11 @@ def test_background_cli_reaches_verified_done(source, tmp_path):
 
 def test_orphan_child_keeps_lock_until_exit(tmp_path):
     """An abruptly killed worker cannot overlap a still-writing child."""
+    # The POSIX inherited descriptor/kill semantics cannot be emulated
+    # on native Windows; verify that the public renderer refuses instead.
+    if os.name == "nt":
+        _assert_native_render_refusal(_native_source_fixture(tmp_path), tmp_path)
+        return
     lock = tmp_path / "orphan.lock"
     ready = tmp_path / "child.ready"
     stop = tmp_path / "child.stop"

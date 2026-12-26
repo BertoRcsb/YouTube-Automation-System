@@ -10,20 +10,33 @@ Tests verify:
 """
 
 import os
+import shlex
+import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
+
+# These shell/systemd contracts execute actual Linux commands. The mandatory
+# Ubuntu CI job runs tests/unit, including every positive cleanup and flock
+# case below. Native Windows instead exercises the real early refusal.
+linux_only = pytest.mark.skipif(
+    sys.platform != "linux", reason="Linux/WSL supervisor integration contract"
+)
+windows_only = pytest.mark.skipif(
+    sys.platform != "win32", reason="Native Windows supervisor refusal contract"
+)
 
 
 def run_bash_function(script_path, function_name, *args, tmp_dir=None, env=None):
     """Source bash script and run a function within it, capturing stdout."""
     cmd = f"""
         set -euo pipefail
-        export HOME={os.environ.get("HOME", "/tmp")}
-        source {script_path}
-        {function_name} {" ".join(str(a) for a in args)}
+        export HOME={shlex.quote(os.environ.get("HOME", "/tmp"))}
+        source {shlex.quote(script_path)}
+        {function_name} {" ".join(shlex.quote(str(a)) for a in args)}
     """
 
     cwd = tmp_dir or os.getcwd()
@@ -32,12 +45,13 @@ def run_bash_function(script_path, function_name, *args, tmp_dir=None, env=None)
         env_copy.update(env)
 
     result = subprocess.run(
-        ["bash", "-c", cmd], capture_output=True, text=True, cwd=cwd, env=env_copy
+        ["bash", "-c", cmd], capture_output=True, text=True, cwd=cwd, env=env_copy, timeout=30
     )
 
     return result.returncode, result.stdout, result.stderr
 
 
+@linux_only
 def test_orphaned_fragments_removed(tmp_path):
     """Test that *.part-Frag* orphaned fragments are removed during cleanup."""
 
@@ -59,8 +73,7 @@ def test_orphaned_fragments_removed(tmp_path):
     supervisor_script = (
         Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
     )
-    if not supervisor_script.exists():
-        pytest.skip(f"Supervisor script not found at {supervisor_script}")
+    assert supervisor_script.is_file(), f"Required script not found: {supervisor_script}"
 
     # Run cleanup via bash function
     code, stdout, stderr = run_bash_function(
@@ -76,6 +89,7 @@ def test_orphaned_fragments_removed(tmp_path):
     assert not orphan2.exists(), "Orphaned fragment should be removed"
 
 
+@linux_only
 def test_old_failed_attempts_removed(tmp_path):
     """Test that _broken_attempt_* and _failed_attempt_* directories older than N days are removed."""
 
@@ -115,8 +129,7 @@ def test_old_failed_attempts_removed(tmp_path):
     supervisor_script = (
         Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
     )
-    if not supervisor_script.exists():
-        pytest.skip(f"Supervisor script not found at {supervisor_script}")
+    assert supervisor_script.is_file(), f"Required script not found: {supervisor_script}"
 
     # Run cleanup
     code, stdout, stderr = run_bash_function(
@@ -133,6 +146,7 @@ def test_old_failed_attempts_removed(tmp_path):
     assert recent_failed.exists(), "Recent failed attempt should be preserved"
 
 
+@linux_only
 def test_protected_files_survive_cleanup(tmp_path):
     """CRITICAL: Test that all protected files and directories survive cleanup."""
 
@@ -202,8 +216,7 @@ def test_protected_files_survive_cleanup(tmp_path):
     supervisor_script = (
         Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
     )
-    if not supervisor_script.exists():
-        pytest.skip(f"Supervisor script not found at {supervisor_script}")
+    assert supervisor_script.is_file(), f"Required script not found: {supervisor_script}"
 
     # Run cleanup
     code, stdout, stderr = run_bash_function(
@@ -225,6 +238,7 @@ def test_protected_files_survive_cleanup(tmp_path):
     assert not old_failed.exists(), "Old failed attempt should be removed"
 
 
+@linux_only
 def test_flock_prevents_concurrent_instances(tmp_path):
     """Test that flock prevents two supervisor instances from running simultaneously."""
 
@@ -277,14 +291,14 @@ def test_flock_prevents_concurrent_instances(tmp_path):
             proc1.wait()
 
 
+@linux_only
 def test_backoff_calculation(tmp_path):
     """Test that exponential backoff calculation is correct."""
 
     supervisor_script = (
         Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
     )
-    if not supervisor_script.exists():
-        pytest.skip(f"Supervisor script not found at {supervisor_script}")
+    assert supervisor_script.is_file(), f"Required script not found: {supervisor_script}"
 
     # Test backoff progression
     expected_backoffs = {
@@ -320,14 +334,14 @@ def test_backoff_calculation(tmp_path):
     assert actual_backoff == 900, f"Backoff should be capped at 900s, got {actual_backoff}s"
 
 
+@linux_only
 def test_is_protected_function(tmp_path):
     """Test the is_protected() function correctly identifies protected paths."""
 
     supervisor_script = (
         Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
     )
-    if not supervisor_script.exists():
-        pytest.skip(f"Supervisor script not found at {supervisor_script}")
+    assert supervisor_script.is_file(), f"Required script not found: {supervisor_script}"
 
     # Protected paths that should return 0 (is protected)
     protected_paths = [
@@ -366,30 +380,34 @@ def test_is_protected_function(tmp_path):
         assert code == 1, f"Path '{path}' should NOT be protected but is_protected returned {code}"
 
 
+@linux_only
 def test_script_syntax():
     """Test that supervisor script has valid bash syntax."""
 
     supervisor_script = (
         Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
     )
-    if not supervisor_script.exists():
-        pytest.skip(f"Supervisor script not found at {supervisor_script}")
+    assert supervisor_script.is_file(), f"Required script not found: {supervisor_script}"
 
     # Run bash syntax check
-    result = subprocess.run(["bash", "-n", str(supervisor_script)], capture_output=True, text=True)
+    result = subprocess.run(
+        ["bash", "-n", str(supervisor_script)], capture_output=True, text=True, timeout=30
+    )
 
     assert result.returncode == 0, f"Script has syntax errors: {result.stderr}"
 
 
+@linux_only
 def test_monitor_channel_live_script_syntax():
     """Test that monitor_channel_live.sh has valid bash syntax."""
 
     monitor_script = Path(__file__).parent.parent.parent / "scripts" / "monitor_channel_live.sh"
-    if not monitor_script.exists():
-        pytest.skip(f"Monitor script not found at {monitor_script}")
+    assert monitor_script.is_file(), f"Required script not found: {monitor_script}"
 
     # Run bash syntax check
-    result = subprocess.run(["bash", "-n", str(monitor_script)], capture_output=True, text=True)
+    result = subprocess.run(
+        ["bash", "-n", str(monitor_script)], capture_output=True, text=True, timeout=30
+    )
 
     assert result.returncode == 0, f"Script has syntax errors: {result.stderr}"
 
@@ -399,6 +417,7 @@ if __name__ == "__main__":
     pytest.main([__file__, "-v"])
 
 
+@linux_only
 def test_nested_failed_attempt_removed(tmp_path):
     """Restos de captura ficam DENTRO do diretorio do video, nao na raiz.
 
@@ -432,8 +451,7 @@ def test_nested_failed_attempt_removed(tmp_path):
     supervisor_script = (
         Path(__file__).parent.parent.parent / "scripts" / "live_monitor_supervisor.sh"
     )
-    if not supervisor_script.exists():
-        pytest.skip(f"Supervisor script not found at {supervisor_script}")
+    assert supervisor_script.is_file(), f"Required script not found: {supervisor_script}"
 
     code, stdout, stderr = run_bash_function(
         str(supervisor_script),
@@ -447,3 +465,48 @@ def test_nested_failed_attempt_removed(tmp_path):
     assert not root_failed.exists(), "tentativa falha na raiz deveria ser removida"
     assert video_dir.exists(), "o diretorio do video nao pode ser removido"
     assert keeper.exists(), "source.info.json e protegido e deve sobreviver"
+
+
+@windows_only
+@pytest.mark.parametrize("script_name", ["live_monitor_supervisor.sh", "monitor_channel_live.sh"])
+def test_native_windows_capture_script_refuses_before_storage_changes(tmp_path, script_name):
+    """Use actual Git for Windows Bash, never the WSL launcher or a fake shell."""
+    git = shutil.which("git")
+    assert git, "Git for Windows is required by the Windows CI job"
+    git_bash = Path(git).resolve().parent.parent / "bin" / "bash.exe"
+    if not git_bash.is_file():
+        git_bash = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Git/bin/bash.exe"
+    assert git_bash.is_file(), "Git for Windows Bash was not found"
+    kernel = subprocess.run(
+        [str(git_bash), "-c", "uname -s"], capture_output=True, text=True, timeout=10, check=True
+    )
+    assert kernel.stdout.strip().startswith(("MINGW", "MSYS")), kernel.stdout
+    script = Path(__file__).resolve().parents[2] / "scripts" / script_name
+    assert script.is_file()
+    capture = tmp_path / "storage" / "live_capture"
+    capture.mkdir(parents=True)
+    sentinel = capture / "source.info.json"
+    sentinel.write_bytes(b"protected source evidence")
+    orphan = capture / "video.part-Frag1"
+    orphan.write_bytes(b"unreviewed native data")
+    env = os.environ.copy()
+    env.update(HOME=str(tmp_path), CAPTURE_ROOT=str(capture), REPO_ROOT=str(tmp_path))
+    env.pop("LIVE_CHANNEL_URL", None)
+    result = subprocess.run(
+        [str(git_bash), script.as_posix()],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 1
+    assert result.stderr.strip() == (
+        "Live capture scripts require Linux/WSL; native Windows is unsupported"
+    )
+    assert sorted(path.name for path in capture.iterdir()) == [
+        "source.info.json",
+        "video.part-Frag1",
+    ]
+    assert sentinel.read_bytes() == b"protected source evidence"
+    assert orphan.read_bytes() == b"unreviewed native data"
