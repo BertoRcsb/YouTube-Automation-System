@@ -1,6 +1,9 @@
 import hashlib
+import math
 import shutil
+import struct
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -22,19 +25,28 @@ def marker(a, b):
 
 def _render_fixture(args: list[str]) -> None:
     """Bound real fixture rendering on every platform; a missing dependency fails CI."""
-    assert shutil.which("ffmpeg"), "FFmpeg is required for priority-window fixture rendering"
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg, "FFmpeg is required for priority-window fixture rendering"
     assert shutil.which("ffprobe"), "FFprobe is required for priority-window verification"
-    try:
-        result = subprocess.run(
-            ["ffmpeg", "-nostdin", "-y", "-v", "error", *args],
-            capture_output=True,
-            text=True,
-            timeout=90,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise AssertionError(f"FFmpeg fixture exceeded 90s: {exc.stderr!r}") from exc
-    assert result.returncode == 0, result.stderr
+    # File-backed diagnostics avoid Windows timeout cleanup waiting on
+    # pipe handles that may have been inherited by a shim descendant.
+    with tempfile.TemporaryFile() as stderr:
+        try:
+            result = subprocess.run(
+                [ffmpeg, "-nostdin", "-y", "-v", "error", *args],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr,
+                timeout=90,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            stderr.seek(0)
+            raise AssertionError(
+                f"FFmpeg fixture exceeded 90s: {stderr.read().decode(errors='replace')}"
+            ) from exc
+        stderr.seek(0)
+        assert result.returncode == 0, stderr.read().decode(errors="replace")
 
 
 def test_merge_verified_windows():
@@ -104,16 +116,34 @@ def test_bounded_audio_rebased(tmp_path, monkeypatch):
     monkeypatch.setenv("DAILY_VISION_PROVIDER", "local")
     path = tmp_path / "audio.mp4"
     # Silence except an isolated test tone at source seconds 8..9.
+    rate = 16000
+    silence = bytes(2 * rate)
+    tone = b"".join(
+        struct.pack("<h", round(16384 * math.sin(2 * math.pi * 440 * i / rate)))
+        for i in range(rate)
+    )
+    wav_path = tmp_path / "fixture.wav"
+    with wave.open(str(wav_path), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(silence * 8 + tone + silence * 3)
+    with wave.open(str(wav_path), "rb") as wav:
+        assert wav.getnframes() == 12 * rate
     _render_fixture(
         [
             "-f",
             "lavfi",
             "-i",
             "color=black:s=160x90:r=10:d=12",
-            "-f",
-            "lavfi",
             "-i",
-            "aevalsrc=if(between(t\\,8\\,9)\\,0.5*sin(2*PI*440*t)\\,0):s=16000:d=12",
+            str(wav_path),
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-t",
+            "12",
             "-c:v",
             "libx264",
             "-threads",

@@ -95,7 +95,22 @@ jobs:
           python-version: "3.14"
 
       - name: Install FFmpeg
-        run: choco install ffmpeg -y --no-progress
+        run: |
+          choco install ffmpeg -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Chocolatey FFmpeg install failed' }
+          $toolsRoot = Join-Path $env:ChocolateyInstall 'lib/ffmpeg/tools'
+          $native = @(Get-ChildItem -LiteralPath $toolsRoot -Filter ffmpeg.exe -Recurse -File |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.DirectoryName 'ffprobe.exe') })
+          if ($native.Count -ne 1) { throw 'Expected exactly one native FFmpeg/FFprobe pair' }
+          $bin = $native[0].DirectoryName
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:PATH = "$bin;$env:PATH"
+          if ((Get-Command ffmpeg.exe).Source -ne $native[0].FullName) { throw 'FFmpeg resolves to shim' }
+          if ((Get-Command ffprobe.exe).Source -ne (Join-Path $bin 'ffprobe.exe')) { throw 'FFprobe resolves to shim' }
+          & $native[0].FullName -version
+          if ($LASTEXITCODE -ne 0) { throw 'Native FFmpeg not runnable' }
+          & (Join-Path $bin 'ffprobe.exe') -version
+          if ($LASTEXITCODE -ne 0) { throw 'Native FFprobe not runnable' }
 
       - name: Install dependencies
         run: pip install -e ".[dev]"
@@ -107,6 +122,9 @@ jobs:
 
       - name: Run Windows smoke tests
         run: pytest -m "unit" -q tests/unit/test_windows_portability.py tests/unit/test_channel_profile.py
+
+      - name: Verify real bounded native audio and video fixtures
+        run: pytest -vv tests/unit/test_priority_window_analysis.py -o faulthandler_timeout=120
 
       - name: Run full native Windows unit suite (no PostgreSQL or E2E leakage)
         run: pytest -vv tests/unit -o faulthandler_timeout=120 --durations=25
