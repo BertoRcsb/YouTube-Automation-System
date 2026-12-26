@@ -1895,4 +1895,7 @@ def _publication(publication_class, store: DailySessionStore):
 
 
 def register(cli: click.Group) -> None:
+    from src.interfaces.cli.short_review_commands import short_review
+
     cli.add_command(daily)
+    cli.add_command(short_review)

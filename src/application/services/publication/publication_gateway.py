@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -86,6 +87,69 @@ def _raw_channel_keywords(before: dict) -> str:
 
 class PublicationGatewayError(RuntimeError):
     """Raised for gateway-level failures that are not simple validation errors."""
+
+
+def reviewed_upload_attempt(receipt_root: Path, intent: PublicationIntent) -> dict[str, Any] | None:
+    """Validate persisted reviewed-upload identity without instantiating a remote adapter.
+
+    Legacy gateway history remains unchanged. A reviewed order may resume
+    only its own unambiguous attempt; it can never adopt an earlier order.
+    """
+    from dataclasses import replace
+
+    if intent.operation != "upload_private" or not str(intent.order_id).startswith("short-review-"):
+        raise PublicationGatewayError("reviewed private upload intent required")
+    stable = hashlib.sha256(
+        json.dumps((intent.channel_id, intent.source_id, intent.candidate_id)).encode()
+    ).hexdigest()
+    matching: list[dict[str, Any]] = []
+    for path in receipt_root.glob("*.attempt.json"):
+        try:
+            row = json.loads(path.read_text(encoding="utf-8"))
+            key = path.name.removesuffix(".attempt.json")
+            if not isinstance(row, dict) or row.get("idempotency_key") != key:
+                raise ValueError("attempt identity mismatch")
+            historical_key = idempotency_key(replace(intent, order_id=row.get("order_id")))
+        except (OSError, ValueError, TypeError) as exc:
+            raise PublicationGatewayError(
+                "stored upload attempt invalid; reconciliation required"
+            ) from exc
+        if key in (stable, historical_key):
+            matching.append(row)
+    if len(matching) > 1:
+        raise PublicationGatewayError("multiple reviewed upload attempts require reconciliation")
+    attempt = matching[0] if matching else None
+    if attempt is not None:
+        remote_id = attempt.get("remote_video_id")
+        if (
+            attempt.get("order_id") != intent.order_id
+            or attempt.get("channel_id") != intent.channel_id
+            or attempt.get("source_hashes") != list(intent.source_hashes)
+            or attempt.get("state") != "uploaded"
+            or not isinstance(remote_id, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{11}", remote_id)
+        ):
+            raise PublicationGatewayError(
+                "reviewed upload attempt belongs to another order or is ambiguous"
+            )
+    for key in {stable, idempotency_key(intent)}:
+        receipt_path = receipt_root / f"{key}.json"
+        if receipt_path.exists():
+            try:
+                receipt = json.loads(receipt_path.read_bytes())
+                valid = (
+                    attempt is not None
+                    and receipt["idempotency_key"] == key
+                    and receipt["remote_video_id"] == attempt["remote_video_id"]
+                    and receipt["sent_hashes"] == list(intent.source_hashes)
+                )
+            except (OSError, ValueError, KeyError, TypeError):
+                valid = False
+            if not valid:
+                raise PublicationGatewayError(
+                    "reviewed upload receipt identity requires reconciliation"
+                )
+    return attempt
 
 
 class ScheduleCollisionError(PublicationGatewayError):
@@ -219,6 +283,10 @@ class PublicationGateway:
         self, intent: PublicationIntent, *, authorization: MasterAuthorization
     ) -> PublicationReceipt:
         """Apply one PublicationIntent, idempotently and resumably."""
+        if intent.operation == "upload_private" and str(intent.order_id).startswith(
+            "short-review-"
+        ):
+            reviewed_upload_attempt(self.receipt_root, intent)
         assert_expected_channel_for_intent(
             expected_channel_id=self.expected_channel_id,
             authenticated_channel_id=self.api.authenticated_channel_id(),
@@ -421,8 +489,15 @@ class PublicationGateway:
         return status
 
     def _apply_upload(self, intent: PublicationIntent, key: str) -> PublicationReceipt:
-        attempt = self._load_attempt(key) if self.order_ledger is not None else None
-        if self.order_ledger is not None and attempt is None:
+        reviewed = str(intent.order_id).startswith("short-review-")
+        attempt = (
+            reviewed_upload_attempt(self.receipt_root, intent)
+            if reviewed
+            else self._load_attempt(key)
+            if self.order_ledger is not None
+            else None
+        )
+        if not reviewed and self.order_ledger is not None and attempt is None:
             from dataclasses import replace
 
             historical = []

@@ -103,7 +103,32 @@ def _queue_days(row):
 
 def prepare_one_daily_short(workflow, session_id, *, sources=(), reopen=False, now=None):
     """Claim before rendering; serialize same-account selections across sessions."""
-    store = workflow.store
+    return _prepare_reserved_short(
+        workflow.store,
+        session_id,
+        lambda: workflow.prepare_media(
+            session_id,
+            kinds=("shorts",),
+            sources=sources,
+            required_studio=(),
+            shorts_limit=1,
+            **({"reopen": True} if reopen else {}),
+        ),
+        reopen=reopen,
+        now=now,
+    )
+
+
+def reserve_imported_short(store, session_id, import_prepared):
+    """Reserve a manually edited candidate using exactly the daily selection guard.
+
+    Callback performs actual local import under the session lock; no remote action.
+    Existing/uncertain reservations must be reconciled, not overwritten.
+    """
+    return _prepare_reserved_short(store, session_id, import_prepared, reopen=False, now=None)
+
+
+def _prepare_reserved_short(store, session_id, prepare, *, reopen, now):
     channel = store.load(session_id)["channel_id"]
     if channel != BERTO_EDITORIAL_CHANNEL_ID or getattr(store, "channel_id", channel) != channel:
         raise ValueError("Canal da reserva diaria nao corresponde.")
@@ -221,14 +246,7 @@ def prepare_one_daily_short(workflow, session_id, *, sources=(), reopen=False, n
                         return _blocked(session_id, "LIMITE_DIARIO_SHORT")
             claim = claims[day] = {"session_id": session_id, "claimed_at": stamp.isoformat()}
             write_json_atomic(path, ledger)
-        result = workflow.prepare_media(
-            session_id,
-            kinds=("shorts",),
-            sources=sources,
-            required_studio=(),
-            shorts_limit=1,
-            **({"reopen": True} if reopen else {}),
-        )
+        result = prepare()
         outcome = (result.get("formats") or {}).get("shorts") or {}
         selected = outcome.get("candidates") or []
         refreshed = store.load(session_id)

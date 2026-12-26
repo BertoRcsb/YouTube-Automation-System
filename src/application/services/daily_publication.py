@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import re
 import secrets
 import time
@@ -436,7 +437,13 @@ class DailyPublication:
         return result
 
     def register_candidate(
-        self, *, channel_id: str, session_id: str, live_id: str, package_path: str
+        self,
+        *,
+        channel_id: str,
+        session_id: str,
+        live_id: str,
+        package_path: str,
+        review_order_id: str | None = None,
     ) -> str:
         state = self._session(session_id)
         if (
@@ -468,7 +475,12 @@ class DailyPublication:
             raise ValueError("source_sha256 must be a SHA-256 digest")
         if package.get("final_privacy") not in {"private", "unlisted", "public"}:
             raise ValueError("invalid final_privacy")
-        self._validate_media(package)
+        if review_order_id is None:
+            self._validate_media(package)
+        else:
+            from src.application.services.daily_shorts_review import verified_review
+
+            verified_review(self.store, session_id, review_order_id, package)
         policy = package.get("thumbnail_policy", "platform_default")
         if policy not in {"platform_default", "custom"}:
             raise ValueError("thumbnail_policy must be platform_default or custom")
@@ -491,6 +503,44 @@ class DailyPublication:
             ops.add("schedule")
         elif package.get("final_privacy") != "private":
             ops.add("set_privacy")
+        if review_order_id is not None:
+            from src.application.services.daily_shorts_review import PRIVATE_OPS
+
+            if ops != PRIVATE_OPS:
+                raise ValueError("reviewed Short requires exact private upload operations")
+            claims = package["review_proof"]["claims"]
+            issued = datetime.fromisoformat(claims["issued_at"]).astimezone(UTC)
+            expires = datetime.fromisoformat(claims["expires_at"]).astimezone(UTC)
+            if datetime.now(UTC) >= expires:
+                raise ValueError("review expired")
+            if (self.ledger.root / f"{review_order_id}.json").exists():
+                record, raw = self.ledger.load_package(review_order_id)
+                if (
+                    record["channel_id"] != state["channel_id"]
+                    or record["target"] != package["candidate_id"]
+                    or record["operations"] != sorted(ops)
+                    or record["payload_sha256"] != digest
+                ):
+                    raise ValueError("review order already exists for another package")
+                return review_order_id
+            order = OwnerOrder(
+                channel_id=state["channel_id"],
+                target=package["candidate_id"],
+                operations=frozenset(ops),
+                selection_policy="all_strong",
+                schedule_slots=(),
+                cost_policy="standard",
+                algorithm_versions={"daily_shorts_review": "1"},
+                issued_at=issued,
+            )
+            self.ledger.register(
+                review_order_id,
+                order,
+                package_path=str(path),
+                payload_sha256=digest,
+                ttl=expires - issued,
+            )
+            return review_order_id
         return self._register(
             state=state,
             target=str(package["candidate_id"]),
@@ -503,6 +553,8 @@ class DailyPublication:
         self, *, order_id: str, session_id: str, video_id: str
     ) -> dict[str, Any]:
         """Apply a reviewed package to a video uploaded by an earlier run."""
+        if order_id.startswith("short-review-"):
+            raise ValueError("private reviewed Short cannot authorize existing video mutations")
         if not VIDEO_ID.fullmatch(video_id):
             raise ValueError("existing video ID is invalid")
         state = self._session(session_id)
@@ -861,6 +913,16 @@ class DailyPublication:
         }
 
     def publish_candidate(self, *, order_id: str, session_id: str) -> dict[str, Any]:
+        if order_id.startswith("short-review-"):
+            from src.application.services.daily_session_store import file_lock
+
+            # Serialize retries of the same signed review order, not just nonce claim.
+            # Separate lock avoids re-entering the DailyWorkflow session lock.
+            with file_lock(self.store.root / ".short-review-upload.lock"):
+                return self._publish_candidate(order_id=order_id, session_id=session_id)
+        return self._publish_candidate(order_id=order_id, session_id=session_id)
+
+    def _publish_candidate(self, *, order_id: str, session_id: str) -> dict[str, Any]:
         state = self._session(session_id)
         live_id = state.get("live_id")
         if not state.get("ended_at") or not live_id:
@@ -890,7 +952,26 @@ class DailyPublication:
             raise ValueError("candidate package source does not match the session")
         if _sha256(package["video_path"]) != package.get("video_sha256"):
             raise ValueError("rendered video changed after review")
-        expected_duration = self._validate_media(package)
+        reviewed = order_id.startswith("short-review-")
+
+        def verify_before_write() -> None:
+            if reviewed:
+                from src.application.services.daily_shorts_review import (
+                    PRIVATE_OPS,
+                    verified_review,
+                )
+
+                if record["operations"] != sorted(PRIVATE_OPS):
+                    raise ValueError("reviewed Short order operation mismatch")
+                verified_review(self.store, session_id, order_id, package)
+
+        if reviewed:
+            from src.infrastructure.video.ffprobe import FFProbeWrapper
+
+            verify_before_write()
+            expected_duration = FFProbeWrapper.probe_video(package["video_path"]).duration_seconds
+        else:
+            expected_duration = self._validate_media(package)
         auth = self.ledger.authorization_for(order_id)
         self.ledger.check(
             auth,
@@ -898,6 +979,42 @@ class DailyPublication:
             operation="upload_private",
             target=record["target"],
         )
+        source_hash = package.get("source_sha256")
+        if not isinstance(source_hash, str) or len(source_hash) != 64:
+            raise ValueError("candidate package requires source_sha256 for the original source")
+        if not re.fullmatch(r"[0-9a-f]{64}", source_hash):
+            raise ValueError("source_sha256 must be a SHA-256 digest")
+        video_hash = package["video_sha256"]
+        thumbnail_policy = package.get("thumbnail_policy", "platform_default")
+        metadata = {
+            "file_path": package["video_path"],
+            "title": package["title"],
+            "description": package["description"],
+            "tags": package.get("tags", []),
+            "category_id": str(package["category_id"]),
+            "default_language": package.get("default_language"),
+            "default_audio_language": package.get("default_audio_language"),
+        }
+        upload = PublicationIntent(
+            record["owner_order_hash"],
+            state["channel_id"],
+            live_id,
+            str(package["candidate_id"]),
+            "upload_private",
+            (video_hash, source_hash),
+            metadata_payload=metadata,
+            privacy_status="private",
+            order_id=order_id,
+        )
+
+        attempt = None
+        if reviewed:
+            from src.application.services.publication.publication_gateway import (
+                reviewed_upload_attempt,
+            )
+
+            receipt_root = Path(os.getenv("STORAGE_PATH", "storage")) / "publication" / "receipts"
+            attempt = reviewed_upload_attempt(receipt_root, upload)
         client, api, gateway = self._remote(session_id, state)
         # Broadcasts listed by this authenticated channel establish source
         # ownership before any candidate upload is allowed.
@@ -942,38 +1059,34 @@ class DailyPublication:
         )
         if start_day != session_day and not next_day_ok:
             raise ValueError("source live actual_start does not match the session local_date")
-        source_hash = package.get("source_sha256")
-        if not isinstance(source_hash, str) or len(source_hash) != 64:
-            raise ValueError("candidate package requires source_sha256 for the original source")
-        if not re.fullmatch(r"[0-9a-f]{64}", source_hash):
-            raise ValueError("source_sha256 must be a SHA-256 digest")
-        video_hash = package["video_sha256"]
-        thumbnail_policy = package.get("thumbnail_policy", "platform_default")
-        metadata = {
-            "file_path": package["video_path"],
-            "title": package["title"],
-            "description": package["description"],
-            "tags": package.get("tags", []),
-            "category_id": str(package["category_id"]),
-            "default_language": package.get("default_language"),
-            "default_audio_language": package.get("default_audio_language"),
-        }
-        upload = PublicationIntent(
-            record["owner_order_hash"],
-            state["channel_id"],
-            live_id,
-            str(package["candidate_id"]),
-            "upload_private",
-            (video_hash, source_hash),
-            metadata_payload=metadata,
-            privacy_status="private",
-            order_id=order_id,
-        )
+        if reviewed:
+            from src.application.services.daily_short_capacity import BERTO_EDITORIAL_CHANNEL_ID
+            from src.application.services.shorts_remote_inventory import reconcile_daily_short
+
+            if state["channel_id"] == BERTO_EDITORIAL_CHANNEL_ID:
+                retry_id = attempt["remote_video_id"] if attempt is not None else None
+                inventory = asyncio.run(
+                    reconcile_daily_short(
+                        client,
+                        channel_id=state["channel_id"],
+                        source_live_id=live_id,
+                        allowed_retry_id=retry_id,
+                    )
+                )
+                self._snapshot(session_id, order_id, "inventory", inventory)
+        verify_before_write()
         receipt = gateway.apply(upload, authorization=auth)
+        verify_before_write()
         video_id = receipt.remote_video_id
         if receipt.processing_status != "succeeded":
             status = "PENDING_PROCESSING" if receipt.processing_status == "pending" else "PENDING"
             return {"status": status, "video_id": video_id, "reason": receipt.processing_status}
+        if reviewed and receipt.readback_matches is not True:
+            return {
+                "status": "PENDING",
+                "video_id": video_id,
+                "reason": "UPLOAD_READBACK_UNVERIFIED",
+            }
         remote = api.get_video(video_id)
         if (
             remote.get("channel_id") != state["channel_id"]
@@ -1016,7 +1129,10 @@ class DailyPublication:
                 metadata_payload=snippet,
                 order_id=order_id,
             )
-            if not gateway.apply(patch, authorization=auth).readback_matches:
+            verify_before_write()
+            patch_receipt = gateway.apply(patch, authorization=auth)
+            verify_before_write()
+            if not patch_receipt.readback_matches:
                 return {
                     "status": "PENDING",
                     "video_id": video_id,
@@ -1040,11 +1156,13 @@ class DailyPublication:
             if package["kind"] == "shorts":
                 # Spec 002 RF-09: a Short never depends on its cover (origins.md).
                 # A refusal becomes a manual Studio task and publication goes on.
+                verify_before_write()
                 try:
                     applied = gateway.apply(thumb, authorization=auth).readback_matches
                     error = None if applied else SHORT_COVER_NOT_APPLIED
                 except Exception as exc:  # API refusal (e.g. 403 on unverified channels)
                     applied, error = False, " ".join(f"{type(exc).__name__}: {exc}".split())[:300]
+                verify_before_write()
                 short_cover = (
                     {"applied": True}
                     if applied
@@ -1057,6 +1175,17 @@ class DailyPublication:
                 )
             elif not gateway.apply(thumb, authorization=auth).readback_matches:
                 return {"status": "PENDING", "video_id": video_id}
+        if reviewed and short_cover is not None and not short_cover["applied"]:
+            result = {
+                "status": "PENDING_COVER",
+                "video_id": video_id,
+                "short_cover": short_cover,
+                "format": "shorts",
+                "privacy": "private",
+            }
+            state["candidates"][package["candidate_id"]]["result"] = result
+            self.store.save(state)
+            return result
         studio_results = []
         if package.get("studio_policy") != "manual":
             studio_results = self._run_studio(
@@ -1106,6 +1235,7 @@ class DailyPublication:
             and not gateway.apply(intent, authorization=auth).readback_matches
         ):
             return {"status": "PENDING", "video_id": video_id, "studio": studio_results}
+        verify_before_write()
         if not self._visibility_matches(api.get_video(video_id), package):
             return {"status": "PENDING", "video_id": video_id, "studio": studio_results}
         result = {
@@ -1133,6 +1263,8 @@ class DailyPublication:
     def register_studio_resume(self, *, session_id: str, candidate_id: str) -> str:
         state = self._session(session_id)
         row = state["candidates"].get(candidate_id, {})
+        if str(row.get("order_id", "")).startswith("short-review-"):
+            raise ValueError("private reviewed Short cannot authorize Studio extras")
         target = self._studio_resume_target(row)
         previous_order, raw = self.ledger.load_package(row["order_id"])
         package = json.loads(raw)
@@ -1156,6 +1288,8 @@ class DailyPublication:
         state = self._session(session_id)
         record, raw = self.ledger.load_package(order_id)
         package = json.loads(raw)
+        if package.get("review_order_id"):
+            raise ValueError("private reviewed Short cannot authorize Studio extras")
         self._verify_package_session(package, state)
         row = state["candidates"].get(package.get("candidate_id"), {})
         video_id = self._studio_resume_target(row)

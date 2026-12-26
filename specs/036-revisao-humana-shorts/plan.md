@@ -1,0 +1,3 @@
+# Plano
+ADR: continuar bloqueio global não resolve fontes horizontais PS5; confiar flags JSON ou liberar por qualidade é inseguro. Escolhido: revisão explícita assinada por versão, geometria honesta e caminho manual, mantendo trava até integração.
+L1: módulo independente + dependência explícita + testes locais. L2: preparação pacote final e broker confiável, nonce/order reservado e aprovação humana separada; integração de autoridade em todos writers. L3: gate obrigatório local, testes concorrência, mutações, retry, integração diária real, auditoria alternate writers; revisão independente. L4: implantação somente após CI e provisionamento broker, aprovação específica do material real separada da decisão de layout.

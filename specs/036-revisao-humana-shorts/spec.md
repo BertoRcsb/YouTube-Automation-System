@@ -1,0 +1,10 @@
+# Spec 036 N2 — revisão humana verificável de Short/Reel
+Estado: implementação incremental local; gate produtivo anterior permanece bloqueado.
+
+R1. Native vertical/crop preferido quando adequado; composição cinematográfica horizontal autorizada pelo dono em 26/12 às 18:07: canvas 1080×1920, sem upscale/esticar, preservar 16:9 integral preferencial, título superior e identificação inferior sem encobrir gameplay. Crop alternativo exige revisão explícita; não fingir recorte vertical nativo.
+R2. Até 60 s padrão, montagem narrativa completa até 180 s com autorização específica; cadência 033 inalterada. Revisão integral do conteúdo, áudio, abertura, contexto, desfecho, factualidade, legibilidade e faixas.
+R3. Fonte própria vinculada à sessão encerrada, source/render/cover SHA256, timeline/crop/rect, metadata, privacidade/agenda, canal/sessão/live/candidato e operações/destino exatos. Nome/flag local não prova aprovação humana.
+R4. Broker humano externo assina Ed25519 desafio exato (nonce aleatório, order ID reservado, identidade/mensagem do dono, emissão, expiração máxima 2 h). Chave privada nunca no checkout/renderer; chave pública confiável provisionada externamente. Erro/ausência bloqueia. Claim atômico one-shot por ordem; retry mesma ordem dentro do TTL; pacote/assinatura alterados ou nova ordem não reutilizam nonce.
+R5. Verificar antes de registro/cliente/upload e retomar; prova real de propriedade/processing/readback, reserva de cadência e gateway continuam. Snapshot/staging imutável e path revalidados contra TOCTOU. Não contornar via outro writer ou existing_video_id.
+R6. Trust boundary: assinatura protege conteúdo contra alteração e falsificação sem chave privada; arquivo de chave pública/claims protegido por configuração operacional. Comprometimento root/mesmo UID de configuração/ledger fora do escopo; broker deve operar em identidade de segurança separada. Assinatura não atesta visualmente conteúdo por si: broker precisa comprovar confirmação real e não autogerar.
+R7. Testes locais reais com FFmpeg, chave efêmera, ledger local. Nenhuma aprovação real ou publicação em teste. Aceitação remota NOT_RUN.
