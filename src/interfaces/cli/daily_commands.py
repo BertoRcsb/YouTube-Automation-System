@@ -1056,7 +1056,11 @@ def daily(
                         _emit({**clock, "priority_clock": clock})
                         return
                 if action == "publish":
-                    workflow.require_publication_allowed()
+                    from src.application.services.daily_workflow import (
+                        require_daily_publication_allowed,
+                    )
+
+                    require_daily_publication_allowed(channel)
                 publication = _publication(DailyPublication, store)
                 if action in {"activate", "start"}:
                     result = workflow.activate(

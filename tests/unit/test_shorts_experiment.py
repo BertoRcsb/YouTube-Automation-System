@@ -1,3 +1,8 @@
+import json
+import os
+import subprocess
+import sys
+import time as clock
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 
@@ -14,6 +19,7 @@ from src.application.services.shorts_experiment import (
     load_shorts_experiment_config,
     score_candidate,
 )
+from src.infrastructure.file_locks import locked
 
 
 def test_opening_outside_first_second_cannot_reach_threshold():
@@ -101,13 +107,67 @@ def test_load_shorts_experiment_config_fills_missing_keys_from_defaults(tmp_path
     assert config["slots"] == ["11:00", "19:00"]
 
 
-def test_load_shorts_experiment_config_honors_the_env_var_override(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+def test_load_shorts_experiment_config_honors_the_env_var_override(tmp_path: Path):
     custom = tmp_path / "env-custom.yaml"
     custom.write_text("min_score: 42\n", encoding="utf-8")
-    monkeypatch.setenv("SHORTS_EXPERIMENT_CONFIG", str(custom))
+    script = (
+        "import json; "
+        "from src.application.services.shorts_experiment import load_shorts_experiment_config; "
+        "print(json.dumps(load_shorts_experiment_config()))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        env={**os.environ, "SHORTS_EXPERIMENT_CONFIG": str(custom)},
+        capture_output=True, text=True, check=True, timeout=30,
+    )
+    assert json.loads(result.stdout)["min_score"] == 42
 
-    config = load_shorts_experiment_config()
 
-    assert config["min_score"] == 42
+def test_monitor_waits_for_exclusive_ledger_lock(tmp_path: Path):
+    root = Path(__file__).resolve().parents[2]
+    ledger = tmp_path / "ledger.json"
+    ready = tmp_path / "ready"
+    recorded = {"publications": [], "snapshots": [], "writer": "first"}
+    ledger.write_text(json.dumps(recorded), encoding="utf-8")
+    # Run the actual report-only entrypoint in an isolated directory, which
+    # contains no live capture receipts and never calls the YouTube APIs.
+    script = """
+from pathlib import Path
+from scripts.monitor_shorts_experiment import main
+Path("ready").touch()
+main()
+"""
+    with ledger.with_suffix(".lock").open("a") as handle, locked(handle):
+        child = subprocess.Popen(
+            [sys.executable, "-c", script, "--ledger", str(ledger), "--report-only"],
+            cwd=tmp_path,
+            env={**os.environ, "PYTHONPATH": str(root)},
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            deadline = clock.monotonic() + 30
+            while not ready.exists() and child.poll() is None and clock.monotonic() < deadline:
+                clock.sleep(.02)
+            assert ready.exists() and child.poll() is None
+            with pytest.raises(subprocess.TimeoutExpired):
+                child.wait(timeout=.5)
+            assert json.loads(ledger.read_text(encoding="utf-8")) == recorded
+            # A competing writer may commit while this process holds the lock.
+            recorded["writer"] = "committed-before-unlock"
+            ledger.write_text(json.dumps(recorded), encoding="utf-8")
+        except BaseException:
+            child.kill()
+            child.communicate(timeout=10)
+            raise
+    try:
+        _, errors = child.communicate(timeout=30)
+        assert child.returncode == 0, errors
+        saved = json.loads(ledger.read_text(encoding="utf-8"))
+        assert saved["writer"] == "committed-before-unlock"
+        assert saved["publications"] == saved["snapshots"] == []
+        assert "experiment" in saved
+        assert not ledger.with_suffix(".tmp").exists()
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.communicate(timeout=10)

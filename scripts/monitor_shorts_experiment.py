@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import fcntl
 import json
 import os
 from datetime import UTC, datetime, time, timedelta
@@ -12,6 +11,7 @@ from pathlib import Path
 from statistics import median
 
 from src.application.services.shorts_experiment import BRASILIA, CHECKPOINTS_HOURS, END_DAY, FIRST_DAY
+from src.infrastructure.file_locks import locked
 
 CHANNEL = "UC6nfEaEIdeBvJzt_jTfE0Dw"
 LEDGER = Path("storage/working/shorts_performance.json")
@@ -293,8 +293,7 @@ def main() -> None:
     args = parser.parse_args()
     ledger_path = args.ledger
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    with ledger_path.with_suffix(".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with ledger_path.with_suffix(".lock").open("a") as lock, locked(lock):
         ledger = json.loads(ledger_path.read_text()) if ledger_path.exists() else {
             "publications": [], "snapshots": [],
         }
