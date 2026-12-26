@@ -1,7 +1,6 @@
 import hashlib
-import math
+import json
 import shutil
-import struct
 import subprocess
 import tempfile
 from pathlib import Path
@@ -115,44 +114,45 @@ def test_bounded_audio_rebased(tmp_path, monkeypatch):
 
     monkeypatch.setenv("DAILY_VISION_PROVIDER", "local")
     path = tmp_path / "audio.mp4"
-    # Silence except an isolated test tone at source seconds 8..9.
-    rate = 16000
-    silence = bytes(2 * rate)
-    tone = b"".join(
-        struct.pack("<h", round(16384 * math.sin(2 * math.pi * 440 * i / rate)))
-        for i in range(rate)
+    # A real, reproducible local media fixture keeps source encoding separate
+    # from the actual extraction/analysis under test (see tests/fixtures).
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "priority_window_audio.mp4"
+    shutil.copyfile(fixture, path)
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == (
+        "4dd46aef367e7c32d439e90f65c3ff93ac97528fe7c3bfa50b899af4557bd652"
     )
-    wav_path = tmp_path / "fixture.wav"
-    with wave.open(str(wav_path), "wb") as wav:
-        wav.setnchannels(1)
-        wav.setsampwidth(2)
-        wav.setframerate(rate)
-        wav.writeframes(silence * 8 + tone + silence * 3)
-    with wave.open(str(wav_path), "rb") as wav:
-        assert wav.getnframes() == 12 * rate
-    _render_fixture(
-        [
-            "-f",
-            "lavfi",
-            "-i",
-            "color=black:s=160x90:r=10:d=12",
-            "-i",
-            str(wav_path),
-            "-map",
-            "0:v:0",
-            "-map",
-            "1:a:0",
-            "-t",
-            "12",
-            "-c:v",
-            "libx264",
-            "-threads",
-            "2",
-            "-c:a",
-            "aac",
-            str(path),
-        ]
-    )
+    ffprobe = shutil.which("ffprobe")
+    assert ffprobe, "FFprobe is required to validate the real audio fixture"
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        result = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration:stream=codec_type,codec_name,sample_rate,channels,width,height",
+                "-of",
+                "json",
+                str(path),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=stdout,
+            stderr=stderr,
+            timeout=30,
+            check=False,
+        )
+        stderr.seek(0)
+        assert result.returncode == 0, stderr.read().decode(errors="replace")
+        stdout.seek(0)
+        metadata = json.load(stdout)
+    assert float(metadata["format"]["duration"]) == pytest.approx(12.0, abs=0.01)
+    streams = {stream["codec_type"]: stream for stream in metadata["streams"]}
+    assert len(metadata["streams"]) == 2
+    assert set(streams) == {"video", "audio"}
+    assert streams["video"]["codec_name"] == "h264"
+    assert (streams["video"]["width"], streams["video"]["height"]) == (160, 90)
+    assert streams["audio"]["codec_name"] == "aac"
+    assert (int(streams["audio"]["sample_rate"]), streams["audio"]["channels"]) == (16000, 1)
 
     class SyntheticWhisper:
         def __init__(self, **kwargs):
