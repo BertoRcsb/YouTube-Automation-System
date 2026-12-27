@@ -373,8 +373,10 @@ def test_last_four_current_owner_history_without_inventory(tmp_path):
             "published_at": f"2026-12-{20 + i}T12:00:00Z",
             "privacy_status": "public",
             "channel_id": BERTO_CHANNEL,
-            "format_evidence": {"basis": "YOUTUBE_BROADCAST_STATUS", "format": "live"},
+            "format_evidence": {"basis": "YOUTUBE_LIVE_STREAMING_DETAILS", "format": "live"},
             "live_broadcast_content": "none",
+            "live_actual_start": f"2026-12-{20 + i}T12:00:00Z",
+            "live_actual_end": f"2026-12-{20 + i}T14:00:00Z",
         }
         for i in range(1, 5)
     ]

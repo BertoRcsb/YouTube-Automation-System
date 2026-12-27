@@ -250,6 +250,41 @@ class YouTubeClient(YouTubeGatewayPort):
             logger.error("youtube_api_error", error=str(e), exc_info=e)
             raise YouTubeApiError(f"Failed to list videos from playlist: {e}") from e
 
+    @classmethod
+    def map_video_metadata(cls, item: dict[str, Any]) -> YouTubeVideoData:
+        """Map an official videos.list item without any network operation."""
+        video_id = item["id"]
+        snippet = item.get("snippet", {})
+        content = item.get("contentDetails", {})
+        stats = item.get("statistics", {})
+        status = item.get("status", {})
+        live = item.get("liveStreamingDetails")
+        live = live if isinstance(live, dict) else {}
+
+        duration = cls._parse_duration(content.get("duration", ""))
+
+        return YouTubeVideoData(
+            youtube_video_id=video_id,
+            title=snippet.get("title") or "",
+            description=snippet.get("description"),
+            published_at=snippet.get("publishedAt"),
+            duration_seconds=duration,
+            privacy_status=status.get("privacyStatus"),
+            scheduled_publish_at=status.get("publishAt"),
+            category_id=snippet.get("categoryId"),
+            default_language=snippet.get("defaultLanguage"),
+            default_audio_language=snippet.get("defaultAudioLanguage"),
+            view_count=int(stats.get("viewCount", 0)) if stats.get("viewCount") else None,
+            like_count=int(stats.get("likeCount", 0)) if stats.get("likeCount") else None,
+            comment_count=int(stats.get("commentCount", 0)) if stats.get("commentCount") else None,
+            tags=snippet.get("tags"),
+            thumbnails=snippet.get("thumbnails"),
+            live_broadcast_content=snippet.get("liveBroadcastContent"),
+            channel_id=snippet.get("channelId"),
+            live_actual_start=live.get("actualStartTime"),
+            live_actual_end=live.get("actualEndTime"),
+        )
+
     async def enrich_video_metadata(self, video_ids: list[str]) -> dict[str, YouTubeVideoData]:
         """
         Enrich video metadata using videos.list with batches.
@@ -258,6 +293,7 @@ class YouTubeClient(YouTubeGatewayPort):
         - contentDetails (duration)
         - statistics (views, likes, comments)
         - status (privacy_status)
+        - liveStreamingDetails (actual broadcast start/end)
         """
         try:
             enriched: dict[str, YouTubeVideoData] = {}
@@ -267,44 +303,14 @@ class YouTubeClient(YouTubeGatewayPort):
             for i in range(0, len(video_ids), batch_size):
                 batch = video_ids[i : i + batch_size]
                 request = self.service.videos().list(
-                    part="snippet,contentDetails,statistics,status",
+                    part="snippet,contentDetails,statistics,status,liveStreamingDetails",
                     id=",".join(batch),
                 )
                 response = await asyncio.to_thread(request.execute)
 
                 for item in response.get("items", []):
-                    video_id = item["id"]
-                    snippet = item.get("snippet", {})
-                    content = item.get("contentDetails", {})
-                    stats = item.get("statistics", {})
-                    status = item.get("status", {})
-
-                    duration = self._parse_duration(content.get("duration", ""))
-
-                    enriched[video_id] = YouTubeVideoData(
-                        youtube_video_id=video_id,
-                        title=snippet.get("title") or "",
-                        description=snippet.get("description"),
-                        published_at=snippet.get("publishedAt"),
-                        duration_seconds=duration,
-                        privacy_status=status.get("privacyStatus"),
-                        scheduled_publish_at=status.get("publishAt"),
-                        category_id=snippet.get("categoryId"),
-                        default_language=snippet.get("defaultLanguage"),
-                        default_audio_language=snippet.get("defaultAudioLanguage"),
-                        view_count=int(stats.get("viewCount", 0))
-                        if stats.get("viewCount")
-                        else None,
-                        like_count=int(stats.get("likeCount", 0))
-                        if stats.get("likeCount")
-                        else None,
-                        comment_count=int(stats.get("commentCount", 0))
-                        if stats.get("commentCount")
-                        else None,
-                        tags=snippet.get("tags"),
-                        thumbnails=snippet.get("thumbnails"),
-                        live_broadcast_content=snippet.get("liveBroadcastContent"),
-                    )
+                    mapped = self.map_video_metadata(item)
+                    enriched[mapped.youtube_video_id] = mapped
 
             logger.info("metadata_enrichment_complete", videos_enriched=len(enriched))
             return enriched

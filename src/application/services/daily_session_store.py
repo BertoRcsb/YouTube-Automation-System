@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from src.application.services.daily_context import apply_context_updates
 from src.application.services.learning.ledger_store import write_json_atomic as write_json
 
 logger = logging.getLogger(__name__)
@@ -168,11 +169,7 @@ class DailySessionStore:
                 state.get("context_order_at") == previous["issued_at"] for state in self.all()
             )
             context = {} if consumed else dict(previous.get("context", {}))
-            if updates.get("map_pending"):
-                context.update(map=None, hook=None, reset=False)
-            if updates.get("campaign_pending"):
-                context.update(campaign=None, hook=None)
-            context.update({key: value for key, value in updates.items() if value is not None})
+            apply_context_updates(context, updates)
             available[self.channel_id] = {
                 "context": context,
                 "issued_at": datetime.now(UTC).isoformat(),
@@ -322,7 +319,7 @@ class DailySessionStore:
             if pending_id and not any(
                 state.get("context_order_at") == pending_id for state in states
             ):
-                context.update(pending["context"])
+                apply_context_updates(context, pending["context"])
             self.save(
                 {
                     "version": 2,

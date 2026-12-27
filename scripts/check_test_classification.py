@@ -92,6 +92,41 @@ def audit_publication_replacements(nodeids: set[str]) -> list[str]:
     return errors
 
 
+_DAILY_CONTEXT_FILE = "tests/integration/test_daily_context_pending_real.py"
+_DAILY_CONTEXT_REQUIRED = frozenset(
+    f"{_DAILY_CONTEXT_FILE}::{name}"
+    for name in (
+        "test_daily_prepare_pending_map_and_mission_do_not_assert_previous_live",
+        "test_next_context_pending_survives_prepare_and_explicit_confirmation",
+        "test_textual_map_disagreement_fails_closed_at_daily_entrypoint",
+    )
+)
+_COMPLETED_LIVE_FILE = "tests/unit/test_completed_live_evidence.py"
+
+
+def audit_editorial_regressions(nodeids: set[str]) -> list[str]:
+    """Keep the real CLI and completed-live evidence regressions in CI."""
+    errors = [
+        f"Mandatory daily context regression missing from collection: {node}"
+        for node in sorted(_DAILY_CONTEXT_REQUIRED - nodeids)
+    ]
+    if not any(node.startswith(f"{_COMPLETED_LIVE_FILE}::") for node in nodeids):
+        errors.append("Completed-live evidence regression missing from unit collection")
+    workflow = (TEST_ROOT.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    job = re.search(r"^  test-real-local:\n(.*?)(?=^  [\w-]+:|\Z)", workflow, re.M | re.S)
+    if (
+        job is None
+        or "--noconftest" not in job[1]
+        or "continue-on-error" in job[1]
+        or _DAILY_CONTEXT_FILE not in set(job[1].split())
+    ):
+        errors.append("Mandatory daily context real-local --noconftest CI gate missing or weakened")
+    print(
+        f"Editorial regression audit: {len(_DAILY_CONTEXT_REQUIRED)} mandatory real CLI nodes; completed-live unit evidence"
+    )
+    return errors
+
+
 class CollectionAudit:
     def __init__(self) -> None:
         self.counts: Counter[str] = Counter()
@@ -120,6 +155,7 @@ def main() -> int:
     if result != pytest.ExitCode.OK:
         return int(result)
     audit.errors.extend(audit_publication_replacements(audit.nodeids))
+    audit.errors.extend(audit_editorial_regressions(audit.nodeids))
     for error in audit.errors:
         print(error)
     print(f"Pytest partitions: {dict(sorted(audit.counts.items()))}")

@@ -38,6 +38,9 @@ class YouTubeVideoData:
     thumbnails: dict | None = None
     live_broadcast_content: str | None = None
     scheduled_publish_at: str | None = None
+    channel_id: str | None = None
+    live_actual_start: str | None = None
+    live_actual_end: str | None = None
 
     def __getitem__(self, key: str):
         return getattr(self, key)

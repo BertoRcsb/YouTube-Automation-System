@@ -10,6 +10,10 @@ from zoneinfo import ZoneInfo
 
 from src.application.services.daily_session_store import file_lock, read_json, write_json
 from src.application.services.learning.ledger_store import record_observation
+from src.application.services.live_format_evidence import (
+    completed_live_contradicted,
+    completed_live_interval,
+)
 
 BERTO_CHANNEL = "UC6nfEaEIdeBvJzt_jTfE0Dw"
 EVIDENCE_ROOT = Path(__file__).resolve().parents[4] / "specs" / "033-cadencia-editorial-j4ckass"
@@ -81,6 +85,7 @@ def recent_live_comparison(
 ) -> dict:
     """Compare four actual public lives; history is never current research."""
     candidates: dict[str, dict] = {}
+    contradicted: set[str] = set()
     now = datetime.now(UTC)
 
     def accept(row: dict, source: str) -> None:
@@ -95,10 +100,16 @@ def recent_live_comparison(
         if (
             not re.fullmatch(r"[A-Za-z0-9_-]{11}", identifier)
             or identifier == exclude_id
+            or identifier in contradicted
             or "arma reforger" not in title.casefold()
             or "#shorts" in title.casefold()
             or row.get("privacy_status") != "public"
         ):
+            return
+        interval = (
+            completed_live_interval(row, now=now) if source == "CHANNEL_HISTORY_LIVE" else None
+        )
+        if source == "CHANNEL_HISTORY_LIVE" and interval is None:
             return
         candidates.setdefault(
             identifier,
@@ -107,19 +118,45 @@ def recent_live_comparison(
                 "title": title,
                 "published_at": stamp.astimezone(UTC).isoformat(),
                 "source": source,
+                **(
+                    {
+                        "live_actual_start": interval[0].isoformat(),
+                        "live_actual_end": interval[1].isoformat(),
+                    }
+                    if interval is not None
+                    else {}
+                ),
             },
         )
 
     if research.get("channel_id") == BERTO_CHANNEL:
+        for rejection in research.get("own_history_rejections") or []:
+            if (
+                isinstance(rejection, dict)
+                and rejection.get("reason") == "VIDEOS_LIST_CHANNEL_MISMATCH"
+                and rejection.get("actual_channel_id") not in (None, BERTO_CHANNEL)
+            ):
+                contradicted.add(str(rejection.get("video_id") or ""))
         for row in research.get("own_history") or []:
-            if not isinstance(row, dict) or row.get("channel_id") not in (None, BERTO_CHANNEL):
+            if not isinstance(row, dict):
+                continue
+            if (
+                row.get("channel_id") not in (None, BERTO_CHANNEL)
+                or row.get("privacy_status") not in (None, "public")
+                or completed_live_contradicted(row, now=now)
+            ):
+                identifier = str(row.get("video_id") or "")
+                contradicted.add(identifier)
+                candidates.pop(identifier, None)
+                continue
+            if row.get("channel_id") != BERTO_CHANNEL:
                 continue
             evidence = row.get("format_evidence") or {}
             if (
                 isinstance(evidence, dict)
-                and evidence.get("basis") == "YOUTUBE_BROADCAST_STATUS"
+                and evidence.get("basis") == "YOUTUBE_LIVE_STREAMING_DETAILS"
                 and evidence.get("format") == "live"
-                and row.get("live_broadcast_content") not in {"live", "upcoming"}
+                and completed_live_interval(row, now=now) is not None
             ):
                 accept(row, "CHANNEL_HISTORY_LIVE")
     source = _source("inventario30d.csv", evidence_root=evidence_root)
@@ -136,7 +173,11 @@ def recent_live_comparison(
                         },
                         "HISTORICAL_INVENTORY_2026-12-25",
                     )
-    selected = sorted(candidates.values(), key=lambda row: row["published_at"], reverse=True)[:4]
+    selected = sorted(
+        candidates.values(),
+        key=lambda row: row.get("live_actual_start", row["published_at"]),
+        reverse=True,
+    )[:4]
     status = (
         "CURRENT_CHANNEL_HISTORY"
         if len(selected) == 4

@@ -239,29 +239,9 @@ class DailyWorkflow:
     def _update_context(self, state: dict, updates: dict) -> None:
         context = state["context"]
         previous = context.copy()
-        if updates.get("game") and updates["game"].casefold() != context["game"].casefold():
-            context.update(
-                {
-                    "map": None,
-                    "map_pending": False,
-                    "server": None,
-                    "hook": None,
-                    "reset": False,
-                    "campaign": None,
-                    "mode": None,
-                }
-            )
-        if updates.get("map_pending") and not updates.get("map"):
-            context.update({"map": None, "hook": None, "reset": False})
-        if updates.get("map") and updates["map"] != context.get("map"):
-            context.update({"hook": None, "reset": False, "map_pending": False})
-        if updates.get("campaign_pending") and not updates.get("campaign"):
-            context.update({"campaign": None, "hook": None})
-        if updates.get("campaign"):
-            context["campaign_pending"] = False
-        if updates.get("reset"):
-            context["hook"] = None
-        context.update({key: value for key, value in updates.items() if value is not None})
+        from src.application.services.daily_context import apply_context_updates
+
+        apply_context_updates(context, updates)
         if context != previous:
             state.pop("live_package", None)
             state.pop("live_result", None)

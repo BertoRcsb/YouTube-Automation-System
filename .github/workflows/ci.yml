@@ -172,6 +172,7 @@ jobs:
           tests/integration/test_d2_cli_type_contract.py
           tests/integration/test_release_readiness_real.py
           tests/unit/test_legacy_publication_local_contracts.py
+          tests/integration/test_daily_context_pending_real.py
 
   test-integration:
     runs-on: ubuntu-latest

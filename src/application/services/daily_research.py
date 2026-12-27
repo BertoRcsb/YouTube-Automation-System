@@ -283,6 +283,20 @@ def _select_references(
     return selected, used_channels
 
 
+def owner_history_rejection(
+    video_id: str, actual_channel_id: object, expected_channel_id: str, observed_at: str
+) -> dict | None:
+    """Retain explicit foreign identity evidence without treating it as own history."""
+    if actual_channel_id in (None, expected_channel_id):
+        return None
+    return {
+        "video_id": video_id,
+        "reason": "VIDEOS_LIST_CHANNEL_MISMATCH",
+        "actual_channel_id": actual_channel_id,
+        "observed_at": observed_at,
+    }
+
+
 async def collect_daily_research(
     yt: Any,
     *,
@@ -303,6 +317,7 @@ async def collect_daily_research(
     observed_at = _iso_now()
     now = datetime.now(UTC)
     history: list[dict[str, Any]] = []
+    history_rejections: list[dict[str, Any]] = []
     history_error: dict[str, str] | None = None
     owner: Any | None = None
     owner_verified = False
@@ -328,9 +343,16 @@ async def collect_daily_research(
                 details = enriched.get(video_id)
                 if details is None:
                     continue
+                detail_channel_id = getattr(details, "channel_id", None)
+                rejection = owner_history_rejection(
+                    video_id, detail_channel_id, channel_id, observed_at
+                )
+                if rejection is not None:
+                    history_rejections.append(rejection)
+                    continue
                 history_item = {
                     "video_id": video_id,
-                    "channel_id": channel_id,
+                    "channel_id": detail_channel_id,
                     "title": getattr(details, "title", None) or getattr(video, "title", ""),
                     "privacy_status": getattr(details, "privacy_status", None),
                     "published_at": getattr(details, "published_at", None)
@@ -342,6 +364,8 @@ async def collect_daily_research(
                     "tags": getattr(details, "tags", None),
                     "thumbnails": getattr(details, "thumbnails", None),
                     "live_broadcast_content": getattr(details, "live_broadcast_content", None),
+                    "live_actual_start": getattr(details, "live_actual_start", None),
+                    "live_actual_end": getattr(details, "live_actual_end", None),
                 }
                 history_item["format_evidence"] = _classify_reference_format(
                     history_item, history_item
@@ -589,6 +613,13 @@ async def collect_daily_research(
                 **(enrichment_error or {"status": "UNAVAILABLE", "reason": "video_not_returned"})
             }
         item["metrics"] = metrics
+        if details is not None:
+            item.update(
+                live_broadcast_content=getattr(details, "live_broadcast_content", None)
+                or item.get("live_broadcast_content"),
+                live_actual_start=getattr(details, "live_actual_start", None),
+                live_actual_end=getattr(details, "live_actual_end", None),
+            )
         item["tags"] = getattr(details, "tags", None)
         item["thumbnails"] = getattr(details, "thumbnails", None)
         item["relevance_basis"] = "YOUTUBE_RELEVANCE_ORDERED_GAME_QUERY"
@@ -705,6 +736,7 @@ async def collect_daily_research(
         "international_references": international,
         "unverified_references": unverified,
         "own_history": history,
+        "own_history_rejections": history_rejections,
         "own_metrics": own_metrics,
         "youtube_analytics": analytics,
         "keywords": keywords,
@@ -764,6 +796,10 @@ _SHORT_TITLE_HINTS = ("#shorts", "shorts", "short clip")
 def _classify_reference_format(
     reference: dict[str, Any], metrics: dict[str, Any]
 ) -> dict[str, Any]:
+    from src.application.services.live_format_evidence import completed_live_interval
+
+    if completed_live_interval(reference) is not None:
+        return {"format": "live", "basis": "YOUTUBE_LIVE_STREAMING_DETAILS"}
     title = str(reference.get("title") or "").casefold()
     broadcast = str(reference.get("live_broadcast_content") or "").casefold()
     duration = metrics.get("duration_seconds")
@@ -1789,6 +1825,9 @@ def summarize_daily_research(research: dict) -> dict:
                 "url",
                 "video_id",
                 "format_evidence",
+                "live_broadcast_content",
+                "live_actual_start",
+                "live_actual_end",
                 "relevance_basis",
                 "keywords",
                 "tags",
@@ -1864,11 +1903,21 @@ def summarize_daily_research(research: dict) -> dict:
             if isinstance(r, dict)
         ],
         "own_metrics": research.get("own_metrics", []),
+        "own_history_rejections": [
+            {
+                key: row[key]
+                for key in ("video_id", "reason", "actual_channel_id", "observed_at")
+                if key in row
+            }
+            for row in research.get("own_history_rejections", [])
+            if isinstance(row, dict) and row.get("reason") == "VIDEOS_LIST_CHANNEL_MISMATCH"
+        ],
         "own_history": [
             {
                 key: row.get(key)
                 for key in (
                     "video_id",
+                    "channel_id",
                     "title",
                     "privacy_status",
                     "published_at",
@@ -1876,6 +1925,9 @@ def summarize_daily_research(research: dict) -> dict:
                     "views",
                     "likes",
                     "format_evidence",
+                    "live_broadcast_content",
+                    "live_actual_start",
+                    "live_actual_end",
                     "tags",
                     "thumbnails",
                 )
