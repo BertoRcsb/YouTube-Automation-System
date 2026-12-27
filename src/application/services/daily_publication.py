@@ -33,6 +33,7 @@ from src.application.services.daily_session_store import (
     SAO_PAULO,
     VIDEO_ID,
     DailySessionStore,
+    read_json,
     write_json,
 )
 from src.application.services.publication.publication_gateway import (
@@ -230,7 +231,14 @@ class DailyPublication:
         if package.get("kind") == "live" and package.get("created_at") != state["created_at"]:
             raise ValueError("live package created_at does not match the session")
 
-    def register_live(self, *, channel_id: str, session_id: str, package_path: str) -> str:
+    def register_live(
+        self,
+        *,
+        channel_id: str,
+        session_id: str,
+        package_path: str,
+        recovery_approval_sha256: str | None = None,
+    ) -> str:
         state = self._session(session_id)
         if channel_id != state["channel_id"] or state.get("ended_at"):
             raise ValueError("live order channel/session is invalid or the session has ended")
@@ -256,9 +264,39 @@ class DailyPublication:
             ops.add("thumbnail")
         elif package.get("thumbnail_policy") not in {"keep_current", "platform_default"}:
             raise ValueError("unsupported live thumbnail policy")
-        return self._register(
-            state=state, target="next_live_once", operations=ops, path=path, digest=digest
-        )
+        target = "next_live_once"
+        recovery = package.get("recovery")
+        if recovery is not None or state.get("recovery") is not None:
+            from src.application.services.live_recovery import load_recovery_child
+
+            if not isinstance(recovery, dict) or recovery_approval_sha256 != digest:
+                raise ValueError("Recovery requires explicit approval of the exact package hash")
+            target = str(recovery.get("target_video_id") or "")
+            load_recovery_child(
+                self.store, self.ledger, recovery["source_session_id"], target, expected_sha=digest
+            )
+            prior_order = state.get("live_order")
+            if prior_order:
+                record, _ = self.ledger.load_package(prior_order)
+                if (
+                    record.get("target") != target
+                    or record.get("channel_id") != channel_id
+                    or record.get("payload_sha256") != digest
+                    or record.get("operations") != sorted(ops)
+                ):
+                    raise ValueError(
+                        "Existing recovery order differs from the approved target or hash"
+                    )
+                if not record.get("finalized_at") and datetime.fromisoformat(
+                    record["expires_at"]
+                ) <= datetime.now(UTC):
+                    raise ValueError(
+                        "Existing recovery order expired; reconcile before a new explicit order"
+                    )
+                return str(prior_order)
+        elif recovery_approval_sha256 is not None:
+            raise ValueError("Recovery approval cannot activate a normal live package")
+        return self._register(state=state, target=target, operations=ops, path=path, digest=digest)
 
     def _remote(self, session_id: str, state: dict[str, Any]):
         client = self._client
@@ -290,62 +328,109 @@ class DailyPublication:
             if not isinstance(prior, dict):
                 raise ValueError("stored live result must be an object")
             if prior.get("status") == "VERIFIED":
+                if state.get("recovery") is not None and not (
+                    state.get("live_api_package_sha256") == record.get("payload_sha256")
+                    and record.get("target")
+                    == state["recovery"].get("target_video_id")
+                    == prior.get("video_id")
+                    == state.get("live_id")
+                    and prior.get("metadata_readback_matches") is True
+                    and prior.get("thumbnail_readback_matches") is True
+                ):
+                    return {
+                        "status": "PENDING",
+                        "reason": "Finalized recovery order/readback digest needs reconciliation.",
+                    }
                 return prior
         package = json.loads(raw)
         self._verify_package_session(package, state)
-        if record["channel_id"] != state["channel_id"] or record["target"] != "next_live_once":
+        recovery = package.get("recovery")
+        recovery_target = None
+        if recovery is not None or state.get("recovery") is not None:
+            from src.application.services.live_recovery import load_recovery_child
+
+            if not isinstance(recovery, dict):
+                raise ValueError("Recovery provenance is missing")
+            recovery_target = recovery.get("target_video_id")
+            if not isinstance(recovery_target, str) or not VIDEO_ID.fullmatch(recovery_target):
+                raise ValueError("Recovery target is invalid")
+            _, source_package = load_recovery_child(
+                self.store,
+                self.ledger,
+                recovery["source_session_id"],
+                recovery_target,
+                expected_sha=record["payload_sha256"],
+            )
+        expected_target = recovery_target if recovery_target else "next_live_once"
+        if record["channel_id"] != state["channel_id"] or record["target"] != expected_target:
             raise ValueError("live order does not match this session/channel")
         auth = self.ledger.authorization_for(order_id)
-        self.ledger.check(auth, channel_id=state["channel_id"], operation="update_metadata")
+        self.ledger.check(
+            auth,
+            channel_id=state["channel_id"],
+            operation="update_metadata",
+            target=expected_target,
+        )
         custom = package.get("thumbnail_policy") == "custom"
         thumb_hash = package.get("thumbnail_sha256")
         if custom and (not thumb_hash or _sha256(package["thumbnail_path"]) != thumb_hash):
             raise ValueError("A thumbnail da live foi alterada após a autorização.")
         client, api, gateway = self._remote(session_id, state)
-        deadline = time.monotonic() + wait_seconds
-        ambiguous_live_ids = None
-        while True:
-            active = asyncio.run(client.list_live_broadcasts(broadcast_status="active"))
-            eligible = []
-            for row in active:
-                started = row.get("actual_start")
-                if not started:
-                    continue
-                try:
-                    when = datetime.fromisoformat(started.replace("Z", "+00:00"))
-                except (TypeError, ValueError):
-                    continue
-                if when.tzinfo and _started_after_preparation(when, state):
-                    eligible.append(row)
-            if len(eligible) > 1:
-                # Multiple active broadcasts on this session date - ambiguous, don't guess
-                ambiguous_live_ids = [
-                    str(row.get("broadcast_id")) for row in eligible if row.get("broadcast_id")
-                ]
-                break
-            if eligible:
-                break
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                # No active broadcast found before deadline
+        if recovery_target is not None:
+            from src.application.services.live_recovery import verify_remote_recovery
+
+            # Revalidate fresh source and complete active inventory immediately
+            # before any mutation. Recovery never uses the ordinary next-live selector.
+            observation = verify_remote_recovery(
+                client, api, state["channel_id"], source_package, recovery
+            )
+            state["recovery_preflight"] = observation
+            live_id = recovery_target
+        else:
+            deadline = time.monotonic() + wait_seconds
+            ambiguous_live_ids = None
+            while True:
+                active = asyncio.run(client.list_live_broadcasts(broadcast_status="active"))
+                eligible = []
+                for row in active:
+                    started = row.get("actual_start")
+                    if not started:
+                        continue
+                    try:
+                        when = datetime.fromisoformat(started.replace("Z", "+00:00"))
+                    except (TypeError, ValueError):
+                        continue
+                    if when.tzinfo and _started_after_preparation(when, state):
+                        eligible.append(row)
+                if len(eligible) > 1:
+                    # Multiple active broadcasts on this session date - ambiguous, don't guess
+                    ambiguous_live_ids = [
+                        str(row.get("broadcast_id")) for row in eligible if row.get("broadcast_id")
+                    ]
+                    break
+                if eligible:
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    # No active broadcast found before deadline
+                    return {
+                        "status": "FAILED_BLOCKING",
+                        "reason": "no active broadcast has started since this session was prepared",
+                        "video_id": None,
+                        "live_id": None,
+                    }
+                time.sleep(min(5.0, remaining))
+
+            # If multiple eligible broadcasts found, return failure without guessing
+            if ambiguous_live_ids:
                 return {
                     "status": "FAILED_BLOCKING",
-                    "reason": "no active broadcast has started since this session was prepared",
+                    "reason": "multiple active broadcasts started since this session was prepared",
+                    "candidates": ambiguous_live_ids,
                     "video_id": None,
                     "live_id": None,
                 }
-            time.sleep(min(5.0, remaining))
-
-        # If multiple eligible broadcasts found, return failure without guessing
-        if ambiguous_live_ids:
-            return {
-                "status": "FAILED_BLOCKING",
-                "reason": "multiple active broadcasts started since this session was prepared",
-                "candidates": ambiguous_live_ids,
-                "video_id": None,
-                "live_id": None,
-            }
-        live_id = str(eligible[0]["broadcast_id"])
+            live_id = str(eligible[0]["broadcast_id"])
         if not VIDEO_ID.fullmatch(live_id):
             raise ValueError("Identificador remoto inválido para a transmissão ativa.")
         bound_id = state.get("live_id")
@@ -364,7 +449,24 @@ class DailyPublication:
         self.store.save(state)
         source_hash = hashlib.sha256(f"{live_id}:{record['payload_sha256']}".encode()).hexdigest()
         api.attest_existing_video(live_id, source_sha256=source_hash)
-        self._snapshot(session_id, order_id, live_id, before)
+        if recovery_target is not None:
+            snapshot = self.store.directory(session_id) / "snapshots" / f"{order_id}-{live_id}.json"
+            prior_snapshot_hash = state.get("recovery_snapshot_sha256")
+            if snapshot.is_symlink() or (
+                prior_snapshot_hash
+                and (not snapshot.is_file() or _sha256(snapshot) != prior_snapshot_hash)
+            ):
+                raise ValueError("Recovery snapshot changed or is absent; reconcile before writing")
+            self._snapshot(session_id, order_id, live_id, before)
+            if (
+                snapshot.is_symlink()
+                or read_json(snapshot).get("channel_id") != state["channel_id"]
+            ):
+                raise ValueError("Recovery snapshot target is not verified")
+            state["recovery_snapshot_sha256"] = _sha256(snapshot)
+            self.store.save(state)
+        else:
+            self._snapshot(session_id, order_id, live_id, before)
         prepared = package["metadata"]
         metadata = {
             key: prepared[key]
@@ -400,6 +502,13 @@ class DailyPublication:
             }
         thumbnail_result = None
         if custom:
+            if recovery_target is not None:
+                from src.application.services.live_recovery import verify_remote_recovery
+
+                state["recovery_preflight"] = verify_remote_recovery(
+                    client, api, state["channel_id"], source_package, recovery
+                )
+                self.store.save(state)
             thumb = PublicationIntent(
                 record["owner_order_hash"],
                 state["channel_id"],
@@ -432,6 +541,10 @@ class DailyPublication:
             "warning": binding_warning,
         }
         state.update(live_id=live_id, live_order=order_id, live_result=result)
+        if recovery_target is not None:
+            # The exact readback digest and result must become durable together
+            # before the ledger is finalized; resume can detect either crash window.
+            state["live_api_package_sha256"] = record["payload_sha256"]
         self.store.save(state)
         self.ledger.finalize(order_id)
         return result

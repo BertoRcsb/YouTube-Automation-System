@@ -71,7 +71,11 @@ def recent_live_titles(own_history: Iterable[dict], limit: int = RECENT_LIVES) -
     rows = [
         row
         for row in own_history
-        if isinstance(row, dict) and is_live_title(_clean(row.get("title")))
+        if isinstance(row, dict)
+        and (
+            is_live_title(_clean(row.get("title")))
+            or row.get("source") in {"CHANNEL_HISTORY_LIVE", "HISTORICAL_INVENTORY_2026-12-25"}
+        )
     ]
     rows.sort(key=lambda row: str(row.get("published_at") or ""), reverse=True)
     return [_clean(row["title"]) for row in rows[:limit]]
@@ -111,7 +115,7 @@ def gate(title: str, *, game: str, map_name: str, mode: str, recent: Iterable[st
         tail = bare.split("|", 1)[1].strip()
         if bare.startswith(series_prefix) and (not tail or (map_name and tail == _fold(map_name))):
             reasons.append("template sem diferencial")
-    if mode and mode.casefold() == "pve" and re.search(r"\bpvp\b", folded):
+    if re.search(r"\bpve\b", mode.casefold()) and re.search(r"\bpvp\b", folded):
         reasons.append("promete PvP numa sessão PvE")
     mine = _distinctive(title, game)
     for previous in recent:
@@ -128,6 +132,7 @@ def build_live_title(
     platform: str,
     series_patterns: list[str],
     own_history: list[dict],
+    editorial_questions: bool = False,
 ) -> dict:
     """Pick the best approved title; fall back to the series pattern with a warning."""
     diff, diff_source = _differentiator(context)
@@ -137,6 +142,45 @@ def build_live_title(
     game_platform = " ".join(part for part in (display_game, platform) if part)
     game_on = f"{display_game} no {platform}" if platform else display_game
     candidates: dict[str, list[str]] = {HOOK_FIRST: [], GAME_FIRST: []}
+    question_titles: set[str] = set()
+    if editorial_questions:
+        noise = set(
+            re.findall(
+                r"\w+",
+                _fold(
+                    " ".join(
+                        (
+                            display_game,
+                            platform,
+                            server,
+                            mode,
+                            "com o a do de no na live ao vivo j4ckass hardcore",
+                        )
+                    )
+                ),
+            )
+        )
+        generic = not diff or set(re.findall(r"\w+", _fold(diff))).issubset(noise)
+        if generic or diff_source == "map":
+            subject = f" em {map_name}" if map_name else ""
+            pve = bool(re.search(r"\bpve\b", mode.casefold()))
+            pvp = bool(re.search(r"\bpvp\b", mode.casefold()))
+            mode_label = " no PvE" if pve else (" no PvP" if pvp else "")
+            if not subject:
+                subject = mode_label
+            hooks = [
+                f"Qual decisão faz a diferença{subject}?",
+                f"Como o esquadrão encontra o ritmo{subject}?",
+                f"O que muda quando a equipe decide junto{subject}?",
+            ]
+            # These question hooks describe a topic, not a claimed map,
+            # event, result or promise. No known mode/map means provisional.
+            for hook in hooks:
+                title = f"{hook} | {game_platform} AO VIVO"
+                question_titles.add(title)
+                candidates[HOOK_FIRST].append(title)
+            if generic:
+                diff = ""
     if diff and diff_source != "map":
         hook = diff if diff.isupper() else diff[:1].upper() + diff[1:]
         candidates[HOOK_FIRST].append(f"{hook} | {game_platform} AO VIVO")
@@ -163,7 +207,9 @@ def build_live_title(
             except (KeyError, ValueError):
                 continue
     recent = recent_live_titles(own_history)
-    ranking = shape_ranking(own_history, display_game)
+    ranking = (
+        [HOOK_FIRST, GAME_FIRST] if question_titles else shape_ranking(own_history, display_game)
+    )
     rejected: list[dict] = []
     for shape in ranking:
         for title in candidates[shape]:
@@ -172,9 +218,11 @@ def build_live_title(
             if not reasons:
                 return {
                     "title": title,
-                    "title_source": "own_shapes",
+                    "title_source": "editorial_question"
+                    if title in question_titles
+                    else "own_shapes",
                     "title_shape": shape,
-                    "title_gate": True,
+                    "title_gate": bool(mode or map_name) if title in question_titles else True,
                     "title_rejected": rejected,
                 }
             rejected.append({"title": title, "reasons": reasons})

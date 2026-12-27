@@ -313,8 +313,15 @@ def doctor():
         click.echo(_line(name, "PASS" if status else "FAIL"))
         failed = failed or not status
 
-    oauth_ok = cli_main.check_youtube_oauth()
-    click.echo(_line("YOUTUBE OAUTH", "PASS" if oauth_ok else "WARN"))
+    from src.interfaces.cli.auth_doctor import local_auth_status
+
+    try:
+        auth = local_auth_status()
+        oauth_status = str(auth.get("status") or "DIAGNOSTIC_FAILED")
+    except Exception:
+        oauth_status = "DIAGNOSTIC_FAILED"
+    click.echo(_line("YOUTUBE OAUTH", f"{oauth_status} (local-only; not authenticated)"))
+    oauth_local_present = oauth_status == "LOCAL_PRESENT_NOT_AUTHENTICATED"
 
     studio_ok = cli_main.check_studio_browser()
     click.echo(
@@ -386,7 +393,7 @@ def doctor():
     if failed:
         click.echo(_line("DOCTOR", "FAIL"))
         sys.exit(1)
-    if not vidiq_ok or not oauth_ok:
+    if not vidiq_ok or not oauth_local_present:
         click.echo(_line("DOCTOR", "WARN"))
         sys.exit(0)
     click.echo(_line("DOCTOR", "PASS"))

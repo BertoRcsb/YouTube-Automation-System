@@ -26,6 +26,62 @@ YOUTUBE_TITLE_LIMIT = 100
 YOUTUBE_DESCRIPTION_LIMIT = 5_000
 
 YOUTUBE_TAGS_LIMIT = 500
+
+# Owner-approved live-only audience vocabulary (specs 023/024/026/028).
+# Portable even when the private profile is stale.
+_BERTO_LIVE_AFFINITY = (
+    "arma reforger pvp",
+    "pvp",
+    "arma 3",
+    "arma 4",
+    "squad",
+    "bellum",
+    "hell let loose",
+    "ready or not",
+    "escape from tarkov",
+    "gray zone warfare",
+    "tarkov",
+    "dayz",
+    "insurgency sandstorm",
+    "ghost recon",
+)
+_BERTO_LIVE_CORE = (
+    "arma reforger brasil",
+    "arma reforger ao vivo",
+    "arma reforger ps5",
+    "arma reforger pve",
+    "j4ckass",
+    "berto rcsb plays",
+    *_BERTO_LIVE_AFFINITY[:10],
+    "milsim",
+    "simulador militar",
+    "jogos de guerra",
+    "jogos de tiro",
+    "fps tatico",
+    "tactical shooter",
+    "gameplay",
+    "games",
+    "gaming",
+    "videogames",
+    "geek",
+    "hardcore gaming",
+    "gameplay ps5",
+)
+_BERTO_LIVE_HASHTAGS = (
+    "#jogosdeguerra",
+    "#games",
+    "#fps",
+)
+_BERTO_LIVE_AUDIENCE = (
+    "Curte jogos de tiro, simuladores militares e gameplay tático? "
+    "Se você gosta de Arma 3, Arma 4, Squad, Bellum, Hell Let Loose, Ready or Not, "
+    "Escape from Tarkov, Gray Zone Warfare, DayZ, Insurgency Sandstorm ou Ghost Recon, "
+    "chega junto para conhecer a comunidade de Arma Reforger. "
+    "Esses jogos são referências de público, não os jogos desta transmissão. "
+    "Quem prefere PvP e quem procura PvE pode conversar no chat sobre as diferenças "
+    "entre os estilos; o modo desta live é apenas o que estiver confirmado no cenário. "
+    "O espaço é para games, cultura geek e diversão em equipe."
+)
 _STOPWORDS = {
     "arma",
     "gameplay",
@@ -929,6 +985,9 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     display_game = _clean_text(profile.get("display_name") or game)
     # Profile defaults are conventions, not confirmation of today's server/map.
     platform = _clean_text(context.get("platform"))
+    strict_live = (
+        context.get("channel_id") or research.get("channel_id")
+    ) == "UC6nfEaEIdeBvJzt_jTfE0Dw" and game.casefold() == "arma reforger"
     map_name = _clean_text(context.get("map"))
     server = _clean_text(context.get("server"))
     hook = _clean_text(context.get("hook"))
@@ -938,6 +997,11 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     language = _clean_text(context.get("language") or profile.get("language") or "pt-BR")
     audio_language = _clean_text(context.get("audio_language") or language)
     explicit_title = _clean_text(context.get("title"))
+    comparison: dict = {}
+    if strict_live:
+        from src.application.services.learning.live_preparation import recent_live_comparison
+
+        comparison = recent_live_comparison(research, exclude_id=context.get("live_id"))
     # Spec 002 RF-04: human titles from confirmed facts, ranked by the channel's
     # own winning title shapes, behind a gate (no bare template, no repeats).
     from src.application.services.daily_title import build_live_title
@@ -950,7 +1014,10 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
             display_game=display_game,
             platform=platform,
             series_patterns=list(profile.get("live_title_patterns") or []),
-            own_history=list(research.get("own_history") or []),
+            own_history=(
+                comparison["references"] if strict_live else list(research.get("own_history") or [])
+            ),
+            editorial_questions=strict_live,
         )
     )
     title = title_info["title"]
@@ -962,6 +1029,8 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     # confirmed game/platform does, and the context block carries the facts.
     payoff = f"{display_game}{f' no {platform}' if platform else ''}"
     confirmed_context_parts = []
+    if strict_live:
+        confirmed_context_parts.append(f"Jogo desta transmissão: {payoff}")
     if map_name:
         confirmed_context_parts.append(f"Mapa confirmado: {map_name}")
     if campaign:
@@ -979,15 +1048,11 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     context_block = ". ".join(confirmed_context_parts) + ("." if confirmed_context_parts else "")
 
     community_call = (
-        f"Curtiu a live? Deixe o like, inscreva-se no {load_channel_profile().signature} "
+        f"Curtiu a live? Deixe o like, inscreva-se no {'Berto RCSB Plays | J4CKASS' if strict_live else load_channel_profile().signature} "
         "e ative o sino para saber quando a próxima live começar."
     )
 
-    # Spec 033: neighboring-game market affinity is not content relevance.
-    # Match whole terms, not substrings (e.g. "squad" as an unrelated title).
-    strict_live = (
-        context.get("channel_id") or research.get("channel_id")
-    ) == "UC6nfEaEIdeBvJzt_jTfE0Dw" and game.casefold() == "arma reforger"
+    # Owner restored the live-only affinity policy, not factual claims.
     confirmed_mode = set(re.findall(r"[a-z0-9]+", mode.casefold()))
     confirmed_platform = platform.casefold()
     confirmed_crossplay = bool(re.search(r"\bcrossplay\b", server.casefold()))
@@ -999,12 +1064,52 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         folded = term.casefold().lstrip("#")
         tokens = set(re.findall(r"[^\W_]+", folded))
         compact = re.sub(r"[^\w]", "", folded)
-        if re.search(r"\barma\s*[34]\b", folded) or compact in {"arma3", "arma4", "squad"}:
+        # Other games are a clearly worded audience comparison and backend
+        # search affinity, not visible hashtags describing this broadcast.
+        if term.startswith("#") and compact in {
+            "arma3",
+            "arma4",
+            "squad",
+            "bellum",
+            "hellletloose",
+            "readyornot",
+            "escapefromtarkov",
+            "grayzonewarfare",
+            "tarkov",
+            "dayz",
+            "insurgencysandstorm",
+            "ghostrecon",
+        }:
+            tag_rejections[term.casefold()] = "AUDIENCE_AFFINITY_ONLY"
+            return False
+        # Only exact owner-approved audience terms, not arbitrary competitor tags.
+        if folded in _BERTO_LIVE_AFFINITY or term.casefold() in _BERTO_LIVE_HASHTAGS:
+            return True
+        if re.search(
+            r"\b(?:arma\s*[34]|squad|bellum|hell let loose|ready or not|"
+            r"escape from tarkov|gray zone warfare|tarkov|dayz|"
+            r"insurgency sandstorm|ghost recon)\b",
+            folded,
+        ) or compact in {
+            "arma3",
+            "arma4",
+            "hellletloose",
+            "readyornot",
+            "escapefromtarkov",
+            "grayzonewarfare",
+            "insurgencysandstorm",
+            "ghostrecon",
+        }:
             reason = "UNRELATED_GAME"
         elif (
-            ("pvp" in tokens or "pvp" in compact)
-            and "pvp" not in confirmed_mode
+            "pve" in tokens
+            and "pve" not in confirmed_mode
             and "pvpve" not in confirmed_mode
+            or (
+                ("pvp" in tokens or "pvp" in compact)
+                and "pvp" not in confirmed_mode
+                and "pvpve" not in confirmed_mode
+            )
         ):
             reason = "UNCONFIRMED_MODE"
         elif (
@@ -1052,14 +1157,25 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         for raw in profile.get("hashtags_market", [])
         if isinstance(raw, str) and raw.startswith("#") and acceptable(raw)
     )
-    hashtags = list(dict.fromkeys([*selected_hashtags, *market_hashtags]))
+    hashtags = list(
+        dict.fromkeys(
+            [
+                *selected_hashtags,
+                *market_hashtags,
+                *(_BERTO_LIVE_HASHTAGS if strict_live else ()),
+            ]
+        )
+    )
+
+    if strict_live:
+        hashtags = hashtags[:15]
 
     # Owner's first line (`--primeira-linha`, else title/scenario); "" keeps today's sentence.
     custom_opening = live_opening_line(
         primeira_linha=str(context.get("primeira_linha") or ""),
-        owner_title=explicit_title,
+        owner_title=explicit_title or (title if strict_live else ""),
         scenario=_clean_text(context.get("scenario") or ""),
-        platform=load_channel_profile().platform or platform,
+        platform=platform if strict_live else load_channel_profile().platform or platform,
     )
     opening_call = custom_opening or f"Vem acompanhar {payoff} ao vivo!"
     details = context.get("description_details") or ()
@@ -1072,6 +1188,16 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     paragraphs.extend(dict.fromkeys(_clean_text(detail) for detail in details if detail))
 
     live_template = profile.get("live_description_template")
+    # A stale profile (e.g. generic PC) cannot assert a different console or
+    # a PvE campaign for a session with an unconfirmed or different mode.
+    # Prefer factual short copy over a long but false boilerplate.
+    if strict_live and (
+        not platform
+        or _clean_text(profile.get("platform")).casefold() != platform.casefold()
+        or "pve" not in confirmed_mode
+        or "pvp" in confirmed_mode
+    ):
+        live_template = None
     # Spec 016: a channel without own history (no editorial description below) still
     # gets the long game template when the day's scenario/details are known.
     own_history = bool(research.get("own_history"))
@@ -1125,6 +1251,42 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         else:
             paragraphs = rendered.strip().split("\n\n")
 
+    if strict_live:
+        # Previously verified owner's public invitation (spec 023 D-03).
+        # No claim of freshly testing the invite.
+        discord = "Discord da comunidade J4CKASS: https://discord.gg/MaEzQTxwMm"
+        paragraphs.insert(min(3, len(paragraphs)), _BERTO_LIVE_AUDIENCE)
+        paragraphs.insert(min(3, len(paragraphs)), discord)
+        if not live_template:
+            # Evidence-based historical links and game mechanics make the
+            # fallback useful without guessing today's map, mode or result.
+            paragraphs.extend(
+                [
+                    "O que torna Arma Reforger diferente? O trabalho em equipe importa tanto quanto a pontaria: "
+                    "reconhecer o terreno, escolher o deslocamento, coordenar pelo rádio e decidir quando recuar. "
+                    "Em uma simulação militar, logística, cobertura e comunicação mudam o ritmo de cada partida. "
+                    "É gameplay de guerra para quem gosta de estratégia, jogo de tiro tático e cooperação, não só de placar.",
+                    "Quem chega pela primeira vez pode acompanhar o raciocínio e perguntar no chat como o jogo funciona. "
+                    "Quando a equipe estiver em movimento, observe a comunicação e o terreno; quando houver um objetivo, "
+                    "vale discutir alternativas em vez de presumir o desfecho. A live é um lugar para aprender com o jogo, "
+                    "conhecer a comunidade brasileira e conversar sem disputar quem sabe mais.",
+                    "Quer jogar junto? Converse com o pessoal no Discord e pergunte sobre o servidor, as regras e a "
+                    "compatibilidade da sua plataforma. Não precisa chegar sabendo todos os termos do rádio: "
+                    "o importante é respeitar os outros jogadores. Se prefere assistir, conta no chat quais aspectos "
+                    "de jogos militares te chamam atenção: estratégia, condução de veículos, trabalho de equipe ou realismo.",
+                    "Acompanhe o canal para ver as transmissões e replays, os cortes das operações e Shorts. "
+                    "Se estiver vendo o replay, deixe o minuto de um trecho que você percebeu e diga por que chamou atenção. "
+                    "O comentário tem mais valor quando explica o momento do que quando apenas marca uma cena; "
+                    "isso ajuda a conversar sobre o conteúdo sem tirar a experiência do contexto.",
+                ]
+            )
+            past = [
+                f"• {row['title']} — https://www.youtube.com/watch?v={row['video_id']}"
+                for row in comparison.get("references", [])
+            ]
+            if past:
+                paragraphs.append("TRANSMISSÕES ANTERIORES DO CANAL\n" + "\n".join(past))
+
     # Reserve the call to action and hashtags before fitting complete editorial paragraphs.
     footer = "\n\n".join(filter(None, (community_call, " ".join(hashtags))))
     remaining = YOUTUBE_DESCRIPTION_LIMIT - len(footer.encode("utf-8")) - 2
@@ -1153,7 +1315,10 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
             mode=mode,
             server=server,
             hook=hook,
-            details=[_clean_text(d) for d in details if d],
+            details=[
+                *[_clean_text(d) for d in details if d],
+                *([discord, _BERTO_LIVE_AUDIENCE] if strict_live else []),
+            ],
             own_videos=own_videos,
             search_terms=editorial_terms,
             hashtags=hashtags,
@@ -1162,6 +1327,11 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
             limit=YOUTUBE_DESCRIPTION_LIMIT,
             opening_line=custom_opening,
         )
+
+    if strict_live:
+        from src.application.services.channel_links import ensure_links_block
+
+        description = ensure_links_block(description, limit=YOUTUBE_DESCRIPTION_LIMIT)
 
     # Rank keywords in two categories per origins.md lines 93-99:
     # - Factual claim (what happened): strict context requirement
@@ -1279,11 +1449,26 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     )
     # Spec 006: fixed niche tags measured on the market, right after the day's ranked terms.
     market = configured_tags("tags_market")
+    # Spec 023 D-05: detailed server name belongs in the description.
+    title_terms = _term_core(title=title, terms=(campaign, server))
+    confirmed_title_context = [
+        term for term in (campaign, server) if term and _fold_terms(term) in title_terms
+    ]
+    live_facts = (
+        (game, platform, map_name, mode, *confirmed_title_context)
+        if strict_live
+        else (game, platform, map_name, server, mode)
+    )
     candidates = [
-        *(term for term in (game, platform, map_name, server, mode) if term),
+        *(term for term in live_facts if term),
+        *(_BERTO_LIVE_CORE if strict_live else ()),
         *core,
         f"{game} {platform} ao vivo" if game and platform else "",
-        *(f"{game} {place}" for place in (map_name, server) if game and platform and place),
+        *(
+            f"{game} {place}"
+            for place in ((map_name,) if strict_live else (map_name, server))
+            if game and platform and place
+        ),
         f"mapa {map_name}" if map_name else "",
         *map_aliases,
         # The title's differentiator is also searched for (RF-02 coherence),
@@ -1294,6 +1479,7 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         else _title_hook(title, display_game),
         *strong,
         *market,
+        *(_BERTO_LIVE_AFFINITY if strict_live else ()),
         *base,
         *_niche_terms(platform),
         *weak,
@@ -1302,6 +1488,8 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
     seen: set[str] = set()
     for raw in candidates:
         tag = _utf8_limit(_clean_text(raw), 100)
+        if strict_live:
+            tag = tag.casefold()
         if not tag or not acceptable(tag) or tag.casefold() in seen or "\n" in tag or "\r" in tag:
             continue
         if _tag_cost([*tags, tag]) <= YOUTUBE_TAGS_LIMIT:
@@ -1315,7 +1503,9 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
             map_name,
             server,
             campaign,
-            "" if explicit_title else _title_hook(title, display_game),
+            ""
+            if explicit_title or "?" in _title_hook(title, display_game)
+            else _title_hook(title, display_game),
         ),
     )
     return {
@@ -1323,6 +1513,7 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         "title_source": title_info["title_source"],
         "title_gate": title_info["title_gate"],
         "title_rejected": title_info.get("title_rejected", []),
+        **({"live_title_comparison": comparison} if strict_live else {}),
         "term_core": term_core,
         "term_coverage": _term_coverage(term_core, tags=tags, description=description),
         "description": description,

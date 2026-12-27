@@ -592,6 +592,11 @@ def _utc_schedule(value: str | None, privacy: str | None) -> str | None:
         "revisados por uma pessoa. Não baixa nem analisa o vídeo; a capa atual é mantida."
     ),
 )
+@click.option(
+    "--studio-receipt",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Em status da live com sessão explícita: registrar readback assistido local, sem executar Studio.",
+)
 @click.option("--wait-seconds", default=120, type=click.IntRange(0, 900), show_default=True)
 def daily(
     order,
@@ -651,6 +656,7 @@ def daily(
     so_links,
     texto_proprio,
     so_checar,
+    studio_receipt,
 ):
     """Execute uma ordem do proprietário, como `daily 'preparar a live'`.
 
@@ -679,6 +685,10 @@ def daily(
     workflow = DailyWorkflow(store, _read_client, _emit)
     try:
         action, formats, updates = parse_order(order)
+        if studio_receipt and (action != "status" or not session_id):
+            raise DailySessionError(
+                "Use --studio-receipt somente com status da live e --session-id explícito."
+            )
         if so_checar and action != "start":
             raise DailySessionError("Use --so-checar somente com `iniciar`.")
         if social_review and action not in {
@@ -996,6 +1006,13 @@ def daily(
                 result["art"] = art["art"]
                 if package := store.load(result["session_id"]).get("live_package"):
                     result["package"] = package
+            # Art attachment may rebuild the exact package; return its actual
+            # review status instead of the stale pre-attachment preview.
+            if package := result.get("package"):
+                from src.application.services.daily_workflow import live_package_preview
+
+                result.update(live_package_preview(Path(package)))
+                result["studio_handoff"] = workflow.live_studio_status(result["session_id"])
         elif (
             action == "context"
             and not session_id
@@ -1028,9 +1045,13 @@ def daily(
                     key="owner_gameplay_opening",
                 )
             if action == "status":
+                handoff = workflow.live_studio_status(
+                    selected, receipt=read_json(studio_receipt) if studio_receipt else None
+                )
                 result = {
                     **store.load(selected),
                     "priority_clock": priority.snapshot(store, selected),
+                    "studio_handoff": handoff,
                 }
             elif action == "priority_marker":
                 result = priority.mark(store, selected, order, occurred_at, live_id)
@@ -1161,6 +1182,8 @@ def daily(
                         wait_seconds=wait_seconds,
                         candidate_id=candidate_id,
                     )
+        if action in {"prepare", "attach"} and result.get("session_id") and kind == "live":
+            result["studio_handoff"] = workflow.live_studio_status(result["session_id"])
         if action == "media":
             result["priority_clock"] = priority.snapshot(store, selected)
         if result.get("session_id") and action != "status":

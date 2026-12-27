@@ -221,7 +221,7 @@ def test_final_package_rebuild_records_exact_file_hash(tmp_path):
     assert state["live_package"] == str(second)
 
 
-def test_bertos_live_tags_filter_unrelated_and_unconfirmed():
+def test_bertos_live_tags_restore_curated_affinity_without_false_claims():
     from src.application.services.daily_research import build_live_metadata
 
     result = build_live_metadata(
@@ -242,12 +242,159 @@ def test_bertos_live_tags_filter_unrelated_and_unconfirmed():
                     "arma reforger pvp",
                     "arma reforger xbox",
                     "arma reforger pc",
+                    "arma reforger pvpve",
+                    "squad ps5 gameplay",
                 )
             ]
         },
     )
     tags = " ".join(result["tags"]).casefold()
-    assert all(x not in tags for x in ("arma 3", "squad", "arma 4", "pvp", "xbox", " pc"))
-    assert "arma reforger pve" in tags and "milsim" in tags
+    from src.application.services.shorts_metadata_generator import tag_list_cost
+
+    assert all(x not in tags for x in ("pvpve", "xbox", " pc"))
+    assert all(
+        x in result["tags"]
+        for x in (
+            "arma reforger pve",
+            "arma reforger pvp",
+            "arma 3",
+            "arma 4",
+            "squad",
+            "hell let loose",
+            "ready or not",
+            "escape from tarkov",
+            "gray zone warfare",
+            "milsim",
+            "jogos de tiro",
+            "games",
+            "gaming",
+            "geek",
+        )
+    )
     assert all(x not in result["hashtags"] for x in ("#arma3", "#squad", "#arma4"))
-    assert result["tag_rejections"]["arma reforger pvp"] == "UNCONFIRMED_MODE"
+    assert len(result["hashtags"]) <= 15
+    assert all(tag == tag.lower() for tag in result["hashtags"])
+    assert result["tag_rejections"]["arma reforger xbox"] == "UNCONFIRMED_PLATFORM"
+    assert result["tag_rejections"]["arma reforger pvpve"] == "UNCONFIRMED_MODE"
+    assert result["tag_rejections"]["squad ps5 gameplay"] == "UNRELATED_GAME"
+    assert len(result["tags"]) >= 30
+    assert 490 <= tag_list_cost(result["tags"]) <= 500
+    assert all(tag == tag.lower() for tag in result["tags"])
+    assert "referências de público, não os jogos desta transmissão" in result["description"]
+    assert "Modo confirmado: PvE hardcore" in result["description"]
+    assert len(result["title"].encode()) <= 100
+    assert len(result["description"].encode()) <= 5000
+
+
+def test_bertos_live_confirmed_title_campaign_is_reserved():
+    from src.application.services.daily_research import build_live_metadata
+    from src.application.services.shorts_metadata_generator import tag_list_cost
+
+    result = build_live_metadata(
+        context={
+            "game": "Arma Reforger",
+            "platform": "PS5",
+            "mode": "PvE",
+            "channel_id": BERTO_CHANNEL,
+            "map": "Everon",
+            "campaign": "Operacao Horizonte",
+            "title": "Operacao Horizonte em Everon | Arma Reforger PS5",
+        },
+        research={},
+    )
+    assert "operacao horizonte" in result["tags"]
+    assert "Campanha desta sessão: Operacao Horizonte" in result["description"]
+    assert result["term_coverage"]["ok"]
+    assert "Arma Reforger no PS5" in result["description"]
+    assert "ao vivo no pc" not in result["description"].lower()
+    assert tag_list_cost(result["tags"]) <= 500
+    assert "squad" in result["tags"]
+    assert "#squad" not in result["hashtags"]
+
+
+def test_last_four_actual_lives_from_dated_inventory():
+    from src.application.services.learning.live_preparation import recent_live_comparison
+
+    comparison = recent_live_comparison({})
+    assert comparison["status"] == "HISTORICAL_OR_INCOMPLETE"
+    assert comparison["count"] == 4
+    assert [row["video_id"] for row in comparison["references"]] == [
+        "7LexwyMFI2c",
+        "SxhdTbEgWfw",
+        "wlrtNq1qjnM",
+        "wASjw5O2hfw",
+    ]
+    assert comparison["historical_evidence"]["observed_date"] == "2026-12-25"
+    assert all(
+        row["source"] == "HISTORICAL_INVENTORY_2026-12-25" for row in comparison["references"]
+    )
+
+
+def test_sparse_reference_live_has_question_not_guessed_map():
+    from src.application.services.daily_research import build_live_metadata
+
+    result = build_live_metadata(
+        context={
+            "game": "Arma Reforger",
+            "platform": "PS5",
+            "mode": "PvE hardcore",
+            "channel_id": BERTO_CHANNEL,
+            "hook": "PvE hardcore com o J4CKASS",
+        },
+        research={},
+    )
+    assert result["title_source"] == "editorial_question"
+    assert "?" in result["title"] and "PvE" in result["title"]
+    assert "Everon" not in result["title"] and "Anizay" not in result["title"]
+    assert result["live_title_comparison"]["status"] == "HISTORICAL_OR_INCOMPLETE"
+    assert "https://discord.gg/MaEzQTxwMm" in result["description"]
+    assert not result["description"].startswith("Ao vivo no PC")
+
+
+def test_preparation_receipt_rechecks_real_art_after_attachment(tmp_path):
+    from PIL import Image
+
+    store = DailySessionStore(tmp_path / "sessions", BERTO_CHANNEL)
+    sid = store.prepare_id("live-quality", game="Arma Reforger", platform="PS5")
+    state = store.load(sid)
+    state["context"].update(game="Arma Reforger", platform="PS5", mode="PvE")
+    store.save(state)
+    service = DailyWorkflow(store, None, lambda _: None)
+    package = service._live_package(state, {"complete": False})
+    before = read_json(package)["report"]
+    assert before["preparation_status"] == "INCOMPLETA"
+    assert before["thumbnail_verified"] is False
+    path = tmp_path / "owner-review-fixture.jpg"
+    Image.new("RGB", (1280, 720), "navy").save(path)
+    art = service.attach_art(sid, path=path, kind="live", candidate_id=None, owner_confirmed=True)
+    assert art["art"]["valid"] and art["art"]["attested"]
+    final_path = Path(store.load(sid)["live_package"])
+    full = read_json(final_path)
+    final = full["report"]
+    assert art["package"] == str(final_path)
+    assert art["preview"] == full["metadata"]
+    for key in ("preparation_status", "preparation_reasons", "thumbnail_verified"):
+        assert art[key] == final[key]
+    digest = hashlib.sha256(final_path.read_bytes()).hexdigest()
+    receipt = read_json(
+        tmp_path / "learning" / "live_preparation" / state["date"] / f"{digest}.json"
+    )
+    assert receipt["package_sha256"] == digest
+    assert receipt["hermes"]["live_title_comparison"] == full["metadata"]["live_title_comparison"]
+    for key in ("preparation_status", "preparation_reasons", "thumbnail_verified"):
+        assert receipt["cerebro"][key] == final[key]
+    invalid = tmp_path / "invalid.jpg"
+    invalid.write_bytes(b"not an image")
+    refused = service.attach_art(
+        sid, path=invalid, kind="live", candidate_id=None, owner_confirmed=True
+    )
+    assert refused["art"]["valid"] is False
+    assert (
+        "package" not in refused
+        and "thumbnail_verified" not in refused
+        and "preview" not in refused
+    )
+    assert store.load(sid)["live_package"] == str(final_path)
+    assert final["thumbnail_verified"] is True
+    assert final["preparation_status"] == "INCOMPLETA"  # research not magically complete
+    assert not any("capa atual" in r for r in final["preparation_reasons"])

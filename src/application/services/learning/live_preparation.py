@@ -1,9 +1,10 @@
 """Spec 033: local, versioned evidence for the Berto live preparation."""
 
+import csv
 import hashlib
 import json
 import re
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -73,6 +74,84 @@ def _allowed_audit_terms(context: dict) -> set[str]:
     if re.search(r"\b(?:br|brasil|brasileiro)\b", str(context.get("server", "")), re.IGNORECASE):
         allowed.add("arma reforger servidor br")
     return allowed
+
+
+def recent_live_comparison(
+    research: dict, *, evidence_root: Path = EVIDENCE_ROOT, exclude_id: str | None = None
+) -> dict:
+    """Compare four actual public lives; history is never current research."""
+    candidates: dict[str, dict] = {}
+    now = datetime.now(UTC)
+
+    def accept(row: dict, source: str) -> None:
+        identifier = str(row.get("video_id") or "")
+        title = str(row.get("title") or "").strip()
+        try:
+            stamp = datetime.fromisoformat(str(row.get("published_at")).replace("Z", "+00:00"))
+            if stamp.tzinfo is None or stamp > now:
+                return
+        except (ValueError, TypeError):
+            return
+        if (
+            not re.fullmatch(r"[A-Za-z0-9_-]{11}", identifier)
+            or identifier == exclude_id
+            or "arma reforger" not in title.casefold()
+            or "#shorts" in title.casefold()
+            or row.get("privacy_status") != "public"
+        ):
+            return
+        candidates.setdefault(
+            identifier,
+            {
+                "video_id": identifier,
+                "title": title,
+                "published_at": stamp.astimezone(UTC).isoformat(),
+                "source": source,
+            },
+        )
+
+    if research.get("channel_id") == BERTO_CHANNEL:
+        for row in research.get("own_history") or []:
+            if not isinstance(row, dict) or row.get("channel_id") not in (None, BERTO_CHANNEL):
+                continue
+            evidence = row.get("format_evidence") or {}
+            if (
+                isinstance(evidence, dict)
+                and evidence.get("basis") == "YOUTUBE_BROADCAST_STATUS"
+                and evidence.get("format") == "live"
+                and row.get("live_broadcast_content") not in {"live", "upcoming"}
+            ):
+                accept(row, "CHANNEL_HISTORY_LIVE")
+    source = _source("inventario30d.csv", evidence_root=evidence_root)
+    if source["status"] == "AVAILABLE":
+        with (evidence_root / "inventario30d.csv").open(encoding="utf-8-sig", newline="") as stream:
+            for row in csv.DictReader(stream):
+                if row.get("tipo_analytics") in {"live_data_api", "liveStream"}:
+                    accept(
+                        {
+                            "video_id": row.get("id"),
+                            "title": row.get("titulo"),
+                            "published_at": row.get("publicado_utc"),
+                            "privacy_status": row.get("privacidade"),
+                        },
+                        "HISTORICAL_INVENTORY_2026-12-25",
+                    )
+    selected = sorted(candidates.values(), key=lambda row: row["published_at"], reverse=True)[:4]
+    status = (
+        "CURRENT_CHANNEL_HISTORY"
+        if len(selected) == 4
+        and all(row["source"] == "CHANNEL_HISTORY_LIVE" for row in selected)
+        and research.get("complete") is True
+        else "HISTORICAL_OR_INCOMPLETE"
+    )
+    return {
+        "status": status,
+        "count": len(selected),
+        "required": 4,
+        "references": selected,
+        "historical_evidence": source,
+        "scope": "public actual live title comparison only; not current footage or causal performance",
+    }
 
 
 def reuse_audit_terms(
@@ -213,6 +292,67 @@ def research_freshness(research: dict, local_date: str) -> dict:
     return {"status": status, "collection_local_date": freshness_date, "warnings": warnings}
 
 
+def review_live_preparation(metadata: dict, research: dict, packaging: dict, art: dict) -> dict:
+    """Owner-channel quality receipt, distinct from permission to apply."""
+    from src.application.services.shorts_metadata_generator import tag_list_cost
+
+    reasons = []
+    comparison = metadata.get("live_title_comparison") or {}
+    if research.get("complete") is not True:
+        reasons.append("Atualizar pesquisa do dia; vidIQ permanece opt-in.")
+    if comparison.get("status") != "CURRENT_CHANNEL_HISTORY":
+        reasons.append("Confirmar as quatro ultimas lives reais; historico nao e pesquisa atual.")
+    if metadata.get("title_gate") is not True:
+        reasons.append("Confirmar objetivo, mapa ou modo para um gancho de titulo especifico.")
+    if not (metadata.get("term_coverage") or {}).get("ok"):
+        reasons.append("Revisar coerencia dos termos factuais do titulo, descricao e tags.")
+    description = metadata.get("description") or ""
+    if not 4000 <= len(description.encode("utf-8")) <= 5000:
+        reasons.append("Completar descricao com contexto confirmado e referencias pertinentes.")
+    tags = metadata.get("tags") or []
+    if not (
+        len(tags) >= 30 and 490 <= tag_list_cost(tags) <= 500 and all(t == t.lower() for t in tags)
+    ):
+        reasons.append("Revisar nucleo de tags pertinentes e orcamento de 500.")
+    hashtags = metadata.get("hashtags") or []
+    if len(hashtags) > 15 or any(tag != tag.lower() for tag in hashtags):
+        reasons.append("Revisar hashtags visiveis.")
+    if not all(
+        link in description
+        for link in (
+            "https://j4ckass.pages.dev/",
+            "https://www.instagram.com/gameplay_do_berto",
+            "https://discord.gg/MaEzQTxwMm",
+        )
+    ):
+        reasons.append("Verificar links de comunidade confirmados.")
+    checks = packaging.get("checks") or {}
+    if not checks or any(value is not True for value in checks.values()):
+        reasons.append("Conferir gates editoriais e prompt da capa.")
+    art_verified = False
+    if art.get("valid") is True and art.get("attested") is True and art.get("path"):
+        try:
+            file = Path(art["path"])
+            art_verified = (
+                file.is_file()
+                and not file.is_symlink()
+                and _sha(file.read_bytes()) == art.get("sha256")
+            )
+        except OSError:
+            pass
+    if not art_verified:
+        # Default keep_current is not owner-confirmed remote thumbnail evidence.
+        # No mandatory new image: user can preserve the current verified art.
+        reasons.append(
+            "Conferir capa atual ou anexar imagem aprovada; sem evidencia de verificacao."
+        )
+    return {
+        "preparation_status": "INCOMPLETA" if reasons else "COMPLETA",
+        "preparation_reasons": reasons,
+        "thumbnail_verified": art_verified,
+    }
+
+
 def persist_live_learning(*, package_path: Path, base_dir: Path) -> Path | None:
     """Reuse existing research and package review; never call network or models."""
     package = read_json(package_path)
@@ -258,6 +398,11 @@ def persist_live_learning(*, package_path: Path, base_dir: Path) -> Path | None:
         "cerebro": {
             "scope": {key: context.get(key) for key in ("game", "platform", "map", "mode")},
             "packaging_review": report["packaging_review"],
+            **{
+                key: report[key]
+                for key in ("preparation_status", "preparation_reasons", "thumbnail_verified")
+                if key in report
+            },
             "status": "LOCAL_PACKAGE_REVIEW",
         },
         "hermes": {
@@ -276,6 +421,11 @@ def persist_live_learning(*, package_path: Path, base_dir: Path) -> Path | None:
                 "status": research.get("vidiq", {}).get("status"),
             },
             "historical_sources": sources,
+            **(
+                {"live_title_comparison": metadata["live_title_comparison"]}
+                if "live_title_comparison" in metadata
+                else {}
+            ),
             "historical_checkpoint": research.get("historical_checkpoint"),
             "analytics": research.get("analytics", {}),
             "format_comparisons": research.get("format_comparisons", {}),

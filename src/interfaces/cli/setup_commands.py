@@ -180,13 +180,44 @@ def _binary(name: str, env: str | None = None) -> str | None:
     return shutil.which(configured or name)
 
 
-async def _has_token() -> bool:
-    from src.infrastructure.secrets import get_secret_provider
+def _auth_status(channel_id: str | None) -> dict:
+    """Local existence/configuration diagnosis; never opens login or proves OAuth."""
+    from src.interfaces.cli.auth_doctor import local_auth_status
 
     try:
-        return bool(await get_secret_provider().get("YT_REFRESH_TOKEN"))
+        return local_auth_status(expected_channel=channel_id or None)
     except Exception:
-        return False
+        # A diagnostic failure is not evidence of missing/revoked credentials.
+        return {"status": "DIAGNOSTIC_FAILED", "authenticated": False}
+
+
+def _auth_next_action(status: str) -> str:
+    if status == "LOCAL_PRESENT_NOT_AUTHENTICATED":
+        return "Credenciais locais presentes; confirme o canal com auth-doctor antes de operar."
+    if status == "CREDENTIALS_MISSING":
+        return (
+            "Credenciais locais incompletas no conjunto selecionado. Confirme o provider e "
+            "o conjunto com auth-doctor --local-only; só autorize login inicial se necessário."
+        )
+    if status.startswith("CONFIG_"):
+        return (
+            "Confira configuração do provider, conjunto e canal com auth-doctor --local-only; "
+            "não refaça o login para corrigir configuração."
+        )
+    if status in {
+        "PROVIDER_BACKEND_BLOCKED",
+        "PROVIDER_UNAVAILABLE",
+        "PROVIDER_TIMEOUT",
+        "DEADLINE_EXCEEDED",
+    }:
+        return (
+            "Backend ou conexão indisponível. Restabeleça o ambiente e repita auth-doctor "
+            "--local-only uma vez; preserve a sessão e não refaça o login."
+        )
+    return (
+        "Diagnóstico inconclusivo. Revise o ambiente com auth-doctor --local-only; "
+        "não conclua que a sessão expirou."
+    )
 
 
 def collect_status() -> list[dict]:
@@ -198,6 +229,19 @@ def collect_status() -> list[dict]:
     )
     channel_id = _env_value("YOUTUBE_EXPECTED_CHANNEL_ID") or str(channel.get("id") or "")
     instagram = bool((data.get("redes") or {}).get("instagram"))
+    auth = _auth_status(channel_id)
+    auth_state = str(auth.get("status") or "DIAGNOSTIC_FAILED")
+    local_present = auth_state == "LOCAL_PRESENT_NOT_AUTHENTICATED"
+    # A downloaded JSON is needed to bootstrap missing credentials; not to
+    # reuse existing securely stored credentials or diagnose a backend outage.
+    missing = auth.get("missing") or []
+    present = auth.get("present") or {}
+    oauth_client_required = auth_state == "CREDENTIALS_MISSING" and any(
+        name in missing for name in ("YT_CLIENT_ID", "YT_CLIENT_SECRET")
+    )
+    stored_client_present = all(
+        present.get(name) is True for name in ("YT_CLIENT_ID", "YT_CLIENT_SECRET")
+    )
     return [
         {
             "item": "Python 3.13+",
@@ -237,21 +281,30 @@ def collect_status() -> list[dict]:
         },
         {
             "item": "Cliente OAuth do Google (client_secret.json)",
-            "ok": CLIENT_SECRET.is_file(),
-            "required": True,
-            "next": "Rode: configurar google  (siga os passos e baixe o JSON)",
+            "ok": CLIENT_SECRET.is_file() or local_present or stored_client_present,
+            "required": oauth_client_required,
+            "next": (
+                "Somente para configuração inicial sem credenciais existentes: configurar google."
+                if oauth_client_required
+                else _auth_next_action(auth_state)
+            ),
         },
         {
             "item": "Login do YouTube",
-            "ok": asyncio.run(_has_token()),
+            "ok": local_present,
             "required": True,
-            "next": "Rode: configurar login  (abre o navegador para você autorizar)",
+            "status": auth_state,
+            "authenticated": False,
+            "next": _auth_next_action(auth_state),
         },
         {
             "item": "Canal detectado (YOUTUBE_EXPECTED_CHANNEL_ID)",
             "ok": bool(channel_id),
             "required": True,
-            "next": "Rode: configurar login",
+            "next": (
+                "Confirme o ID do canal próprio no perfil e use auth-doctor para "
+                "verificar a conta existente; não refaça o login por ausência do ID."
+            ),
         },
         {
             "item": "Instagram (opcional)",
@@ -265,13 +318,17 @@ def collect_status() -> list[dict]:
 def _print_status(rows: list[dict]) -> None:
     for row in rows:
         mark = "✓" if row["ok"] else ("✗" if row["required"] else "–")
-        click.echo(f" {mark} {row['item']}")
+        state = f" [{row['status']}]" if row.get("status") else ""
+        click.echo(f" {mark} {row['item']}{state}")
     pending = next((row for row in rows if row["required"] and not row["ok"]), None)
     click.echo("")
     if pending:
         click.echo(f"Próximo passo: {pending['next']}")
     else:
-        click.echo('Tudo pronto. Próximo passo: diga "preparar a live" ao seu agente.')
+        click.echo(
+            "Configuração local pronta. Confirme a conta existente com auth-doctor antes de operar; "
+            'depois diga "preparar a live".'
+        )
 
 
 # --------------------------------------------------------------------------- commands

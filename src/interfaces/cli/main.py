@@ -86,6 +86,9 @@ def health():
     click.echo("System Health Check")
     click.echo("=" * 50)
 
+    from src.interfaces.cli.auth_doctor import local_auth_status
+
+    oauth_status = local_auth_status()
     checks = {
         "Python": check_python(),
         "FFmpeg": check_ffmpeg(),
@@ -95,7 +98,7 @@ def health():
         "API": check_api(),
         "Worker": check_worker(),
         "Secret Provider": check_secret_provider(),
-        "YouTube OAuth": check_youtube_oauth(),
+        "YouTube OAuth": oauth_status["status"] == "LOCAL_PRESENT_NOT_AUTHENTICATED",
         "Storage": check_storage(),
     }
 
@@ -106,14 +109,15 @@ def health():
         if not status and name != "YouTube OAuth":
             failed = True
 
+    click.echo(f"YouTube OAuth local diagnosis: {oauth_status['status']} (identity not verified)")
     if failed:
         click.echo("\n✗ System FAILED")
         sys.exit(1)
-    elif not check_youtube_oauth():
-        click.echo("\n! System DEGRADED (OAuth not configured)")
+    elif not checks["YouTube OAuth"]:
+        click.echo("\n! System DEGRADED (see OAuth local diagnosis; do not assume relogin)")
         sys.exit(0)
     else:
-        click.echo("\n✓ All systems operational")
+        click.echo("\n✓ Local systems operational; YouTube identity still unverified")
 
 
 @cli.command()
@@ -1294,11 +1298,23 @@ def check_secret_provider() -> bool:
 
 
 def check_youtube_oauth() -> bool:
-    """Check YouTube OAuth setup."""
-    try:
+    """Legacy Boolean presence check; not authentication or a recovery decision."""
+    from src.infrastructure.youtube.youtube_oauth import get_credential_suffix
+
+    async def present() -> bool:
         secret_provider = get_secret_provider()
-        result = asyncio.run(secret_provider.exists("YT_REFRESH_TOKEN"))
-        return bool(result)
+        suffix = get_credential_suffix()
+        if os.getenv("YOUTUBE_CREDENTIAL_SET") not in {None, "", "1", "2", "3", "4"}:
+            return False
+        return all(
+            [
+                await secret_provider.exists(name + suffix)
+                for name in ("YT_REFRESH_TOKEN", "YT_CLIENT_ID", "YT_CLIENT_SECRET")
+            ]
+        )
+
+    try:
+        return asyncio.run(present())
     except Exception:
         return False
 
@@ -1469,10 +1485,12 @@ def workflow_local_approve(run_id: str, approved_by: str, store_root: str) -> No
     click.echo(json.dumps({"run_id": run_id, "status": "APPROVED", "approval_file": str(path)}))
 
 
+from src.interfaces.cli.auth_doctor import register as _register_auth_doctor  # noqa: E402
 from src.interfaces.cli.daily_commands import register as _register_daily_commands  # noqa: E402
 from src.interfaces.cli.growth_commands import register as _register_growth_commands  # noqa: E402
 from src.interfaces.cli.live_commands import register as _register_live_commands  # noqa: E402
 from src.interfaces.cli.live_graph_commands import register as _register_live_graph_commands  # noqa: E402
+from src.interfaces.cli.live_recovery_commands import register as _register_live_recovery_commands  # noqa: E402
 from src.interfaces.cli.live_session_commands import register as _register_live_session_commands  # noqa: E402
 from src.interfaces.cli.live_shorts_commands import register as _register_live_shorts_commands  # noqa: E402
 from src.interfaces.cli.media_commands import register as _register_media_commands  # noqa: E402
@@ -1502,11 +1520,13 @@ _register_secrets_commands(cli)
 _register_storage_commands(cli)
 _register_thumbnail_commands(cli)
 _register_live_commands(cli)
+_register_live_recovery_commands(cli)
 _register_live_session_commands(cli)
 _register_vod_commands(cli)
 _register_short_batch_commands(cli)
 _register_live_shorts_commands(cli)
 _register_live_graph_commands(cli)
+_register_auth_doctor(cli)
 _register_daily_commands(cli)
 _register_setup_commands(cli)
 _register_shorts_edit_review_commands(cli)

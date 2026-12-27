@@ -1,0 +1,3 @@
+# Plano e ADR
+Alternativas: (A) reexecutar login sempre — inseguro e trabalhoso, confunde falha de conexão; rejeitado. (B) presença booleana atual — barata, mas erra provider/sufixo e conflita com status remoto; rejeitado. (C) doctor explícito com configuração local + GET opcional e prazo, checklist de setup e runbook de recuperação — selecionado. Preserva credenciais, separa autoridade, canais e escopo.
+L1: doctor local e CLI + preflight GET explícito (typed_media); L2: setup status e docs (Hermes); L3: testes reais isolados, revisão independente, classificação/CI; L4: validação de conta/API e Studio real somente autorizada, separada.

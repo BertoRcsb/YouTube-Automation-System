@@ -130,6 +130,76 @@ Regras dessas frases:
   spec 017. Nenhuma ordem nova autoriza mexer em visibilidade, exclusão, comentários,
   banner ou trailer.
 
+## Preparação e aplicação da live do Berto: não regredir o SEO nem o Studio
+
+Para o canal Berto RCSB Plays/J4CKASS, a ordem de 26/12 é preservar o núcleo amplo
+de SEO aprovado nas quatro operações de referência (specs 023, 024, 026, 028),
+mesmo quando vidIQ, pesquisa atual ou sessão anterior não estiverem disponíveis.
+Não reduzir silenciosamente para poucas tags do jogo atual. Use a CLI e a skill
+`pacote-da-live` para preparar, com Cérebro e revisão independente do Hermes.
+Compare com as versões aprovadas, não com uma versão incompleta ou não verificada.
+
+- Conteúdo factual primeiro: jogo e plataforma reais, modo, mapa, campanha e
+  cenário confirmados; títulos naturais e primeira linha personalizada. Preserve
+  o título/capa escolhidos pelo dono. Não invente história, resultado, métricas
+  ou outra plataforma/modo de jogo.
+- Mantenha os termos de descoberta relevantes de games, gameplay, FPS/jogos de
+  tiro, guerra e milsim, comunidade gamer e público de PvP/PvE. Jogos vizinhos
+  (Arma 3, Squad, Hell Let Loose, Ready or Not, Tarkov, Gray Zone Warfare etc.)
+  são referências de afinidade, não afirmações da gravação; explique a relação
+  de forma natural na descrição e não copie tags alheias nem induza a erro.
+- Garanta orçamento de tags próximo a 490–500 pelo cálculo real do projeto
+  quando houver termos úteis, sem exceder 500; não encha com termos falsos
+  para atingir um número. Compare diversidade e relevância, não apenas quantidade.
+  Descrição completa/natural (referências 4.286–4.573 bytes), links verificados de
+  site, Instagram e Discord, hashtags pertinentes em minúsculas (até 15 como
+  limite editorial; não confundir com limite técnico). Sem novo gasto vidIQ
+  sem ordem; o núcleo aprovado continua mesmo com pesquisa incompleta.
+- Antes da ativação, registre ID de sessão, versão/hash do pacote, origem da
+  pesquisa e cobertura real, título, descrição integral, tags e custo, hashtags,
+  capa final com arquivo/hash e aprovação. Não afirme que a arte final está
+  pronta só porque um prompt/imagem existe em outra janela. Se faltar download,
+  anexação ou revisão, mostre o item pendente antes da live.
+- `live ativa`: localizar exatamente a live que o dono iniciou, confirmar
+  canal/ID e autorização para aquele pacote. Fazer snapshot e conferir após
+  aplicar cada campo: título, descrição, tags, capa, categoria/jogo e playlists
+  próprias pertinentes. Não sobrescrever uma versão já aprovada ou uma edição
+  posterior só porque o pacote local está desatualizado; comparar e pedir
+  resolução se houver conflito material.
+- Studio manual assistido: registrar tarefa por canal/ID/campo e estado, payload
+  ou destino e evidência. Testar a disponibilidade dos controles oficiais;
+  não usar browser automatizado, endpoints privados, trim do original, mudanças
+  de visibilidade ou operações fora da ordem. Cards e telas finais podem ficar
+  indisponíveis durante live ativa; registrar motivo e reavaliar o mesmo ID
+  após finalizar e processar, nunca declarar aplicado. Para replay elegível,
+  confirmar não infantil, duração e timeline: cards contextuais (0–2; zero
+  exige justificativa factual e evidência; tempo finito dentro da duração e
+  destino vídeo/playlist próprio por ID exato e readback) e tela final (dois
+  elementos: inscrição + vídeo/playlist relevante do mesmo canal, destino por
+  ID/evidência; janela de 5–20s dentro dos últimos 20s, duração >=25s). Vincule
+  ambos ao hash do recibo de processamento bem-sucedido do mesmo replay;
+  evidência posterior alterada, em processamento ou falha invalida essa revisão.
+  Autorização exata precede salvar, reabrir e ler o campo; só então VERIFIED.
+  Falha, indisponível ou parcialmente aplicado continuam pendentes, com próxima
+  ação/retry pós-live, sem criar outra transmissão ou publicar derivados. O fluxo
+  retorna `STUDIO_ASSISTED_PENDING` mesmo com `api_status=VERIFIED` até concluir
+  todos os campos aplicáveis. Use `daily 'status da live' --session-id <id>` para
+  reavaliar o estágio; registre evidência real de leitura/reabertura com
+  `--studio-receipt <arquivo.json>` conforme spec 031. Não fabrique recibos.
+  `STUDIO_ASSISTED_READBACK_RECORDED` significa que foram registrados recibos
+  manuais das operações elegíveis, não que a aplicação tenha verificado por
+  conta própria a sessão Studio autenticada nem a finalização remota. Mantenha
+  justificativas de indisponibilidade e identifique claramente quem observou
+  cada campo; não anunciar sucesso remoto sem confirmação real.
+- Conversa ChatGPT Work/Dot sem CLI acessível: antes de operar, leia
+  `origins.md`, `README.md` e esta regra. Não substitua o fluxo por um ZIP
+  genérico nem anuncie execução não verificada. Se a CLI não estiver disponível,
+  somente fallback manual explicitamente autorizado nos controles oficiais,
+  com o mesmo ID/canal, versão, evidências/readback, checklist e pendências.
+  Se não for possível confirmar, diga exatamente o que não foi feito.
+
+**Recuperação de autenticação (spec 037):** leia obrigatoriamente [RECUPERAÇÃO DE SESSÃO YOUTUBE](docs/RECUPERACAO-SESSAO-YOUTUBE.md) e use `auth-doctor --local-only --expected-channel <UC...>` antes de pedir novo login/`gauth`. Timeout do Edge/WSL/API não prova revogação; preserve a sessão, reconecte uma vez e retome o mesmo ID/readback, sem relogar por falha de backend ou conexão.
+
 ## Capas: Gemini gratuito + refino pelo GPT (spec 017)
 
 Depois de `preparar capas`, mostre à pessoa a pasta `storage/cover_inbox/<vídeo>/`: ela abre o app do

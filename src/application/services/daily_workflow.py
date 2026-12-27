@@ -75,6 +75,20 @@ def _short_trace(exc: BaseException, lines: int = 5) -> list[str]:
     return [" ".join(frame.split())[:300] for frame in frames[-lines:]]
 
 
+def live_package_preview(package: Path) -> dict:
+    """Read the exact local package's current editorial quality receipt."""
+    current = read_json(package)
+    return {
+        "package": str(package),
+        "preview": current["metadata"],
+        **{
+            key: current["report"][key]
+            for key in ("preparation_status", "preparation_reasons", "thumbnail_verified")
+            if key in current["report"]
+        },
+    }
+
+
 def _prior_art(state: dict, kind: str, candidate_id: str | None = None) -> dict:
     assets = state.get("art", {})
     if not isinstance(assets, dict):
@@ -202,6 +216,7 @@ class DailyWorkflow:
                 "counts": research.get("counts"),
                 "research_status": research_status,
             }
+            result.update(live_package_preview(package))
             if learning_path is not None:
                 result["learning_path"] = str(learning_path)
                 result["learning_research"] = read_json(learning_path)["hermes"]["freshness"]
@@ -209,6 +224,10 @@ class DailyWorkflow:
                 result["coverage"] = coverage
             if not research.get("complete"):
                 result["research_error"] = research.get("error_message") or research.get("error")
+            from src.application.services.live_studio_handoff import build_live_studio_handoff
+
+            state["live_studio"] = build_live_studio_handoff(state)
+            result["studio_handoff"] = state["live_studio"]
             self.store.record(
                 state,
                 "preparar a live",
@@ -669,8 +688,10 @@ class DailyWorkflow:
             summarize_daily_research,
         )
         from src.application.services.learning.live_preparation import (
+            BERTO_CHANNEL,
             persist_live_learning,
             reuse_audit_terms,
+            review_live_preparation,
             validate_package_research,
         )
 
@@ -679,9 +700,31 @@ class DailyWorkflow:
         research = reuse_audit_terms(
             context=context, research=research, channel_id=state["channel_id"]
         )
-        metadata = build_live_metadata(
-            context={**context, "channel_id": state["channel_id"]}, research=research
+        metadata_context = {
+            **context,
+            "channel_id": state["channel_id"],
+            "live_id": state.get("live_id"),
+        }
+        reference_live = (
+            state["channel_id"] == BERTO_CHANNEL
+            and str(context.get("game") or "").casefold() == "arma reforger"
         )
+        preserved_title = False
+        if reference_live and state.get("phase") == "LIVE_ACTIVE" and not context.get("title"):
+            prior = Path(str(state.get("live_package") or ""))
+            if prior.is_file() and hashlib.sha256(prior.read_bytes()).hexdigest() == state.get(
+                "live_api_package_sha256"
+            ):
+                previous = read_json(prior)
+                if (
+                    previous.get("metadata", {}).get("title")
+                    and state.get("live_result", {}).get("status") in VERIFIED
+                ):
+                    metadata_context["title"] = previous["metadata"]["title"]
+                    preserved_title = True
+        metadata = build_live_metadata(context=metadata_context, research=research)
+        if preserved_title:
+            metadata["title_source"] = "verified_active"
         # The daily packaging order does not authorize changing existing languages.
         metadata.update(default_language=None, default_audio_language=None)
         art = _prior_art(state, "live")
@@ -697,6 +740,12 @@ class DailyWorkflow:
             for kind in ART_KINDS
             if (path := directory / f"prompts-{kind}.json").is_file()
         }
+        packaging = review_packaging(
+            "live", metadata, thumbnail_prompts.get("live", {}), summary["live_packaging_advisory"]
+        )
+        preparation = (
+            review_live_preparation(metadata, research, packaging, art) if reference_live else {}
+        )
         package = _package(
             directory,
             "live",
@@ -722,12 +771,8 @@ class DailyWorkflow:
                     else (research.get("error_message") or research.get("error")),
                     "research_attempts": research.get("attempts"),
                     "evidence": evidence,
-                    "packaging_review": review_packaging(
-                        "live",
-                        metadata,
-                        thumbnail_prompts.get("live", {}),
-                        summary["live_packaging_advisory"],
-                    ),
+                    "packaging_review": packaging,
+                    **preparation,
                 },
             },
         )
@@ -794,15 +839,131 @@ class DailyWorkflow:
                         self._live_package(
                             state, read_json(Path(state["live_package"]))["research"]
                         )
-            return {"session_id": session_id, "candidate_id": candidate_id, "art": art}
+            result = {"session_id": session_id, "candidate_id": candidate_id, "art": art}
+            if (
+                art.get("valid")
+                and kind == "live"
+                and not state.get("ended_at")
+                and state.get("live_package")
+            ):
+                result.update(live_package_preview(Path(state["live_package"])))
+            return result
 
-    def activate(self, session_id: str, *, publication: Any, wait_seconds: int) -> dict:
+    def live_studio_status(self, session_id: str, *, receipt: dict | None = None) -> dict:
+        from src.application.services.live_studio_handoff import (
+            build_live_studio_handoff,
+            record_live_studio_receipt,
+        )
+
+        with self.store.lock(session_id):
+            state = self.store.load(session_id)
+            if receipt is not None:
+                handoff = record_live_studio_receipt(
+                    state, self.store.directory(session_id), receipt
+                )
+                self.store.save(state)
+                return handoff
+            return build_live_studio_handoff(state)
+
+    def activate(
+        self,
+        session_id: str,
+        *,
+        publication: Any,
+        wait_seconds: int,
+        recovery_approval_sha256: str | None = None,
+    ) -> dict:
         with self.store.lock(session_id):
             state = self.store.load(session_id)
             if state.get("ended_at"):
                 raise DailySessionError("A sessão já foi encerrada.")
-            if state.get("live_result", {}).get("status") in VERIFIED:
-                return {"session_id": session_id, **state["live_result"]}
+            from src.application.services.live_studio_handoff import build_live_studio_handoff
+
+            if state.get("recovery") is not None:
+                prior_package = Path(state.get("live_package") or "")
+                if (
+                    not recovery_approval_sha256
+                    or not prior_package.is_file()
+                    or hashlib.sha256(prior_package.read_bytes()).hexdigest()
+                    != recovery_approval_sha256
+                ):
+                    raise DailySessionError(
+                        "Recuperação exige recover-live apply com hash exato aprovado."
+                    )
+            elif recovery_approval_sha256 is not None:
+                raise DailySessionError("Aprovação de recuperação não se aplica à sessão normal.")
+
+            prior_verified = state.get("live_result", {}).get("status") in VERIFIED
+            if prior_verified and state.get("recovery") is not None:
+                record, _ = publication.ledger.load_package(state["live_order"])
+                exact = (
+                    record.get("channel_id") == state["channel_id"]
+                    and record.get("payload_sha256") == recovery_approval_sha256
+                    and record.get("target")
+                    == state["recovery"].get("target_video_id")
+                    == state.get("live_id")
+                    and state["live_result"].get("video_id") == state.get("live_id")
+                    and state["live_result"].get("metadata_readback_matches") is True
+                    and state["live_result"].get("thumbnail_readback_matches") is True
+                )
+                if not exact:
+                    raise DailySessionError(
+                        "Readback/ordem de recuperação divergente; conciliação obrigatória."
+                    )
+                if (
+                    record.get("finalized_at")
+                    and state.get("live_api_package_sha256") != recovery_approval_sha256
+                ):
+                    return {
+                        "session_id": session_id,
+                        "status": "PENDING_RECOVERY_READBACK",
+                        "api_status": "HISTORICAL_VERIFIED",
+                        "reason": "Ordem finalizada sem digest durável correspondente; conciliação obrigatória.",
+                        "studio_handoff": build_live_studio_handoff(state),
+                    }
+                # Unfinalized VERIFIED is a crash window: resume this exact order
+                # through its existing gateway receipts, never return final success.
+                prior_verified = bool(record.get("finalized_at"))
+            if prior_verified:
+                if state.get("recovery") is not None and state["phase"] == "PREPARED":
+                    # Crash after finalizing the exact order, before the phase
+                    # transition: recover the durable API proof, not a new write.
+                    handoff = build_live_studio_handoff({**state, "phase": "LIVE_ACTIVE"})
+                    state["live_studio"] = handoff
+                    self.store.record(
+                        state,
+                        "live ativa",
+                        "LIVE_ACTIVE",
+                        result={
+                            "api_status": "VERIFIED",
+                            "status": handoff["status"],
+                            "studio_handoff": handoff,
+                        },
+                    )
+                else:
+                    handoff = build_live_studio_handoff(state)
+                    state["live_studio"] = handoff
+                    self.store.save(state)
+                current_api = (
+                    handoff["package_sha256"] is not None
+                    and state.get("live_api_package_sha256") == handoff["package_sha256"]
+                )
+                if not current_api:
+                    return {
+                        "session_id": session_id,
+                        "live_id": state.get("live_id"),
+                        "status": "STUDIO_ASSISTED_PENDING",
+                        "api_status": "HISTORICAL_VERIFIED",
+                        "reason": "Revisão atual não corresponde ao readback API anterior; confirme novo pacote/ordem exata.",
+                        "studio_handoff": handoff,
+                    }
+                return {
+                    "session_id": session_id,
+                    **state["live_result"],
+                    "api_status": state["live_result"]["status"],
+                    "status": handoff["status"],
+                    "studio_handoff": handoff,
+                }
             if not state.get("live_package"):
                 raise DailySessionError(
                     "O pacote da live ainda não está pronto. Retome `preparar a live`."
@@ -822,16 +983,28 @@ class DailyWorkflow:
                     "status": "FALHA_BLOQUEANTE",
                     "reason": "O pacote preparado da live foi alterado.",
                 }
+            applied_digest = hashlib.sha256(package.read_bytes()).hexdigest()
             try:
-                order_id = publication.register_live(
-                    channel_id=state["channel_id"], session_id=session_id, package_path=package
-                )
+                if state.get("recovery") is not None:
+                    order_id = publication.register_live(
+                        channel_id=state["channel_id"],
+                        session_id=session_id,
+                        package_path=package,
+                        recovery_approval_sha256=recovery_approval_sha256,
+                    )
+                else:
+                    order_id = publication.register_live(
+                        channel_id=state["channel_id"], session_id=session_id, package_path=package
+                    )
                 state["live_order"] = order_id
                 self.store.save(state)
                 result = publication.apply_live(
                     order_id=order_id, session_id=session_id, wait_seconds=wait_seconds
                 )
             except (OSError, RuntimeError, ValueError) as exc:
+                # apply_live persists binding before the first mutation. Never
+                # overwrite its authoritative state with the pre-call snapshot.
+                state = self.store.load(session_id)
                 self.store.record(
                     state,
                     "live ativa",
@@ -847,14 +1020,27 @@ class DailyWorkflow:
             if result.get("live_id") or result.get("video_id"):
                 state["live_id"] = result.get("live_id") or result["video_id"]
             verified = result.get("status") in VERIFIED
+            if (
+                verified
+                and package.is_file()
+                and hashlib.sha256(package.read_bytes()).hexdigest() == applied_digest
+            ):
+                state["live_api_package_sha256"] = applied_digest
+            handoff = build_live_studio_handoff(
+                {**state, "phase": "LIVE_ACTIVE" if verified else state["phase"]}
+            )
+            state["live_studio"] = handoff
+            outward = {**result, "api_status": result.get("status"), "studio_handoff": handoff}
+            if verified:
+                outward["status"] = handoff["status"]
             self.store.record(
                 state,
                 "live ativa",
                 "LIVE_ACTIVE" if verified else state["phase"],
-                result=result,
+                result=outward,
                 error=None if verified else "FAILED_RECOVERABLE",
             )
-            return {"session_id": session_id, **result}
+            return {"session_id": session_id, **outward}
 
     def finish(self, session_id: str, *, sources: Sequence[Path], live_id: str | None) -> dict:
         with self.store.lock(session_id):
@@ -865,7 +1051,9 @@ class DailyWorkflow:
                 )
                 if not isinstance(finish_result, dict):
                     raise DailySessionError("O resultado final da sessão deve ser um objeto.")
-                return finish_result
+                from src.application.services.live_studio_handoff import build_live_studio_handoff
+
+                return {**finish_result, "studio_handoff": build_live_studio_handoff(state)}
             if live_id:
                 if not VIDEO_ID.fullmatch(live_id) or state.get("live_id") not in {None, live_id}:
                     raise DailySessionError("A live informada não corresponde à sessão.")
@@ -893,6 +1081,10 @@ class DailyWorkflow:
                 if source
                 else "AGUARDANDO_MÍDIA_ORIGINAL_OU_EXPORTAÇÃO",
             }
+            from src.application.services.live_studio_handoff import build_live_studio_handoff
+
+            state["live_studio"] = build_live_studio_handoff(state)
+            result["studio_handoff"] = state["live_studio"]
             state["finish_result"] = result
             phase = "POST_PROCESSING" if state["phase"] == "POST_PROCESSING" else "LIVE_FINISHED"
             self.store.record(
@@ -907,6 +1099,8 @@ class DailyWorkflow:
     def _resolve_source_live(self, state: dict) -> None:
         if state.get("live_id"):
             return
+
+        starts: dict[str, str] = {}
 
         async def detect() -> set[str]:
             client = await self.read_client()
@@ -928,6 +1122,7 @@ class DailyWorkflow:
                         and when.astimezone(SAO_PAULO).date().isoformat() == state["date"]
                     ):
                         matches.add(target)
+                        starts[target] = when.isoformat()
             return matches
 
         try:
@@ -940,6 +1135,27 @@ class DailyWorkflow:
             return
         if len(matches) == 1:
             state["live_id"] = matches.pop()
+            start = starts.get(state["live_id"])
+            if start:
+                created = _parse_time(state.get("created_at"))
+                started = _parse_time(start)
+                if (
+                    created is not None
+                    and started is not None
+                    and created.tzinfo is not None
+                    and started.tzinfo is not None
+                    and created <= started
+                ):
+                    state["live_studio_binding"] = {
+                        "target": {
+                            "session_id": state["session_id"],
+                            "channel_id": state["channel_id"],
+                            "video_id": state["live_id"],
+                        },
+                        "method": "AUTHENTICATED_BROADCAST_RESOLUTION",
+                        "session_date": state["date"],
+                        "actual_start": start,
+                    }
             state.pop("live_source_resolution", None)
         else:
             state["live_source_resolution"] = {
