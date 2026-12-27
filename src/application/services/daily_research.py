@@ -1171,10 +1171,11 @@ def build_live_metadata(*, context: dict, research: dict) -> dict:
         hashtags = hashtags[:15]
 
     # Owner's first line (`--primeira-linha`, else title/scenario); "" keeps today's sentence.
+    opening_scenario = _clean_text(context.get("scenario") or "")
     custom_opening = live_opening_line(
         primeira_linha=str(context.get("primeira_linha") or ""),
-        owner_title=explicit_title or (title if strict_live else ""),
-        scenario=_clean_text(context.get("scenario") or ""),
+        owner_title=explicit_title or (title if strict_live and not opening_scenario else ""),
+        scenario=opening_scenario,
         platform=platform if strict_live else load_channel_profile().platform or platform,
     )
     opening_call = custom_opening or f"Vem acompanhar {payoff} ao vivo!"

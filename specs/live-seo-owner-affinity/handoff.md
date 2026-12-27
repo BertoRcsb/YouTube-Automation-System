@@ -36,3 +36,15 @@ Arte rejeitada preserva pacote anterior e nao retorna preview de sucesso. Recibo
 de aprendizado inclui comparacao datada, estado de preparo/motivos e arte verificada,
 vinculados ao SHA exato do pacote; nao equivale a verificacao remota.
 Teste leve real (JPEG valido, rejeitado, pacote e recibo) PASS; Ruff/format/diff PASS.
+
+### Hotfix CI #29
+
+Base 508f1636e56c532c3595247b84aa4bd31c375bb8. Git archive limpo, sem
+inventário privado: RED duas falhas exatas (cenário e histórico), 0,60 s.
+GREEN no mesmo checkout após espelhar os três arquivos corrigidos: 72
+passaram, 1 skip preexistente da auditoria privada opt-in, 89,25 s.
+Inclui entrada CLI local; HOME/storage temporários, rede isolada, dotenv
+desativado, sem credenciais. Não se alterou o leitor de inventário, pois já
+retorna indisponível corretamente. Incluídos testes de precedência explícita,
+ordem/deduplicação/filtros do CSV, ausência do histórico e evidência atual.
+CI Windows e suíte integral não executadas neste hotfix local.

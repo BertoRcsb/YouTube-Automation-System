@@ -312,21 +312,93 @@ def test_bertos_live_confirmed_title_campaign_is_reserved():
     assert "#squad" not in result["hashtags"]
 
 
-def test_last_four_actual_lives_from_dated_inventory():
+def test_last_four_actual_lives_from_dated_inventory(tmp_path):
     from src.application.services.learning.live_preparation import recent_live_comparison
 
-    comparison = recent_live_comparison({})
+    # Synthetic rows exercise the real CSV reader, not a private local inventory.
+    inventory = tmp_path / "inventario30d.csv"
+    inventory.write_text(
+        "id,titulo,publicado_utc,privacidade,tipo_analytics\n"
+        "fixture0001,Arma Reforger A,2026-12-20T12:00:00Z,public,live_data_api\n"
+        "fixture0005,Arma Reforger E,2026-12-24T12:00:00Z,public,liveStream\n"
+        "fixture0002,Arma Reforger B,2026-12-21T12:00:00Z,public,liveStream\n"
+        "fixture0004,Arma Reforger D,2026-12-23T12:00:00Z,public,live_data_api\n"
+        "fixture0003,Arma Reforger C,2026-12-22T12:00:00Z,public,live_data_api\n"
+        "fixture0005,Arma Reforger E,2026-12-24T12:00:00Z,public,liveStream\n"
+        "fixture0006,Arma Reforger #shorts,2026-12-25T12:00:00Z,public,liveStream\n"
+        "fixture0007,Arma Reforger private,2026-12-25T12:00:00Z,private,liveStream\n"
+        "fixture0008,Arma Reforger upload,2026-12-25T12:00:00Z,public,video\n"
+        "fixture0009,Arma Reforger future,9999-01-01T12:00:00Z,public,liveStream\n",
+        encoding="utf-8",
+    )
+    comparison = recent_live_comparison({"complete": True}, evidence_root=tmp_path)
     assert comparison["status"] == "HISTORICAL_OR_INCOMPLETE"
     assert comparison["count"] == 4
     assert [row["video_id"] for row in comparison["references"]] == [
-        "7LexwyMFI2c",
-        "SxhdTbEgWfw",
-        "wlrtNq1qjnM",
-        "wASjw5O2hfw",
+        "fixture0005",
+        "fixture0004",
+        "fixture0003",
+        "fixture0002",
     ]
     assert comparison["historical_evidence"]["observed_date"] == "2026-12-25"
+    assert (
+        comparison["historical_evidence"]["sha256"]
+        == hashlib.sha256(inventory.read_bytes()).hexdigest()
+    )
     assert all(
         row["source"] == "HISTORICAL_INVENTORY_2026-12-25" for row in comparison["references"]
+    )
+
+
+def test_last_four_without_local_inventory_is_honest(tmp_path):
+    from src.application.services.learning.live_preparation import recent_live_comparison
+
+    comparison = recent_live_comparison({"complete": True}, evidence_root=tmp_path)
+    assert comparison["status"] == "HISTORICAL_OR_INCOMPLETE"
+    assert comparison["count"] == 0
+    assert comparison["references"] == []
+    assert comparison["historical_evidence"] == {
+        "source": "inventario30d.csv",
+        "status": "UNAVAILABLE",
+    }
+
+
+def test_last_four_current_owner_history_without_inventory(tmp_path):
+    from src.application.services.learning.live_preparation import recent_live_comparison
+
+    rows = [
+        {
+            "video_id": f"fixture{i:04d}",
+            "title": "Arma Reforger live",
+            "published_at": f"2026-12-{20 + i}T12:00:00Z",
+            "privacy_status": "public",
+            "channel_id": BERTO_CHANNEL,
+            "format_evidence": {"basis": "YOUTUBE_BROADCAST_STATUS", "format": "live"},
+            "live_broadcast_content": "none",
+        }
+        for i in range(1, 5)
+    ]
+    rows.extend(
+        [
+            {**rows[0], "video_id": "fixture0005", "channel_id": "other"},
+            {**rows[0], "video_id": "fixture0006", "live_broadcast_content": "upcoming"},
+            {**rows[0], "video_id": "fixture0007", "format_evidence": {"format": "live"}},
+        ]
+    )
+    research = {"channel_id": BERTO_CHANNEL, "complete": True, "own_history": rows}
+    result = recent_live_comparison(research, evidence_root=tmp_path)
+    assert result["status"] == "CURRENT_CHANNEL_HISTORY"
+    assert [row["video_id"] for row in result["references"]] == [
+        "fixture0004",
+        "fixture0003",
+        "fixture0002",
+        "fixture0001",
+    ]
+    assert all(row["source"] == "CHANNEL_HISTORY_LIVE" for row in result["references"])
+    assert result["historical_evidence"]["status"] == "UNAVAILABLE"
+    assert (
+        recent_live_comparison({**research, "complete": False}, evidence_root=tmp_path)["status"]
+        == "HISTORICAL_OR_INCOMPLETE"
     )
 
 

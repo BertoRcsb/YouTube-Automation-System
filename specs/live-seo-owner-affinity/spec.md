@@ -48,3 +48,15 @@ T5 [feito]: comparacao com evidencia atual ou historica datada e perguntas.
 T6 [feito]: gate editorial separado e releitura do pacote final.
 T7 [parcial]: tres testes novos reais chamados isoladamente; testes CLI
 e suite ampla aguardam janela sem live. Revisao independente pelo master.
+
+### Hotfix CI #29 (precedência e evidência portátil)
+
+A primeira linha segue a escolha explícita do dono: frase exata, título explícito,
+cenário explícito e, somente sem cenário, fallback editorial gerado. Não alterar
+a seleção do título, os limites, as tags ou as guardas de pesquisa/publicação.
+O inventário privado de 25/12 é opcional; sua ausência num clone limpo deve
+resultar em evidência indisponível e comparação histórica/incompleta, nunca
+pesquisa atual fabricada. Quatro lives públicas próprias e concluídas, com
+evidência de formato e pesquisa completa, podem satisfazer a comparação atual
+independentemente do inventário. Testar o CSV real com linhas sintéticas
+temporárias, não transportar o inventário privado ao repositório.

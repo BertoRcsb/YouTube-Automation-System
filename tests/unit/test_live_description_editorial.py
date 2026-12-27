@@ -256,6 +256,22 @@ def test_owner_title_and_scenario_first_line_on_editorial_path():
     assert with_scenario["description"].startswith("Defesa da ponte, ao vivo no PS5!")
 
 
+def test_owner_exact_opening_outranks_title_and_scenario_on_editorial_path():
+    research = {"own_history": _history(), "channel_id": CHANNEL, "keywords": []}
+    meta = build_live_metadata(
+        context={
+            "game": "Arma Reforger",
+            "platform": "PS5",
+            "map": "Everon",
+            "title": TITLE,
+            "scenario": "defesa da ponte",
+            "primeira_linha": "Frase exata do dono.",
+        },
+        research=research,
+    )
+    assert meta["description"].startswith("Frase exata do dono.")
+
+
 def test_first_line_on_template_path_owner_rules_and_default():
     # Caminho sem vídeos próprios: o template longo do jogo é usado quando há cenário/detalhes.
     base = {
